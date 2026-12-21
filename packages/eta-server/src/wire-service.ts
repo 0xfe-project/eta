@@ -230,10 +230,14 @@ export class WireService extends Service implements WireApi {
     };
     this.stateOf = (target, projector) => {
       const off = registry.state(target, projector);
+      // Anyone who subscribed before this target mounted (or while it was reloading) is waiting on a
+      // full snapshot to replace `target:missing`.
+      this.pushNow(target);
       return () => {
         off();
         // Taken away while someone was watching: they are told, not left with the last state.
         if (registry.hasState(target)) return;
+        state.reset(target);
         for (const watcher of state.watchersOf(target))
           missing(watcher.socketId, target);
       };

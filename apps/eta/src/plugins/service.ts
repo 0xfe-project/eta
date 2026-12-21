@@ -801,7 +801,8 @@ export class Plugins {
               ...baseExtras,
               skills: formatSkillsForSystemPrompt(
                 (await this.discoverSkillsFor(meta)).filter(
-                  (skill) => skill.source === "plugin" || skill.builtin === true,
+                  (skill) =>
+                    skill.source === "plugin" || skill.builtin === true,
                 ),
               ),
             };
@@ -1040,7 +1041,25 @@ export class Plugins {
             value: one.value,
             label: `[secret ${entry.name}.${one.server}.${one.name}]`,
           });
-      // A remote server's stored OAuth credentials are redacted too (for Host-side `eta_plugin` proxying).
+      const values = this.rows.values(entry.name);
+      for (const field of entry.plugin.fields) {
+        const value = values[field.name];
+        const label = `${entry.name}.${field.name}`;
+        if (field.secret && typeof value === "string" && !readable.has(label))
+          redactions.push({ value, label: `[secret ${label}]` });
+      }
+    }
+    return redactions;
+  }
+
+  /**
+   * Redactions applied to `eta_plugin` fallback tool outputs (`list`, `list_tools`, `call_tool`),
+   * including stored OAuth credentials of remote plugin MCP servers proxied on the Host.
+   */
+  etaPluginRedactionsFor(agentId: string | undefined): Redaction[] {
+    const redactions = this.redactionsFor(agentId);
+    for (const entry of this.registry.entries()) {
+      if (entry.plugin === undefined) continue;
       for (const def of entry.plugin.servers) {
         if (def.config.type === "stdio") continue;
         for (const value of this.#signIns.secretsOf(
@@ -1050,13 +1069,6 @@ export class Plugins {
             value,
             label: `[secret ${entry.name}.${def.name} sign-in]`,
           });
-      }
-      const values = this.rows.values(entry.name);
-      for (const field of entry.plugin.fields) {
-        const value = values[field.name];
-        const label = `${entry.name}.${field.name}`;
-        if (field.secret && typeof value === "string" && !readable.has(label))
-          redactions.push({ value, label: `[secret ${label}]` });
       }
     }
     return redactions;

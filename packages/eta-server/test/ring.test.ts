@@ -133,6 +133,54 @@ describe("the ring on the wire", () => {
     expect(h.frames[0]!.socketId).toBe(1);
   });
 
+  it("flushes a full snapshot to early subscribers when a target mounts or returns", () => {
+    const h = harness();
+    h.wire.subscribe(1, "sessions.late");
+    expect(
+      h.frames.map((entry) => (entry.frame as { name: string }).name),
+    ).toEqual(["target:missing"]);
+
+    h.frames.length = 0;
+    const off = h.wire.stateOf("sessions.late", {
+      project: () => ({ sections: { a: 1 }, revisions: { a: "1" } }),
+    });
+    expect(h.frames).toEqual([
+      {
+        socketId: 1,
+        target: "sessions.late",
+        frame: {
+          type: "state",
+          target: "sessions.late",
+          version: 1,
+          snapshot: { sections: { a: 1 }, revisions: { a: "1" } },
+        },
+      },
+    ]);
+
+    h.frames.length = 0;
+    off();
+    expect(
+      h.frames.map((entry) => (entry.frame as { name: string }).name),
+    ).toEqual(["target:missing"]);
+
+    h.frames.length = 0;
+    h.wire.stateOf("sessions.late", {
+      project: () => ({ sections: { a: 1 }, revisions: { a: "1" } }),
+    });
+    expect(h.frames).toEqual([
+      {
+        socketId: 1,
+        target: "sessions.late",
+        frame: {
+          type: "state",
+          target: "sessions.late",
+          version: 1,
+          snapshot: { sections: { a: 1 }, revisions: { a: "1" } },
+        },
+      },
+    ]);
+  });
+
   it("sends live events only to subscribers, and only those that asked for them", () => {
     const h = harness();
     h.wire.subscribe(1, "sessions.s1", "tool");

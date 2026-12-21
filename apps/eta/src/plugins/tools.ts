@@ -237,7 +237,7 @@ function createEtaPluginTool(deps: {
   const { plugins, mcp, meta } = deps;
   const { agentId } = meta;
   const scrub = (value: string): string =>
-    redactText(value, plugins.redactionsFor(agentId));
+    redactText(value, plugins.etaPluginRedactionsFor(agentId));
 
   const buildAsyncIndex = async () => {
     const skills = await plugins.etaPluginSkillsFor(meta);
