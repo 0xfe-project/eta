@@ -297,10 +297,12 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
           async (call) => {
             const args = new Args(call);
             const raw = (call.args ?? {}) as Record<string, unknown>;
+            const routineId = args.optionalString("routineId");
             const name = args.optionalString("name");
             const dryRunLiveAi = args.optionalBoolean("dryRunLiveAi");
             return {
               result: await service.verifyScript({
+                ...(routineId === undefined ? {} : { routineId }),
                 ...(name === undefined ? {} : { name }),
                 ...(raw.trigger === undefined ? {} : { trigger: raw.trigger }),
                 execution: raw.execution,

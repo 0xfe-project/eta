@@ -847,6 +847,52 @@ export async function run({ triggerEvents }) {
       await expect(t.act("create", input)).rejects.toThrow();
     }
     expect(t.w.host.product.routines.store.list()).toHaveLength(0);
+
+    // verifyScript also validates trigger configs pre-save via TriggerProvider.validate().
+    const noopScript = `
+import { routine } from "eta:routine";
+export async function run() {
+  return routine.noNews();
+}
+`;
+    await expect(
+      t.act("verifyScript", {
+        name: "Invalid Trigger Probe",
+        trigger: {
+          provider: "rss",
+          source: "feed",
+          trigger: "RSS_NEW_ITEM",
+          config: { url: "ftp://invalid.example.com/feed.xml" },
+        },
+        execution: { mode: "script", script: noopScript },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      t.act("verifyScript", {
+        name: "Invalid File Watch Probe",
+        trigger: {
+          provider: "file-watch",
+          source: "fs",
+          trigger: "FILE_CHANGED",
+          config: { path: "relative/dir" },
+        },
+        execution: { mode: "script", script: noopScript },
+      }),
+    ).rejects.toThrow();
+    const validVerify = await t.act<"verifyScript", ScriptVerificationReport>(
+      "verifyScript",
+      {
+        name: "Valid Trigger Probe",
+        trigger: {
+          provider: "rss",
+          source: "feed",
+          trigger: "RSS_NEW_ITEM",
+          config: { url: "https://example.com/feed.xml" },
+        },
+        execution: { mode: "script", script: noopScript },
+      },
+    );
+    expect(validVerify.ok).toBe(true);
   });
 
   it("streams live step progress over wire and cancels an in-flight ai.agent run cleanly via routines.cancelRun", async () => {

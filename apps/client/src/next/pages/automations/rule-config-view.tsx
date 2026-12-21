@@ -5,6 +5,9 @@ import type {
   RoutineFields,
   RoutineResults,
   RoutineSchedule,
+  RoutineScriptBudgets,
+  RoutineScriptExecution,
+  RoutineScriptWrite,
   RoutineSummary,
   RoutineTriggerMode,
   ScriptVerificationReport,
@@ -12,8 +15,12 @@ import type {
   TriggerProviderStatus,
 } from "@eta/client-contracts";
 import type { RoutineTriggerKind } from "../../../shared/routines/automations";
+import type {
+  StarterRecipe,
+  StarterRecipeId,
+} from "../../../shared/routines/recipes";
 import type { TriggerConfigField } from "../../../shared/routines/trigger-config";
-import { HOURLY_STEPS } from "@eta/client-contracts";
+import { HOURLY_STEPS, ROUTINE_SCRIPT_WRITES } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
 import { TimeField as BaseTimeField, Input } from "nsh/base";
 import { formatLocale, uiText } from "../../../i18n";
@@ -22,21 +29,23 @@ import { problemText } from "../../../services/problem-text";
 import {
   buildRoutineSchedule,
   buildRoutineTriggerPayload,
-  composeBriefWithTarget,
   effectiveTriggerModeOf,
-  extractTargetGroupFromBrief,
   parseRoutineTriggerKind,
+  resolveRoutineConversationId,
   scheduleValidationError,
+  stripTargetGroupSuffix,
   triggerAccountOptions,
   triggerCatalogSources,
   validatePollingInterval,
   validateTriggerSelection,
 } from "../../../shared/routines/automations";
+import { resolveStarterRecipe } from "../../../shared/routines/recipes";
 import {
   providerLabel,
   timeZones,
   upcomingTimes,
 } from "../../../shared/routines/schedule";
+import { buildSpineFromDryRun } from "../../../shared/routines/spine";
 import {
   enumSelectionValue,
   initialTriggerConfigState,
@@ -74,6 +83,8 @@ import {
   NextText,
 } from "../../ui";
 import { AutoButton, AutoIconButton, StatusDot } from "./automations-controls";
+import { PipelineSpine } from "./pipeline-spine";
+import { StarterRecipes } from "./starter-recipes";
 import { NextWebhookPanel } from "./webhook-panel";
 
 const configMaxWidth = 680;
@@ -86,12 +97,25 @@ const cronChipWidth = 132;
 const timeChipWidth = 104;
 const tzChipWidth = 164;
 const chipMinWidth = 100;
+const budgetInputWidth = 64;
 const freqSelectWidth = 120;
 const hourlySelectWidth = 88;
 const providerSelectWidth = 148;
 const eventSelectWidth = 168;
 const accountSelectMinWidth = 140;
 const deliverSelectWidth = 152;
+const NOOP_PROBE_SCRIPT = `import { routine } from "eta:routine";
+export async function run() {
+  return routine.noNews();
+}`;
+
+function parsePositiveInt(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const num = Number(trimmed);
+  if (!Number.isInteger(num) || num < 0) return undefined;
+  return num;
+}
 
 const WEEKDAY_PILLS: readonly { day: number; zh: string; en: string }[] = [
   { day: 1, zh: "一", en: "M" },
@@ -191,6 +215,7 @@ function ChipTimeField(props: {
 
 export function RuleConfigView(props: {
   routine: RoutineSummary | null;
+  initialRecipe?: StarterRecipe | null;
   phone?: boolean;
   onCancel: () => void;
   onSaved: (routineId: string) => void;
@@ -247,17 +272,57 @@ export function RuleConfigView(props: {
       new Intl.DateTimeFormat().resolvedOptions().timeZone ??
       "UTC",
   );
-  const targetGroupId = signal<string>("");
+  const targetGroupId = signal<string>(editing?.conversationId ?? "");
+
+  // Hydrate execution mode, script, declared writes, and budgets from editing?.execution
+  const existingScriptExec: RoutineScriptExecution | null =
+    editing?.execution?.mode === "script" ? editing.execution : null;
+  const preservedTlaFields = existingScriptExec
+    ? {
+        ...(existingScriptExec.tlaSpec
+          ? { tlaSpec: existingScriptExec.tlaSpec }
+          : {}),
+        ...(existingScriptExec.workflowGraph
+          ? { workflowGraph: existingScriptExec.workflowGraph }
+          : {}),
+        ...(existingScriptExec.triggerTarget !== undefined
+          ? { triggerTarget: existingScriptExec.triggerTarget }
+          : {}),
+      }
+    : {};
 
   // Instructions mode: Prompt | ESM Script
-  const instructionMode = signal<"prompt" | "script">("prompt");
-  const scriptCode = signal("");
+  const instructionMode = signal<"prompt" | "script">(
+    existingScriptExec ? "script" : "prompt",
+  );
+  const scriptCode = signal(existingScriptExec?.script ?? "");
+  const selectedWrites = signal<RoutineScriptWrite[]>(
+    existingScriptExec?.writes ? [...existingScriptExec.writes] : [],
+  );
+  const maxAiCallsText = signal(
+    existingScriptExec?.budgets?.maxAiCalls !== undefined
+      ? String(existingScriptExec.budgets.maxAiCalls)
+      : "",
+  );
+  const maxWritesText = signal(
+    existingScriptExec?.budgets?.maxWrites !== undefined
+      ? String(existingScriptExec.budgets.maxWrites)
+      : "",
+  );
+  const maxDurationSecText = signal(
+    existingScriptExec?.budgets?.maxDurationMs !== undefined
+      ? String(Math.round(existingScriptExec.budgets.maxDurationMs / 1_000))
+      : "",
+  );
+  const activeRecipeId = signal<StarterRecipeId | null>(null);
   const verifying = signal(false);
   const verifyReport = signal<ScriptVerificationReport | null>(null);
   const verifyError = signal("");
 
   // Inline trigger test feedback
+  const testingTrigger = signal(false);
   const triggerTestNotice = signal("");
+  const triggerTestError = signal("");
 
   // Event trigger catalog state
   const catalogTriggers = signal<TriggerCatalogItem[]>([]);
@@ -301,11 +366,71 @@ export function RuleConfigView(props: {
     const latestBrief = briefs()[0]?.text;
     const groupList = groups();
     if (editing && latestBrief !== undefined && !untracked(briefDirty)) {
-      const parsed = extractTargetGroupFromBrief(latestBrief, groupList);
-      brief.set(parsed.body);
+      const resolved = resolveRoutineConversationId(
+        editing,
+        latestBrief,
+        groupList,
+      );
+      brief.set(resolved.body);
       if (!untracked(targetDirty)) {
-        targetGroupId.set(parsed.groupId);
+        targetGroupId.set(resolved.conversationId ?? "");
       }
+    }
+  });
+
+  function applyRecipe(recipe: StarterRecipe) {
+    const resolved = resolveStarterRecipe(recipe, timezone());
+    activeRecipeId.set(recipe.id);
+    name.set(resolved.name);
+    brief.set(resolved.brief);
+    briefDirty.set(true);
+    if (resolved.schedule) {
+      triggerKind.set("schedule");
+      scheduleChoice.set(initialScheduleChoice(resolved.schedule));
+      freq.set(resolved.schedule.kind);
+      if (
+        resolved.schedule.kind === "daily" ||
+        resolved.schedule.kind === "weekly"
+      ) {
+        time.set(resolved.schedule.time);
+      }
+      if (resolved.schedule.kind === "weekly") {
+        days.set([...resolved.schedule.days]);
+      }
+      if (resolved.schedule.kind === "hourly") {
+        every.set(resolved.schedule.every);
+      }
+      if (resolved.schedule.kind === "cron") {
+        cron.set(resolved.schedule.cron);
+      }
+    }
+    instructionMode.set("script");
+    scriptCode.set(resolved.execution.script);
+    selectedWrites.set([...(resolved.execution.writes ?? [])]);
+    maxAiCallsText.set(
+      resolved.execution.budgets?.maxAiCalls !== undefined
+        ? String(resolved.execution.budgets.maxAiCalls)
+        : "",
+    );
+    maxWritesText.set(
+      resolved.execution.budgets?.maxWrites !== undefined
+        ? String(resolved.execution.budgets.maxWrites)
+        : "",
+    );
+    maxDurationSecText.set(
+      resolved.execution.budgets?.maxDurationMs !== undefined
+        ? String(Math.round(resolved.execution.budgets.maxDurationMs / 1_000))
+        : "",
+    );
+    verifyReport.set(null);
+    verifyError.set("");
+  }
+
+  let appliedInitialRecipe = false;
+  effect(() => {
+    if (!editing && props.initialRecipe && !appliedInitialRecipe) {
+      appliedInitialRecipe = true;
+      untracked(() => applyRecipe(props.initialRecipe!));
     }
   });
 
@@ -463,12 +588,6 @@ export function RuleConfigView(props: {
       drafts: triggerDrafts(),
     });
 
-  const selectedGroupName = () => {
-    const id = targetGroupId();
-    if (!id) return "";
-    return groups().find((g) => g.id === id)?.name ?? "";
-  };
-
   const isRunning = () =>
     Boolean(editing?.runs.some((run) => run.status === "running"));
 
@@ -543,45 +662,41 @@ export function RuleConfigView(props: {
     }
   }
 
-  function removeEventRow() {
-    if (usesSchedule()) {
-      triggerKind.set("schedule");
-      triggerTestNotice.set("");
+  function buildBudgetsPayload(): RoutineScriptBudgets | undefined {
+    const maxAiCalls = parsePositiveInt(maxAiCallsText());
+    const maxWrites = parsePositiveInt(maxWritesText());
+    const maxSeconds = parsePositiveInt(maxDurationSecText());
+    const maxDurationMs =
+      maxSeconds !== undefined && maxSeconds > 0
+        ? maxSeconds * 1_000
+        : undefined;
+    if (
+      maxAiCalls === undefined &&
+      maxWrites === undefined &&
+      maxDurationMs === undefined
+    ) {
+      return undefined;
     }
+    return {
+      ...(maxAiCalls === undefined ? {} : { maxAiCalls }),
+      ...(maxWrites === undefined ? {} : { maxWrites }),
+      ...(maxDurationMs === undefined ? {} : { maxDurationMs }),
+    };
   }
 
-  async function verifyCurrentScript() {
-    if (verifying() || !scriptCode().trim()) return;
-    verifying.set(true);
-    verifyError.set("");
-    try {
-      const execution: RoutineExecution = {
-        mode: "script",
-        script: scriptCode(),
-      };
-      const report = await host.call<RoutineResults["verifyScript"]>(
-        "routines",
-        "verifyScript",
-        {
-          name: name().trim() || undefined,
-          execution,
-        },
-      );
-      verifyReport.set(report);
-    } catch (error) {
-      verifyError.set(problemText(error));
-    } finally {
-      verifying.set(false);
-    }
+  function buildScriptExecution(): RoutineScriptExecution {
+    const budgets = buildBudgetsPayload();
+    return {
+      mode: "script",
+      script: scriptCode(),
+      writes: [...selectedWrites()],
+      ...(budgets ? { budgets } : {}),
+      ...preservedTlaFields,
+    };
   }
 
-  async function save() {
-    const selectedSchedule = usesSchedule() ? schedule() : null;
-    if ((usesSchedule() && !selectedSchedule) || !valid() || busy()) return;
-    busy.set(true);
-    submitError.set("");
-
-    const nextTrigger = usesTrigger()
+  function buildTriggerPayloadIfEnabled() {
+    return usesTrigger()
       ? buildRoutineTriggerPayload({
           provider: triggerProvider(),
           source: triggerSource(),
@@ -596,17 +711,150 @@ export function RuleConfigView(props: {
           configEdited: triggerConfigEdited(),
         })
       : null;
+  }
 
+  function toggleWritePermission(perm: RoutineScriptWrite) {
+    const current = selectedWrites();
+    if (current.includes(perm)) {
+      selectedWrites.set(current.filter((item) => item !== perm));
+    } else {
+      selectedWrites.set([...current, perm]);
+    }
+    verifyReport.set(null);
+    verifyError.set("");
+  }
+
+  const missingDetectedWrites = (): RoutineScriptWrite[] => {
+    const report = verifyReport();
+    if (!report) return [];
+    const declared = new Set(selectedWrites());
+    const found = new Set<RoutineScriptWrite>();
+    for (const item of report.ast.detectedWrites) {
+      if (!declared.has(item.permission)) found.add(item.permission);
+    }
+    return [...found];
+  };
+
+  function grantDetectedWrites() {
+    const missing = missingDetectedWrites();
+    if (missing.length === 0) return;
+    selectedWrites.set([...new Set([...selectedWrites(), ...missing])]);
+    void verifyCurrentScript();
+  }
+
+  function removeEventRow() {
+    if (usesSchedule()) {
+      triggerKind.set("schedule");
+      triggerTestNotice.set("");
+      triggerTestError.set("");
+    }
+  }
+
+  async function verifyCurrentScript() {
+    if (verifying() || !scriptCode().trim()) return;
+    verifying.set(true);
+    verifyError.set("");
+    try {
+      const execution: RoutineExecution = buildScriptExecution();
+      const triggerPayload =
+        usesTrigger() && triggerValid()
+          ? buildTriggerPayloadIfEnabled()
+          : undefined;
+      const report = await host.call<RoutineResults["verifyScript"]>(
+        "routines",
+        "verifyScript",
+        {
+          ...(editing ? { routineId: editing.id } : {}),
+          name: name().trim() || undefined,
+          ...(triggerPayload !== undefined ? { trigger: triggerPayload } : {}),
+          execution,
+        },
+      );
+      verifyReport.set(report);
+      if (!report.ok && report.errors.length > 0) {
+        verifyError.set(report.errors.join("\n"));
+      }
+    } catch (error) {
+      verifyError.set(problemText(error));
+    } finally {
+      verifying.set(false);
+    }
+  }
+
+  async function testCurrentTrigger() {
+    if (testingTrigger()) return;
+    triggerTestNotice.set("");
+    triggerTestError.set("");
+    if (!triggerValid()) {
+      triggerTestError.set(uiText("autoTestTriggerInvalid"));
+      return;
+    }
+    const nextTrigger = buildTriggerPayloadIfEnabled();
+    if (!nextTrigger) {
+      triggerTestError.set(uiText("autoTestTriggerInvalid"));
+      return;
+    }
+    testingTrigger.set(true);
+    try {
+      const hasRealScript =
+        instructionMode() === "script" && scriptCode().trim().length > 0;
+      const execution: RoutineExecution = hasRealScript
+        ? buildScriptExecution()
+        : { mode: "script", script: NOOP_PROBE_SCRIPT };
+      const report = await host.call<RoutineResults["verifyScript"]>(
+        "routines",
+        "verifyScript",
+        {
+          ...(editing ? { routineId: editing.id } : {}),
+          name: name().trim() || undefined,
+          trigger: nextTrigger,
+          execution,
+        },
+      );
+      if (hasRealScript) {
+        verifyReport.set(report);
+        verifyError.set(report.ok ? "" : report.errors.join("\n"));
+      }
+      if (!report.ok) {
+        triggerTestError.set(
+          report.errors.join("\n") || uiText("autoTestTriggerInvalid"),
+        );
+      } else {
+        triggerTestNotice.set(uiText("autoTestTriggerPassed"));
+      }
+    } catch (error) {
+      triggerTestError.set(problemText(error));
+    } finally {
+      testingTrigger.set(false);
+    }
+  }
+
+  async function save() {
+    const selectedSchedule = usesSchedule() ? schedule() : null;
+    if ((usesSchedule() && !selectedSchedule) || !valid() || busy()) return;
+    busy.set(true);
+    submitError.set("");
+
+    const nextTrigger = buildTriggerPayloadIfEnabled();
+
+    const cleanedBrief = stripTargetGroupSuffix(brief());
     const briefText =
-      instructionMode() === "script" && !brief().trim()
-        ? scriptCode().trim()
-        : brief();
+      instructionMode() === "script" && !cleanedBrief
+        ? name().trim()
+        : cleanedBrief;
+
+    const execution: RoutineExecution =
+      instructionMode() === "script"
+        ? buildScriptExecution()
+        : { mode: "prompt" };
 
     const fields: RoutineFields = {
       name: name().trim(),
-      brief: composeBriefWithTarget(briefText, selectedGroupName()),
+      brief: briefText,
+      conversationId: targetGroupId() || null,
       timezone: timezone().trim(),
       schedule: selectedSchedule ?? null,
+      execution,
       ...(editing
         ? { trigger: nextTrigger }
         : nextTrigger !== null
@@ -721,6 +969,15 @@ export function RuleConfigView(props: {
         gap: space[20],
       }}
     >
+      <If when={!editing}>
+        <StarterRecipes
+          variant="strip"
+          phone={props.phone}
+          activeId={activeRecipeId()}
+          onSelectRecipe={applyRecipe}
+        />
+      </If>
+
       <If when={submitError()}>
         <NextStatusBanner
           testID="next-auto-config-error"
@@ -1089,9 +1346,8 @@ export function RuleConfigView(props: {
                     label={uiText("autoTestTrigger")}
                     variant="secondary"
                     compact
-                    onPress={() =>
-                      triggerTestNotice.set(uiText("autoTestTriggerPassed"))
-                    }
+                    disabled={testingTrigger()}
+                    onPress={() => void testCurrentTrigger()}
                   />
                   <If when={usesSchedule()}>
                     <AutoIconButton
@@ -1107,6 +1363,11 @@ export function RuleConfigView(props: {
               <If when={triggerTestNotice()}>
                 <NextText variant="caption" tone="green">
                   {triggerTestNotice()}
+                </NextText>
+              </If>
+              <If when={triggerTestError()}>
+                <NextText variant="caption" tone="red">
+                  {triggerTestError()}
                 </NextText>
               </If>
 
@@ -1458,6 +1719,139 @@ export function RuleConfigView(props: {
                   ...textStyle(type("caption")),
                 }}
               />
+              {/* Write permissions & budgets (script mode) */}
+              <View
+                testID="next-auto-script-permissions"
+                style={{
+                  paddingVertical: space[8],
+                  paddingHorizontal: space[12],
+                  borderTopWidth: border.hair,
+                  borderTopColor: c().border,
+                  gap: space[8],
+                }}
+              >
+                <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    weight={weight.medium}
+                  >
+                    {uiText("autoWritePermissions")}
+                  </NextText>
+                  <Each of={ROUTINE_SCRIPT_WRITES} key={(perm) => perm}>
+                    {(perm) => {
+                      const active = () => selectedWrites().includes(perm());
+                      return (
+                        <View
+                          testID={`next-auto-write-${perm()}`}
+                          role="checkbox"
+                          accessibilityLabel={perm()}
+                          accessibilityState={{ checked: active() }}
+                          onPress={() => toggleWritePermission(perm())}
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            ...row,
+                            height: control.sm,
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: active()
+                              ? c().button
+                              : el().recessed,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText
+                            variant="caption"
+                            tone={active() ? "buttonInk" : "muted"}
+                            mono
+                          >
+                            {perm()}
+                          </NextText>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+
+                <View style={{ ...row, gap: space[12], flexWrap: "wrap" }}>
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    weight={weight.medium}
+                  >
+                    {uiText("autoBudgetsLabel")}
+                  </NextText>
+                  <View style={{ ...row, gap: space[4] }}>
+                    <NextText variant="caption" tone="faint">
+                      {uiText("autoBudgetMaxAi")}
+                    </NextText>
+                    <Input
+                      testID="next-auto-budget-ai"
+                      accessibilityLabel={uiText("autoBudgetMaxAi")}
+                      value={maxAiCallsText()}
+                      placeholder="10"
+                      onChange={({ value }) => maxAiCallsText.set(value)}
+                      style={chipInputStyle(budgetInputWidth)}
+                    />
+                  </View>
+                  <View style={{ ...row, gap: space[4] }}>
+                    <NextText variant="caption" tone="faint">
+                      {uiText("autoBudgetMaxWrites")}
+                    </NextText>
+                    <Input
+                      testID="next-auto-budget-writes"
+                      accessibilityLabel={uiText("autoBudgetMaxWrites")}
+                      value={maxWritesText()}
+                      placeholder="20"
+                      onChange={({ value }) => maxWritesText.set(value)}
+                      style={chipInputStyle(budgetInputWidth)}
+                    />
+                  </View>
+                  <View style={{ ...row, gap: space[4] }}>
+                    <NextText variant="caption" tone="faint">
+                      {uiText("autoBudgetMaxSeconds")}
+                    </NextText>
+                    <Input
+                      testID="next-auto-budget-duration"
+                      accessibilityLabel={uiText("autoBudgetMaxSeconds")}
+                      value={maxDurationSecText()}
+                      placeholder="300"
+                      onChange={({ value }) => maxDurationSecText.set(value)}
+                      style={chipInputStyle(budgetInputWidth)}
+                    />
+                  </View>
+                </View>
+
+                <If when={missingDetectedWrites().length > 0}>
+                  <View
+                    testID="next-auto-writes-suggest"
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[8],
+                      paddingVertical: space[4],
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      backgroundColor: c().warningFill,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <NextText variant="caption" tone="warningInk" mono>
+                      {uiText("autoDetectedWritesHint", {
+                        writes: missingDetectedWrites().join(", "),
+                      })}
+                    </NextText>
+                    <AutoButton
+                      testID="next-auto-grant-detected-writes"
+                      label={uiText("autoGrantDetectedWrites")}
+                      variant="secondary"
+                      compact
+                      onPress={grantDetectedWrites}
+                    />
+                  </View>
+                </If>
+              </View>
+
               {/* 3-gate verification strip */}
               <View
                 testID="next-auto-verify-strip"
@@ -1472,7 +1866,15 @@ export function RuleConfigView(props: {
                   flexWrap: "wrap",
                 }}
               >
-                <View style={{ ...row, gap: space[12], flexWrap: "wrap" }}>
+                <View
+                  style={{
+                    ...row,
+                    gap: space[8],
+                    flexWrap: "wrap",
+                    flexShrink: 1,
+                    minWidth: 0,
+                  }}
+                >
                   <View style={{ ...row, gap: space[4] }}>
                     <StatusDot
                       tone={gateTone(
@@ -1566,7 +1968,15 @@ export function RuleConfigView(props: {
               flexWrap: "wrap",
             }}
           >
-            <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+            <View
+              style={{
+                ...row,
+                gap: space[8],
+                flexWrap: "wrap",
+                flexShrink: 1,
+                minWidth: 0,
+              }}
+            >
               {/* Captain pill */}
               <View
                 style={{
@@ -1646,6 +2056,69 @@ export function RuleConfigView(props: {
             </View>
           </View>
         </View>
+
+        {/* Inline Gate 3 Dry-Run Pipeline Spine preview */}
+        <If
+          when={
+            instructionMode() === "script" ? verifyReport()?.dryRun : undefined
+          }
+        >
+          {(dryRun) => {
+            const summary = () => dryRun().summary;
+            const outcomeText = () =>
+              summary().proposedOutcome.status === "sent"
+                ? uiText("autoDryRunSent", {
+                    title: (
+                      summary().proposedOutcome as {
+                        status: "sent";
+                        title: string;
+                      }
+                    ).title,
+                  })
+                : uiText("autoDryRunNoNews");
+            return (
+              <View
+                testID="next-auto-dryrun-preview"
+                style={{
+                  gap: space[12],
+                  paddingTop: space[8],
+                }}
+              >
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    gap: space[8],
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <NextText variant="small" tone="ink" weight={weight.strong}>
+                    {uiText("autoDryRunPreviewTitle")}
+                  </NextText>
+                  <NextText variant="caption" tone="muted" mono tabular>
+                    {[
+                      `${dryRun().durationMs}ms`,
+                      outcomeText(),
+                      summary().proposedWrites.length > 0
+                        ? uiText("autoDryRunProposedWrites", {
+                            count: summary().proposedWrites.length,
+                          })
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </NextText>
+                </View>
+
+                <PipelineSpine
+                  testID="next-auto-dryrun-spine"
+                  idPrefix="next-auto-dryrun"
+                  spine={buildSpineFromDryRun(summary())}
+                />
+              </View>
+            );
+          }}
+        </If>
       </View>
     </View>
   );

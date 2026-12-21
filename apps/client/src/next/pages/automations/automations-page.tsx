@@ -1,5 +1,6 @@
 import type { RoutinesStatus, RoutineSummary } from "@eta/client-contracts";
 import type { RoutineDeepLink } from "../../../shared/inbox-items";
+import type { StarterRecipe } from "../../../shared/routines/recipes";
 import { cleanup, Clipboard, effect, signal, View, windowSize } from "nsh";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
@@ -19,7 +20,13 @@ import {
   routineTriggerHasError,
   runHeadline,
 } from "../../../shared/routines/automations";
-import { colors, focusRing, grow, row } from "../../../shared/theme";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../../shared/theme";
 import { showToast } from "../../../shared/toast-store";
 import {
   border,
@@ -51,16 +58,20 @@ import {
 import { RuleConfigView } from "./rule-config-view";
 import { RuleReportView } from "./rule-report-view";
 import { RunsFeedView } from "./runs-feed-view";
+import { StarterRecipes } from "./starter-recipes";
 
 type ListTab = "rules" | "runs";
 type DocTab = "report" | "config";
 type PageMode =
   | { kind: "list" }
   | { kind: "rule"; routineId: string; tab: DocTab; runId?: string }
-  | { kind: "create" };
+  | { kind: "create"; recipe?: StarterRecipe };
 
 const headerHeight = 44;
-const listMaxWidth = 880;
+// design-value: Prototype v5 .list-wrap max-width is 760px
+const listMaxWidth = 760;
+// design-value: Prototype v5 hides breadcrumb title and toggle label below 768px
+const phoneChromeCollapseWidth = 768;
 const ruleRowMinHeight = 48;
 const needsYouRowMinHeight = 44;
 const pausedOpacity = 0.7;
@@ -122,6 +133,7 @@ function RuleRow(props: {
   onOpenConfig: () => void;
   onToggle: () => void;
   onRunNow: () => void;
+  onStop: () => void;
   onDelete: () => void;
   onCopyWebhook: () => void;
 }) {
@@ -243,11 +255,18 @@ function RuleRow(props: {
               }}
             >
               <AutoIconButton
-                testID={`next-auto-run-${props.routine.id}`}
-                icon="play"
-                label={uiText("autoRunNow")}
+                testID={
+                  props.running
+                    ? `next-auto-stop-${props.routine.id}`
+                    : `next-auto-run-${props.routine.id}`
+                }
+                icon={props.running ? "stop" : "play"}
+                label={
+                  props.running ? uiText("autoStopRun") : uiText("autoRunNow")
+                }
                 onPress={() => {
-                  if (!isRunDisabled()) props.onRunNow();
+                  if (props.running) props.onStop();
+                  else if (!isRunDisabled()) props.onRunNow();
                 }}
               />
               <AutoIconButton
@@ -385,11 +404,18 @@ function RuleRow(props: {
             </View>
             <View style={{ ...row, gap: space[2], flexShrink: 0 }}>
               <AutoIconButton
-                testID={`next-auto-run-${props.routine.id}`}
-                icon="play"
-                label={uiText("autoRunNow")}
+                testID={
+                  props.running
+                    ? `next-auto-stop-${props.routine.id}`
+                    : `next-auto-run-${props.routine.id}`
+                }
+                icon={props.running ? "stop" : "play"}
+                label={
+                  props.running ? uiText("autoStopRun") : uiText("autoRunNow")
+                }
                 onPress={() => {
-                  if (!isRunDisabled()) props.onRunNow();
+                  if (props.running) props.onStop();
+                  else if (!isRunDisabled()) props.onRunNow();
                 }}
               />
               <AutoIconButton
@@ -461,7 +487,9 @@ export function AutomationsPage(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const compactDocHeader = () => windowSize().width < phoneChromeCollapseWidth;
 
   follow(() => "routines");
   const listLoad = useLoadState({ targets: () => ["routines"] });
@@ -517,8 +545,8 @@ export function AutomationsPage(props: {
     }
   }
 
-  function openCreate() {
-    mode.set({ kind: "create" });
+  function openCreate(recipe?: StarterRecipe) {
+    mode.set({ kind: "create", ...(recipe ? { recipe } : {}) });
   }
 
   effect(() => {
@@ -698,6 +726,19 @@ export function AutomationsPage(props: {
     }
   }
 
+  async function stopRun(routine: RoutineSummary) {
+    const active = routine.runs.find((item) => item.status === "running");
+    actionError.set("");
+    try {
+      await host.call("routines", "cancelRun", {
+        routineId: routine.id,
+        ...(active ? { runId: active.id } : {}),
+      });
+    } catch (error) {
+      actionError.set(problemText(error));
+    }
+  }
+
   async function enableCaptain() {
     if (turningCaptainOn()) return;
     turningCaptainOn.set(true);
@@ -749,10 +790,8 @@ export function AutomationsPage(props: {
           ...row,
           justifyContent: "space-between",
           height: headerHeight,
-          paddingHorizontal: isPhone() ? space[12] : space[20],
-          borderBottomWidth: border.hair,
-          borderBottomColor: c().border,
-          gap: space[12],
+          paddingHorizontal: compactDocHeader() ? space[12] : space[20],
+          gap: compactDocHeader() ? space[8] : space[12],
           flexShrink: 0,
         }}
       >
@@ -775,31 +814,36 @@ export function AutomationsPage(props: {
             }}
           >
             <KubaiIcon name="back" sm tone="muted" />
-            <NextText variant="small" tone="muted" weight={weight.medium}>
-              {uiText("autoTitle")}
-            </NextText>
+            <If when={!compactDocHeader() || leavingDocMode()?.kind !== "rule"}>
+              <NextText variant="small" tone="muted" weight={weight.medium}>
+                {uiText("autoTitle")}
+              </NextText>
+            </If>
           </View>
-          <NextText variant="caption" tone="faint">
-            /
-          </NextText>
-          <NextText
-            variant="body"
-            tone="ink"
-            weight={weight.bold}
-            tracking="tight"
-            lines={1}
-            style={{ minWidth: 0 }}
-          >
-            {leavingDocMode()?.kind === "create"
-              ? uiText("autoNewRuleBreadcrumb")
-              : (leavingRule()?.name ?? "")}
-          </NextText>
+          <If when={!compactDocHeader()}>
+            <NextText variant="caption" tone="faint">
+              /
+            </NextText>
+            <NextText
+              variant="body"
+              tone="ink"
+              weight={weight.bold}
+              tracking="tight"
+              lines={1}
+              style={{ minWidth: 0 }}
+            >
+              {leavingDocMode()?.kind === "create"
+                ? uiText("autoNewRuleBreadcrumb")
+                : (leavingRule()?.name ?? "")}
+            </NextText>
+          </If>
         </View>
 
         <If when={leavingDocMode()?.kind === "rule" ? leavingRule() : null}>
-          {(rule) => (
-            <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
-              <If when={!isPhone()}>
+          {(rule) => {
+            const isActiveRun = () => routineIsRunning(rule(), runningIds());
+            return (
+              <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
                 <View style={{ ...row, gap: space[8] }}>
                   <TogglePill
                     testID="next-auto-doc-toggle"
@@ -808,99 +852,104 @@ export function AutomationsPage(props: {
                     label={uiText("autoActiveSwitch")}
                     onToggle={() => toggleRoutine(rule())}
                   />
-                  <NextText variant="caption" tone="muted">
-                    {uiText("autoActiveSwitch")}
-                  </NextText>
+                  <If when={!compactDocHeader()}>
+                    <NextText variant="caption" tone="muted">
+                      {uiText("autoActiveSwitch")}
+                    </NextText>
+                  </If>
                 </View>
-              </If>
 
-              <AutoButton
-                testID="next-auto-doc-run-btn"
-                label={uiText("autoRunNow")}
-                icon="play"
-                variant="secondary"
-                compact
-                disabled={
-                  !captainOn() ||
-                  !canRunOp() ||
-                  routineIsRunning(rule(), runningIds())
-                }
-                onPress={() => void runNow(rule())}
-              />
-
-              <SegControl<DocTab>
-                testID="next-auto-doc-tabs"
-                value={
-                  leavingDocMode()?.kind === "rule"
-                    ? (leavingDocMode() as { kind: "rule"; tab: DocTab }).tab
-                    : "report"
-                }
-                options={[
-                  { value: "report", label: uiText("autoTabReport") },
-                  { value: "config", label: uiText("autoTabConfig") },
-                ]}
-                onChange={(nextTab) => {
-                  const m = mode();
-                  if (m.kind === "rule") {
-                    mode.set({ ...m, tab: nextTab });
-                  }
-                }}
-              />
-            </View>
-          )}
-        </If>
-      </View>
-
-      <NextScroll style={grow} scrollbar={false}>
-        <View
-          style={{
-            paddingVertical: space[20],
-            paddingHorizontal: isPhone() ? space[12] : space[24],
-            paddingBottom: space[40],
-            alignItems: "center",
-          }}
-        >
-          {renderErrorBanner()}
-
-          <If when={leavingDocMode()?.kind === "create"}>
-            <RuleConfigView
-              routine={null}
-              phone={isPhone()}
-              onCancel={backToList}
-              onSaved={() => backToList()}
-              onDeleted={() => backToList()}
-              onOpenPlugins={props.onOpenPlugins}
-              onOpenPluginSettings={props.onOpenPluginSettings}
-            />
-          </If>
-
-          <If when={leavingDocMode()?.kind === "rule" ? leavingRule() : null}>
-            {(rule) => {
-              const currentMode = () =>
-                leavingDocMode() as {
-                  kind: "rule";
-                  routineId: string;
-                  tab: DocTab;
-                  runId?: string;
-                };
-              return (
                 <If
-                  when={currentMode().tab === "config"}
+                  when={isActiveRun()}
                   else={
-                    <RuleReportView
-                      routine={rule()}
-                      initialRunId={currentMode().runId}
-                      canRetry={
-                        captainOn() &&
-                        canRunOp() &&
-                        !routineIsRunning(rule(), runningIds())
-                      }
-                      retrying={Boolean(runningIds()[rule().id])}
-                      phone={isPhone()}
-                      onRetry={() => void runNow(rule())}
+                    <AutoButton
+                      testID="next-auto-doc-run-btn"
+                      label={uiText("autoRunNow")}
+                      icon="play"
+                      variant="secondary"
+                      compact
+                      disabled={!captainOn() || !canRunOp()}
+                      onPress={() => void runNow(rule())}
                     />
                   }
                 >
+                  <AutoButton
+                    testID="next-auto-doc-stop-btn"
+                    label={uiText("autoStopRun")}
+                    icon="stop"
+                    variant="secondary"
+                    compact
+                    onPress={() => void stopRun(rule())}
+                  />
+                </If>
+
+                <SegControl<DocTab>
+                  testID="next-auto-doc-tabs"
+                  value={
+                    leavingDocMode()?.kind === "rule"
+                      ? (leavingDocMode() as { kind: "rule"; tab: DocTab }).tab
+                      : "report"
+                  }
+                  options={[
+                    { value: "report", label: uiText("autoTabReport") },
+                    { value: "config", label: uiText("autoTabConfig") },
+                  ]}
+                  onChange={(nextTab) => {
+                    const m = mode();
+                    if (m.kind === "rule") {
+                      mode.set({ ...m, tab: nextTab });
+                    }
+                  }}
+                />
+              </View>
+            );
+          }}
+        </If>
+      </View>
+
+      <If
+        when={
+          leavingDocMode()?.kind === "rule" &&
+          (leavingDocMode() as { kind: "rule"; tab: DocTab }).tab === "report"
+        }
+        else={
+          <NextScroll style={grow} scrollbar={false}>
+            <View
+              style={{
+                paddingVertical: space[20],
+                paddingHorizontal: isPhone() ? space[12] : space[24],
+                paddingBottom: space[40],
+                alignItems: "center",
+              }}
+            >
+              {renderErrorBanner()}
+
+              <If when={leavingDocMode()?.kind === "create"}>
+                <RuleConfigView
+                  routine={null}
+                  initialRecipe={
+                    leavingDocMode()?.kind === "create"
+                      ? ((
+                          leavingDocMode() as {
+                            kind: "create";
+                            recipe?: StarterRecipe;
+                          }
+                        ).recipe ?? null)
+                      : null
+                  }
+                  phone={isPhone()}
+                  onCancel={backToList}
+                  onSaved={() => backToList()}
+                  onDeleted={() => backToList()}
+                  onOpenPlugins={props.onOpenPlugins}
+                  onOpenPluginSettings={props.onOpenPluginSettings}
+                />
+              </If>
+
+              <If
+                when={leavingDocMode()?.kind === "rule" ? leavingRule() : null}
+              >
+                {(rule) => (
                   <RuleConfigView
                     routine={rule()}
                     phone={isPhone()}
@@ -910,12 +959,50 @@ export function AutomationsPage(props: {
                     onOpenPlugins={props.onOpenPlugins}
                     onOpenPluginSettings={props.onOpenPluginSettings}
                   />
-                </If>
+                )}
+              </If>
+            </View>
+          </NextScroll>
+        }
+      >
+        <View style={{ ...grow, minHeight: 0 }}>
+          <If when={actionError()}>
+            <View
+              style={{
+                paddingHorizontal: compactDocHeader() ? space[12] : space[20],
+                paddingTop: space[8],
+              }}
+            >
+              {renderErrorBanner()}
+            </View>
+          </If>
+          <If when={leavingRule()}>
+            {(rule) => {
+              const currentMode = () =>
+                leavingDocMode() as {
+                  kind: "rule";
+                  routineId: string;
+                  tab: DocTab;
+                  runId?: string;
+                };
+              return (
+                <RuleReportView
+                  routine={rule()}
+                  initialRunId={currentMode().runId}
+                  canRetry={
+                    captainOn() &&
+                    canRunOp() &&
+                    !routineIsRunning(rule(), runningIds())
+                  }
+                  retrying={Boolean(runningIds()[rule().id])}
+                  phone={isPhone()}
+                  onRetry={() => void runNow(rule())}
+                />
               );
             }}
           </If>
         </View>
-      </NextScroll>
+      </If>
     </View>
   );
 
@@ -927,8 +1014,6 @@ export function AutomationsPage(props: {
           justifyContent: "space-between",
           height: headerHeight,
           paddingHorizontal: isPhone() ? space[12] : space[20],
-          borderBottomWidth: border.hair,
-          borderBottomColor: c().border,
           gap: space[12],
           flexShrink: 0,
         }}
@@ -965,7 +1050,7 @@ export function AutomationsPage(props: {
             variant="primary"
             icon="plus"
             disabled={!canCreate()}
-            onPress={openCreate}
+            onPress={() => openCreate()}
           />
         </View>
       </View>
@@ -1178,46 +1263,67 @@ export function AutomationsPage(props: {
                     </View>
                   </If>
 
-                  {/* Single Hairline Rules Card */}
+                  {/* Rules List / Empty State Starter Recipes */}
                   <View testID="next-auto-active-sec" style={{ gap: space[4] }}>
                     <If
                       when={partitioned().active.length > 0}
                       else={
-                        <NextEmptyState
-                          testID="next-auto-empty"
-                          size="page"
-                          load={listLoad}
-                          loading={
-                            <NextCardSkeleton
-                              label={uiText("loadingRoutines")}
-                              count={3}
-                            />
+                        <If
+                          when={listLoad.shown() === "loading"}
+                          else={
+                            <If
+                              when={partitioned().paused.length > 0}
+                              else={
+                                <StarterRecipes
+                                  variant="empty"
+                                  phone={isPhone()}
+                                  onSelectRecipe={(recipe) =>
+                                    openCreate(recipe)
+                                  }
+                                />
+                              }
+                            >
+                              <NextEmptyState
+                                testID="next-auto-empty"
+                                size="page"
+                                load={listLoad}
+                                loading={null}
+                                empty={{
+                                  icon: "routines",
+                                  title: uiText("autoEmptyTitle"),
+                                  description: uiText("autoEmptyBody"),
+                                  actions: canCreate()
+                                    ? [
+                                        {
+                                          label: uiText("autoNewBtn"),
+                                          icon: "plus",
+                                          onPress: () => openCreate(),
+                                        },
+                                      ]
+                                    : undefined,
+                                }}
+                              />
+                            </If>
                           }
-                          empty={{
-                            icon: "routines",
-                            title: uiText("autoEmptyTitle"),
-                            description: uiText("autoEmptyBody"),
-                            actions: canCreate()
-                              ? [
-                                  {
-                                    label: uiText("autoNewBtn"),
-                                    icon: "plus",
-                                    onPress: openCreate,
-                                  },
-                                ]
-                              : undefined,
-                          }}
-                        />
+                        >
+                          <NextCardSkeleton
+                            label={uiText("loadingRoutines")}
+                            count={3}
+                          />
+                        </If>
                       }
                     >
                       <View
                         style={{
                           backgroundColor: c().canvas,
-                          borderWidth: border.hair,
-                          borderColor: c().border,
+                          borderWidth: el().isDark ? border.hair : 0,
+                          borderColor: el().isDark
+                            ? el().surfaceBorder
+                            : "transparent",
                           borderRadius: radius.lg,
                           borderCurve: "continuous",
                           overflow: "hidden",
+                          gap: el().isDark ? 0 : space[2],
                         }}
                       >
                         <Each
@@ -1230,7 +1336,7 @@ export function AutomationsPage(props: {
                           {(entry) => (
                             <RuleRow
                               routine={entry().item}
-                              isFirst={entry().idx === 0}
+                              isFirst={el().isDark ? entry().idx === 0 : true}
                               selected={selectedRowIndex() === entry().idx}
                               captainOn={captainOn()}
                               canUpdate={canUpdate()}
@@ -1249,6 +1355,7 @@ export function AutomationsPage(props: {
                               }
                               onToggle={() => toggleRoutine(entry().item)}
                               onRunNow={() => void runNow(entry().item)}
+                              onStop={() => void stopRun(entry().item)}
                               onDelete={() =>
                                 void deleteRoutineQuick(entry().item)
                               }
@@ -1342,6 +1449,7 @@ export function AutomationsPage(props: {
                                 }
                                 onToggle={() => toggleRoutine(entry().item)}
                                 onRunNow={() => void runNow(entry().item)}
+                                onStop={() => void stopRun(entry().item)}
                                 onDelete={() =>
                                   void deleteRoutineQuick(entry().item)
                                 }

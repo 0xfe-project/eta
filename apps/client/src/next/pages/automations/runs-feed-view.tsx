@@ -1,13 +1,18 @@
 import type { RoutineSummary, RunListing } from "@eta/client-contracts";
+import type { RunDayBucketKey } from "../../../shared/routines/spine";
 import { signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import {
   formatRunDuration,
   formatRunStamp,
   runHeadline,
-  runIsOk,
 } from "../../../shared/routines/automations";
-import { colors, focusRing, row } from "../../../shared/theme";
+import {
+  dayBucketLabel,
+  dayBucketOf,
+  runDotToneOf,
+} from "../../../shared/routines/spine";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, control, radius, space, weight } from "../../../shared/tokens";
 import { NextEmptyState, NextSelect, NextText } from "../../ui";
 import { StatusDot } from "./automations-controls";
@@ -20,29 +25,17 @@ interface FeedItem {
 }
 
 interface DayGroup {
-  key: "today" | "yesterday" | "earlier";
+  key: RunDayBucketKey;
   label: string;
   items: FeedItem[];
 }
 
 const routineFilterWidth = 188;
-const maxFeedWidth = 880;
+const maxFeedWidth = 760;
 const feedRowHeight = 44;
 const routineNameColWidth = 168;
 const sourceColWidth = 76;
 const timeColWidth = 128;
-
-function dayBucket(startedAt: number, now: number): DayGroup["key"] {
-  const startOf = (ts: number) => {
-    const d = new Date(ts);
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  };
-  const todayStart = startOf(now);
-  const runDayStart = startOf(startedAt);
-  if (runDayStart >= todayStart) return "today";
-  if (runDayStart >= todayStart - 86_400_000) return "yesterday";
-  return "earlier";
-}
 
 function runSourceLabel(routine: RoutineSummary, run: RunListing): string {
   if (run.startedBy === "user") return uiText("autoRunSourceManual");
@@ -52,21 +45,13 @@ function runSourceLabel(routine: RoutineSummary, run: RunListing): string {
   return uiText("autoRunSourceSchedule");
 }
 
-function statusDotTone(
-  status: RunListing["status"],
-): "green" | "blue" | "red" | "strong" {
-  if (status === "failed") return "red";
-  if (status === "running") return "blue";
-  if (runIsOk(status)) return "green";
-  return "strong";
-}
-
 export function RunsFeedView(props: {
   routines: readonly RoutineSummary[];
   phone?: boolean;
   onSelectRun: (routine: RoutineSummary, runId: string) => void;
 }) {
   const c = colors();
+  const el = () => nextElevation(c());
   const statusFilter = signal<RunsStatusFilter>("all");
   const routineFilter = signal<string>("__all__");
 
@@ -100,25 +85,21 @@ export function RunsFeedView(props: {
 
   const groups = (): DayGroup[] => {
     const now = Date.now();
-    const map: Record<DayGroup["key"], FeedItem[]> = {
+    const map: Record<RunDayBucketKey, FeedItem[]> = {
       today: [],
       yesterday: [],
       earlier: [],
     };
     for (const item of allItems()) {
-      map[dayBucket(item.run.startedAt, now)].push(item);
+      map[dayBucketOf(item.run.startedAt, now)].push(item);
     }
-    const ordered: { key: DayGroup["key"]; label: string }[] = [
-      { key: "today", label: uiText("autoDayToday") },
-      { key: "yesterday", label: uiText("autoDayYesterday") },
-      { key: "earlier", label: uiText("autoDayEarlier") },
-    ];
-    return ordered
-      .filter((entry) => map[entry.key].length > 0)
-      .map((entry) => ({
-        key: entry.key,
-        label: entry.label,
-        items: map[entry.key],
+    const order: RunDayBucketKey[] = ["today", "yesterday", "earlier"];
+    return order
+      .filter((key) => map[key].length > 0)
+      .map((key) => ({
+        key,
+        label: dayBucketLabel(key),
+        items: map[key],
       }));
   };
 
@@ -144,7 +125,14 @@ export function RunsFeedView(props: {
         <View
           role="tablist"
           accessibilityLabel={uiText("autoTabRuns")}
-          style={{ ...row, gap: space[4], flexWrap: "wrap" }}
+          style={{
+            ...row,
+            gap: space[2],
+            padding: space[2],
+            borderRadius: radius.lg,
+            backgroundColor: el().recessed,
+            flexWrap: "wrap",
+          }}
         >
           <Each of={filterOptions} key={(opt) => opt.key}>
             {(opt) => {
@@ -165,7 +153,7 @@ export function RunsFeedView(props: {
                     height: control.sm,
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
-                    backgroundColor: active() ? c().selected : "transparent",
+                    ...(active() ? el().cardStyle : el().cardGhostStyle),
                     cursor: "pointer",
                   }}
                 >
@@ -222,13 +210,11 @@ export function RunsFeedView(props: {
                 testID={`next-auto-runs-group-${group().key}`}
                 style={{ gap: space[4] }}
               >
-                <View style={{ paddingHorizontal: space[4] }}>
+                <View style={{ paddingHorizontal: space[8] }}>
                   <NextText
                     variant="caption"
                     tone="faint"
-                    weight={weight.strong}
-                    tracking="caps"
-                    mono
+                    weight={weight.medium}
                   >
                     {group().label}
                   </NextText>
@@ -237,11 +223,14 @@ export function RunsFeedView(props: {
                 <View
                   style={{
                     backgroundColor: c().canvas,
-                    borderWidth: border.hair,
-                    borderColor: c().border,
+                    borderWidth: el().isDark ? border.hair : 0,
+                    borderColor: el().isDark
+                      ? el().surfaceBorder
+                      : "transparent",
                     borderRadius: radius.lg,
                     borderCurve: "continuous",
                     overflow: "hidden",
+                    gap: el().isDark ? 0 : space[2],
                   }}
                 >
                   <Each
@@ -274,10 +263,12 @@ export function RunsFeedView(props: {
                               : {
                                   ...row,
                                   minHeight: feedRowHeight,
-                                  paddingHorizontal: space[16],
+                                  paddingHorizontal: space[12],
                                   gap: space[12],
                                 }),
-                            borderTopWidth: isFirst() ? 0 : border.hair,
+                            borderRadius: el().isDark ? 0 : radius.lg,
+                            borderTopWidth:
+                              el().isDark && !isFirst() ? border.hair : 0,
                             borderTopColor: c().border,
                             cursor: "pointer",
                           }}
@@ -286,7 +277,7 @@ export function RunsFeedView(props: {
                             when={props.phone}
                             else={
                               <>
-                                <StatusDot tone={statusDotTone(run().status)} />
+                                <StatusDot tone={runDotToneOf(run())} />
                                 <View
                                   style={{
                                     width: routineNameColWidth,
@@ -372,7 +363,7 @@ export function RunsFeedView(props: {
                                   minWidth: 0,
                                 }}
                               >
-                                <StatusDot tone={statusDotTone(run().status)} />
+                                <StatusDot tone={runDotToneOf(run())} />
                                 <NextText
                                   variant="small"
                                   tone="ink"
