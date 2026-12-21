@@ -1,9 +1,4 @@
-import type {
-  CaptainOperationView,
-  ConversationSummary,
-  MessageView,
-  RoutineSummary,
-} from "@eta/client-contracts";
+import type { ConversationSummary } from "@eta/client-contracts";
 import type {
   Bounds,
   ContextMenuEvent,
@@ -46,7 +41,7 @@ import { relativeTime, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { registerBackHandler } from "../../shared/back-handler";
 import { resolveAgentAvatarSeed } from "../../shared/etavatar";
-import { buildInboxItems } from "../../shared/inbox-items";
+import { inboxItemsFromHost } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
 import { menuEnter, motion } from "../../shared/motion";
 import {
@@ -881,15 +876,7 @@ export function NextSidebar(props: SidebarProps) {
   let dragStartedWithMoreCollapsed = false;
   let autoExpandedDuringDrag = false;
 
-  const inboxCount = () =>
-    buildInboxItems({
-      pending: host.pending(),
-      tasks: host.tasks(),
-      drafts: host.list<MessageView>("tasks", "drafts"),
-      routineDrafts: host.list<MessageView>("routines", "drafts"),
-      operations: host.list<CaptainOperationView>("captain", "operations"),
-      routines: host.list<RoutineSummary>("routines"),
-    }).length;
+  const inboxCount = () => inboxItemsFromHost(host).length;
   const lastCaptainReply = () => host.captainConversation()?.lastMessageAt;
   const captainWorking = () => host.captain()?.status === "working";
 

@@ -413,6 +413,29 @@ export function buildInboxItems(sources: {
   return items;
 }
 
+/** The host sections the pending list is built from, as every client surface sees them. */
+export interface InboxHost {
+  pending: () => InteractionView[];
+  tasks: () => BoardTaskView[];
+  list: <T>(target: string, key?: string) => T[];
+}
+
+/**
+ * The one inbox list behind both the Pending page and every Pending badge. Do not count the
+ * `inbox` section directly: it also carries settled questions, and it knows nothing about the
+ * tasks, drafts, proposals, or routine reports that wait in the same list.
+ */
+export function inboxItemsFromHost(host: InboxHost): NextInboxItem[] {
+  return buildInboxItems({
+    pending: host.pending(),
+    tasks: host.tasks(),
+    drafts: host.list<MessageView>("tasks", "drafts"),
+    routineDrafts: host.list<MessageView>("routines", "drafts"),
+    operations: host.list<CaptainOperationView>("captain", "operations"),
+    routines: host.list<RoutineSummary>("routines"),
+  });
+}
+
 /** Filters inbox items by category tab (`all`, `question`, `task`, `other`). */
 export function filterInboxItems(
   items: readonly NextInboxItem[],

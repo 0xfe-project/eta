@@ -56,6 +56,23 @@ test("NextWorkspace renders Captain card, collapsible More nav, real Plugins & S
   await app.waitFor("text:群聊与会话");
 });
 
+test("the phone Pending badge does not count settled inbox history", async () => {
+  const app = await open(fixture, {
+    width: 390,
+    height: 844,
+    platform: "web",
+    locale: "en-US",
+    storage: { nextWorkspaceMode: "settled" },
+  });
+
+  await app.waitFor("id:next-phone-tab-pending");
+  expect(app.shows("label:Pending >> text:9")).toBe(false);
+
+  await app.press("id:next-phone-tab-pending");
+  await app.waitFor("id:next-inbox-page");
+  await app.waitFor("text:All caught up");
+});
+
 test("desktop and tablet Settings switch instantly without PushStack animation", async () => {
   for (const viewport of [
     { width: 1280, height: 800 },

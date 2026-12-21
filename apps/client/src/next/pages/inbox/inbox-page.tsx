@@ -1,9 +1,4 @@
-import type {
-  BoardTaskView,
-  CaptainOperationView,
-  MessageView,
-  RoutineSummary,
-} from "@eta/client-contracts";
+import type { BoardTaskView } from "@eta/client-contracts";
 import type {
   InboxFilterGroup,
   NextInboxItem,
@@ -14,9 +9,9 @@ import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import {
-  buildInboxItems,
   countInboxGroups,
   filterInboxItems,
+  inboxItemsFromHost,
   resolveInboxSelection,
   resolveRoutineDeepLink,
   stepInboxSelection,
@@ -326,15 +321,7 @@ export function NextInboxPage(props: {
   follow(() => "routines");
   const load = useLoadState({ targets: () => ["inbox", "tasks"] });
 
-  const allItems = () =>
-    buildInboxItems({
-      pending: host.pending(),
-      tasks: host.tasks(),
-      drafts: host.list<MessageView>("tasks", "drafts"),
-      routineDrafts: host.list<MessageView>("routines", "drafts"),
-      operations: host.list<CaptainOperationView>("captain", "operations"),
-      routines: host.list<RoutineSummary>("routines"),
-    });
+  const allItems = () => inboxItemsFromHost(host);
 
   const counts = () => countInboxGroups(allItems());
   const filtered = () => filterInboxItems(allItems(), filter());

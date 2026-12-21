@@ -5,7 +5,7 @@ import type {
   InteractionView,
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
-import { mount, signal } from "nsh";
+import { mount, signal, Storage } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
@@ -41,7 +41,7 @@ const conv = (
   updatedAt: at,
 });
 
-function Fixture() {
+function Fixture(props: { mode?: string }) {
   const host = createHost();
   const savedHosts = createSavedHosts({ syncLegacy: false });
   const theme = signal<Theme>("light");
@@ -88,10 +88,21 @@ function Fixture() {
         { id: "gold", name: "Gold" } as AgentView,
         { id: "hydrogen", name: "Hydrogen" } as AgentView,
       ]),
-      inbox: list([
-        { id: "i1", status: "pending" } as InteractionView,
-        { id: "i2", status: "pending" } as InteractionView,
-      ]),
+      inbox: list(
+        props.mode === "settled"
+          ? Array.from(
+              { length: 9 },
+              (_, i) =>
+                ({
+                  id: `settled-${i}`,
+                  status: "answered",
+                }) as InteractionView,
+            )
+          : [
+              { id: "i1", status: "pending" } as InteractionView,
+              { id: "i2", status: "pending" } as InteractionView,
+            ],
+      ),
       tasks: list([]),
       captain: { ...captainIdentity, revisions: {}, version: 0 },
     },
@@ -128,4 +139,6 @@ function Fixture() {
   );
 }
 
-mount(() => <Fixture />);
+void Storage.getItem("nextWorkspaceMode").then((mode) =>
+  mount(() => <Fixture mode={mode ?? undefined} />),
+);
