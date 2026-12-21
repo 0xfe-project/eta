@@ -8,7 +8,10 @@ import type {
 } from "@eta/client-contracts";
 import type { PressEvent } from "nsh";
 import type { BrowserModifiers } from "../../../shared/browsers";
-import type { ActivityTarget } from "../../../shared/task-activity";
+import type {
+  ActivityDotTone,
+  ActivityTarget,
+} from "../../../shared/task-activity";
 import { signal, Text, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
@@ -16,12 +19,14 @@ import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
+  activityDotTone,
   activityTarget,
   activityTone,
   commentPreview,
   lineActor,
   resolveActivityTarget,
   rowKey,
+  segmentTaskThread,
   sentenceAround,
   taskActivitySentence,
   taskThread,
@@ -34,17 +39,26 @@ import {
   fontFamily,
   Fonts,
   nextElevation,
+  nextMonoFont,
   nextSansFont,
   row,
   textFaces,
   textStyle,
 } from "../../../shared/theme";
-import { avatar, radius, space, weight } from "../../../shared/tokens";
+import { avatar, border, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextMarkdown, NextText, WinkfoldAvatar } from "../../ui";
 
 // design-value: concept v73 user message bubble max-width in task thread is 86%
 const userBubbleMaxWidth = "86%";
 const compactAvatarSize = avatar.sm;
+const stepperRailWidth = space[16];
+// design-value: 7px semantic stepper dot per approved prototype 5c9727cf-5658-4cda-a5d4-e155856f8bc9 v1
+const stepperDotSize = 7;
+// design-value: 1.5px hollow stepper ring per approved prototype 5c9727cf-5658-4cda-a5d4-e155856f8bc9 v1
+const hollowDotBorder = 1.5;
+// design-value: 6px top rail segment centers the 7px dot on the 14px first caption line
+const stepperTopRail = 6;
+const stepperBottomRailMin = space[4];
 
 /**
  * Unified Next UI Task Activity Thread used by both `NextTaskDetailPane` and `DockedTaskDetail`.
@@ -79,6 +93,7 @@ export function NextTaskTimeline(props: {
   follow(() => (props.onPreviewArtifact ? "artifacts" : undefined));
 
   const items = () => taskThread(props.entries, props.runs);
+  const segments = () => segmentTaskThread(items());
 
   const actorName = (actor: TaskActor) => {
     if (actor.kind === "user") return text("nextYou");
@@ -102,19 +117,67 @@ export function NextTaskTimeline(props: {
       archivedTasks: host.list<BoardTaskView>("tasks", "archived"),
     });
 
+  const StepperRail = (rail: {
+    id: string;
+    first: boolean;
+    last: boolean;
+    dotTone?: ActivityDotTone;
+    hollow?: boolean;
+  }) => (
+    <View
+      testID={`next-task-rail-${rail.id}`}
+      accessibilityElementsHidden
+      style={{
+        width: stepperRailWidth,
+        flexShrink: 0,
+        alignItems: "center",
+      }}
+    >
+      <View
+        testID={`next-task-rail-top-${rail.id}`}
+        style={{
+          width: border.hair,
+          height: stepperTopRail,
+          backgroundColor: rail.first ? "transparent" : c().border,
+        }}
+      />
+      <View
+        testID={`next-task-dot-${rail.id}`}
+        style={{
+          width: stepperDotSize,
+          height: stepperDotSize,
+          borderRadius: radius.pill,
+          marginVertical: space[2],
+          flexShrink: 0,
+          ...(rail.hollow
+            ? {
+                backgroundColor: "transparent",
+                borderWidth: hollowDotBorder,
+                borderColor: c().muted,
+              }
+            : { backgroundColor: c()[rail.dotTone ?? "faint"] }),
+        }}
+      />
+      <View
+        testID={`next-task-rail-bottom-${rail.id}`}
+        style={{
+          width: border.hair,
+          flex: 1,
+          minHeight: stepperBottomRailMin,
+          backgroundColor: rail.last ? "transparent" : c().border,
+        }}
+      />
+    </View>
+  );
+
   const TargetSentence = (sentence: {
+    actor: string;
     target: ActivityTarget;
     parts: [string, string, string];
+    version?: string;
   }) => {
     const focused = signal(false);
     const resolved = () => resolve(sentence.target);
-    const canOpen = () => {
-      const r = resolved();
-      if (!r || r === "gone") return false;
-      return r.kind === "artifact"
-        ? !!props.onPreviewArtifact
-        : !!props.onSelectTask;
-    };
     const testID = () =>
       sentence.target.kind === "artifact"
         ? `next-task-artifact-${sentence.target.artifactId}`
@@ -153,65 +216,88 @@ export function NextTaskTimeline(props: {
           });
 
     return (
-      <If
-        when={canOpen()}
-        else={
-          <NextText
-            variant="caption"
-            tone="muted"
-            style={{ flexShrink: 1, minWidth: 0 }}
-          >
-            {`${sentence.parts[0]}${sentence.parts[1]}${sentence.parts[2]}`}
-          </NextText>
+      <Text
+        testID={testID()}
+        role="link"
+        accessibilityLabel={label()}
+        onPress={open}
+        onContextMenu={
+          sentence.target.kind === "artifact"
+            ? (event) => openInBrowser(event.modifiers)
+            : undefined
         }
+        onFocus={() => focused.set(true)}
+        onBlur={() => focused.set(false)}
+        hoverStyle={{ backgroundColor: c().selectedSoft }}
+        focusVisibleStyle={focusRing(c())}
+        style={{
+          borderRadius: radius.sm,
+          fontFamily: fontFamily(fonts().interface, nextSansFont),
+          ...textStyle(type("caption")),
+          fontWeight: weight.regular,
+          color: c().muted,
+          flexShrink: 1,
+          minWidth: 0,
+        }}
       >
         <Text
-          testID={testID()}
-          role="link"
-          accessibilityLabel={label()}
+          focusable={false}
+          style={{ color: c().ink, fontWeight: weight.medium }}
+        >
+          {sentence.actor}
+        </Text>{" "}
+        {sentence.parts[0]}
+        <Text
+          focusable={false}
           onPress={open}
-          onContextMenu={
-            sentence.target.kind === "artifact"
-              ? (event) => openInBrowser(event.modifiers)
-              : undefined
-          }
-          onFocus={() => focused.set(true)}
-          onBlur={() => focused.set(false)}
-          hoverStyle={{ backgroundColor: c().selectedSoft }}
-          focusVisibleStyle={focusRing(c())}
           style={{
-            borderRadius: radius.sm,
-            fontFamily: fontFamily(fonts().interface, nextSansFont),
-            ...textStyle(type("caption")),
-            fontWeight: weight.regular,
-            color: c().muted,
-            flexShrink: 1,
-            minWidth: 0,
+            color: focused() ? c().blue : c().ink,
+            fontWeight: weight.medium,
+            textDecorationLine: focused() ? "underline" : "none",
+            textDecorationThickness: 1,
+            cursor: "pointer",
           }}
         >
-          {sentence.parts[0]}
-          <Text
-            focusable={false}
-            onPress={open}
-            style={{
-              color: focused() ? c().blue : c().ink,
-              textDecorationLine: focused() ? "underline" : "none",
-              textDecorationThickness: 1,
-              cursor: "pointer",
-            }}
-          >
-            {sentence.parts[1]}
-          </Text>
-          {sentence.parts[2]}
+          {sentence.parts[1]}
         </Text>
-      </If>
+        {sentence.parts[2]}
+        <If when={sentence.version}>
+          {(v) => (
+            <>
+              {" "}
+              <Text
+                focusable={false}
+                style={{
+                  fontFamily: fontFamily(fonts().mono, nextMonoFont),
+                  color: c().faint,
+                }}
+              >
+                {v()}
+              </Text>
+            </>
+          )}
+        </If>
+      </Text>
     );
   };
 
-  const ActivityLine = (line: { entry: TaskActivityView }) => {
+  const ActivityLine = (line: {
+    entry: TaskActivityView;
+    first: boolean;
+    last: boolean;
+  }) => {
     const actor = () => lineActor(line.entry, props.createdBy);
     const parts = () => sentenceAround(line.entry);
     const target = () => activityTarget(line.entry);
+    const canOpen = () => {
+      const t = target();
+      if (!t) return false;
+      const r = resolve(t);
+      if (!r || r === "gone") return false;
+      return r.kind === "artifact"
+        ? !!props.onPreviewArtifact
+        : !!props.onSelectTask;
+    };
     const gone = () => {
       const t = target();
       return t?.kind === "artifact" && resolve(t) === "gone";
@@ -228,56 +314,116 @@ export function NextTaskTimeline(props: {
     return (
       <View
         testID={`next-task-event-${line.entry.id}`}
-        style={{ ...row, alignItems: "flex-start", gap: space[4] }}
+        style={{
+          flexDirection: "row",
+          alignItems: "stretch",
+          gap: space[8],
+        }}
       >
-        <NextText
-          variant="caption"
-          tone="mutedInk"
-          weight={weight.medium}
-          style={{ flexShrink: 0 }}
-        >
-          {actorName(actor())}
-        </NextText>
+        <StepperRail
+          id={line.entry.id}
+          first={line.first}
+          last={line.last}
+          dotTone={activityDotTone(line.entry)}
+        />
         <View
           style={{
-            ...row,
-            gap: space[4],
-            flexWrap: "wrap",
             flex: 1,
             minWidth: 0,
+            paddingVertical: space[4],
+            gap: space[2],
           }}
         >
-          <If
-            when={parts()}
-            else={
-              <NextText
-                variant="caption"
-                tone={activityTone(line.entry)}
-                style={{ flexShrink: 1, minWidth: 0 }}
-              >
-                {taskActivitySentence(line.entry)}
-              </NextText>
-            }
+          <View
+            style={{
+              ...row,
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              gap: space[8],
+            }}
           >
-            {(part) => <TargetSentence target={target()!} parts={part()} />}
-          </If>
-          <If when={version()}>
-            {(label) => (
-              <NextText variant="caption" tone="faint" mono>
-                {label()}
-              </NextText>
-            )}
-          </If>
-          <If when={gone()}>
-            <View testID={`next-task-artifact-deleted-${line.entry.id}`}>
-              <NextText variant="caption" tone="faint">
-                {uiText("activityArtifactDeleted")}
-              </NextText>
-            </View>
-          </If>
-          <NextText variant="caption" tone="faint" mono>
-            {relativeTime(line.entry.createdAt)}
-          </NextText>
+            <If
+              when={parts() && canOpen() ? parts() : undefined}
+              else={
+                <Text
+                  testID={
+                    gone()
+                      ? `next-task-artifact-deleted-${line.entry.id}`
+                      : undefined
+                  }
+                  style={{
+                    fontFamily: fontFamily(fonts().interface, nextSansFont),
+                    ...textStyle(type("caption")),
+                    fontWeight: weight.regular,
+                    color: c().muted,
+                    flexShrink: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  <Text
+                    focusable={false}
+                    style={{ color: c().ink, fontWeight: weight.medium }}
+                  >
+                    {actorName(actor())}
+                  </Text>{" "}
+                  <Text
+                    focusable={false}
+                    style={{
+                      color: c()[parts() ? "muted" : activityTone(line.entry)],
+                    }}
+                  >
+                    {parts()
+                      ? `${parts()![0]}${parts()![1]}${parts()![2]}`
+                      : taskActivitySentence(line.entry)}
+                  </Text>
+                  <If when={version()}>
+                    {(v) => (
+                      <>
+                        {" "}
+                        <Text
+                          focusable={false}
+                          style={{
+                            fontFamily: fontFamily(fonts().mono, nextMonoFont),
+                            color: c().faint,
+                          }}
+                        >
+                          {v()}
+                        </Text>
+                      </>
+                    )}
+                  </If>
+                  <If when={gone()}>
+                    {() => (
+                      <>
+                        {" "}
+                        <Text focusable={false} style={{ color: c().faint }}>
+                          {uiText("activityArtifactDeleted")}
+                        </Text>
+                      </>
+                    )}
+                  </If>
+                </Text>
+              }
+            >
+              {(part) => (
+                <TargetSentence
+                  actor={actorName(actor())}
+                  target={target()!}
+                  parts={part()}
+                  version={version()}
+                />
+              )}
+            </If>
+            <NextText
+              variant="caption"
+              tone="faint"
+              mono
+              tabular
+              style={{ flexShrink: 0 }}
+            >
+              {relativeTime(line.entry.createdAt)}
+            </NextText>
+          </View>
           <If when={props.onInspectRun && run()}>
             {(item) => (
               <View
@@ -288,12 +434,14 @@ export function NextTaskTimeline(props: {
                 hoverStyle={{ backgroundColor: c().selectedSoft }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
+                  alignSelf: "flex-start",
                   paddingHorizontal: space[4],
+                  marginLeft: -space[4],
                   borderRadius: radius.sm,
                   cursor: "pointer",
                 }}
               >
-                <NextText variant="caption" tone="mutedInk">
+                <NextText variant="caption" tone="muted">
                   {uiText("executionLog")}
                 </NextText>
               </View>
@@ -304,48 +452,100 @@ export function NextTaskTimeline(props: {
     );
   };
 
-  const UpdatesGroup = (fold: { entries: TaskActivityView[] }) => {
+  const UpdatesGroup = (fold: {
+    entries: TaskActivityView[];
+    isFirst: boolean;
+    isLast: boolean;
+  }) => {
     const open = signal(false);
     const label = () =>
       uiText(fold.entries.length === 1 ? "oneTaskUpdate" : "taskUpdates", {
         count: fold.entries.length,
       });
     return (
-      <View testID="next-task-updates-group" style={{ gap: space[4] }}>
+      <View
+        testID="next-task-updates-group"
+        style={{ flexDirection: "column" }}
+      >
         <View
-          testID="next-task-updates-toggle"
-          role="button"
-          accessibilityLabel={label()}
-          accessibilityState={{ expanded: open() }}
-          onPress={() => open.set(!open())}
-          hoverStyle={{ backgroundColor: c().selectedSoft }}
-          focusVisibleStyle={focusRing(c())}
           style={{
-            ...row,
-            gap: space[4],
-            alignSelf: "flex-start",
-            // A quiet caption toggle: its hover fill reaches past the chevron, which stays on the rail.
-            paddingHorizontal: space[4],
-            marginLeft: -space[4],
-            borderRadius: radius.sm,
-            cursor: "pointer",
+            flexDirection: "row",
+            alignItems: "stretch",
+            gap: space[8],
           }}
         >
-          <KubaiIcon
-            name={open() ? "down" : "right"}
-            sm
-            tone={open() ? "ink" : "muted"}
+          <StepperRail
+            id={`u-${fold.entries[0]!.id}`}
+            first={fold.isFirst}
+            last={fold.isLast && !open()}
+            hollow
           />
-          <NextText variant="caption" tone={open() ? "ink" : "muted"}>
-            {label()}
-          </NextText>
+          <View
+            style={{
+              flex: 1,
+              minWidth: 0,
+              paddingVertical: space[4],
+            }}
+          >
+            <View
+              style={{
+                ...row,
+                alignItems: "flex-start",
+                justifyContent: "space-between",
+                gap: space[8],
+              }}
+            >
+              <View
+                testID="next-task-updates-toggle"
+                role="button"
+                accessibilityLabel={label()}
+                accessibilityState={{ expanded: open() }}
+                onPress={() => open.set(!open())}
+                hoverStyle={{ backgroundColor: c().selectedSoft }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  flexShrink: 1,
+                  minWidth: 0,
+                  // A quiet caption toggle: its hover fill reaches past the chevron, keeping text on the rail.
+                  paddingHorizontal: space[4],
+                  marginLeft: -space[4],
+                  borderRadius: radius.sm,
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon
+                  name={open() ? "down" : "right"}
+                  sm
+                  tone={open() ? "ink" : "muted"}
+                />
+                <NextText variant="caption" tone={open() ? "ink" : "muted"}>
+                  {label()}
+                </NextText>
+              </View>
+              <NextText
+                variant="caption"
+                tone="faint"
+                mono
+                tabular
+                style={{ flexShrink: 0 }}
+              >
+                {relativeTime(fold.entries.at(-1)!.createdAt)}
+              </NextText>
+            </View>
+          </View>
         </View>
         <If when={open()}>
-          <View style={{ gap: space[4], paddingLeft: space[12] }}>
-            <Each of={fold.entries} key={(entry) => entry.id}>
-              {(entry) => <ActivityLine entry={entry()} />}
-            </Each>
-          </View>
+          <Each of={fold.entries} key={(entry) => entry.id}>
+            {(entry, idx) => (
+              <ActivityLine
+                entry={entry()}
+                first={false}
+                last={fold.isLast && idx() === fold.entries.length - 1}
+              />
+            )}
+          </Each>
         </If>
       </View>
     );
@@ -499,20 +699,53 @@ export function NextTaskTimeline(props: {
   return (
     <View testID="next-task-timeline" style={{ gap: space[8] }}>
       <Each
-        of={items()}
-        key={(item) =>
-          item.kind === "updates"
-            ? `u-${item.entries[0]!.id}`
-            : `${rowKey(item.entry)}:${unseenCount(item.entry)}`
+        of={segments()}
+        key={(segment) =>
+          segment.kind === "stepper"
+            ? `s-${segment.id}`
+            : `${rowKey(segment.entry)}:${unseenCount(segment.entry)}`
         }
       >
-        {(item) => {
-          const at = item();
-          if (at.kind === "updates")
-            return <UpdatesGroup entries={at.entries} />;
+        {(segment) => {
+          const at = segment();
           if (at.kind === "message")
             return <CommentMessage entry={at.entry} head={at.head} />;
-          return <ActivityLine entry={at.entry} />;
+          return (
+            <View
+              testID={`next-task-stepper-${at.id}`}
+              style={{ flexDirection: "column" }}
+            >
+              <Each
+                of={at.steps}
+                key={(step) =>
+                  step.kind === "updates"
+                    ? `u-${step.entries[0]!.id}`
+                    : step.entry.id
+                }
+              >
+                {(step, index) => {
+                  const s = step();
+                  const isFirst = () => index() === 0;
+                  const isLast = () => index() === at.steps.length - 1;
+                  if (s.kind === "updates")
+                    return (
+                      <UpdatesGroup
+                        entries={s.entries}
+                        isFirst={isFirst()}
+                        isLast={isLast()}
+                      />
+                    );
+                  return (
+                    <ActivityLine
+                      entry={s.entry}
+                      first={isFirst()}
+                      last={isLast()}
+                    />
+                  );
+                }}
+              </Each>
+            </View>
+          );
         }}
       </Each>
     </View>

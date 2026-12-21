@@ -21,7 +21,7 @@ test("NextTaskDetailPane and DockedTaskDetail render all events, live runs, back
   await app.waitFor("id:next-task-artifact-art-1");
   await app.waitFor("id:next-task-artifact-deleted-ev-art-deleted");
   await app.waitFor(
-    "text:This turn failed: The host didn't answer in time. Try again.",
+    "text:Ada This turn failed: The host didn't answer in time. Try again.",
   );
   await app.waitFor("text:Working on it");
   await app.waitFor("id:next-task-quiet-ev-comment-quiet");

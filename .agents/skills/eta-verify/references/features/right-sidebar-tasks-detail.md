@@ -17,6 +17,7 @@ Open the Tasks tab in the chat right sidebar, click a task row for `DockedTaskDe
 ```sh
 bun run --cwd apps/client test test/next-tasks-tab.test.tsx
 bun run --cwd apps/client test test/next-task-detail-parity.test.tsx
+bun run --cwd apps/client test test/task-stepper-timeline.test.tsx
 bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
 ```
 
@@ -32,3 +33,4 @@ bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
 - Scroll position restores per task ID; moving or rerunning tasks with active runs or worktrees prompts for confirmation first.
 - `NextTaskCommentBox` creates a unique per-instance `inputAccessoryViewID` on iOS/iPadOS (preventing collisions when pane and docked composers coexist) and renders zero accessory chrome on Android, desktop, and web.
 - `DockedTaskDetail` renders on the `recessed` right-sidebar surface and passes `bubbleVariant="card"` to `NextTaskTimeline` and `variant="card"` to `NextTaskBackgroundList` and `NextTaskQuestions` so those cards keep elevated `cardStyle` contrast in Light and Dark themes (while `NextTaskDetailPane` on `canvas` uses default `"surface"`).
+- Both Colorful (`NextTaskTimeline`) and Minimalist (`TaskActivity`) group consecutive non-comment activity runs between comments onto a `16px` vertical stepper spine (`7px` semantic/hollow dots on a `1px` `border` rail, broken cleanly around comments), expanding collapsed `updates` groups inline along the same continuous rail.

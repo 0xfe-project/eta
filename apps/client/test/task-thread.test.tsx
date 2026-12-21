@@ -32,7 +32,7 @@ test("delivered, failed and dependency lines stand alone; the rest folds between
   // Their own lines, open.
   expect(said).toContain("added prerequisite “Design the login flow”");
   expect(said).toContain("published artifact “Login API benchmark”");
-  expect(texts.includes("This turn failed.")).toBe(true);
+  expect(texts.some((t) => t.includes("This turn failed."))).toBe(true);
   expect(said).toContain("was blocked: “Design the login flow” was cancelled");
   // Status changes, run bookkeeping and the rename are folded, each run of them into one line.
   expect(texts.some((t) => t.includes("changed status from"))).toBe(false);
@@ -71,8 +71,11 @@ test("a sender's comments in a row share one face and name", async () => {
   });
   await app.waitUntil(() => app.texts().includes("Lax."));
   // "Me" heads the two comments a minute apart once, and the later one on its own; the other
-  // three are the prerequisite lines'.
-  expect(app.texts().filter((t) => t === "Me")).toHaveLength(5);
+  // three sit inline inside the prerequisite stepper lines.
+  expect(app.texts().filter((t) => t === "Me")).toHaveLength(2);
+  expect(
+    app.texts().filter((t) => t.startsWith("Me added prerequisite ")),
+  ).toHaveLength(3);
 });
 
 test("a prerequisite's title goes to that task, an old entry's found by its number", async () => {
@@ -125,7 +128,7 @@ test("a deleted artifact or task is named but cannot be opened", async () => {
   await app.waitUntil(() => app.texts().includes("Lax."));
   const said = app.texts().join("");
   expect(said).toContain("published artifact “Early benchmark draft”");
-  expect(app.texts()).toContain("(deleted)");
+  expect(said).toContain("(deleted)");
   expect(said).toContain("added prerequisite “Draft the old login copy”");
   expect(app.count("label:Open artifact “Early benchmark draft”")).toBe(0);
   expect(app.count("label:Open task #9 “Draft the old login copy”")).toBe(0);
@@ -150,12 +153,14 @@ test("narrow zh panel keeps quotes attached to long target titles and preserves 
   );
   await app.wait(50);
   const texts = app.texts();
-  expect(texts).toContain(`添加了前置任务「${longTitle}」`);
-  expect(texts).toContain(`被阻塞：「${longTitle}」已取消`);
-  expect(texts).toContain(`发布了产物「${longTitle}」`);
-  expect(texts).toContain(`发布了产物「${deletedArtifactTitle}」`);
-  expect(texts).toContain(`添加了前置任务「${deletedTaskTitle}」`);
-  expect(texts).toContain("（已删除）");
+  expect(texts).toContain(`我 添加了前置任务「${longTitle}」`);
+  expect(texts).toContain(`Eta 被阻塞：「${longTitle}」已取消`);
+  expect(texts).toContain(`Ada 发布了产物「${longTitle}」`);
+  expect(texts).toContain(
+    `Ada 发布了产物「${deletedArtifactTitle}」 （已删除）`,
+  );
+  expect(texts).toContain(`我 添加了前置任务「${deletedTaskTitle}」`);
+  expect(texts.some((t) => t.includes("（已删除）"))).toBe(true);
   expect(texts).not.toContain("添加了前置任务「");
   expect(texts).not.toContain("」");
   expect(texts).not.toContain("」已取消");
@@ -200,12 +205,14 @@ test("narrow en panel keeps quotes and suffixes inline around long target titles
   );
   await app.wait(50);
   const texts = app.texts();
-  expect(texts).toContain(`added prerequisite “${longTitle}”`);
-  expect(texts).toContain(`was blocked: “${longTitle}” was cancelled`);
-  expect(texts).toContain(`published artifact “${longTitle}”`);
-  expect(texts).toContain(`published artifact “${deletedArtifactTitle}”`);
-  expect(texts).toContain(`added prerequisite “${deletedTaskTitle}”`);
-  expect(texts).toContain("(deleted)");
+  expect(texts).toContain(`Me added prerequisite “${longTitle}”`);
+  expect(texts).toContain(`Eta was blocked: “${longTitle}” was cancelled`);
+  expect(texts).toContain(`Ada published artifact “${longTitle}”`);
+  expect(texts).toContain(
+    `Ada published artifact “${deletedArtifactTitle}” (deleted)`,
+  );
+  expect(texts).toContain(`Me added prerequisite “${deletedTaskTitle}”`);
+  expect(texts.some((t) => t.includes("(deleted)"))).toBe(true);
   expect(texts).not.toContain("added prerequisite “");
   expect(texts).not.toContain("”");
   expect(texts).not.toContain("” was cancelled");

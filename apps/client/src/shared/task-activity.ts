@@ -401,6 +401,76 @@ export function taskThread(
   return out;
 }
 
+type ActivityStepItem =
+  | { kind: "line"; entry: TaskActivityView }
+  | { kind: "updates"; entries: TaskActivityView[] };
+
+export type ThreadSegment =
+  | { kind: "message"; entry: TaskActivityView; head: boolean }
+  | { kind: "stepper"; id: string; steps: ActivityStepItem[] };
+
+/** Groups consecutive non-comment thread items into stepper segments broken by messages. */
+export function segmentTaskThread(
+  items: readonly ThreadItem[],
+): ThreadSegment[] {
+  const out: ThreadSegment[] = [];
+  for (const item of items) {
+    if (item.kind === "message") {
+      out.push(item);
+      continue;
+    }
+    const prev = out.at(-1);
+    if (prev?.kind === "stepper") {
+      prev.steps.push(item);
+    } else {
+      const id =
+        item.kind === "updates" ? `u-${item.entries[0]!.id}` : item.entry.id;
+      out.push({ kind: "stepper", id, steps: [item] });
+    }
+  }
+  return out;
+}
+
+export type ActivityDotTone = "faint" | "blue" | "green" | "warning" | "red";
+
+/** Semantic stepper dot tone for a timeline activity entry. */
+export function activityDotTone(entry: TaskActivityView): ActivityDotTone {
+  if (entry.kind === "run_failed") return "red";
+  if (entry.kind === "run_completed" || entry.kind === "run_nudged")
+    return "green";
+  if (entry.kind === "run_started" || entry.kind === "artifact") return "blue";
+  if (entry.kind === "run_interrupted") return "warning";
+  if (entry.kind === "watch") {
+    const watch = watchEntry(entry.data);
+    if (watch?.event === "blocked" || watch?.event === "failed") return "red";
+    if (watch?.event === "parked" || watch?.event === "timed_out")
+      return "warning";
+    if (watch?.event === "woken") {
+      if (/^(?:red|fail|failed|error|conflict|dirty)$/i.test(watch.state))
+        return "red";
+      if (/^(?:amber|warn|warning|closed)$/i.test(watch.state))
+        return "warning";
+      return "green";
+    }
+    return "faint";
+  }
+  if (entry.kind === "status") {
+    const to = entry.data.to as BoardTaskStatus;
+    if (to === "in_progress") return "blue";
+    if (to === "in_review") return "warning";
+    if (to === "done") return "green";
+    if (to === "blocked") return "red";
+    return "faint";
+  }
+  if (entry.kind === "dependency") {
+    const edge = dependencyEntry(entry.data);
+    if (edge?.action === "blocked") return "red";
+    if (edge?.action === "unblocked") return "green";
+    return "faint";
+  }
+  return "faint";
+}
+
 /** Text tone for a compact timeline activity line. */
 export function activityTone(
   entry: TaskActivityView,

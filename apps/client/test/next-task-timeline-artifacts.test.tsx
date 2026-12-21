@@ -78,14 +78,15 @@ for (const scheme of ["light", "dark"] as const) {
         ).toBe(true);
         expect(app.viewStyle(link)?.backgroundColor ?? null).toBeNull();
       }
+      const joined = app.texts().join("\n");
       for (const shown of ["Ada", "v2", "v3", "v1"])
-        expect(app.texts()).toContain(shown);
+        expect(joined).toContain(shown);
       expect(app.shows("label:Open artifact “Design spec”")).toBe(true);
 
       // A deleted artifact keeps its line and its note, and is not clickable.
       await app.waitFor("id:next-task-artifact-deleted-ev-art-gone");
       expect(app.shows("id:next-task-artifact-art-gone")).toBe(false);
-      expect(app.texts()).toContain("published artifact “Old draft”");
+      expect(joined).toContain("published artifact “Old draft”");
 
       // User comment bubble switches cleanly between default "surface" (pane) and "card" (compact rail).
       const pal = palette(scheme);
