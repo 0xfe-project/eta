@@ -100,6 +100,7 @@ import {
   isSystemNotice,
   systemNoticeText,
 } from "../../../shared/chat-timeline";
+import { LineRoom } from "../../../shared/editor-skin-types";
 import {
   resolveAgentAvatarSeed,
   resolveCaptainAvatarSeed,
@@ -163,6 +164,7 @@ const draftActionSpinnerSize = 10;
 // design-value: concept v73 .wf-av is 20px
 const messageAvatarSize = 20;
 // design-value: concept v73 user bubble max-width is 80%
+const userBubbleShare = 0.8;
 const userBubbleMaxWidth = "80%";
 // Height (px) of the live process scroll window, matching legacy ProcessWindow.
 const EMPTY_RECIPIENTS: string[] = [];
@@ -278,6 +280,7 @@ function attachmentTileStyles(
         : {}),
       justifyContent: "space-between",
       gap: space[4],
+      overflow: "hidden",
       cursor: clickable ? "pointer" : "default",
     },
     hoverStyle: {
@@ -527,6 +530,7 @@ function AttachmentTile(props: {
             : undefined
         }
         style={{
+          minWidth: 0,
           gap: space[4],
           cursor:
             props.item.kind === "draft"
@@ -901,6 +905,13 @@ function UserMessageRow(props: {
   const c = colors();
   const hovered = signal(false);
   const focusWithin = signal(false);
+  const rowWidth = signal(0);
+  const bubbleChrome = () =>
+    2 * ((nextElevation(c()).isDark ? border.hair : 0) + space[12]);
+  const bubbleLineRoom = () =>
+    rowWidth() > 0
+      ? Math.max(0, Math.floor(rowWidth() * userBubbleShare) - bubbleChrome())
+      : 0;
 
   let previousId: string | undefined;
   effect(() => {
@@ -918,6 +929,7 @@ function UserMessageRow(props: {
   return (
     <View
       testID={`next-user-msg-${props.message.id}`}
+      onLayout={({ bounds }) => rowWidth.set(bounds.size.width)}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       onFocusIn={() => focusWithin.set(true)}
@@ -938,25 +950,29 @@ function UserMessageRow(props: {
           paddingHorizontal: space[12],
           borderRadius: radius.lg,
           maxWidth: userBubbleMaxWidth,
+          minWidth: 0,
+          overflow: "hidden",
         }}
       >
-        <NextMarkdown
-          text={{
-            text: props.message.text ?? "",
-            blocks: pasteBlocksOf(
-              props.message.data ?? {},
-              props.message.text ?? "",
-            ),
-            mentions: props.mentionRefs,
-            files: attachedFilesOf(props.message),
-          }}
-        />
-        <NextInsertedAdditions
-          inline
-          additions={props.additions}
-          mentionRefs={props.mentionRefs}
-          attachedFiles={attachedFilesOf}
-        />
+        <LineRoom.Provider value={bubbleLineRoom}>
+          <NextMarkdown
+            text={{
+              text: props.message.text ?? "",
+              blocks: pasteBlocksOf(
+                props.message.data ?? {},
+                props.message.text ?? "",
+              ),
+              mentions: props.mentionRefs,
+              files: attachedFilesOf(props.message),
+            }}
+          />
+          <NextInsertedAdditions
+            inline
+            additions={props.additions}
+            mentionRefs={props.mentionRefs}
+            attachedFiles={attachedFilesOf}
+          />
+        </LineRoom.Provider>
       </View>
       <If when={canCopy() || props.hasInsertAction}>
         <View
@@ -1156,6 +1172,7 @@ function AgentMessageRow(props: {
   const rawFailureOpen = signal(false);
   const hovered = signal(false);
   const focusWithin = signal(false);
+  const compactMediaRoom = signal(0);
   const openedMedia = signal<number | undefined>(undefined);
   const mediaCache = new Map<string, ShownPicture>();
   let replyRef: ViewRef | undefined;
@@ -1294,6 +1311,7 @@ function AgentMessageRow(props: {
       onFocusIn={() => focusWithin.set(true)}
       onFocusOut={() => focusWithin.set(false)}
       style={{
+        minWidth: 0,
         gap: space[8],
         ...(!showBottomActions() ||
         props.questions.length > 0 ||
@@ -1714,6 +1732,7 @@ function AgentMessageRow(props: {
       <If when={showAnswer()}>
         <View
           testID="next-reply-answer"
+          style={{ minWidth: 0 }}
           ref={(node) => {
             replyRef = node ?? undefined;
           }}
@@ -1762,17 +1781,22 @@ function AgentMessageRow(props: {
             else={
               <View
                 testID="next-media-compact-row"
+                onLayout={({ bounds }) =>
+                  compactMediaRoom.set(bounds.size.width)
+                }
                 style={{ ...row, flexWrap: "wrap", gap: space[8] }}
               >
-                <Each of={mediaPictures()} key={(pic) => pic.key}>
-                  {(pic) => (
-                    <NextPictureChip
-                      picture={pic()}
-                      detail={pic().description}
-                      onOpen={() => openMediaPicture(pic().key)}
-                    />
-                  )}
-                </Each>
+                <LineRoom.Provider value={compactMediaRoom}>
+                  <Each of={mediaPictures()} key={(pic) => pic.key}>
+                    {(pic) => (
+                      <NextPictureChip
+                        picture={pic()}
+                        detail={pic().description}
+                        onOpen={() => openMediaPicture(pic().key)}
+                      />
+                    )}
+                  </Each>
+                </LineRoom.Provider>
               </View>
             }
           >

@@ -2,11 +2,20 @@ import type { MenuItem, MenuState } from "@eta/client-contracts/composer-menu";
 import type { JSX } from "nsh";
 import type { light } from "./theme";
 import { context, platform } from "nsh";
+import { space } from "./tokens";
 
 export type EditorStyle = "legacy" | "next";
 type EditorChipIcon = "file" | "lines";
 
 export const editorChipMaxWidth = 280;
+
+/** Clamps an inline chip's max width to both its design cap and the available `LineRoom`. */
+export function clampInlineChipMaxWidth(
+  room: number,
+  cap: number = editorChipMaxWidth,
+): number {
+  return room > 0 ? Math.max(0, Math.min(cap, room - space[16])) : cap;
+}
 
 interface MediaQueryHost {
   matchMedia?: (query: string) => { matches: boolean };

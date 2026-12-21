@@ -33,3 +33,4 @@ bun run --cwd apps/client test test/legacy-media-gallery.test.tsx
 - On-screen decision cards stay hidden from `NextPendingJumpBar`; only off-screen pending cards appear.
 - `task_draft`, `task_card`, and consecutive agent `send_file` image grouping bind within the same agent turn (`turnMessageId` / `rootMessageId`); Captain chats omit the project path chip.
 - Task artifact events in task threads render as activity lines rather than cards; sending must not blank `NextMessageStream` on scroll-to-bottom.
+- Inline `NextMarkdown` chips (`next-file-chip`, `next-paste-chip`, `next-pr-chip`, `next-picture-chip`, mention) clamp to `LineRoom` via `clampInlineChipMaxWidth` inside user/agent bubbles and keep full filenames readable in `next-file-tooltip` on hover.

@@ -15,8 +15,17 @@ import type { NextShownPicture } from "./markdown-pictures";
 import { isPictureType } from "@eta/client-contracts";
 import { DOC_NODES, lineCount } from "@eta/client-contracts/composer-doc";
 import { fileSize } from "@eta/client-contracts/composer-draft";
-import { computed, context, signal, Text, untracked, View } from "nsh";
-import { TextView } from "nsh/base";
+import {
+  cleanup,
+  computed,
+  context,
+  signal,
+  Text,
+  untracked,
+  View,
+  windowSize,
+} from "nsh";
+import { Tooltip as BaseTooltip, TextView } from "nsh/base";
 import {
   selectedText,
   selectShown,
@@ -28,6 +37,11 @@ import { Host } from "../../services/host";
 import { MarkdownPicture, useShownLocal } from "../../services/local-files";
 import { PictureModes } from "../../services/picture-mode";
 import { useAttachmentPictures } from "../../services/pictures";
+import {
+  clampInlineChipMaxWidth,
+  editorChipMaxWidth,
+  LineRoom,
+} from "../../shared/editor-skin-types";
 import {
   formatPrShortRef,
   parsePullRequestUrl,
@@ -107,6 +121,8 @@ function sameViewSource(
 
 const EMPTY: TextViewDocument = { blocks: [] };
 const pasteChipMaxWidth = 280;
+const fileTooltipMaxWidth = 560;
+const fileTooltipDelay = 200;
 const NEXT_PICTURE = "nextPicture";
 const NEXT_PR_CHIP = "nextPrChip";
 const PR_URL_GLOBAL =
@@ -386,6 +402,43 @@ export function useNextCodeBlockActions(
   return { actions, renderAction, onAction };
 }
 
+function NextFileTooltip(props: { name: string }) {
+  const c = colors();
+  const el = () => nextElevation(c());
+  return (
+    <BaseTooltip
+      delay={fileTooltipDelay}
+      placement="top"
+      align="start"
+      offset={space[4]}
+      margin={space[8]}
+      style={{
+        ...el().popoverStyle,
+        borderRadius: radius.md,
+        borderWidth: border.hair,
+        borderColor: el().isDark ? el().popoverBorder : c().border,
+        paddingHorizontal: space[8],
+        paddingVertical: space[4],
+        maxWidth: Math.max(
+          0,
+          Math.min(fileTooltipMaxWidth, windowSize().width - space[16]),
+        ),
+        overflow: "hidden",
+        pointerEvents: "none",
+      }}
+    >
+      <View
+        testID="next-file-tooltip"
+        style={{ minWidth: 0, pointerEvents: "none" }}
+      >
+        <NextText variant="caption" tone="ink" mono>
+          {props.name}
+        </NextText>
+      </View>
+    </BaseTooltip>
+  );
+}
+
 /**
  * Rich Markdown & inline-block renderer for `src/next/` backed by `nsh/base` `TextView`
  * and pure helpers in `src/shared/markdown-view.ts`.
@@ -414,6 +467,31 @@ export function NextMarkdown(props: {
   const openedPicture = signal<number | undefined>(undefined);
   const openedPastes = signal<ReadonlySet<string>>(new Set());
   const knownPictures = new Map<string, NextShownPicture>();
+  const inheritedRoom = LineRoom();
+  const ownWidth = signal(0);
+  const lineRoom = () => (inheritedRoom() > 0 ? inheritedRoom() : ownWidth());
+  const chipMax = () => clampInlineChipMaxWidth(lineRoom(), editorChipMaxWidth);
+  const chipWidths = new Map<symbol, number>();
+  const maxChipWidth = signal(0);
+  function recomputeMaxChipWidth() {
+    let max = 0;
+    for (const w of chipWidths.values()) {
+      if (w > max) max = w;
+    }
+    if (maxChipWidth() !== max) maxChipWidth.set(max);
+  }
+  function trackChipWidth() {
+    const key = Symbol("next-inline-chip");
+    cleanup(() => {
+      if (chipWidths.delete(key)) recomputeMaxChipWidth();
+    });
+    return (width: number) => {
+      const prev = chipWidths.get(key);
+      if (prev === width) return;
+      chipWidths.set(key, width);
+      recomputeMaxChipWidth();
+    };
+  }
   let rootRef: ViewRef | undefined;
   const codeActions = useNextCodeBlockActions(() => rootRef);
 
@@ -625,219 +703,282 @@ export function NextMarkdown(props: {
       }}
       testID="next-markdown"
       accessibilityLabel={props.label}
-      style={props.style}
+      onLayout={({ bounds }) => ownWidth.set(bounds.size.width)}
+      style={{
+        minWidth:
+          inheritedRoom() > 0 && maxChipWidth() > 0
+            ? Math.min(maxChipWidth(), chipMax())
+            : 0,
+        ...props.style,
+      }}
     >
-      <If when={hasTextBody()}>
-        <TextView
-          markdown={direct() ? source().markdown : undefined}
-          document={document() ?? (direct() ? undefined : EMPTY)}
-          extensions={
-            direct() ? neededExtensions(EXTENSIONS, source().stands) : undefined
-          }
-          options={{ html: false, streaming: props.streaming }}
-          selectable={props.selectable ?? true}
-          onSelectionChange={handleSelectionChange}
-          links="report"
-          onLinkPress={local.onLinkPress}
-          renderImage={(image) => (
-            <MarkdownPicture image={image} picture={local.pictureOf(image)} />
-          )}
-          onImagePress={({ image }) => local.openImage(image)}
-          styles={styles()}
-          codeBlockActions={codeActions.actions()}
-          renderCodeBlockAction={codeActions.renderAction}
-          onCodeBlockAction={codeActions.onAction}
-          renderCustom={(read) => {
-            const node = direct()
-              ? standNode(read, untracked(source).stands)
-              : read;
-            if (node.name === DOC_NODES.mention) {
-              const label = node.attributes?.label ?? "";
-              const id = node.attributes?.id ?? "";
-              const clickable = Boolean(props.onMentionPress && id);
-              return (
-                <View
-                  role={clickable ? "button" : undefined}
-                  accessibilityLabel={`@${label}`}
-                  onPress={
-                    clickable ? () => props.onMentionPress?.(id) : undefined
-                  }
-                  focusVisibleStyle={clickable ? focusRing(c()) : undefined}
-                  style={{
-                    ...row,
-                    paddingHorizontal: space[4],
-                    paddingVertical: space[1],
-                    borderRadius: radius.sm,
-                    backgroundColor: c().blueFill,
-                    cursor: clickable ? "pointer" : "default",
-                  }}
-                >
-                  <NextText
-                    variant={props.variant === "small" ? "caption" : "small"}
-                    tone="blue"
-                    weight={weight.medium}
+      <LineRoom.Provider value={lineRoom}>
+        <If when={hasTextBody()}>
+          <TextView
+            markdown={direct() ? source().markdown : undefined}
+            document={document() ?? (direct() ? undefined : EMPTY)}
+            extensions={
+              direct()
+                ? neededExtensions(EXTENSIONS, source().stands)
+                : undefined
+            }
+            options={{ html: false, streaming: props.streaming }}
+            selectable={props.selectable ?? true}
+            onSelectionChange={handleSelectionChange}
+            links="report"
+            onLinkPress={local.onLinkPress}
+            renderImage={(image) => (
+              <MarkdownPicture image={image} picture={local.pictureOf(image)} />
+            )}
+            onImagePress={({ image }) => local.openImage(image)}
+            styles={styles()}
+            codeBlockActions={codeActions.actions()}
+            renderCodeBlockAction={codeActions.renderAction}
+            onCodeBlockAction={codeActions.onAction}
+            renderCustom={(read) => {
+              const node = direct()
+                ? standNode(read, untracked(source).stands)
+                : read;
+              if (node.name === DOC_NODES.mention) {
+                const label = node.attributes?.label ?? "";
+                const id = node.attributes?.id ?? "";
+                const clickable = Boolean(props.onMentionPress && id);
+                const reportWidth = trackChipWidth();
+                return (
+                  <View
+                    role={clickable ? "button" : undefined}
+                    accessibilityLabel={`@${label}`}
+                    onLayout={({ bounds }) => reportWidth(bounds.size.width)}
+                    onPress={
+                      clickable ? () => props.onMentionPress?.(id) : undefined
+                    }
+                    focusVisibleStyle={
+                      clickable ? focusRing(c(), "inset") : undefined
+                    }
+                    style={{
+                      ...row,
+                      maxWidth: chipMax(),
+                      minWidth: 0,
+                      overflow: "hidden",
+                      paddingHorizontal: space[4],
+                      paddingVertical: space[1],
+                      borderRadius: radius.sm,
+                      backgroundColor: c().blueFill,
+                      cursor: clickable ? "pointer" : "default",
+                    }}
                   >
-                    {`@${label}`}
-                  </NextText>
-                </View>
-              );
-            }
-            if (node.name === NEXT_PR_CHIP) {
-              const url = node.attributes?.url ?? "";
-              const repo = node.attributes?.repo ?? "";
-              const number = Number(node.attributes?.number ?? 0);
-              const fallbackLabel =
-                node.attributes?.label ?? (number > 0 ? `#${number}` : url);
-              return (
-                <NextPrChip
-                  url={url}
-                  repo={repo}
-                  number={
-                    Number.isSafeInteger(number) && number > 0 ? number : 0
-                  }
-                  fallbackLabel={fallbackLabel}
-                />
-              );
-            }
-            if (node.name === NEXT_PICTURE) {
-              const picture = knownPictures.get(node.attributes?.key ?? "");
-              return picture ? (
-                <NextPictureChip
-                  picture={picture}
-                  onOpen={() => openPicture(picture.key)}
-                />
-              ) : (
-                <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>
-              );
-            }
-            if (node.name === DOC_NODES.file) {
-              const file = {
-                id: node.attributes?.id ?? "",
-                name: node.attributes?.name ?? node.text ?? "",
-                contentType: node.attributes?.contentType ?? "",
-                size: Number(node.attributes?.size ?? 0),
-              };
-              const clickable = Boolean(attachmentFiles && file.id);
-              const saving = () =>
-                Boolean(file.id && attachmentFiles?.busy() === file.id);
-              let fileChipRef: ViewRef | undefined;
-              return (
-                <View
-                  ref={(node) => {
-                    fileChipRef = node;
-                  }}
-                  testID="next-file-chip"
-                  role={clickable ? "button" : undefined}
-                  accessibilityLabel={
-                    file.size > 0
-                      ? uiText("saveFile", {
-                          name: file.name,
-                          size: fileSize(file.size),
-                        })
-                      : file.name
-                  }
-                  accessibilityState={
-                    clickable ? { busy: saving() } : undefined
-                  }
-                  onPress={
-                    clickable
-                      ? () => void attachmentFiles!.save(file, fileChipRef)
-                      : undefined
-                  }
-                  hoverStyle={
-                    clickable
-                      ? { backgroundColor: nextElevation(c()).cardHover }
-                      : undefined
-                  }
-                  focusVisibleStyle={
-                    clickable ? focusRing(c(), "inset") : undefined
-                  }
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    paddingHorizontal: space[8],
-                    paddingVertical: space[2],
-                    borderRadius: radius.sm,
-                    backgroundColor: c().selected,
-                    cursor: clickable ? "pointer" : "default",
-                  }}
-                >
-                  <KubaiIcon name="file" sm />
-                  <NextText variant="caption" tone="ink" mono>
-                    {file.name}
-                  </NextText>
-                  <If when={saving() || file.size > 0}>
-                    <NextText variant="caption" tone="muted">
-                      {saving() ? uiText("saving") : fileSize(file.size)}
+                    <NextText
+                      variant={props.variant === "small" ? "caption" : "small"}
+                      tone="blue"
+                      weight={weight.medium}
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
+                    >
+                      {`@${label}`}
                     </NextText>
-                  </If>
-                </View>
-              );
-            }
-            if (node.name === DOC_NODES.paste) {
-              const text = node.text ?? "";
-              const count = lineCount(text);
-              const id = node.attributes?.id ?? "";
-              return (
-                <View
-                  testID="next-paste-chip"
-                  role="button"
-                  tooltip={<NextPastePreview text={text} />}
-                  accessibilityLabel={uiText("unfoldPaste", { count })}
-                  onPress={() =>
-                    openedPastes.set(new Set([...openedPastes(), id]))
-                  }
-                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                  focusVisibleStyle={focusRing(c(), "inset")}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    maxWidth: pasteChipMaxWidth,
-                    paddingHorizontal: space[8],
-                    paddingVertical: space[2],
-                    borderRadius: radius.sm,
-                    borderWidth: border.hair,
-                    borderColor: c().border,
-                    backgroundColor: c().selected,
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="file" sm tone="muted" />
-                  <NextText variant="caption" tone="muted">
-                    {uiText("pastedKind")}
-                  </NextText>
-                  <NextText variant="caption" tone="faint">
-                    ·
-                  </NextText>
-                  <NextText
-                    variant="caption"
-                    tone="ink"
-                    weight={weight.strong}
-                    lines={1}
+                  </View>
+                );
+              }
+              if (node.name === NEXT_PR_CHIP) {
+                const url = node.attributes?.url ?? "";
+                const repo = node.attributes?.repo ?? "";
+                const number = Number(node.attributes?.number ?? 0);
+                const fallbackLabel =
+                  node.attributes?.label ?? (number > 0 ? `#${number}` : url);
+                return (
+                  <NextPrChip
+                    url={url}
+                    repo={repo}
+                    number={
+                      Number.isSafeInteger(number) && number > 0 ? number : 0
+                    }
+                    fallbackLabel={fallbackLabel}
+                    onWidth={trackChipWidth()}
+                  />
+                );
+              }
+              if (node.name === NEXT_PICTURE) {
+                const picture = knownPictures.get(node.attributes?.key ?? "");
+                return picture ? (
+                  <NextPictureChip
+                    picture={picture}
+                    onOpen={() => openPicture(picture.key)}
+                    onWidth={trackChipWidth()}
+                  />
+                ) : (
+                  <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>
+                );
+              }
+              if (node.name === DOC_NODES.file) {
+                const file = {
+                  id: node.attributes?.id ?? "",
+                  name: node.attributes?.name ?? node.text ?? "",
+                  contentType: node.attributes?.contentType ?? "",
+                  size: Number(node.attributes?.size ?? 0),
+                };
+                const clickable = Boolean(attachmentFiles && file.id);
+                const saving = () =>
+                  Boolean(file.id && attachmentFiles?.busy() === file.id);
+                const reportWidth = trackChipWidth();
+                let fileChipRef: ViewRef | undefined;
+                return (
+                  <View
+                    ref={(node) => {
+                      fileChipRef = node;
+                    }}
+                    testID="next-file-chip"
+                    role={clickable ? "button" : undefined}
+                    tooltip={
+                      file.name ? (
+                        <NextFileTooltip name={file.name} />
+                      ) : undefined
+                    }
+                    accessibilityLabel={
+                      file.size > 0
+                        ? uiText("saveFile", {
+                            name: file.name,
+                            size: fileSize(file.size),
+                          })
+                        : file.name
+                    }
+                    accessibilityState={
+                      clickable ? { busy: saving() } : undefined
+                    }
+                    onLayout={({ bounds }) => reportWidth(bounds.size.width)}
+                    onPress={
+                      clickable
+                        ? () => void attachmentFiles!.save(file, fileChipRef)
+                        : undefined
+                    }
+                    hoverStyle={
+                      clickable
+                        ? { backgroundColor: nextElevation(c()).cardHover }
+                        : undefined
+                    }
+                    focusVisibleStyle={
+                      clickable ? focusRing(c(), "inset") : undefined
+                    }
+                    style={{
+                      ...row,
+                      gap: space[4],
+                      maxWidth: chipMax(),
+                      minWidth: 0,
+                      overflow: "hidden",
+                      paddingHorizontal: space[8],
+                      paddingVertical: space[2],
+                      borderRadius: radius.sm,
+                      backgroundColor: c().selected,
+                      cursor: clickable ? "pointer" : "default",
+                    }}
                   >
-                    {uiText("pastedLines", { count })}
-                  </NextText>
-                </View>
-              );
-            }
-            return <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>;
-          }}
-        />
-      </If>
-      <If when={pictures().length > 0}>
-        <If when={expandedPictures()}>
-          <NextPictureCards
-            pictures={pictures()}
-            onOpen={openPicture}
-            flush={!hasTextBody()}
+                    <KubaiIcon name="file" sm />
+                    <NextText
+                      variant="caption"
+                      tone="ink"
+                      mono
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
+                    >
+                      {file.name}
+                    </NextText>
+                    <If when={saving() || file.size > 0}>
+                      <NextText
+                        variant="caption"
+                        tone="muted"
+                        lines={1}
+                        style={{ flexShrink: 0 }}
+                      >
+                        {saving() ? uiText("saving") : fileSize(file.size)}
+                      </NextText>
+                    </If>
+                  </View>
+                );
+              }
+              if (node.name === DOC_NODES.paste) {
+                const text = node.text ?? "";
+                const count = lineCount(text);
+                const id = node.attributes?.id ?? "";
+                const reportWidth = trackChipWidth();
+                return (
+                  <View
+                    testID="next-paste-chip"
+                    role="button"
+                    tooltip={<NextPastePreview text={text} />}
+                    accessibilityLabel={uiText("unfoldPaste", { count })}
+                    onLayout={({ bounds }) => reportWidth(bounds.size.width)}
+                    onPress={() =>
+                      openedPastes.set(new Set([...openedPastes(), id]))
+                    }
+                    hoverStyle={{
+                      backgroundColor: nextElevation(c()).cardHover,
+                    }}
+                    focusVisibleStyle={focusRing(c(), "inset")}
+                    style={{
+                      ...row,
+                      gap: space[4],
+                      maxWidth: clampInlineChipMaxWidth(
+                        lineRoom(),
+                        pasteChipMaxWidth,
+                      ),
+                      minWidth: 0,
+                      overflow: "hidden",
+                      paddingHorizontal: space[8],
+                      paddingVertical: space[2],
+                      borderRadius: radius.sm,
+                      borderWidth: border.hair,
+                      borderColor: c().border,
+                      backgroundColor: c().selected,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <KubaiIcon name="file" sm tone="muted" />
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      lines={1}
+                      style={{ flexShrink: 0 }}
+                    >
+                      {uiText("pastedKind")}
+                    </NextText>
+                    <NextText
+                      variant="caption"
+                      tone="faint"
+                      lines={1}
+                      style={{ flexShrink: 0 }}
+                    >
+                      ·
+                    </NextText>
+                    <NextText
+                      variant="caption"
+                      tone="ink"
+                      weight={weight.strong}
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
+                    >
+                      {uiText("pastedLines", { count })}
+                    </NextText>
+                  </View>
+                );
+              }
+              return <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>;
+            }}
           />
         </If>
-        <NextPictureLightbox
-          pictures={pictures}
-          index={openedPicture}
-          onIndex={openedPicture.set}
-        />
-      </If>
+        <If when={pictures().length > 0}>
+          <If when={expandedPictures()}>
+            <NextPictureCards
+              pictures={pictures()}
+              onOpen={openPicture}
+              flush={!hasTextBody()}
+            />
+          </If>
+          <NextPictureLightbox
+            pictures={pictures}
+            index={openedPicture}
+            onIndex={openedPicture.set}
+          />
+        </If>
+      </LineRoom.Provider>
     </View>
   );
 }

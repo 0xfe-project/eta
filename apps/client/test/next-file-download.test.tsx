@@ -126,3 +126,94 @@ test("Attachment download reports failure on HTTP 404 without crashing", async (
   await app.press("id:next-att-tile-file");
   await app.waitFor(`text:Couldn't save ${pptxName}`);
 });
+
+const longFileName =
+  "client_secret_242223239683-fjjks6s1788hic3dq34f7h67re71buoa.apps.googleusercontent.com.json";
+const longAgentName = "ExtremelyLongCustomExternalAgentDisplayName2026";
+const longPicture = { headers: { "content-type": "image/png" }, body: "png" };
+const overflowNetwork = {
+  ...network,
+  "GET http://host.test/attachments/u-img-1": longPicture,
+  "GET http://host.test/long.png": longPicture,
+};
+
+function assertInside(
+  outer: { x: number; y: number; width: number; height: number },
+  inner: { x: number; y: number; width: number; height: number },
+) {
+  expect(inner.width).toBeGreaterThan(0);
+  expect(inner.x).toBeGreaterThanOrEqual(outer.x - 0.5);
+  expect(inner.x + inner.width).toBeLessThanOrEqual(
+    outer.x + outer.width + 0.5,
+  );
+}
+
+for (const [name, width, height, theme] of [
+  ["desktop-light", 1280, 800, "light"],
+  ["tablet-dark", 1024, 768, "dark"],
+  ["phone-light", 390, 844, "light"],
+  ["phone-dark", 390, 844, "dark"],
+] as const) {
+  test(`long file chip and sibling inline chips stay strictly inside user and agent bubbles (${name})`, async () => {
+    const { app } = await openFixture(memoryFiles(), {
+      width,
+      height,
+      network: overflowNetwork,
+      urlScheme: `eta://fixture/overflow-${theme}-compact`,
+    });
+
+    await app.waitFor("id:next-user-bubble-u-only >> id:next-file-chip");
+    await app.waitFor("id:next-user-bubble-u-mixed >> id:next-file-chip");
+    await app.waitFor("id:next-agent-msg-a-mixed >> id:next-pr-chip-12345");
+    // Wait one tick for onLayout LineRoom + chip width feedback to settle.
+    await app.wait(50);
+
+    for (const bubbleId of [
+      "next-user-bubble-u-only",
+      "next-user-bubble-u-mixed",
+    ]) {
+      const bubbleBox = app.layout(`id:${bubbleId}`)!;
+      expect(bubbleBox.x).toBeGreaterThanOrEqual(0);
+      expect(bubbleBox.x + bubbleBox.width).toBeLessThanOrEqual(width + 0.5);
+
+      const chipBox = app.layout(`id:${bubbleId} >> id:next-file-chip`)!;
+      assertInside(bubbleBox, chipBox);
+
+      const sizeBox = app.layout(
+        `id:${bubbleId} >> id:next-file-chip >> text:2.4 KB`,
+      )!;
+      assertInside(chipBox, sizeBox);
+    }
+
+    const mixedBubble = app.layout("id:next-user-bubble-u-mixed")!;
+    for (const sel of [
+      "id:next-paste-chip",
+      "id:next-pr-chip-12345",
+      "id:next-picture-chip",
+      `label:@${longAgentName}`,
+    ]) {
+      const box = app.layout(`id:next-user-bubble-u-mixed >> ${sel}`)!;
+      assertInside(mixedBubble, box);
+    }
+
+    const agentBox = app.layout("id:next-agent-msg-a-mixed")!;
+    expect(agentBox.x).toBeGreaterThanOrEqual(0);
+    expect(agentBox.x + agentBox.width).toBeLessThanOrEqual(width + 0.5);
+    for (const sel of [
+      "id:next-paste-chip",
+      "id:next-pr-chip-12345",
+      "id:next-picture-chip",
+      `label:@${longAgentName}`,
+    ]) {
+      const box = app.layout(`id:next-agent-msg-a-mixed >> ${sel}`)!;
+      assertInside(agentBox, box);
+    }
+
+    // Hovering next-file-chip exposes the full filename via BaseTooltip.
+    await app.hover("id:next-user-bubble-u-only >> id:next-file-chip");
+    await app.waitFor("id:next-file-tooltip");
+    expect(app.shows(`id:next-file-tooltip >> text:${longFileName}`)).toBe(
+      true,
+    );
+  });
+}

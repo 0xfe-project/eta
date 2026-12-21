@@ -292,9 +292,11 @@ export function NextInsertedAdditions(props: {
         testID="next-inserted-additions"
         style={
           props.inline
-            ? { width: "100%" }
+            ? { width: "100%", minWidth: 0, overflow: "hidden" }
             : {
                 ...nextElevation(c()).surfaceStyle,
+                minWidth: 0,
+                overflow: "hidden",
                 borderRadius: radius.md,
                 paddingVertical: space[8],
                 paddingHorizontal: space[12],
