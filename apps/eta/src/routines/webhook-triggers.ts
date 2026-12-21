@@ -264,6 +264,15 @@ export class WebhookTriggerProvider implements TriggerProvider {
     return [WEBHOOK_CATALOG_ITEM];
   }
 
+  /** Validates inbound webhook trigger config before saving or enabling. */
+  validate(input: {
+    trigger: RoutineTrigger;
+    routineId?: string | undefined;
+    enabled: boolean;
+  }): void {
+    parseWebhookConfig(input.trigger);
+  }
+
   async provision(input: {
     routineId: string;
     trigger: RoutineTrigger;

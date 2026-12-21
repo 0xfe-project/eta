@@ -311,6 +311,15 @@ export class WebMonitorTriggerProvider implements TriggerProvider {
     return [WEB_MONITOR_CATALOG_ITEM];
   }
 
+  /** Validates Web Monitor trigger config statically before saving or enabling (no network fetch). */
+  validate(input: {
+    trigger: RoutineTrigger;
+    routineId?: string | undefined;
+    enabled: boolean;
+  }): void {
+    parseWebMonitorConfig(input.trigger);
+  }
+
   async provision(input: {
     routineId: string;
     trigger: RoutineTrigger;

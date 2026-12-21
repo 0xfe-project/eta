@@ -25,6 +25,7 @@ import type {
 } from "./triggers";
 import { TASK_STATUSES } from "@eta/client-contracts";
 import { CAPTAIN_KIND } from "../captain/policy";
+import { currentRoutineCausalChain, taskCausalChain } from "./causal";
 
 const ETA_EVENTS_PROVIDER_ID = "eta-events";
 const TASKS_SOURCE_SLUG = "tasks";
@@ -574,6 +575,11 @@ export class EtaEventsTriggerProvider implements TriggerProvider {
       if (armed.parsed.triggerSlug !== event.type) continue;
       if (!armed.parsed.spec.matches(armed.parsed.filter, event)) continue;
       try {
+        const activeChain = currentRoutineCausalChain();
+        const originChain =
+          activeChain.length > 0
+            ? activeChain
+            : taskCausalChain(event.payload.taskId);
         this.#host.onEvent({
           provider: this.id,
           instanceId: armed.instanceId,
@@ -586,6 +592,9 @@ export class EtaEventsTriggerProvider implements TriggerProvider {
             ? event.occurredAt
             : this.#now(),
           payload: event.payload,
+          ...(originChain !== undefined && originChain.length > 0
+            ? { causalChain: originChain }
+            : {}),
         });
       } catch (error) {
         this.#warn(

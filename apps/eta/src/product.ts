@@ -173,6 +173,10 @@ import { createPrMetadataLookup } from "./projects/pr-metadata";
 import { ProjectStore } from "./projects/store";
 import { windowsPty } from "./projects/windows-pty";
 import {
+  currentRoutineCausalChain,
+  recordTaskCausalChain,
+} from "./routines/causal";
+import {
   EtaEventBus,
   EtaEventsTriggerProvider,
   TASK_RUN_FINISHED_TRIGGER,
@@ -645,6 +649,13 @@ export function createProduct(options: {
     wire?.pushNow("routines");
     wire?.pushNow(`routines.${routineId}`);
   };
+  const routineStepBoundary = (routineId: string): void => {
+    wire?.pushNow(`routines.${routineId}`);
+    wire?.push("routines");
+  };
+  const routineStepProgress = (routineId: string): void => {
+    wire?.push(`routines.${routineId}`);
+  };
   // Routines are Captain's: a run is a new Captain session, and with Captain off nothing runs.
   // Captain and the engine are made further down; they are read from here when a run needs them.
   const made: {
@@ -680,11 +691,15 @@ export function createProduct(options: {
       ? {}
       : { eventTtlMs: options.routines.eventTtlMs }),
     changed: routinesChanged,
+    stepBoundary: routineStepBoundary,
+    stepProgress: routineStepProgress,
+    captainAgentId: () => made.captain?.identity()?.agentId,
     warn,
     executeScript: async (input) => {
       const ast = auditRoutineScript(input.execution);
       const res = await executeRoutineScript(requireScriptDeps(), {
         routineId: input.routine.id,
+        runId: input.run.id,
         routineName: input.routine.name,
         timezone: input.routine.timezone,
         script: input.execution.script,
@@ -694,6 +709,8 @@ export function createProduct(options: {
         previousRunAt: input.previousRunAt,
         triggerEvents: input.triggerEvents,
         signal: input.signal,
+        onStepBoundary: input.onStepBoundary,
+        onStepProgress: input.onStepProgress,
       });
       return res.outcome;
     },
@@ -2078,6 +2095,10 @@ export function createProduct(options: {
     const assigneeName =
       assigneeId === null ? null : (agents.get(assigneeId)?.name ?? null);
     const occurredAt = now();
+    const activeCausalChain = currentRoutineCausalChain();
+    if (activeCausalChain.length > 0) {
+      recordTaskCausalChain(change.task.id, activeCausalChain);
+    }
     etaEventBus.emit({
       type: TASK_STATUS_CHANGED_TRIGGER,
       eventId: `task-status:${change.task.id}:${crypto.randomUUID()}`,
@@ -2179,12 +2200,43 @@ export function createProduct(options: {
   });
   const artifactRoutes = createArtifactRoutes(artifacts);
   const attachmentRoutes = createAttachmentRoutes(attachments);
+  const routineIdempotencySettings = new SettingStore(db);
+  const MAX_IDEMPOTENCY_KEYS = 500;
+  const idempotencyKeyOf = (routineId: string) =>
+    `routine.idempotency.${routineId}`;
+  const routineIdempotency = {
+    has: (routineId: string, key: string): boolean => {
+      const raw = routineIdempotencySettings.get(idempotencyKeyOf(routineId)) as
+        | { keys?: string[] }
+        | undefined;
+      return Array.isArray(raw?.keys) && raw.keys.includes(key);
+    },
+    record: (routineId: string, key: string): void => {
+      const settingKey = idempotencyKeyOf(routineId);
+      const raw = routineIdempotencySettings.get(settingKey) as
+        | { keys?: string[] }
+        | undefined;
+      const existing = Array.isArray(raw?.keys) ? raw.keys : [];
+      if (existing.includes(key)) return;
+      const next = [...existing, key].slice(-MAX_IDEMPOTENCY_KEYS);
+      routineIdempotencySettings.set(settingKey, { keys: next });
+    },
+  };
   scriptRuntimeDeps = {
     board,
     conversations,
     agents,
     artifacts,
     captain: () => made.captain,
+    sessions: () => running?.sessions,
+    dataDir,
+    allowedCwds: () => projects.list().map((p) => p.path),
+    scrubber: () => diagnostics.scrubber(),
+    idempotency: routineIdempotency,
+    onTaskCreatedByRoutine: (taskId) => {
+      const chain = currentRoutineCausalChain();
+      if (chain.length > 0) recordTaskCausalChain(taskId, chain);
+    },
     models: () => running?.models,
     defaultModel: () => made.captain?.identity()?.model ?? undefined,
     githubToken:
@@ -3001,6 +3053,7 @@ export function createProduct(options: {
             triggers: triggerHub,
             webhook: webhookTriggers,
             now,
+            captainAgentId: () => made.captain?.identity()?.agentId ?? null,
             changed: routinesChanged,
           },
           applied("routines"),

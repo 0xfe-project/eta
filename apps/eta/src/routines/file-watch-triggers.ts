@@ -314,6 +314,15 @@ export class FileWatchTriggerProvider implements TriggerProvider {
     return [FILE_WATCH_CATALOG_ITEM];
   }
 
+  /** Validates File Watch trigger path, patterns, and polling/debounce config before saving or enabling. */
+  validate(input: {
+    trigger: RoutineTrigger;
+    routineId?: string | undefined;
+    enabled: boolean;
+  }): void {
+    parseFileWatchConfig(input.trigger, this.#home, this.#platform);
+  }
+
   async provision(input: {
     routineId: string;
     trigger: RoutineTrigger;

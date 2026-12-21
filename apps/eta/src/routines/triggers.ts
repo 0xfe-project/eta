@@ -20,6 +20,11 @@ import type { RoutineRunner } from "./runner";
 import type { RoutineStore, RoutineTriggerRecord } from "./store";
 import { Buffer } from "node:buffer";
 import { redactText } from "../captain/redact";
+import {
+  currentRoutineCausalChain,
+  MAX_ROUTINE_CAUSAL_DEPTH,
+  taskCausalChain,
+} from "./causal";
 
 const DEFAULT_TRIGGER_COALESCE_MS = 50;
 const DEFAULT_TRIGGER_EVENT_TTL_MS = 24 * 60 * 60_000;
@@ -51,6 +56,8 @@ export interface IncomingTriggerEvent {
   eventId: string;
   occurredAt: number;
   payload: unknown;
+  /** Optional routine causal chain for cross-tick direct/indirect self-trigger cycle protection. */
+  causalChain?: readonly string[] | undefined;
 }
 
 export interface TriggerBinding {
@@ -126,6 +133,7 @@ export class TriggerHub {
   readonly #drainTimers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #draining = new Set<string>();
   readonly #syncLocks = new Map<string, Promise<void>>();
+  readonly #eventCausalChains = new Map<string, readonly string[]>();
   #started = false;
   #stopped = false;
   #reconciling: Promise<void> | undefined;
@@ -666,6 +674,10 @@ export class TriggerHub {
 
   #clearPendingOnTriggerChange(routineId: string): void {
     this.#store.expireAllPending(routineId);
+    const prefix = `${routineId}\u0000`;
+    for (const key of this.#eventCausalChains.keys()) {
+      if (key.startsWith(prefix)) this.#eventCausalChains.delete(key);
+    }
   }
 
   /* -------------------------------------------------------- event pipeline */
@@ -691,9 +703,31 @@ export class TriggerHub {
     const occurredAt = Number.isFinite(event.occurredAt)
       ? event.occurredAt
       : this.#now();
+    const activeChain = currentRoutineCausalChain();
+    const payloadTaskId = extractPayloadTaskId(event.payload);
+    const originChain: readonly string[] =
+      event.causalChain !== undefined && event.causalChain.length > 0
+        ? event.causalChain
+        : activeChain.length > 0
+          ? activeChain
+          : payloadTaskId !== undefined
+            ? (taskCausalChain(payloadTaskId) ?? [])
+            : [];
 
     let queued = 0;
     for (const routine of matched) {
+      if (originChain.includes(routine.id)) {
+        this.#warn(
+          `[eta] suppressed cyclic trigger event for routine ${routine.id} (causal chain: ${[...originChain, routine.id].join(" -> ")})`,
+        );
+        continue;
+      }
+      if (originChain.length >= MAX_ROUTINE_CAUSAL_DEPTH) {
+        this.#warn(
+          `[eta] suppressed trigger event for routine ${routine.id}: causal depth ${originChain.length} exceeds max ${MAX_ROUTINE_CAUSAL_DEPTH}`,
+        );
+        continue;
+      }
       const result = this.#store.enqueueTriggerEvent({
         routineId: routine.id,
         provider: event.provider,
@@ -706,6 +740,11 @@ export class TriggerHub {
         maxPending: this.#maxPending,
       });
       if (!result.inserted) continue;
+      if (originChain.length > 0) {
+        this.#eventCausalChains.set(`${routine.id}\u0000${eventId}`, [
+          ...originChain,
+        ]);
+      }
       queued++;
       this.#changed(routine.id);
       this.drainSoon(routine.id, this.#coalesceMs);
@@ -769,20 +808,42 @@ export class TriggerHub {
         maxBatch: this.#maxBatch,
       });
       if (claimed === undefined) return;
-      this.#runner.launchTrigger(routine, claimed.run, {
-        events: claimed.events.map((item) => ({
-          eventId: item.eventId,
-          occurredAt: item.occurredAt,
-          triggerSlug: item.triggerSlug,
-          source: this.#store.trigger(routineId)?.source ?? null,
-          payload: item.payload,
-        })),
-        droppedCount: claimed.droppedCount,
-      });
+      const ancestorChain: string[] = [];
+      for (const item of claimed.events) {
+        const key = `${routineId}\u0000${item.eventId}`;
+        const chain = this.#eventCausalChains.get(key);
+        if (chain !== undefined) {
+          this.#eventCausalChains.delete(key);
+          for (const id of chain) {
+            if (!ancestorChain.includes(id)) ancestorChain.push(id);
+          }
+        }
+      }
+      this.#runner.launchTrigger(
+        routine,
+        claimed.run,
+        {
+          events: claimed.events.map((item) => ({
+            eventId: item.eventId,
+            occurredAt: item.occurredAt,
+            triggerSlug: item.triggerSlug,
+            source: this.#store.trigger(routineId)?.source ?? null,
+            payload: item.payload,
+          })),
+          droppedCount: claimed.droppedCount,
+        },
+        ancestorChain.length > 0 ? ancestorChain : undefined,
+      );
     } finally {
       this.#draining.delete(routineId);
     }
   }
+}
+
+function extractPayloadTaskId(payload: unknown): string | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const taskId = (payload as { taskId?: unknown }).taskId;
+  return typeof taskId === "string" && taskId !== "" ? taskId : undefined;
 }
 
 function boundPayloadJson(payload: unknown): string {

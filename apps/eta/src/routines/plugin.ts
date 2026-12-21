@@ -166,12 +166,13 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
           };
         }),
 
-        wire.handle("routines", "cancelRun", (call) => {
+        wire.handle("routines", "cancelRun", async (call) => {
           const args = new Args(call);
           const routine = existing(args.string("routineId"));
-          args.optionalString("runId");
+          const runId = args.optionalString("runId");
+          const cancelled = await runner.cancel(routine.id, runId);
           return {
-            result: { routine: summary(routine), cancelled: false },
+            result: { routine: summary(existing(routine.id)), cancelled },
           };
         }),
 

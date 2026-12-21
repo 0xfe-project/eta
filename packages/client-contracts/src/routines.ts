@@ -275,7 +275,7 @@ export type RoutineScriptWrite = (typeof ROUTINE_SCRIPT_WRITES)[number];
 
 /** Per-run hard limits for Code-First scripted routines. */
 export interface RoutineScriptBudgets {
-  /** Max `ai.ask` / `ai.plan` / `ai.delegate` calls per run (default 10, max 50). */
+  /** Max `ai.ask` / `ai.plan` / `ai.delegate` / `ai.agent` calls per run (default 10, max 50). */
   maxAiCalls?: number;
   /** Max write operations per run (default 20, max 100). */
   maxWrites?: number;
@@ -407,7 +407,7 @@ export interface DryRunWriteRecord {
 }
 
 export interface DryRunAiCallRecord {
-  kind: "ask" | "plan" | "delegate";
+  kind: "ask" | "plan" | "delegate" | "agent";
   prompt: string;
   model?: string;
   usedStub: boolean;
@@ -544,7 +544,7 @@ export interface RoutineArgs {
   delete: { routineId: string };
   /** Starts a run now, paused or not. Refused while one is going, or while Captain is off. */
   run: { routineId: string };
-  /** Requests cancellation of an in-flight run (wired in runtime follow-up). */
+  /** Requests cancellation of an in-flight run. */
   cancelRun: { routineId: string; runId?: string };
   /** The user looked at the finished runs: clears the unseen counts. */
   seen: { routineId: string };

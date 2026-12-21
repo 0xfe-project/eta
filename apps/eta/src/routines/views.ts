@@ -6,6 +6,7 @@ import type {
   BriefView,
   FeedbackView,
   RoutineInfo,
+  RoutineRunStepView,
   RoutineSummary,
   RunListing,
   RunView,
@@ -23,6 +24,7 @@ import { nextRunAfter } from "./schedule";
 export interface ViewDeps {
   store: RoutineStore;
   now: () => number;
+  captainAgentId?: (() => string | null) | undefined;
 }
 
 /** How many runs a line of the list carries, and how many a routine's own page does. */
@@ -100,10 +102,47 @@ export const feedbackViewOf = (feedback: FeedbackRecord): FeedbackView => ({
 });
 
 export function runsOf(deps: ViewDeps, routineId: string): RunView[] {
+  const routine = deps.store.get(routineId);
+  const isPromptMode =
+    routine === undefined ||
+    routine.execution === null ||
+    routine.execution.mode === "prompt";
   const runs = deps.store.runs(routineId, DETAILED_RUNS);
   const stepsByRun = deps.store.stepsOf(runs.map((run) => run.id));
   return runs.map((run) => {
-    const steps = stepsByRun.get(run.id) ?? [];
+    const storedSteps = stepsByRun.get(run.id) ?? [];
+    const steps: RoutineRunStepView[] =
+      storedSteps.length === 0 && isPromptMode && run.sessionId !== null
+        ? [
+            {
+              id: `prompt-${run.id}`,
+              index: 0,
+              kind: "agent",
+              title: `Captain · ${routine?.name ?? "Routine"}`,
+              status:
+                run.status === "running"
+                  ? "running"
+                  : run.status === "failed"
+                    ? "failed"
+                    : run.status === "skipped"
+                      ? "skipped"
+                      : "completed",
+              startedAt: run.startedAt,
+              finishedAt: run.finishedAt,
+              durationMs:
+                run.finishedAt === null
+                  ? null
+                  : Math.max(0, run.finishedAt - run.startedAt),
+              preview: null,
+              commands: [],
+              error: run.status === "failed" ? run.error : null,
+              skipReason: run.status === "skipped" ? run.error : null,
+              agentId: deps.captainAgentId?.() ?? null,
+              sessionId: run.sessionId,
+              tokenCount: run.tokenCount,
+            },
+          ]
+        : storedSteps;
     let activeStepTitle: string | null = null;
     for (let i = steps.length - 1; i >= 0; i -= 1) {
       if (steps[i]!.status === "running") {
@@ -112,7 +151,10 @@ export function runsOf(deps: ViewDeps, routineId: string): RunView[] {
       }
     }
     return {
-      ...listingOf(run, { stepCount: steps.length, activeStepTitle }),
+      ...listingOf(run, {
+        stepCount: storedSteps.length > 0 ? storedSteps.length : steps.length,
+        activeStepTitle,
+      }),
       report: run.report,
       // Not the handoff: it is the next run's alone (`tools.ts`), and no view carries it.
       error: run.error,

@@ -402,37 +402,26 @@ async function checkTlaSpec(input: {
   }
 }
 
-/** Verifies Gate 1 TLA+/TLC requirements for a scripted routine. */
+/**
+ * Verifies optional Gate 1 TLA+/TLC specs for a scripted routine.
+ * Opt-in: skips when neither `tlaSpec` nor `workflowGraph` is provided, while runtime safety
+ * invariants (write caps, AI call caps, duration caps, idempotencyKey, and causal-chain cycle
+ * protection) are enforced directly by the routine engine core.
+ */
 export async function verifyRoutineTla(input: {
-  requiresTla: boolean;
+  requiresTla?: boolean;
   tlaSpec?: RoutineTlaSpec | undefined;
   workflowGraph?: RoutineWorkflowGraph | undefined;
   budgets: NormalizedRoutineScriptBudgets;
   triggerTarget?: string | undefined;
 }): Promise<ScriptTlaResult> {
-  if (
-    !input.requiresTla &&
-    input.tlaSpec === undefined &&
-    input.workflowGraph === undefined
-  ) {
+  if (input.tlaSpec === undefined && input.workflowGraph === undefined) {
     return {
       ok: true,
       skipped: true,
       engine: "skipped",
       statesExplored: 0,
       distinctStates: 0,
-    };
-  }
-
-  if (input.tlaSpec === undefined && input.workflowGraph === undefined) {
-    return {
-      ok: false,
-      skipped: false,
-      engine: "skipped",
-      statesExplored: 0,
-      distinctStates: 0,
-      error:
-        "Script performs writes, AI calls, or loops and must provide `tlaSpec` or `workflowGraph` for Gate 1 verification.",
     };
   }
 

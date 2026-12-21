@@ -6,7 +6,9 @@ Scheduled/triggered routines (`AutomationsPage`) and spend/token/quota analytics
 
 - `automations-roster`: attention cards, active/paused duty roster with health strips, Run/Toggle/Mark-read, and `ReportReaderModal` (brief versions + feedback).
 - `rule-and-triggers`: `RuleEditorModal` with cron/timezone schedules and triggers (Composio, webhook, RSS, web-monitor, file-watch, eta-events, watch).
-- `script-mode`: Code-First `execution.mode = "script"` running ESM `check(ctx)` / `run(ctx)` inside `@eta/harness` `Realm` (`"eta:routine"` exporting `routine`, `"eta:ai"` exporting `ai`, `"eta:watch"` exporting `github`/`http`/`board`, never `eta`), enforced by a 3-gate Pre-Creation Verification Gate (`routines.verifyScript`: AST/import/budget audit + TLA+/TLC model check + read-only dry-run).
+- `script-mode`: Code-First `execution.mode = "script"` running ESM `check(ctx)` / `run(ctx)` inside `@eta/harness` `Realm` (`"eta:routine"` exporting `routine`, `"eta:ai"` exporting `ai`, `"eta:watch"` exporting `github`/`http`/`board`, never `eta`), with `routine.step` (`setTitle`, `log`, `kind`, `when`, `skipReason`, `idempotencyKey`), `routine.skip`, implicit single-step fallback, and capability-scoped `ai.agent` child sessions (`routine:<runId>:step:<idx>`). Verified by real Gate 2 AST auditing (`hasCheck`, `hasRun`, `detectedWrites`, `detectedAiCalls`, `detectedLoops`, `check()` purity, forbidden `"eta"` imports), opt-in Gate 1 TLA+/TLC (when `tlaSpec` or `workflowGraph` is provided), engine-level causal-chain cycle protection, and Gate 3 read-only dry-run `steps[]` preview.
+- `live-steps-and-cancel`: Two-tier wire streaming (`wire.pushNow("routines.<id>")` + paced `wire.push("routines")` on step boundaries; paced `wire.push("routines.<id>")` on intra-step logs/tools/tokens), live `activeStepTitle` on `RunListing`, real `routines.cancelRun` cancellation via per-routine `AbortController`, and 1-row `agent` Spine synthesis (`Captain · <routine.name>`) for prompt-mode runs with a `sessionId`.
+- `trigger-validation`: All built-in trigger providers (`watch`, `webhook`, `rss`, `web-monitor`, `file-watch`) implement pre-save `TriggerProvider.validate()` (`rss` and `web-monitor` validate statically without network fetches so temporarily unreachable hosts can still save in `status: "error"` during `provision()`).
 - `webhook-panel`: `NextWebhookPanel` endpoint URL/curl copy, masked secret reveal, custom secret, and rotation.
 - `usage-analytics`: `UsagePage` (`USAGE_WINDOWS` range, provider filter pill, cost/tokens toggle, KPI strip, daily trend, leaderboards, `SubscriptionsTray`).
 
@@ -18,11 +20,11 @@ Open Automations (`next-nav-routines`) or Usage (`next-nav-usage`) from the side
 
 ```sh
 bun run --cwd apps/client test test/next-automations-usage-stack6.test.tsx
-bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts test/routine-script-mode.test.ts test/usage.test.ts
+bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts test/routine-script-mode.test.ts test/routine-runtime-steps.test.ts test/usage.test.ts
 ```
 
 - Create a scheduled, webhook, or ESM `watch` routine, verify `routine` in `eta.sqlite`, toggle enable/disable, run once, and confirm `routine_run` + reload read-back.
-- For `execution.mode = "script"` routines, test `routines.verifyScript` (confirming AST whitelist, TLA+/TLC verification, and dry-run recorder with 0 side effects), create via `routines.create` or `propose_routine`, trigger a run, and verify `routine_run` and expected side effects.
+- For `execution.mode = "script"` routines, test `routines.verifyScript` (confirming real Gate 2 AST audit, opt-in Gate 1 TLA+/TLC when `tlaSpec`/`workflowGraph` is passed, and dry-run recorder populating `summary.steps` with 0 side effects), create via `routines.create` or `propose_routine`, trigger a run, verify `routine_run` / `routine_run_step`, and exercise mid-run `routines.cancelRun`.
 - For webhook triggers, test `routines.webhookInfo`, secret set/rotate, and inbound HTTP trigger execution.
 - For `watch` triggers, verify bad syntax / forbidden imports fail pre-save validation, 0-match ticks produce 0 runs, and matched payloads appear in `PromptTriggerBatch`.
 - On Usage, switch time windows and provider filters, trigger Refresh, and confirm metrics match `usage` in `eta.sqlite`.
@@ -32,5 +34,8 @@ bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts te
 - SQLite enforces at most one active `routine_run` per routine via unique index; rapid double-Run must not create duplicates.
 - `watch` triggers run a read-only dry-run probe on save/enable; zero-match ticks update `lastCheckedAt` and persisted `vars` without creating `routine_run` rows.
 - `NextWebhookPanel` resets stale state when switching away from `provider === "webhook"` and guards out-of-order responses.
-- Scripted routines (`execution.mode = "script"`) that perform writes, loops, or AI calls require a companion `tlaSpec` or `workflowGraph` verified by Gate 1 (`tlc` or embedded TLA+ checker) before saving/enabling; pure read-only `check(ctx)` scripts skip TLA+.
+- Gate 1 TLA+/TLC verification is opt-in on script save: scripts without `tlaSpec` or `workflowGraph` skip TLA+ and rely on Gate 2 real AST checks, `Realm` hard caps (`maxWrites`, `maxAiCalls`, `maxDurationMs`, max 50 steps), `idempotencyKey`, and engine-level causal-chain cycle protection (max depth 3).
+- `ai.agent()` child sessions (`routine:<runId>:step:<idx>`) are always archived on exit and receive read-only investigation tools by default; mutating Eta tools (`comment_task`, `update_task`, `post_conversation`, `publish_artifact`, `delegate_task`) are unlocked only when declared in `execution.writes` and count against `budgets.maxWrites`.
+- `routines.cancelRun` only cancels runs actively executing in `RoutineRunner`; synthetic DB-only `routine_run` rows return `cancelled: false`.
+- `rss` and `web-monitor` `validate()` perform static config/URL/selector/JSONPath checks only (no live HTTP fetch), preserving post-save `provision()` error state for temporarily unreachable or private-network URLs.
 - `usage.query` and `usage.subscriptions` run `unordered` so slow CLI checks do not block requests; unreported zero tokens render `—`, not `0`.

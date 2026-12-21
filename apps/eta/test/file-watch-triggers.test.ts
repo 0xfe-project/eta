@@ -721,13 +721,30 @@ describe("file-watch e2e with TriggerHub, persistence, deduplication, and host r
     );
     closeHost = t1.close;
 
-    // 1. Invalid path puts trigger into error state without crashing.
+    // 1. Invalid path is rejected pre-save by TriggerProvider.validate(); missing folder saves and enters error during provision().
+    await expect(
+      t1.act("create", {
+        name: "Invalid Path Watch",
+        brief: "Watch invalid folder.",
+        schedule: null,
+        trigger: {
+          provider: "file-watch",
+          source: "fs",
+          trigger: "FILE_CHANGED",
+          mode: "poll",
+          pollingIntervalMinutes: 5,
+          config: { path: "relative/not-allowed" },
+        },
+        timezone: "UTC",
+      }),
+    ).rejects.toThrow(/absolute path/);
+
     const { routine: broken } = await t1.act<
       "create",
       { routine: RoutineSummary }
     >("create", {
       name: "Broken Watch",
-      brief: "Watch invalid folder.",
+      brief: "Watch missing folder.",
       schedule: null,
       trigger: {
         provider: "file-watch",
@@ -735,14 +752,14 @@ describe("file-watch e2e with TriggerHub, persistence, deduplication, and host r
         trigger: "FILE_CHANGED",
         mode: "poll",
         pollingIntervalMinutes: 5,
-        config: { path: "relative/not-allowed" },
+        config: { path: "~/does-not-exist" },
       },
       timezone: "UTC",
     });
     await t1.watch(broken.id);
     expect(t1.sections(broken.id).info().trigger?.status).toBe("error");
     expect(t1.sections(broken.id).info().trigger?.lastError).toMatch(
-      /absolute path/,
+      /ENOENT|no such file|does not exist/i,
     );
     await t1.act("delete", { routineId: broken.id });
 
