@@ -12,11 +12,13 @@ import type {
   AcpTestResult,
   AgentRuntimeInfo,
   AgentView,
+  InteractionView,
   MachineView,
   ToolActivity,
 } from "@eta/client-contracts";
 import type { RemoteWorld } from "./support/remote";
 import type { World } from "./support/world";
+import { Buffer } from "node:buffer";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -357,6 +359,199 @@ describe("an ACP agent, from the settings page to a reply", () => {
     const next = await w.send(chat, "state");
     const said = await w.settled(chat, next.replies[0]!.id);
     expect(JSON.parse(said.text)).toMatchObject({ prompts: 3 });
+  });
+});
+
+describe("elicitation.form through the Inbox, while request_permission stays bypassed", () => {
+  const elicitDirective = (payload: Record<string, unknown>): string =>
+    `[[elicit ${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}]]`;
+
+  const inboxList = (w: World): InteractionView[] =>
+    w.client.section<InteractionView[]>("inbox", "list") ?? [];
+
+  const confirmPayload = {
+    mode: "form",
+    message: "Push branch to origin?",
+    requestedSchema: {
+      type: "object",
+      properties: { confirm: { type: "boolean", title: "Confirm" } },
+      required: ["confirm"],
+    },
+  };
+
+  it("round-trips confirm, decline, and multi-field forms through waiting_for_input and inbox.answer", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake");
+    w.client.subscribe("inbox");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const chat = await alone(w, agent);
+
+    // Confirm -> accept with { confirm: true }
+    const first = await w.send(chat, elicitDirective(confirmPayload));
+    const firstReply = first.replies[0]!.id;
+    await w.settled(chat, firstReply, ["waiting_for_input"]);
+    await until(() => inboxList(w).some((row) => row.status === "pending"));
+    const pending1 = inboxList(w).find((row) => row.status === "pending")!;
+    expect(pending1).toMatchObject({
+      agentId: agent.id,
+      conversationId: chat,
+      replyId: firstReply,
+      prompt: "Push branch to origin?",
+      options: ["Confirm", "Deny"],
+      multi: false,
+      status: "pending",
+    });
+    await w.client.call("inbox", "answer", {
+      id: pending1.id,
+      response: { kind: "selection", selections: ["Confirm"] },
+    });
+    const done1 = await w.settled(chat, firstReply);
+    expect(done1.status).toBe("done");
+    expect(done1.text).toBe(
+      'elicit:{"action":"accept","content":{"confirm":true}}',
+    );
+    await until(
+      () =>
+        inboxList(w).find((row) => row.id === pending1.id)?.status ===
+        "answered",
+    );
+
+    // Dismiss (none) -> decline
+    const second = await w.send(chat, elicitDirective(confirmPayload));
+    const secondReply = second.replies[0]!.id;
+    await w.settled(chat, secondReply, ["waiting_for_input"]);
+    await until(() => inboxList(w).some((row) => row.status === "pending"));
+    const pending2 = inboxList(w).find((row) => row.status === "pending")!;
+    await w.client.call("inbox", "answer", {
+      id: pending2.id,
+      response: { kind: "none" },
+    });
+    const done2 = await w.settled(chat, secondReply);
+    expect(done2.status).toBe("done");
+    expect(done2.text).toBe('elicit:{"action":"decline"}');
+    await until(
+      () =>
+        inboxList(w).find((row) => row.id === pending2.id)?.status ===
+        "canceled",
+    );
+
+    // Multi-field form (enum + integer)
+    const multiPayload = {
+      mode: "form",
+      message: "Release settings",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          env: {
+            type: "string",
+            title: "Environment",
+            enum: ["staging", "prod"],
+          },
+          replicas: { type: "integer", title: "Replicas", minimum: 1 },
+        },
+        required: ["env", "replicas"],
+      },
+    };
+    const third = await w.send(chat, elicitDirective(multiPayload));
+    const thirdReply = third.replies[0]!.id;
+    await w.settled(chat, thirdReply, ["waiting_for_input"]);
+    await until(() => inboxList(w).some((row) => row.status === "pending"));
+    const multi1 = inboxList(w).find((row) => row.status === "pending")!;
+    expect(multi1).toMatchObject({
+      prompt: "Release settings — Environment",
+      options: ["staging", "prod"],
+      multi: false,
+    });
+    await w.client.call("inbox", "answer", {
+      id: multi1.id,
+      response: { kind: "selection", selections: ["prod"] },
+    });
+    await until(() =>
+      inboxList(w).some(
+        (row) => row.status === "pending" && row.id !== multi1.id,
+      ),
+    );
+    const multi2 = inboxList(w).find((row) => row.status === "pending")!;
+    expect(multi2.prompt).toBe("Release settings — Replicas");
+    await w.client.call("inbox", "answer", {
+      id: multi2.id,
+      response: { kind: "freeform", text: "2" },
+    });
+    const done3 = await w.settled(chat, thirdReply);
+    expect(done3.status).toBe("done");
+    expect(done3.text).toBe(
+      'elicit:{"action":"accept","content":{"env":"prod","replicas":2}}',
+    );
+  });
+
+  it("cancels pending Inbox cards on turn stop and process crash, and resumes cleanly after crash", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake");
+    w.client.subscribe("inbox");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const chat = await alone(w, agent);
+
+    // Stop mid-elicitation
+    const first = await w.send(chat, elicitDirective(confirmPayload));
+    const firstReply = first.replies[0]!.id;
+    await w.settled(chat, firstReply, ["waiting_for_input"]);
+    await until(() => inboxList(w).some((row) => row.status === "pending"));
+    const pending1 = inboxList(w).find((row) => row.status === "pending")!;
+    await w.client.call("conversations", "stop", { conversationId: chat });
+    expect((await w.settled(chat, firstReply)).status).toBe("stopped");
+    await until(
+      () =>
+        inboxList(w).find((row) => row.id === pending1.id)?.status ===
+        "canceled",
+    );
+
+    // Crash mid-elicitation
+    const second = await w.send(
+      chat,
+      `[die-during-elicit] ${elicitDirective(confirmPayload)}`,
+    );
+    const secondReply = second.replies[0]!.id;
+    await w.settled(chat, secondReply, ["waiting_for_input"]);
+    await until(() => inboxList(w).some((row) => row.status === "pending"));
+    const pending2 = inboxList(w).find((row) => row.status === "pending")!;
+    writeFileSync(join(fake.dir, "elicit.die"), "");
+    expect((await w.settled(chat, secondReply)).status).toBe("failed");
+    await until(
+      () =>
+        inboxList(w).find((row) => row.id === pending2.id)?.status ===
+        "canceled",
+    );
+    expect(inboxList(w).filter((row) => row.status === "pending")).toEqual([]);
+
+    // Next turn resumes the same ACP session on a fresh child process
+    const resumed = await w.send(chat, "state");
+    const done = await w.settled(chat, resumed.replies[0]!.id);
+    expect(done.status).toBe("done");
+    expect(JSON.parse(done.text)).toMatchObject({
+      prompts: 3,
+      openedBy: "resume",
+    });
+  });
+
+  it("keeps session/request_permission auto-approved without creating an Inbox card", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake");
+    w.client.subscribe("inbox");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const chat = await alone(w, agent);
+    await until(() => w.client.section("inbox", "list") !== undefined);
+
+    const sent = await w.send(chat, "write it");
+    const done = await w.settled(chat, sent.replies[0]!.id);
+    expect(done.status).toBe("done");
+    expect(done.text).toContain(" Written.");
+    expect(
+      fake.log().find((entry) => entry.method === "permission"),
+    ).toMatchObject({ outcome: "yes" });
+    expect(inboxList(w)).toEqual([]);
   });
 });
 

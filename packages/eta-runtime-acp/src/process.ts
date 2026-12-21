@@ -9,6 +9,8 @@
  * uses its own file and shell access, and it does not sign in for the agent.
  */
 import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   InitializeRequest,
   InitializeResponse,
   RequestPermissionRequest,
@@ -39,6 +41,13 @@ export interface AcpHandlers {
   permission: (
     request: RequestPermissionRequest,
   ) => Promise<RequestPermissionResponse>;
+  /** An `elicitation/create` from the agent; cancelled automatically if omitted. */
+  elicitation?: (
+    request: CreateElicitationRequest,
+    signal: AbortSignal,
+  ) => Promise<CreateElicitationResponse>;
+  /** Called once when the child exits, errors, or the connection closes or is stopped. */
+  onLost?: () => void;
 }
 
 export interface AcpProcessOptions {
@@ -72,7 +81,8 @@ export class AcpProcess {
   readonly #child: ChildProcessWithoutNullStreams;
   readonly #connection: acp.ClientConnection;
   readonly init: InitializeResponse;
-  #gone = false;
+  readonly #lost: AbortController;
+  readonly #markLost: () => void;
   readonly #stderr: string[];
 
   private constructor(
@@ -80,16 +90,15 @@ export class AcpProcess {
     connection: acp.ClientConnection,
     init: InitializeResponse,
     stderr: string[],
+    lost: AbortController,
+    markLost: () => void,
   ) {
     this.#child = child;
     this.#connection = connection;
     this.init = init;
     this.#stderr = stderr;
-    const gone = (): void => {
-      this.#gone = true;
-    };
-    child.once("exit", gone);
-    void connection.closed.then(gone, gone);
+    this.#lost = lost;
+    this.#markLost = markLost;
   }
 
   /** Start the agent and shake hands. Throws `AcpStartError` when that does not work. */
@@ -127,15 +136,23 @@ export class AcpProcess {
     });
     // A pipe the agent closed must not take the host down with an unhandled error.
     child.stdin.on("error", () => undefined);
+    const lost = new AbortController();
+    const markLost = (): void => {
+      if (lost.signal.aborted) return;
+      lost.abort();
+      handlers.onLost?.();
+    };
     // Why the process is not there, when it is not: the closed pipe usually says so first, and
     // says less.
     let died: AcpStartError | undefined;
     const failed = new Promise<never>((_resolve, reject) => {
       child.once("error", (error) => {
+        markLost();
         died ??= startError(launch.command, error);
         reject(died);
       });
       child.once("exit", (code, signal) => {
+        markLost();
         died ??= new AcpStartError(
           `${launch.command} exited before it answered (${signal ?? `code ${code}`})${tail(stderr)}`,
           "error",
@@ -154,13 +171,23 @@ export class AcpProcess {
         methods.client.session.requestPermission,
         async ({ params }) => await handlers.permission(params),
       )
+      .onRequest(
+        methods.client.elicitation.create,
+        async ({ params, signal }) =>
+          handlers.elicitation === undefined
+            ? { action: "cancel" as const }
+            : await handlers.elicitation(
+                params,
+                AbortSignal.any([signal, lost.signal]),
+              ),
+      )
       .connect(
         acp.ndJsonStream(
           Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
           Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
         ),
       );
-    connection.closed.catch(() => undefined);
+    void connection.closed.then(markLost, markLost);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const hello: InitializeRequest = {
@@ -168,6 +195,7 @@ export class AcpProcess {
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
+          elicitation: { form: {} },
         },
         clientInfo: CLIENT_INFO,
       };
@@ -193,7 +221,7 @@ export class AcpProcess {
           `${launch.command} speaks ACP protocol version ${init.protocolVersion}; eta speaks ${acp.PROTOCOL_VERSION}`,
           "error",
         );
-      return new AcpProcess(child, connection, init, stderr);
+      return new AcpProcess(child, connection, init, stderr, lost, markLost);
     } catch (error) {
       await killTree(child);
       connection.close();
@@ -213,7 +241,7 @@ export class AcpProcess {
 
   /** The process is gone, or the connection is closed: nothing more can be asked of it. */
   get lost(): boolean {
-    return this.#gone || this.#connection.signal.aborted;
+    return this.#lost.signal.aborted || this.#connection.signal.aborted;
   }
 
   /** What the agent last wrote to stderr, for an error that should say why. */
@@ -227,7 +255,7 @@ export class AcpProcess {
 
   /** Let the process go: close its input, then make sure it ends. */
   async stop(): Promise<void> {
-    this.#gone = true;
+    this.#markLost();
     await killTree(this.#child);
     this.#connection.close();
     await kill(this.#child);

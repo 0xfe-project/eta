@@ -80,12 +80,14 @@ const systemPromptOf = (prompt: acp.SystemPrompt | null | undefined) =>
   null;
 
 const cancelled = new Set<string>();
+let clientCapabilities: acp.ClientCapabilities | undefined;
 const sleep = async (ms: number) =>
   await new Promise((resolve) => setTimeout(resolve, ms));
 
 const app = acp
   .agent({ name: "fake-agent" })
   .onRequest(methods.agent.initialize, async ({ params }) => {
+    clientCapabilities = params.clientCapabilities;
     await sleep(Number(process.env.FAKE_ACP_INIT_DELAY_MS ?? 0));
     return {
       protocolVersion: Math.min(params.protocolVersion, acp.PROTOCOL_VERSION),
@@ -289,6 +291,59 @@ const app = acp
             usage: JSON.parse(usage) as unknown,
           } as acp.PromptResponse);
     }
+    // `[[elicit <base64url JSON>]]`: sends an `elicitation/create` request to the client.
+    // Must run before substring checks like `late` / `die` so `[late-elicit]` and
+    // `[die-during-elicit]` are handled here.
+    const elicitMatch = /\[\[elicit ([\w-]+)\]\]/.exec(asked);
+    if (elicitMatch !== null) {
+      const raw = JSON.parse(
+        Buffer.from(elicitMatch[1]!, "base64url").toString("utf8"),
+      ) as Record<string, unknown>;
+      const req = (
+        "sessionId" in raw || "requestId" in raw ? raw : { sessionId, ...raw }
+      ) as acp.CreateElicitationRequest;
+      if (asked.includes("[late-elicit]")) {
+        void (async () => {
+          while (!existsSync(join(dir, "late-elicit.go"))) await sleep(10);
+          const response = await client.request(
+            methods.client.elicitation.create,
+            req,
+          );
+          log({ method: "late-elicitation", response });
+        })();
+        await say("Done for now.");
+        return { stopReason: "end_turn" };
+      }
+      if (asked.includes("[die-during-elicit]")) {
+        void client
+          .request(methods.client.elicitation.create, req)
+          .catch(() => undefined);
+        while (!existsSync(join(dir, "elicit.die"))) await sleep(10);
+        process.exit(7);
+      }
+      if (asked.includes("[cancel-elicit]")) {
+        const controller = new AbortController();
+        const pending = client.request(methods.client.elicitation.create, req, {
+          cancellationSignal: controller.signal,
+        });
+        void (async () => {
+          while (!existsSync(join(dir, "elicit.cancel"))) await sleep(10);
+          controller.abort();
+        })();
+        const response = await pending;
+        log({ method: "elicitation", response });
+        await say(`elicit:${JSON.stringify(response)}`);
+        return { stopReason: "end_turn" };
+      }
+      const response = await client.request(
+        methods.client.elicitation.create,
+        req,
+      );
+      log({ method: "elicitation", response });
+      await say(`elicit:${JSON.stringify(response)}`);
+      if (cancelled.delete(sessionId)) return { stopReason: "cancelled" };
+      return { stopReason: "end_turn" };
+    }
     if (asked.includes("late")) {
       // Ends its turn now, and asks for a permission only once the test says the turn is over
       // (by writing `late.go`): a request that belongs to no turn.
@@ -377,6 +432,7 @@ const app = acp
           effort: stored.effort,
           openedBy: stored.openedBy,
           systemPrompt: stored.systemPrompt,
+          clientCapabilities,
         }),
       );
       return { stopReason: "end_turn" };

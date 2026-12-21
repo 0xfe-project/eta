@@ -77,6 +77,7 @@ export function createAcpRuntimes(
         remember: input.remember,
         mcpServers: input.mcpServers,
         hostTools: input.hostTools,
+        ask: input.ask,
         learn: (choices) => catalog.learn(id, choices),
         warn,
       });

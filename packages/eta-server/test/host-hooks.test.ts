@@ -328,6 +328,80 @@ describe("askObserve", () => {
     expect(created.session.kernel.tools.get("ask_user")).toBeDefined();
     await sessions.closeAll();
   });
+
+  it("exposes session.ask to external runtimes via SessionRuntimeInput.ask", async () => {
+    const events: string[] = [];
+    let runtimeAsk:
+      | (() =>
+          | {
+              ask: (
+                payload: { questionId: string; question: string },
+                options?: { signal?: AbortSignal },
+              ) => Promise<unknown>;
+            }
+          | undefined)
+      | undefined;
+    const sessions = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked");
+      },
+      askObserve: (meta) => (action, payload) => {
+        events.push(`${meta.agentId}:${action}:${payload.questionId}`);
+      },
+      runtimes: {
+        open: (input) => {
+          if (input.runtime !== "ext.probe") return undefined;
+          runtimeAsk = input.ask;
+          // Before openSession completes, the accessor safely yields undefined.
+          expect(input.ask?.()).toBeUndefined();
+          return {
+            models: fakeModels([]) as never,
+            delegate: {
+              run: async () => ({ status: "completed" }),
+            },
+            dispose: async () => undefined,
+          };
+        },
+      },
+    });
+    const created = await sessions.create({
+      cwd: "/work",
+      agentId: "ext",
+      runtime: "ext.probe",
+    });
+    const channel = runtimeAsk?.();
+    expect(channel).toBeDefined();
+
+    const first = channel!.ask({ questionId: "e1", question: "Proceed?" });
+    expect(events).toEqual(["ext:asked:e1"]);
+    expect(
+      created.session.ask?.answer("e1", {
+        kind: "selection",
+        selections: ["Confirm"],
+      }),
+    ).toBe(true);
+    await expect(first).resolves.toEqual({
+      kind: "selection",
+      selections: ["Confirm"],
+    });
+    expect(events).toEqual(["ext:asked:e1", "ext:answered:e1"]);
+
+    const controller = new AbortController();
+    const second = channel!.ask(
+      { questionId: "e2", question: "Cancel me?" },
+      { signal: controller.signal },
+    );
+    controller.abort();
+    await expect(second).resolves.toEqual({ kind: "none" });
+    expect(events).toEqual([
+      "ext:asked:e1",
+      "ext:answered:e1",
+      "ext:asked:e2",
+      "ext:canceled:e2",
+    ]);
+    await sessions.closeAll();
+  });
 });
 
 describe("assembleServer", () => {

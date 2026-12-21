@@ -11,6 +11,7 @@ import type { AcpAgentConfig } from "@eta/client-contracts";
 import type { AgentMessage, KernelTool } from "@eta/core";
 import type { AskObserver } from "@eta/harness";
 import type { ManagedSession, SessionManagerOptions } from "@eta/server";
+import { Buffer } from "node:buffer";
 import { realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -107,6 +108,7 @@ const stateOf = (managed: ManagedSession) => {
     effort: string;
     openedBy: string;
     systemPrompt: string | null;
+    clientCapabilities?: { elicitation?: { form?: object | null } | null };
   };
 };
 
@@ -472,6 +474,179 @@ describe("a permission request after the turn has ended", () => {
       agent.log().find((entry) => entry.method === "late-permission"),
     ).toMatchObject({ outcome: "cancelled" });
     expect(asked).toEqual([]);
+  });
+});
+
+function elicitDirective(payload: Record<string, unknown>): string {
+  return `[[elicit ${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}]]`;
+}
+
+describe("elicitation.form (elicitation/create)", () => {
+  const confirmPayload = {
+    mode: "form",
+    message: "Push to origin/main?",
+    requestedSchema: {
+      type: "object",
+      properties: { confirm: { type: "boolean", title: "Confirm" } },
+      required: ["confirm"],
+    },
+  };
+
+  it("advertises clientCapabilities.elicitation.form during initialize", async () => {
+    const { manager } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    await run(managed, "state");
+    expect(stateOf(managed).clientCapabilities?.elicitation).toEqual({
+      form: {},
+    });
+  });
+
+  it("routes boolean confirmation accept and decline through AskRegistry", async () => {
+    const { manager, agent, asked } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+
+    const first = run(managed, elicitDirective(confirmPayload));
+    await until(() => managed.session.ask!.pendingAsks().length === 1);
+    const pending1 = managed.session.ask!.pendingAsks()[0]!;
+    expect(pending1).toMatchObject({
+      question: "Push to origin/main?",
+      options: ["Confirm", "Deny"],
+      multi: false,
+    });
+    expect(
+      managed.session.ask!.answer(pending1.questionId, {
+        kind: "selection",
+        selections: ["Confirm"],
+      }),
+    ).toBe(true);
+    expect((await first).status).toBe("completed");
+    expect(transcript(managed).at(-1)).toBe(
+      'assistant:elicit:{"action":"accept","content":{"confirm":true}}',
+    );
+
+    const second = run(managed, elicitDirective(confirmPayload));
+    await until(() => managed.session.ask!.pendingAsks().length === 1);
+    const pending2 = managed.session.ask!.pendingAsks()[0]!;
+    expect(
+      managed.session.ask!.answer(pending2.questionId, { kind: "none" }),
+    ).toBe(true);
+    expect((await second).status).toBe("completed");
+    expect(transcript(managed).at(-1)).toBe(
+      'assistant:elicit:{"action":"decline"}',
+    );
+    expect(
+      agent
+        .log()
+        .filter((entry) => entry.method === "elicitation")
+        .map((entry) => entry.response),
+    ).toEqual([
+      { action: "accept", content: { confirm: true } },
+      { action: "decline" },
+    ]);
+    expect(asked.map((entry) => entry.action)).toEqual([
+      "asked",
+      "answered",
+      "asked",
+      "answered",
+    ]);
+  });
+
+  it("routes a multi-field form sequentially through AskRegistry", async () => {
+    const { manager } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    const payload = {
+      mode: "form",
+      message: "Deploy configuration",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          env: { type: "string", title: "Environment", enum: ["dev", "prod"] },
+          replicas: { type: "integer", title: "Replicas", minimum: 1 },
+        },
+        required: ["env", "replicas"],
+      },
+    };
+    const running = run(managed, elicitDirective(payload));
+    await until(() => managed.session.ask!.pendingAsks().length === 1);
+    const first = managed.session.ask!.pendingAsks()[0]!;
+    expect(first).toMatchObject({
+      question: "Deploy configuration — Environment",
+      options: ["dev", "prod"],
+      multi: false,
+    });
+    managed.session.ask!.answer(first.questionId, {
+      kind: "selection",
+      selections: ["prod"],
+    });
+    await until(
+      () =>
+        managed.session.ask!.pendingAsks().length === 1 &&
+        managed.session.ask!.pendingAsks()[0]!.questionId !== first.questionId,
+    );
+    const second = managed.session.ask!.pendingAsks()[0]!;
+    expect(second.question).toBe("Deploy configuration — Replicas");
+    managed.session.ask!.answer(second.questionId, {
+      kind: "freeform",
+      text: "3",
+    });
+    expect((await running).status).toBe("completed");
+    expect(transcript(managed).at(-1)).toBe(
+      'assistant:elicit:{"action":"accept","content":{"env":"prod","replicas":3}}',
+    );
+  });
+
+  it("aborts pending asks on $/cancel_request, turn abort, process crash, and ignores late post-turn requests", async () => {
+    const { manager, agent, asked } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+
+    // Per-request $/cancel_request from the agent.
+    const perRequest = run(
+      managed,
+      `[cancel-elicit] ${elicitDirective(confirmPayload)}`,
+    );
+    await until(() => managed.session.ask!.pendingAsks().length === 1);
+    writeFileSync(join(agent.dir, "elicit.cancel"), "");
+    expect((await perRequest).status).toBe("completed");
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+    expect(transcript(managed).at(-1)).toBe(
+      'assistant:elicit:{"action":"cancel"}',
+    );
+
+    // Turn abort from the host.
+    const abortedRun = run(managed, elicitDirective(confirmPayload));
+    await until(() => managed.session.ask!.pendingAsks().length === 1);
+    managed.session.runner.abort();
+    expect((await abortedRun).status).toBe("aborted");
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+
+    // Process crash mid-elicitation.
+    const crashingRun = run(
+      managed,
+      `[die-during-elicit] ${elicitDirective(confirmPayload)}`,
+    );
+    await until(() => managed.session.ask!.pendingAsks().length === 1);
+    writeFileSync(join(agent.dir, "elicit.die"), "");
+    expect((await crashingRun).status).toBe("failed");
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+
+    // Late post-turn elicitation is cancelled immediately without opening an ask.
+    const askedBeforeLate = asked.length;
+    expect(
+      (await run(managed, `[late-elicit] ${elicitDirective(confirmPayload)}`))
+        .status,
+    ).toBe("completed");
+    writeFileSync(join(agent.dir, "late-elicit.go"), "");
+    await until(
+      () => agent.log().find((entry) => entry.method === "late-elicitation"),
+      "the late elicitation's answer",
+    );
+    expect(
+      agent.log().find((entry) => entry.method === "late-elicitation"),
+    ).toMatchObject({ response: { action: "cancel" } });
+    expect(asked).toHaveLength(askedBeforeLate);
+    expect(asked.filter((entry) => entry.action === "canceled")).toHaveLength(
+      3,
+    );
   });
 });
 

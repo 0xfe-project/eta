@@ -155,6 +155,7 @@ export {
 export type { RuntimeIdlePolicy } from "./runtime-idle";
 export type {
   ListedRuntimes,
+  RuntimeAsk,
   RuntimeCompaction,
   RuntimeExtras,
   RuntimeListing,

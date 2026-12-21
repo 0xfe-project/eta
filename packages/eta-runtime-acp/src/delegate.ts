@@ -29,6 +29,8 @@
 import type {
   AgentCapabilities,
   ContentBlock,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   LoadSessionRequest,
   McpServer,
   NewSessionRequest,
@@ -47,8 +49,10 @@ import type {
   RunDelegate,
   RunDelegateContext,
 } from "@eta/core";
+import type { RuntimeAsk } from "@eta/server";
 import type { AcpChoices } from "./models";
 import { hostResultOf, HostTools, NO_RUN } from "@eta/runtime-kit";
+import { executeElicitationPlan, planElicitation } from "./elicitation";
 import { choicesOf, effortFor } from "./models";
 import { AcpProcess, messageOf, methods } from "./process";
 import { Translator } from "./translate";
@@ -66,6 +70,8 @@ export interface AcpDelegateOptions {
   mcpServers: readonly SessionMcpServer[] | undefined;
   /** The host's tools this session is offered, by name; read when the agent's session opens. */
   hostTools: () => readonly string[];
+  /** The session's ask channel, for ACP `elicitation/create` forms. */
+  ask?: (() => RuntimeAsk | undefined) | undefined;
   /** What a session of this agent can be set to, whenever the agent says. */
   learn: (choices: AcpChoices) => void;
   warn: (message: string) => void;
@@ -127,6 +133,29 @@ type TurnOutcome =
 const CANCELLED: RequestPermissionResponse = {
   outcome: { outcome: "cancelled" },
 };
+
+const ELICIT_CANCELLED: CreateElicitationResponse = { action: "cancel" };
+
+function waitForTurn(
+  previous: Promise<void>,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const onAbort = (): void => resolve(false);
+    signal.addEventListener("abort", onAbort, { once: true });
+    void previous.then(
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(!signal.aborted);
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(!signal.aborted);
+      },
+    );
+  });
+}
 
 /** An agent that says it wants a sign-in, in whatever words it uses. */
 export function isAuthError(error: unknown): boolean {
@@ -199,6 +228,12 @@ export class AcpDelegate implements RunDelegate {
   #translator: Translator | undefined;
   /** Aborted when the turn ends or is cancelled: a permission request after that is refused. */
   #permissions: AbortController | undefined;
+  /** Aborted when the active run ends or is aborted (for request-scoped elicitations). */
+  #runAbort: AbortController | undefined;
+  /** Aborted when the active process exits, disconnects, or is released/disposed. */
+  #processAbort: AbortController | undefined;
+  /** Serializes concurrent `elicitation/create` asks so multi-field prompts never interleave. */
+  #elicitTail: Promise<void> = Promise.resolve();
   /** The agent's running cost that the transcript has been charged. */
   #charged = 0;
   readonly #undelivered: Input[] = [];
@@ -235,6 +270,11 @@ export class AcpDelegate implements RunDelegate {
     this.#running = true;
     this.#run = context;
     this.#lastActive = Date.now();
+    const runAbort = new AbortController();
+    const onRunAbort = (): void => runAbort.abort();
+    if (context.signal.aborted) runAbort.abort();
+    else context.signal.addEventListener("abort", onRunAbort, { once: true });
+    this.#runAbort = runAbort;
     try {
       let opened: Opened;
       try {
@@ -267,6 +307,9 @@ export class AcpDelegate implements RunDelegate {
         input = inputOf(context.take({ followUps: true }));
       }
     } finally {
+      context.signal.removeEventListener("abort", onRunAbort);
+      runAbort.abort();
+      this.#runAbort = undefined;
       this.#running = false;
       this.#run = undefined;
       this.#lastActive = Date.now();
@@ -304,6 +347,8 @@ export class AcpDelegate implements RunDelegate {
       return false;
     this.#opened = undefined;
     this.#connection = undefined;
+    this.#processAbort?.abort();
+    this.#processAbort = undefined;
     this.#releasing = opened.process
       .stop()
       .catch(() => undefined)
@@ -318,6 +363,9 @@ export class AcpDelegate implements RunDelegate {
   async dispose(): Promise<void> {
     this.#disposed = true;
     this.#connection = undefined;
+    this.#processAbort?.abort();
+    this.#processAbort = undefined;
+    this.#runAbort?.abort();
     this.#permissions?.abort();
     await this.#releasing;
     const opened = this.#opened;
@@ -389,6 +437,9 @@ export class AcpDelegate implements RunDelegate {
       if (!known.process.lost) return known;
       // The process died between runs, or under the last one: this run starts another.
       this.#opened = undefined;
+      this.#connection = undefined;
+      this.#processAbort?.abort();
+      this.#processAbort = undefined;
       this.#options.warn(
         `[eta-runtime-acp] ${this.#options.runtime}: the agent process of ${this.#options.sessionId} is gone; starting another${known.process.lastWords}`,
       );
@@ -396,7 +447,9 @@ export class AcpDelegate implements RunDelegate {
     }
     const agent = this.#options.agent();
     const connection = Symbol("ACP connection");
+    const processAbort = new AbortController();
     this.#connection = connection;
+    this.#processAbort = processAbort;
     const process = await AcpProcess.start(
       {
         command: agent.command,
@@ -410,6 +463,11 @@ export class AcpDelegate implements RunDelegate {
             this.#update(notification, context.emit);
         },
         permission: async (request) => this.#permission(request),
+        elicitation: async (request, signal) =>
+          await this.#elicitation(connection, request, signal),
+        onLost: () => {
+          if (this.#connection === connection) processAbort.abort();
+        },
       },
       { warn: this.#options.warn, label: this.#options.runtime },
     );
@@ -722,5 +780,71 @@ export class AcpDelegate implements RunDelegate {
     return allow === undefined
       ? CANCELLED
       : { outcome: { outcome: "selected", optionId: allow.optionId } };
+  }
+
+  async #elicitation(
+    connection: symbol,
+    request: CreateElicitationRequest,
+    requestSignal: AbortSignal,
+  ): Promise<CreateElicitationResponse> {
+    const processAbort = this.#processAbort;
+    if (
+      this.#connection !== connection ||
+      this.#disposed ||
+      this.#opened === undefined ||
+      processAbort === undefined ||
+      processAbort.signal.aborted
+    )
+      return ELICIT_CANCELLED;
+    let scopeSignal: AbortSignal;
+    if ("sessionId" in request) {
+      const turnSignal = this.#permissions?.signal;
+      if (
+        request.sessionId !== this.#native ||
+        turnSignal === undefined ||
+        turnSignal.aborted
+      )
+        return ELICIT_CANCELLED;
+      scopeSignal = turnSignal;
+    } else {
+      const runSignal = this.#runAbort?.signal;
+      if (runSignal === undefined || runSignal.aborted) return ELICIT_CANCELLED;
+      scopeSignal = runSignal;
+    }
+    if (this.#options.ask?.() === undefined) return ELICIT_CANCELLED;
+    const plan = planElicitation(request);
+    if (!plan.ok) return plan.response;
+    const signal = AbortSignal.any([
+      requestSignal,
+      scopeSignal,
+      processAbort.signal,
+    ]);
+    if (signal.aborted) return ELICIT_CANCELLED;
+    const previous = this.#elicitTail;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.#elicitTail = previous.then(() => gate);
+    try {
+      const ready = await waitForTurn(previous, signal);
+      if (!ready || signal.aborted) return ELICIT_CANCELLED;
+      if (
+        this.#connection !== connection ||
+        this.#disposed ||
+        this.#opened === undefined
+      )
+        return ELICIT_CANCELLED;
+      const ask = this.#options.ask?.();
+      if (ask === undefined) return ELICIT_CANCELLED;
+      this.#lastActive = Date.now();
+      return await executeElicitationPlan(plan.steps, ask, {
+        signal,
+        questionIdPrefix: `elicit-${crypto.randomUUID()}`,
+      });
+    } finally {
+      this.#lastActive = Date.now();
+      release();
+    }
   }
 }

@@ -8,7 +8,7 @@ Unified pending-items queue (`NextInboxPage` + `NextInboxPreview`) for resolving
 - `filter-and-keys`: calm `312px` `role="listbox"` rail with short filter segments + `SegOption.meta` tabular counts (`All · Ask · Tasks · System` / `全部 · 提问 · 任务 · 提案`), sibling `24×24px` `↗` row trigger, `j`/`k` and `Up`/`Down` selection, `o` to open deliverable PR, `1–9` option keys, `Cmd/Ctrl+Enter` primary resolution, and `Enter` to open the source target.
 - `structured-pr-deliverables`: `InboxDeliverablesStrip` (`next-inbox-deliverables`) fed by `BoardTaskDetail.pullRequests` (`workspace.branch` / `github_pr` watch probe + `finish_task` summary fallback) with state glyph, `#number` / `repo#number`, title, `head → base`, `+add −del`, expandable CI checks drawer, compact `#number ✓` badge on `InboxListRow`, inline `20px` `#number` chips in `NextMarkdown`, and collapsed `Referenced` caption for historical/superseded PRs.
 - `pinned-triage-dock`: flush `44px` preview header with `< 1/N >` queue stepper and secondary `Open` action, plus a pinned bottom Triage Dock (`next-inbox-triage-dock`) holding one primary CTA per variant. For `review` and `blocked` tasks, the dock offers safe actions (`Mark Done`, `Open task`, `Rerun` with confirmation, and native `Share` when `Share.available()` is true, with native `Share` also on deliverable PR rows) with no inline send-back/rework input box.
-- `inline-resolution`: `inbox.answer`, approve/reject Captain proposal, confirm/discard task draft, mark task done, and mark routine seen (plus batch mark-routines-read button).
+- `inline-resolution`: `inbox.answer`, approve/reject Captain proposal, confirm/discard task draft, mark task done, and mark routine seen (plus batch mark-routines-read button). ACP `elicitation.form` (`elicitation/create`) prompts route here as `question` items via `session.ask` (`SessionRuntimeInput.ask`).
 - `per-item-isolation`: independent preview loading and error/retry states per item.
 
 ## How to get to it (user POV)
@@ -31,3 +31,4 @@ bun run --cwd apps/client test test/next-inbox-tasks.test.tsx
 - `inbox.answer` rejects empty `freeform` strings or empty `selections` arrays.
 - `Up`/`Down`/`Enter` shortcuts use `when: "notEditing"` and pause under open modals; typing inside an answer input must not change selection.
 - Host restarts expire pending questions (`expirePending`); one failing item preview must isolate retry without breaking sibling rows.
+- ACP `session/request_permission` remains auto-approved (`allow_once` / `allow_always`) and never opens an Inbox card; only ACP `elicitation.form` (`elicitation/create`) creates Inbox questions (and cancels them on turn stop, `$/cancel_request`, or agent exit).
