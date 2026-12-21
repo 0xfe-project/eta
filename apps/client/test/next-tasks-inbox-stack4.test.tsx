@@ -108,6 +108,7 @@ test("NextTasksPage supports Plan DAG view, Board drag-and-drop -> TaskRunConfir
   // 3. Return/Rework modal on in_review task-802 posts comment + updates status to in_progress.
   await app.press("id:next-board-card-task-802");
   await app.waitFor("id:next-task-detail-return-btn");
+  expect(app.layout("id:next-task-detail-pane")!.height).toBeGreaterThan(600);
   await app.press("id:next-task-detail-return-btn");
   await app.waitFor("id:next-task-return-modal");
   await app.type("id:next-task-return-input", "Fix dark border contrast");
