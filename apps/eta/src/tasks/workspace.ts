@@ -176,16 +176,13 @@ export async function prepareWorktree(
   const branch = branchOf(input.number);
   const base = input.base?.trim();
   const hasBase = base !== undefined && base !== "";
-  const noCommits = shellQuote(noCommitsMessage(input.projectPath));
   const verifyCommit = hasBase
     ? [
         `    if ! git rev-parse --verify ${shellQuote(`${base}^{commit}`)} >/dev/null 2>&1; then`,
-        `      git rev-parse --verify HEAD >/dev/null 2>&1 || { echo ${noCommits} >&2; exit 3; }`,
+        `      git rev-parse --verify HEAD >/dev/null 2>&1 || exit 6`,
         `    fi`,
       ]
-    : [
-        `    git rev-parse --verify HEAD >/dev/null 2>&1 || { echo ${noCommits} >&2; exit 3; }`,
-      ];
+    : [`    git rev-parse --verify HEAD >/dev/null 2>&1 || exit 6`];
   const script = [
     `cd ${shellQuote(input.projectPath)} || { echo ${shellQuote(`no such directory: ${input.projectPath}`)} >&2; exit 2; }`,
     `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo ${shellQuote(`${input.projectPath} is not a git repository, so its tasks can only run in local mode`)} >&2; exit 3; }`,
@@ -206,6 +203,9 @@ export async function prepareWorktree(
     `printf '%s\\n%s' "$wt" "$prefix"`,
   ].join("\n");
   const result = await transport.run(script, { timeoutMs: TIMEOUT_MS });
+  if (result.code === 6) {
+    throw new Error(noCommitsMessage(input.projectPath));
+  }
   if (result.code !== 0) {
     throw new Error(
       result.stderr.trim() ||
