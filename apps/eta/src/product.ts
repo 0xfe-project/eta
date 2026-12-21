@@ -8,6 +8,7 @@ import type {
 } from "@eta/client-contracts";
 import type { AssistantMessage } from "@eta/core";
 import type { McpHostOptions } from "@eta/daemon";
+import type { EtaPlatformPromptInfo } from "@eta/harness";
 import type { Places } from "@eta/places";
 import type { ChannelFile } from "@eta/plugin-sdk";
 import type { AcpRuntimes } from "@eta/runtime-acp";
@@ -424,6 +425,12 @@ export interface Product {
   mount: (server: AssembledServer) => Promise<void>;
   /** Skill directories an agent's sessions have beyond the ones found in their directories. */
   readonly skillDirsFor: (meta: SessionMeta) => readonly string[];
+  /** Skill directories contributed by always-on built-in plugins (`eta-platform`). */
+  readonly builtinSkillDirsFor: (meta: SessionMeta) => readonly string[];
+  /** Concise baseline rules and resolved skill manifest for `<platform>`. */
+  readonly etaPlatformFor: (
+    meta: SessionMeta,
+  ) => Promise<EtaPlatformPromptInfo | undefined>;
   /** What a session on an external runtime gets from the agent's plugins. */
   readonly runtimeExtrasFor: (meta: SessionMeta) => Promise<RuntimeExtras>;
   /** MCP on this machine (servers, credentials, sign-ins). */
@@ -1136,6 +1143,7 @@ export function createProduct(options: {
     agents,
     machines,
     hub,
+    home: options.home ?? homedir(),
     changed: () => {
       wire?.pushNow("plugins");
       wire?.pushNow("agents");
@@ -2444,6 +2452,8 @@ export function createProduct(options: {
     baseSystemPromptFor: () => captain.basePrompt(),
     generated,
     skillDirsFor: (meta) => plugins.skillDirsFor(meta),
+    builtinSkillDirsFor: () => plugins.builtinSkillDirs(),
+    etaPlatformFor: (meta) => plugins.etaPlatformFor(meta),
     runtimeExtrasFor: (meta) => plugins.runtimeExtrasFor(meta),
     mcp,
     fetch: async (request) => {
@@ -2579,6 +2589,7 @@ export function createProduct(options: {
         "usage",
         "diagnostics",
         "data",
+        "upgrade",
         "plugins",
         "mcp",
         "skills",
@@ -2893,7 +2904,7 @@ export function createProduct(options: {
                   conversations
                     .participants(conversation.id)
                     .flatMap((participant) =>
-                      plugins.skillDirsFor({
+                      plugins.installedSkillDirsFor({
                         agentId: participant.agentId,
                       } as SessionMeta),
                     ),
@@ -2905,6 +2916,7 @@ export function createProduct(options: {
                 cwd,
                 home,
                 extraDirs,
+                builtinDirs: plugins.builtinSkillDirs(),
                 warn,
               });
               return skills.map(({ name, description, source }) => ({

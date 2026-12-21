@@ -85,6 +85,11 @@ describe("the generated table", () => {
 
     const text = readFileSync(join(out, "embedded.ts"), "utf8");
     expect(text).toContain('"migrations/0001-agents.sql"');
+    expect(text).toContain('"builtin-plugins/eta-platform/plugin.json"');
+    expect(text).toContain(
+      '"builtin-plugins/eta-platform/skills/artifact-report/SKILL.md"',
+    );
+    expect(text).toMatch(/"builtin-plugins":"[0-9a-f]{16}"/);
     expect(text).toContain('"web/index.html"');
     // The page without the gzip copies the host can make itself.
     expect(text).toContain('"web/app.js"');
@@ -151,22 +156,55 @@ describe("a compiled executable", () => {
     const big = "daemon build\n".repeat(200_000);
     const plain = join(dir, "build");
     writeFileSync(plain, big);
+    const builtinSkill = join(
+      dir,
+      "builtin-plugins",
+      "eta-platform",
+      "skills",
+      "artifact-report",
+      "SKILL.md",
+    );
+    const builtinManifest = join(
+      dir,
+      "builtin-plugins",
+      "eta-platform",
+      "plugin.json",
+    );
+    mkdirSync(
+      join(dir, "builtin-plugins", "eta-platform", "skills", "artifact-report"),
+      {
+        recursive: true,
+      },
+    );
+    writeFileSync(builtinManifest, '{"name":"eta-platform"}');
+    writeFileSync(builtinSkill, "---\nname: artifact-report\n---\nReport.");
+    const builtinFiles = filesIn(
+      join(dir, "builtin-plugins"),
+      "builtin-plugins",
+    );
     const files = [
       ...filesIn(page, "web"),
+      ...builtinFiles,
       { name: "tool/run", path: tool },
       // Compressed as the build compresses CLIProxyAPI: the table says what it unpacks to.
       await compressed(plain, "tool", join(dir, "zst")),
     ];
     writeFileSync(
       join(dir, "embedded.ts"),
-      embeddedModule(files, { tool: "cafe" }, RESOURCES),
+      embeddedModule(
+        files,
+        { tool: "cafe", "builtin-plugins": digestOf(builtinFiles) },
+        RESOURCES,
+      ),
     );
     writeFileSync(
       join(dir, "entry.ts"),
       `import "./embedded.ts";
 import { readFileSync } from "node:fs";
-import { embeddedFiles, resource, resourceNames, unpack } from ${JSON.stringify(RESOURCES)};
+import { join } from "node:path";
+import { builtinPluginsDir, embeddedFiles, resource, resourceNames, unpack } from ${JSON.stringify(RESOURCES)};
 const dataDir = process.argv[2];
+const builtinRoot = dataDir === undefined ? undefined : await builtinPluginsDir(dataDir);
 console.log(JSON.stringify({
   names: resourceNames("web"),
   index: resource("web/index.html"),
@@ -175,6 +213,9 @@ console.log(JSON.stringify({
   web: Object.keys(embeddedFiles("web") ?? {}),
   run: dataDir === undefined ? undefined : await unpack(dataDir, "tool/run"),
   build: dataDir === undefined ? undefined : await unpack(dataDir, "tool/build.zst"),
+  builtinRoot,
+  builtinManifest: builtinRoot === undefined ? undefined : readFileSync(join(builtinRoot, "eta-platform", "plugin.json"), "utf8"),
+  builtinSkill: builtinRoot === undefined ? undefined : readFileSync(join(builtinRoot, "eta-platform", "skills", "artifact-report", "SKILL.md"), "utf8"),
 }));
 `,
     );
@@ -237,13 +278,24 @@ console.log(JSON.stringify({
         ]);
         expect(stderr).toBe("");
         expect(code).toBe(0);
-        return JSON.parse(stdout) as { run: string; build: string };
+        return JSON.parse(stdout) as {
+          run: string;
+          build: string;
+          builtinRoot: string;
+          builtinManifest: string;
+          builtinSkill: string;
+        };
       }),
     );
     const dir = join(dataDir, "unpacked", "tool-cafe");
     for (const report of reports) {
       expect(report.run).toBe(join(dir, "run"));
       expect(report.build).toBe(join(dir, "build"));
+      expect(report.builtinRoot).toMatch(
+        /unpacked[\\/]builtin-plugins-[0-9a-f]{16}$/,
+      );
+      expect(report.builtinManifest).toBe('{"name":"eta-platform"}');
+      expect(report.builtinSkill).toContain("artifact-report");
     }
     expect(readdirSync(dir).sort()).toEqual(["build", "run"]);
     expect(readFileSync(join(dir, "build"), "utf8")).toBe(

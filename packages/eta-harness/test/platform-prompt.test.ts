@@ -474,3 +474,72 @@ describe("the wait_external paragraph", () => {
     }
   });
 });
+
+describe("the Eta Platform section", () => {
+  const eta = { ...base, memoryExists: true };
+  const runtime = { configPath: base.configPath };
+  const etaPlatform = {
+    baseline: [
+      "Always active in Eta sessions; read detailed skill files on demand.",
+    ],
+    skills: [
+      {
+        name: "artifact-report",
+        description: "Read only when creating an HTML report artifact.",
+        location: "/override/skills/artifact-report/SKILL.md",
+      },
+    ],
+  };
+
+  it("renders concise baseline rules and dynamic skill manifest in both eta and runtime prompts without body bloat", () => {
+    for (const text of [
+      renderPlatformBlock({ ...eta, etaPlatform }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["publish_artifact"],
+        etaPlatform,
+      }),
+    ]) {
+      expect(text).toContain("Eta Platform (built-in plugin `eta-platform`):");
+      expect(text).toContain(
+        "- Always active in Eta sessions; read detailed skill files on demand.",
+      );
+      expect(text).toContain("`artifact-report`");
+      expect(text).toContain("/override/skills/artifact-report/SKILL.md");
+      expect(text).toContain(
+        "Read only when creating an HTML report artifact.",
+      );
+      expect(text).not.toContain("grid-template-columns");
+      expect(text.endsWith("</platform>")).toBe(true);
+    }
+  });
+
+  it("omits location when absent (e.g. remote daemon) and omits section when etaPlatform is empty or absent", () => {
+    const remoteText = renderRuntimePlatformBlock({
+      tools: [],
+      etaPlatform: {
+        baseline: ["Baseline rule."],
+        skills: [
+          {
+            name: "artifact-report",
+            description: "Report formatting rules.",
+          },
+        ],
+      },
+    });
+    expect(remoteText.startsWith("<platform>")).toBe(true);
+    expect(remoteText).toContain(
+      "- `artifact-report`: Report formatting rules.",
+    );
+    expect(remoteText).not.toContain("(`");
+
+    expect(renderPlatformBlock(eta)).not.toContain("Eta Platform");
+    expect(renderRuntimePlatformBlock({ tools: [] })).toBe("");
+    expect(
+      renderRuntimePlatformBlock({
+        tools: [],
+        etaPlatform: { baseline: ["   "], skills: [] },
+      }),
+    ).toBe("");
+  });
+});

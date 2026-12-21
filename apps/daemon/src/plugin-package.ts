@@ -161,6 +161,8 @@ export interface PluginPackage {
   bindings: Record<string, PluginServerBinding>;
   /** Commands it needs on a machine; only ever a hint. */
   requires: string[];
+  /** Concise baseline rules injected upfront into `<platform>` for built-in plugins. */
+  baseline: string[];
 }
 
 const isPlain = (value: unknown): value is Record<string, unknown> =>
@@ -1018,16 +1020,22 @@ function parseExtension(
   extraFields: readonly PluginField[] = [],
 ): Pick<
   PluginPackage,
-  "fields" | "configProblems" | "bindings" | "requires" | "servers"
+  "fields" | "configProblems" | "bindings" | "requires" | "baseline" | "servers"
 > {
-  const empty = { fields: [], configProblems: [], bindings: {}, requires: [] };
+  const empty = {
+    fields: [],
+    configProblems: [],
+    bindings: {},
+    requires: [],
+    baseline: [],
+  };
   if (raw === undefined) return { ...empty, servers };
   if (!isPlain(raw)) {
     reports.push(`extensions.${ETA_EXTENSION} is not an object; ignored`);
     return { ...empty, servers };
   }
   for (const key of Object.keys(raw))
-    if (!["config", "mcp", "requires"].includes(key))
+    if (!["config", "mcp", "requires", "baseline"].includes(key))
       reports.push(`extensions.${ETA_EXTENSION}.${key} is unknown; ignored`);
   const { fields, problems: configProblems } = parseConfigFields(raw.config);
   const known = new Set([
@@ -1045,6 +1053,20 @@ function parseExtension(
     )
       requires = raw.requires;
     else reports.push("requires must be a list of command names; ignored");
+  }
+
+  let baseline: string[] = [];
+  if (raw.baseline !== undefined) {
+    if (typeof raw.baseline === "string") {
+      const trimmed = raw.baseline.trim();
+      baseline = trimmed === "" ? [] : [trimmed];
+    } else if (isStrings(raw.baseline)) {
+      baseline = raw.baseline
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+    } else {
+      reports.push("baseline must be a string or list of strings; ignored");
+    }
   }
 
   const bindings: Record<string, PluginServerBinding> = {};
@@ -1087,6 +1109,7 @@ function parseExtension(
     configProblems,
     bindings,
     requires,
+    baseline,
     servers: servers.filter((server) => !broken.has(server.name)),
   };
 }

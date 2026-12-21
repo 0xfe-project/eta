@@ -562,6 +562,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         : { fileWatch: options.fileWatch }),
       ...(options.watch === undefined ? {} : { watch: options.watch }),
     });
+    let ready = false;
     const web = createWebRoutes(options.webDir);
     server = await assembleServer({
       dataDir: options.dataDir,
@@ -578,6 +579,11 @@ export async function startHost(options: HostOptions): Promise<Host> {
       // A browser the gate refused still gets the page, which asks for the token itself. A
       // wrong `/?token=` stays refused, so the one who sent it sees why.
       authorize: (request) => {
+        if (!ready) {
+          const { pathname } = new URL(request.url);
+          if (pathname === "/up" || pathname === "/ws")
+            return new Response("starting", { status: 503 });
+        }
         const refused = access.authorize(request);
         if (
           refused?.status !== 401 ||
@@ -603,6 +609,8 @@ export async function startHost(options: HostOptions): Promise<Host> {
       // and, from each of its features, tools, tool middleware and an ear for questions.
       agentPromptFor: product.engine.agentPromptFor,
       skillDirsFor: product.skillDirsFor,
+      builtinSkillDirsFor: product.builtinSkillDirsFor,
+      etaPlatformFor: product.etaPlatformFor,
       runtimeExtrasFor: product.runtimeExtrasFor,
       mcpFor: product.mcp.host.sessionMcp,
       ...product.sessionHooks,
@@ -628,6 +636,26 @@ export async function startHost(options: HostOptions): Promise<Host> {
     });
     try {
       await product.mount(server);
+      // After the server: it has applied the network settings, which the gateway's own
+      // requests to the providers then inherit.
+      if (options.llm !== undefined && options.llm !== false) {
+        llm = await openLlm({
+          ...(options.llm === true ? {} : options.llm),
+          dataDir: options.dataDir,
+          models: gatewayModels,
+          warn,
+        });
+        if (llm !== undefined) {
+          const { gateway } = llm;
+          await new Promise<void>((resolve) => {
+            server.mount(
+              "llm",
+              llmPlugin({ gateway, models: gatewayModels, warn }, resolve),
+            );
+          });
+        }
+      }
+      ready = true;
       // Not awaited: the gate is already on, and a failing reconcile (a certificate still being
       // issued, an unreachable tailnet) can take over a minute; the host must not wait for it.
       // `product.remoteAccess.idle()` settles when it is done.
@@ -670,25 +698,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
           if (tunnel.mode === "quick" && tunnel.url !== undefined) {
             revokeQuickTunnelOrigin = access.allowOrigin(tunnel.url);
           }
-        }
-      }
-      // After the server: it has applied the network settings, which the gateway's own
-      // requests to the providers then inherit.
-      if (options.llm !== undefined && options.llm !== false) {
-        llm = await openLlm({
-          ...(options.llm === true ? {} : options.llm),
-          dataDir: options.dataDir,
-          models: gatewayModels,
-          warn,
-        });
-        if (llm !== undefined) {
-          const { gateway } = llm;
-          await new Promise<void>((resolve) => {
-            server.mount(
-              "llm",
-              llmPlugin({ gateway, models: gatewayModels, warn }, resolve),
-            );
-          });
         }
       }
     } catch (error) {

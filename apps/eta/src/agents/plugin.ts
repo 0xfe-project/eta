@@ -34,6 +34,7 @@ import {
   isAgentRuntime,
   isExternalRuntime,
 } from "@eta/client-contracts";
+import { ETA_PLATFORM_PLUGIN } from "../plugins/registry";
 import { Args, productPlugin, publish } from "../wire";
 import {
   checkExternalMachineChange,
@@ -113,7 +114,9 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
       model: agent.model,
       thinkingLevel: agent.thinkingLevel,
       machineId: agent.machineId,
-      plugins: plugins.rows.enabled(agent.id),
+      plugins: plugins.rows
+        .enabled(agent.id)
+        .filter((name) => name !== ETA_PLATFORM_PLUGIN),
       skippedPlugins: plugins.skipped(agent.id),
       systemRole: agent.systemRole,
       avatarSeed: agent.avatarSeed,

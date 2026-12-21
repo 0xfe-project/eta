@@ -5,7 +5,7 @@
 ## Sub-features
 
 - `rich-editor`: `EtaEditor` Markdown lists, code fences, paste blocks, and quote selection from stream text.
-- `recipients-mentions`: sticky recipient bar plus `@` member/agent (always including `@Captain` in groups with lazy join on send, without adding Captain to sticky pills beforehand), skill, and project file mentions; `#` board task suggestions; and `/` start-of-line or inline session skill completion (`Skills` / `技能` header, inserting `/<skill-name> ` while excluding URLs like `https://...` and paths like `./foo`, `../bar`, `a/b`, or `/home/user`).
+- `recipients-mentions`: sticky recipient bar plus `@` member/agent (always including `@Captain` in groups with lazy join on send, without adding Captain to sticky pills beforehand), skill (always including built-in `eta-platform` skills with silent non-disableable `project > user > installed plugin > builtin` override), and project file mentions; `#` board task suggestions; and `/` start-of-line or inline session skill completion (`Skills` / `技能` header, inserting `/<skill-name> ` while excluding URLs like `https://...` and paths like `./foo`, `../bar`, `a/b`, or `/home/user`).
 - `attachments`: `+` file/image picker and clipboard image paste (`MAX_ATTACHMENTS`).
 - `held-outbox`: `NextHeldMessages` live queued-messages card and failed-outbox retry/discard controls.
 - `blocked-and-drafts`: archived/empty blocked banner (`next-composer-blocked`) and per-conversation `Storage` drafts (`eta.composer.v2.*`).
@@ -36,3 +36,4 @@ bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
 - On Android, desktop, and web, `createComposerAccessoryId` returns `undefined` and `NextComposerAccessory` renders nothing; native 120Hz UIKit keyboard tracking requires an iOS/iPadOS device or Simulator.
 - Unmatched `/` queries close the popover cleanly (no empty `missed` state) so `Enter` sends normally; `/` also avoids false triggers after `:` or `.` or when the query contains another `/`.
 - `@` project files are fetched via `projectsApi.queries.files` each time that menu opens, not on each keystroke and not once per composer. A new unignored file shows on the next open. Gitignored paths stay out, and the host still returns at most 2000 shallow-first paths. A failed refresh keeps the cached list already shown; with no project id yet, the open does not latch, so a later open still asks.
+- Built-in `eta-platform` skills (such as `artifact-report`) are always present via `conversations.skills`, and same-named overrides cannot hide or disable them with `disable-model-invocation: true`.

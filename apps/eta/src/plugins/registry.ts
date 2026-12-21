@@ -29,11 +29,18 @@ import {
   pluginHash,
   pluginSignature,
 } from "@eta/daemon";
+import { builtinPluginsDir } from "../resources";
 import { cleanPath, fetchInto, isAt, resolveRev, sourceDir } from "./git";
+
+export const ETA_PLATFORM_PLUGIN = "eta-platform";
+
+export type RegistryPluginSource =
+  | PluginSource
+  | { kind: "built-in"; path: string };
 
 export interface PluginEntry {
   name: string;
-  source: PluginSource;
+  source: RegistryPluginSource;
   dir: string;
   /** Its contents' hash; undefined when it could not be read. */
   hash?: string;
@@ -74,6 +81,7 @@ function isServerPlugin(dir: string): boolean {
 }
 
 export class PluginRegistry {
+  readonly #dataDir: string;
   readonly #root: string;
   readonly #sources: string;
   readonly #rows: PluginRows;
@@ -91,12 +99,20 @@ export class PluginRegistry {
     changed: () => void;
     warn: (message: string) => void;
   }) {
+    this.#dataDir = options.dataDir;
     this.#root = join(options.dataDir, "plugins");
     this.#sources = join(options.dataDir, "plugin-sources");
     this.#rows = options.rows;
     this.#changed = options.changed;
     this.#warn = options.warn;
     mkdirSync(this.#root, { recursive: true });
+  }
+
+  #isBuiltin(name: string): boolean {
+    return (
+      name === ETA_PLATFORM_PLUGIN ||
+      this.#entries.get(name)?.source.kind === "built-in"
+    );
   }
 
   entries(): PluginEntry[] {
@@ -116,7 +132,21 @@ export class PluginRegistry {
   }
 
   async #scan(): Promise<void> {
-    const found: { dir: string; source: PluginSource; key: string }[] = [];
+    const found: { dir: string; source: RegistryPluginSource; key: string }[] =
+      [];
+    const builtinRoot = await builtinPluginsDir(this.#dataDir);
+    if (existsSync(builtinRoot)) {
+      for (const name of readdirSync(builtinRoot).sort()) {
+        if (name.startsWith(".")) continue;
+        const dir = join(builtinRoot, name);
+        if (statSync(dir, { throwIfNoEntry: false })?.isDirectory())
+          found.push({
+            dir,
+            source: { kind: "built-in", path: dir },
+            key: name,
+          });
+      }
+    }
     for (const name of readdirSync(this.#root).sort()) {
       if (name === DATA_DIR || name.startsWith(".")) continue;
       const dir = join(this.#root, name);
@@ -172,7 +202,7 @@ export class PluginRegistry {
 
   async #entryOf(
     dir: string,
-    source: PluginSource,
+    source: RegistryPluginSource,
     key: string,
   ): Promise<PluginEntry> {
     let signature: string;
@@ -190,7 +220,7 @@ export class PluginRegistry {
 
   async #load(
     dir: string,
-    source: PluginSource,
+    source: RegistryPluginSource,
     key: string,
   ): Promise<PluginEntry> {
     try {
@@ -271,7 +301,8 @@ export class PluginRegistry {
     name: string,
   ): { row: GitSourceRow; colliding: boolean } | undefined {
     const entry = this.#entries.get(name);
-    if (entry?.source.kind === "local") return undefined;
+    if (entry?.source.kind === "local" || entry?.source.kind === "built-in")
+      return undefined;
     const direct = this.#rows.source(name);
     if (direct !== undefined) return { row: direct, colliding: false };
     if (name.endsWith("@git")) {
@@ -300,7 +331,10 @@ export class PluginRegistry {
     pinnedSha?: string,
   ): Promise<string> {
     const { row, name } = await this.#fetched({ repo, rev, path }, pinnedSha);
-    if (this.#entries.has(name) && this.#rows.source(name) === undefined)
+    if (
+      this.#isBuiltin(name) ||
+      (this.#entries.has(name) && this.#rows.source(name) === undefined)
+    )
       throw new PluginError(`a plugin named ${name} already exists`);
     this.#rows.saveSource({ ...row, name });
     await this.refresh();
@@ -309,6 +343,8 @@ export class PluginRegistry {
 
   /** Resolve `rev` anew. A repository that renamed the plugin is refused, not followed. */
   async update(name: string): Promise<void> {
+    if (this.#isBuiltin(name))
+      throw new PluginError(`${name} is built in and cannot be updated`);
     const found =
       this.#gitSourceOf(name) ??
       (() => {
@@ -332,6 +368,8 @@ export class PluginRegistry {
   }
 
   async remove(name: string): Promise<void> {
+    if (this.#isBuiltin(name))
+      throw new PluginError(`${name} is built in and cannot be removed`);
     const found = this.#gitSourceOf(name);
     if (found === undefined) throw new PluginError(`${name} is not from git`);
     const { row: source, colliding } = found;

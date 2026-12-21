@@ -30,7 +30,7 @@ import type {
   CompactionSummarizer,
   KernelModels,
 } from "@eta/core";
-import type { MemorySessionKind } from "@eta/harness";
+import type { EtaPlatformPromptInfo, MemorySessionKind } from "@eta/harness";
 import type { ChannelAdaptersApi } from "@eta/plugin-sdk";
 import type { ProvidersPluginOptions } from "./bundled/providers";
 import type { RemoteSessions } from "./bundled/sessions";
@@ -144,6 +144,15 @@ export interface AssembleOptions {
   /** Skill directories a session has beyond the ones found in its directories: its plugins'. */
 
   skillDirsFor?: ((meta: SessionMeta) => readonly string[]) | undefined;
+  builtinSkillDirsFor?: ((meta: SessionMeta) => readonly string[]) | undefined;
+  etaPlatformFor?:
+    | ((
+        meta: SessionMeta,
+      ) =>
+        | EtaPlatformPromptInfo
+        | undefined
+        | Promise<EtaPlatformPromptInfo | undefined>)
+    | undefined;
   runtimeExtrasFor?: SessionManagerOptions["runtimeExtrasFor"] | undefined;
   toolMiddleware?: SessionManagerOptions["toolMiddleware"] | undefined;
   askObserve?: SessionManagerOptions["askObserve"] | undefined;
@@ -479,14 +488,16 @@ export async function assembleServer(
         cwd: meta.cwd,
         home: options.home ?? homedir(),
         extraDirs: options.skillDirsFor?.(meta),
+        builtinDirs: options.builtinSkillDirsFor?.(meta),
         warn,
       });
     },
     // The platform briefing: the words are the harness's, these are this app's paths. It is what
     // lets the agent change its own setup instead of asking a human where things go.
-    platformFor: (meta) => {
+    platformFor: async (meta) => {
       const home = options.home ?? homedir();
       const memoryEnabled = options.memoryEnabledFor?.(meta) ?? true;
+      const etaPlatform = await options.etaPlatformFor?.(meta);
       return {
         cwd: meta.cwd,
         home,
@@ -498,6 +509,7 @@ export async function assembleServer(
         memoryExists:
           memoryEnabled && existsSync(join(meta.cwd, ".eta", "MEMORY.md")),
         ...(memoryEnabled ? {} : { memoryPaused: true }),
+        ...(etaPlatform === undefined ? {} : { etaPlatform }),
       };
     },
     // The project's memory, read and written through the session's own filesystem, and the

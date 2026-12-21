@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildsIn } from "../src/machines/builds";
 import {
+  builtinPluginsDir,
   embeddedFiles,
   embedResources,
   resource,
@@ -32,11 +33,55 @@ afterEach(() => {
 });
 
 describe("resource", () => {
-  it("is the checkout's file when run from source", () => {
+  it("is the checkout's file when run from source", async () => {
     const name = "migrations/0001-agents.sql";
     expect(resourceNames("migrations")).toContain(name);
     expect(readFileSync(resource(name), "utf8")).toContain("CREATE TABLE");
+    const emptyDataDir = await tempDir("eta-empty-data-");
+    const pluginsDir = await builtinPluginsDir(emptyDataDir);
+    expect(
+      existsSync(
+        join(
+          pluginsDir,
+          "eta-platform",
+          "skills",
+          "artifact-report",
+          "SKILL.md",
+        ),
+      ),
+    ).toBe(true);
+    expect(existsSync(join(emptyDataDir, "unpacked"))).toBe(false);
     expect(() => resource("nothing.txt")).toThrow(/no resource/);
+  });
+
+  it("unpacks builtin-plugins into <dataDir>/unpacked/builtin-plugins-<digest> when embedded", async () => {
+    const carried = await tempDir("eta-builtin-carried-");
+    const dataDir = await tempDir("eta-builtin-data-");
+    const manifestSrc = join(carried, "plugin.json");
+    const skillSrc = join(carried, "SKILL.md");
+    writeFileSync(manifestSrc, '{"name":"eta-platform"}');
+    writeFileSync(skillSrc, "---\nname: artifact-report\n---\nReport.");
+    embedResources({
+      files: {
+        "builtin-plugins/eta-platform/plugin.json": manifestSrc,
+        "builtin-plugins/eta-platform/skills/artifact-report/SKILL.md":
+          skillSrc,
+      },
+      digests: { "builtin-plugins": "deadbeef12345678" },
+    });
+    const root = await builtinPluginsDir(dataDir);
+    expect(root).toBe(
+      join(dataDir, "unpacked", "builtin-plugins-deadbeef12345678"),
+    );
+    expect(
+      readFileSync(join(root, "eta-platform", "plugin.json"), "utf8"),
+    ).toBe('{"name":"eta-platform"}');
+    expect(
+      readFileSync(
+        join(root, "eta-platform", "skills", "artifact-report", "SKILL.md"),
+        "utf8",
+      ),
+    ).toContain("artifact-report");
   });
 
   it("carries no page and no daemons when run from source", () => {

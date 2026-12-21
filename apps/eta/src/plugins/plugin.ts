@@ -623,7 +623,11 @@ export function pluginsPlugin(
             if (installed !== undefined) {
               const found = plugins.registry
                 .entries()
-                .find((entry) => entry.name === installed)?.plugin;
+                .find(
+                  (entry) =>
+                    entry.source.kind !== "built-in" &&
+                    entry.name === installed,
+                )?.plugin;
               const own =
                 found?.manifest.logo === undefined
                   ? null

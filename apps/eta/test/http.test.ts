@@ -5,6 +5,7 @@ import { connect as dial } from "node:net";
 import { join } from "node:path";
 import { brotliCompressSync, gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
+import { filesIn } from "../scripts/embed";
 import { embedResources, resource, resourceNames } from "../src/resources";
 import { connect } from "./support/client";
 import { fakeWeb, testHost } from "./support/host";
@@ -179,15 +180,23 @@ describe("a file the web build compressed", () => {
     const migrations = Object.fromEntries(
       resourceNames("migrations").map((name) => [name, resource(name)]),
     );
+    const builtinPluginsDir = resource("builtin-plugins");
+    const builtinPlugins = Object.fromEntries(
+      filesIn(builtinPluginsDir, "builtin-plugins").map((file) => [
+        file.name,
+        file.path,
+      ]),
+    );
     embedResources({
       files: {
         ...migrations,
+        ...builtinPlugins,
         "web/index.html": join(dir, "index.html"),
         "web/index.html.br": join(dir, "index.html.br"),
         "web/app.js": join(dir, "app.js"),
         "web/app.js.br": join(dir, "app.js.br"),
       },
-      digests: {},
+      digests: { "builtin-plugins": "testbuiltin00001" },
     });
     try {
       const host = await testHost();
@@ -268,15 +277,22 @@ describe("the page a compiled host carries", () => {
     const migrations = Object.fromEntries(
       resourceNames("migrations").map((name) => [name, resource(name)]),
     );
+    const builtinPlugins = Object.fromEntries(
+      filesIn(resource("builtin-plugins"), "builtin-plugins").map((file) => [
+        file.name,
+        file.path,
+      ]),
+    );
     embedResources({
       files: {
         ...migrations,
+        ...builtinPlugins,
         "web/index.html": join(dir, "index.html"),
         "web/assets/app-abc123.js": join(dir, "assets", "app-abc123.js"),
         "web/sw.js": join(dir, "sw.js"),
         "web/BUILD": join(dir, "BUILD"),
       },
-      digests: {},
+      digests: { "builtin-plugins": "testbuiltin00001" },
     });
   }
 
@@ -325,5 +341,25 @@ describe("the page a compiled host carries", () => {
     const host = await testHost({ webDir: dir });
     const response = await fetch(`http://127.0.0.1:${host.port}/version`);
     expect(await response.text()).toBe("from-the-directory");
+  });
+});
+
+describe("readiness gate", () => {
+  it("answers /up only after upgrade.check is mounted on /ws", async () => {
+    const host = await testHost();
+    const up = await fetch(`http://127.0.0.1:${host.port}/up`);
+    expect(up.status).toBe(200);
+    expect(await up.text()).toBe("ok");
+
+    const client = await connect(`ws://127.0.0.1:${host.port}/ws`);
+    try {
+      await client.hello();
+      const result = (await client.call("upgrade", "check", {})) as {
+        version: string;
+      };
+      expect(typeof result.version).toBe("string");
+    } finally {
+      client.close();
+    }
   });
 });

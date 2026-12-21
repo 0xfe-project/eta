@@ -131,6 +131,7 @@ export function pluginSessionTools(deps: {
             `Plugin ${args.plugin} is not enabled for this agent, or needs configuring first. Enabled: ${
               deps.plugins
                 .active(agentId)
+                .filter((entry) => entry.source.kind !== "built-in")
                 .map((entry) => entry.name)
                 .join(", ") || "none"
             }.`,

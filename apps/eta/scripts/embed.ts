@@ -31,7 +31,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 
 /** The directories whose files are unpacked; `resources.ts` names their directories by digest. */
-const UNPACKED = ["cpa", "pty"];
+const UNPACKED = ["builtin-plugins", "cpa", "pty"];
 
 /**
  * What a Windows host carries of `node-pty` (`apps/eta/src/projects/windows-pty.ts`): its code,
@@ -231,6 +231,7 @@ export async function writeEmbedded(options: {
   );
   const files = [
     ...filesIn(join(eta, "src", "migrations"), "migrations"),
+    ...filesIn(join(eta, "builtin-plugins"), "builtin-plugins"),
     ...pageFiles(options.web),
     ...cpa,
     ...(options.pty ?? []),
