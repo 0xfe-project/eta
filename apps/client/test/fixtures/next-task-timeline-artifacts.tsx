@@ -211,6 +211,7 @@ function Fixture() {
             runs={[]}
             createdBy={user}
             compact={compact()}
+            bubbleVariant={compact() ? "card" : undefined}
             onSelectTask={() => {}}
             onPreviewArtifact={(art) => {
               previews.update((prev) => [

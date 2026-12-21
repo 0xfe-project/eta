@@ -57,6 +57,7 @@ export function NextTaskTimeline(props: {
   createdBy: TaskActor;
   fallbackSeed?: string;
   compact?: boolean;
+  bubbleVariant?: "surface" | "card";
   onSelectTask?: (taskId: string) => void;
   onPreviewArtifact?: (artifact: {
     id: string;
@@ -67,6 +68,9 @@ export function NextTaskTimeline(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
+  const userBubbleStyle = () =>
+    props.bubbleVariant === "card" ? el().cardStyle : el().surfaceStyle;
   const fonts = Fonts();
   const type = textFaces();
   const text = useText();
@@ -440,12 +444,13 @@ export function NextTaskTimeline(props: {
           style={{ alignItems: "flex-end" }}
         >
           <View
+            testID={`next-task-comment-bubble-${message.entry.id}`}
             style={{
               maxWidth: userBubbleMaxWidth,
               paddingVertical: space[8],
               paddingHorizontal: space[12],
               borderRadius: radius.lg,
-              ...nextElevation(c()).surfaceStyle,
+              ...userBubbleStyle(),
               gap: space[4],
             }}
           >

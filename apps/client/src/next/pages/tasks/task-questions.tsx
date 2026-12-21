@@ -30,7 +30,10 @@ import { KubaiIcon, NextMarkdown, NextText } from "../../ui";
 
 const replyFontSize = 12;
 
-function TaskQuestionCard(props: { item: InteractionView }) {
+function TaskQuestionCard(props: {
+  item: InteractionView;
+  variant?: "surface" | "card";
+}) {
   const host = useHost();
   const c = colors();
   const fonts = Fonts();
@@ -72,7 +75,9 @@ function TaskQuestionCard(props: { item: InteractionView }) {
         gap: space[8],
         padding: space[12],
         borderRadius: radius.lg,
-        ...nextElevation(c()).surfaceStyle,
+        ...(props.variant === "card"
+          ? nextElevation(c()).cardStyle
+          : nextElevation(c()).surfaceStyle),
       }}
     >
       <View style={{ ...row, justifyContent: "space-between", gap: space[8] }}>
@@ -120,11 +125,15 @@ function TaskQuestionCard(props: { item: InteractionView }) {
                     borderRadius: radius.md,
                     backgroundColor: active()
                       ? nextElevation(c()).cardActive
-                      : nextElevation(c()).card,
+                      : props.variant === "card"
+                        ? nextElevation(c()).recessed
+                        : nextElevation(c()).card,
                     borderWidth: border.hair,
                     borderColor: active()
                       ? c().ink
-                      : nextElevation(c()).cardBorder,
+                      : props.variant === "card"
+                        ? nextElevation(c()).surfaceBorder
+                        : nextElevation(c()).cardBorder,
                     cursor: "pointer",
                   }}
                 >
@@ -160,7 +169,16 @@ function TaskQuestionCard(props: { item: InteractionView }) {
             height: control.md,
             paddingHorizontal: space[8],
             borderRadius: radius.md,
-            backgroundColor: c().canvas,
+            backgroundColor:
+              props.variant === "card" ? nextElevation(c()).input : c().canvas,
+            ...(props.variant === "card"
+              ? nextElevation(c()).isDark
+                ? {
+                    borderWidth: border.hair,
+                    borderColor: nextElevation(c()).cardBorder,
+                  }
+                : { boxShadow: [...nextElevation(c()).shadow.btn] }
+              : {}),
             fontFamily: fontFamily(fonts().interface, nextSansFont),
             fontSize: replyFontSize,
             color: c().ink,
@@ -229,7 +247,10 @@ function TaskQuestionCard(props: { item: InteractionView }) {
 /**
  * Unified Next UI Inline Task Questions shared by both `NextTaskDetailPane` and `DockedTaskDetail`.
  */
-export function NextTaskQuestions(props: { runs: readonly TaskRunView[] }) {
+export function NextTaskQuestions(props: {
+  runs: readonly TaskRunView[];
+  variant?: "surface" | "card";
+}) {
   const host = useHost();
   const asked = () => questionsOfRuns(host.pending(), props.runs);
 
@@ -237,7 +258,7 @@ export function NextTaskQuestions(props: { runs: readonly TaskRunView[] }) {
     <If when={asked().length > 0}>
       <View testID="next-task-questions" style={{ gap: space[8] }}>
         <Each of={asked()} key={(item) => item.id}>
-          {(item) => <TaskQuestionCard item={item()} />}
+          {(item) => <TaskQuestionCard item={item()} variant={props.variant} />}
         </Each>
       </View>
     </If>

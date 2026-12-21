@@ -1,6 +1,10 @@
 import { expect, open, test } from "nsh/test";
+import { nextElevation, palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-task-detail-parity.tsx";
+
+const rgbaHex = (hex: string) =>
+  hex.length === 7 ? `${hex.toLowerCase()}ff` : hex.toLowerCase();
 
 test("NextTaskDetailPane and DockedTaskDetail render all events, live runs, background stop, questions, @mentions, wake preview, drafts, and failed-send recovery", async () => {
   const app = await open(fixture, {
@@ -79,4 +83,78 @@ test("NextTaskDetailPane and DockedTaskDetail render all events, live runs, back
   expect(summary).toContain("inbox.answer");
   expect(summary).toContain("tasks.commentRoute");
   expect(summary).toContain("tasks.comment");
+});
+
+test("NextTaskDetailPane keeps surfaceStyle while DockedTaskDetail elevates user comment bubble, background list, and question card in Light and Dark themes", async () => {
+  const app = await open(fixture, {
+    width: 480,
+    height: 1400,
+    locale: "en-US",
+    colorScheme: "light",
+  });
+
+  const bubble = "id:next-task-comment-bubble-ev-comment-quiet";
+  const bgList = "id:next-task-background-list";
+  const question = "id:next-task-question-q-1";
+  const optionYes = "id:next-task-question-opt-Yes";
+
+  await app.waitFor("id:next-task-detail-pane");
+  await app.waitFor(bubble);
+  await app.waitFor(bgList);
+  await app.waitFor(question);
+
+  // Pane mode (on canvas): light then dark keep default surfaceStyle (recessed).
+  for (const scheme of ["light", "dark"] as const) {
+    if (scheme === "dark") {
+      await app.setColorScheme("dark");
+      await app.waitUntil(
+        () =>
+          app.viewStyle(bubble)?.backgroundColor ===
+          rgbaHex(nextElevation(palette("dark")).recessed),
+      );
+    }
+    const el = nextElevation(palette(scheme));
+    expect(app.viewStyle(bubble)?.backgroundColor).toBe(rgbaHex(el.recessed));
+    expect(app.viewStyle(bgList)?.backgroundColor).toBe(rgbaHex(el.recessed));
+    expect(app.viewStyle(question)?.backgroundColor).toBe(rgbaHex(el.recessed));
+  }
+
+  // Docked mode (on recessed right-sidebar rail): dark then light use elevated cardStyle matching Goal card.
+  await app.press("id:test-mode-docked");
+  await app.waitFor("id:next-docked-task-detail");
+  await app.waitFor("id:test-docked-rail");
+  await app.waitFor("id:next-docked-goal");
+  await app.waitFor(bubble);
+  await app.waitFor(bgList);
+  await app.waitFor(question);
+  await app.waitFor(optionYes);
+
+  for (const scheme of ["dark", "light"] as const) {
+    if (scheme === "light") {
+      await app.setColorScheme("light");
+      await app.waitUntil(
+        () =>
+          app.viewStyle(bubble)?.backgroundColor ===
+          rgbaHex(nextElevation(palette("light")).card),
+      );
+    }
+    const el = nextElevation(palette(scheme));
+    const railBg = app.viewStyle("id:test-docked-rail")?.backgroundColor;
+    const goalBg = app.viewStyle("id:next-docked-goal")?.backgroundColor;
+    expect(railBg).toBe(rgbaHex(el.recessed));
+    expect(goalBg).toBe(rgbaHex(el.card));
+
+    for (const sel of [bubble, bgList, question]) {
+      const bg = app.viewStyle(sel)?.backgroundColor;
+      expect(bg).toBe(rgbaHex(el.card));
+      expect(bg).toBe(goalBg);
+      expect(bg).not.toBe(railBg);
+    }
+    expect(app.viewStyle(optionYes)?.backgroundColor).toBe(
+      rgbaHex(el.recessed),
+    );
+    expect(app.viewStyle(optionYes)?.backgroundColor).not.toBe(
+      rgbaHex(el.card),
+    );
+  }
 });
