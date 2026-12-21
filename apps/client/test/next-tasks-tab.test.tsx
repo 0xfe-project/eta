@@ -152,7 +152,7 @@ test("DockedTaskDetail header is borderless and omits redundant executor/run-tag
 test("DockedTaskDetail renders active external wait and blocked strips in Zone C directly above the composer", async () => {
   const opened: string[] = [];
   const app = await open(fixture, {
-    width: 1280,
+    width: 292,
     height: 800,
     locale: "en-US",
     modules: {
@@ -177,7 +177,10 @@ test("DockedTaskDetail renders active external wait and blocked strips in Zone C
     app.shows("id:next-docked-scroll >> id:next-docked-external-wait"),
   ).toBe(false);
   expect(app.texts()).toContain("External wait · Watching PR");
-  expect(app.texts()).toContain("PR #1694 CI ↗");
+  expect(app.texts()).toContain("CI ↗");
+  expect(
+    app.layout("id:next-docked-external-wait-toggle")!.width,
+  ).toBeGreaterThanOrEqual(130);
   // Collapsed by default: summary, check times, probe summary, and error are hidden.
   expect(app.texts()).not.toContain("Waiting for CI checks");
   expect(app.texts().some((t) => t.includes("Next check:"))).toBe(false);

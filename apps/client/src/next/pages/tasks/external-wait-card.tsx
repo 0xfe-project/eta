@@ -18,10 +18,17 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, nextHintTooltip, NextText } from "../../ui";
 
 // design-value: calm 6px status indicator dot matching Next status strip spec
 const statusDotSize = 6;
+
+function compactLinkText(raw: string, fallback: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (/^PR\s+#\d+\s+CI$/i.test(trimmed)) return "CI";
+  return trimmed;
+}
 
 function formatStamp(at: number): string {
   const d = new Date(at);
@@ -55,6 +62,7 @@ function statusVisual(
 export function NextExternalWaitCard(props: {
   watch: TaskWatchSummaryView | TaskWatchDetailView;
   surface?: "recessed" | "canvas";
+  compact?: boolean;
   showHistory?: boolean;
   cancelling?: boolean;
   onCancel?: () => void;
@@ -97,6 +105,8 @@ export function NextExternalWaitCard(props: {
       : [];
   const link = () => props.watch.link ?? null;
   const linkLabel = () => link()?.label.trim() || text("nextViewCi");
+  const shownLinkLabel = () =>
+    props.compact ? compactLinkText(link()?.label ?? "", "CI") : linkLabel();
 
   return (
     <View
@@ -106,9 +116,9 @@ export function NextExternalWaitCard(props: {
         borderColor: borderColor(),
         borderWidth: border.hair,
         borderRadius: radius.md,
-        paddingVertical: space[8],
-        paddingHorizontal: space[12],
-        gap: space[8],
+        paddingVertical: props.compact ? space[4] : space[8],
+        paddingHorizontal: props.compact ? space[8] : space[12],
+        gap: props.compact ? space[4] : space[8],
         ...props.style,
       }}
     >
@@ -116,7 +126,7 @@ export function NextExternalWaitCard(props: {
         style={{
           ...row,
           alignItems: "center",
-          gap: space[8],
+          gap: props.compact ? space[4] : space[8],
           minWidth: 0,
         }}
       >
@@ -136,7 +146,7 @@ export function NextExternalWaitCard(props: {
             ...row,
             flex: 1,
             minWidth: 0,
-            gap: space[8],
+            gap: props.compact ? space[4] : space[8],
             paddingVertical: space[2],
             paddingHorizontal: space[4],
             marginLeft: -space[4],
@@ -181,7 +191,13 @@ export function NextExternalWaitCard(props: {
           </View>
         </View>
 
-        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+        <View
+          style={{
+            ...row,
+            gap: props.compact ? space[2] : space[4],
+            flexShrink: 0,
+          }}
+        >
           <If when={link()}>
             {(currentLink) => (
               <View
@@ -192,6 +208,9 @@ export function NextExternalWaitCard(props: {
                 }
                 role="button"
                 accessibilityLabel={linkLabel()}
+                tooltip={
+                  props.compact ? nextHintTooltip(linkLabel()) : undefined
+                }
                 onPress={() =>
                   void openExternalLink(currentLink().url).catch(
                     () => undefined,
@@ -203,9 +222,9 @@ export function NextExternalWaitCard(props: {
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   paddingVertical: space[2],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  ...el().cardStyle,
+                  paddingHorizontal: props.compact ? space[4] : space[8],
+                  borderRadius: props.compact ? radius.sm : radius.md,
+                  ...(props.compact ? {} : el().cardStyle),
                   flexShrink: 0,
                   cursor: "pointer",
                 }}
@@ -218,7 +237,7 @@ export function NextExternalWaitCard(props: {
                   tabular
                   lines={1}
                 >
-                  {`${linkLabel()} ↗`}
+                  {`${shownLinkLabel()} ↗`}
                 </NextText>
               </View>
             )}
@@ -239,21 +258,25 @@ export function NextExternalWaitCard(props: {
               hoverStyle={
                 !canHover || props.cancelling
                   ? undefined
-                  : { backgroundColor: el().cardHover }
+                  : {
+                      backgroundColor: props.compact
+                        ? c().redFill
+                        : el().cardHover,
+                    }
               }
               focusVisibleStyle={props.cancelling ? undefined : focusRing(c())}
               style={{
                 paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                ...el().cardStyle,
+                paddingHorizontal: props.compact ? space[4] : space[8],
+                borderRadius: props.compact ? radius.sm : radius.md,
+                ...(props.compact ? {} : el().cardStyle),
                 opacity: props.cancelling ? opacity.disabled : 1,
                 flexShrink: 0,
                 cursor: props.cancelling ? "default" : "pointer",
               }}
             >
               <NextText variant="caption" tone="red" weight={weight.medium}>
-                {text("nextCancelWait")}
+                {text(props.compact ? "nextCancel" : "nextCancelWait")}
               </NextText>
             </View>
           </If>
@@ -266,8 +289,8 @@ export function NextExternalWaitCard(props: {
           style={{
             borderTopWidth: border.hair,
             borderColor: borderColor(),
-            paddingTop: space[8],
-            gap: space[4],
+            paddingTop: props.compact ? space[4] : space[8],
+            gap: props.compact ? space[2] : space[4],
           }}
         >
           <If when={props.watch.summary}>

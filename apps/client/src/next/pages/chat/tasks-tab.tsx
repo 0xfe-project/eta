@@ -1003,6 +1003,7 @@ function DockedTaskDetail(props: {
                         testID="next-docked-external-wait"
                         cancelTestID="next-docked-cancel-watch-btn"
                         surface="canvas"
+                        compact
                         showHistory={false}
                         watch={w()}
                         cancelling={cancelWatchMutation.isPending()}

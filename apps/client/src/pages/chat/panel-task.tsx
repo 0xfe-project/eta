@@ -49,6 +49,7 @@ import { TaskDetailMissing } from "../tasks/task-detail-missing";
 import { createTaskDetailState } from "../tasks/task-detail-state";
 import { TaskCommentBox, TaskCommentHint } from "../tasks/task-fields";
 import { TaskTopBar } from "../tasks/top-bar";
+import { TaskWatchPanel } from "../tasks/watch-panel";
 import { messageTime } from "./message-time";
 
 /** How long a goal shows before "Expand full text". */
@@ -384,6 +385,12 @@ export function PanelTask(props: {
                 </View>
               )}
             </Each>
+            <TaskWatchPanel
+              item={item()}
+              state={state}
+              docked
+              style={{ marginHorizontal: inset, marginBottom: space[8] }}
+            />
             <TaskCommentHint
               state={state}
               style={{ paddingHorizontal: inset }}

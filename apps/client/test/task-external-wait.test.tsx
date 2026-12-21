@@ -81,3 +81,54 @@ for (const [name, width, height] of sizes) {
     await app.waitUntil(() => has(app.texts(), "等待外部 · Waiting for CI"));
   });
 }
+
+test("PanelTask renders compact active external wait strip directly above the comment box (en-US & cancel hides strip)", async () => {
+  const opened: string[] = [];
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    modules: {
+      nsh: {
+        openUrl: (url: string) => {
+          opened.push(url);
+          return { opened: true };
+        },
+      },
+    },
+  });
+  await app.waitFor("id:test-open-panel-task");
+  await app.press("id:test-open-panel-task");
+  await app.waitFor("id:legacy-task-watch-panel");
+
+  expect(has(app.texts(), "Waiting externally · Waiting for CI")).toBe(true);
+  expect(has(app.texts(), "CI ↗")).toBe(true);
+  expect(has(app.texts(), "PR #1339 CI checks")).toBe(false);
+  expect(has(app.texts(), "Next check:")).toBe(false);
+
+  expect(
+    app.layout("id:legacy-task-watch-toggle")!.width,
+  ).toBeGreaterThanOrEqual(150);
+  const watchRect = app.layout("id:legacy-task-watch-panel")!;
+  const commentBoxRect = app.layout("label:Comment")!;
+  expect(watchRect.y + watchRect.height).toBeLessThanOrEqual(commentBoxRect.y);
+
+  await app.press("id:legacy-task-watch-link");
+  expect(opened).toEqual([
+    "https://github.com/0xfe-project/eta/pull/1339/checks",
+  ]);
+  expect(app.shows("id:legacy-task-watch-details")).toBe(false);
+
+  await app.press("id:legacy-task-watch-toggle");
+  await app.waitFor("id:legacy-task-watch-details");
+  expect(has(app.texts(), "PR #1339 CI checks")).toBe(true);
+  expect(has(app.texts(), "Next check:")).toBe(true);
+  expect(has(app.texts(), "Expires:")).toBe(true);
+  expect(has(app.texts(), "PR #1339 (open) · 2 pass, 1 pending")).toBe(true);
+
+  await app.press("id:legacy-task-watch-toggle");
+  await app.waitFor("id:legacy-task-watch-details", { state: "gone" });
+
+  await app.press("id:legacy-task-watch-cancel");
+  await app.waitFor("id:legacy-task-watch-panel", { state: "gone" });
+});
