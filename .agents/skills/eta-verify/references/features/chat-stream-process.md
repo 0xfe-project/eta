@@ -4,20 +4,21 @@ Chat header, message stream, decision cards, jump bar, and live/historical execu
 
 ## Sub-features
 
-- `chat-header`: title, shortened project path chip (`next-chat-header-path`), and right-sidebar toggle (`next-chat-rail-toggle`).
+- `chat-header`: title, shortened project path chip (`next-chat-header-path`), zero-idle-footprint group routines pill (`next-chat-routines-pill` / `legacy-chat-routines-pill`, returning `null` / `0px` when `groupRoutines.length === 0` or in Captain DM, opening Toggle / Run now / Open in Automations popover), and right-sidebar toggle (`next-chat-rail-toggle`). No new right-sidebar tab and no watch-to-routine conversion UI.
 - `message-stream`: virtualized `NextMessageStream`, older-history paging, and hover-revealed Copy/Share/Retry bottom bars (native `Share` on messages and code blocks with `anchor` popover when `Share.available()` is true).
-- `decision-cards`: inline `ask_user`, Captain proposals, `task_draft` confirm/discard, and `NextPendingJumpBar`.
-- `rich-cards`: inline artifact cards/trays, grouped `send_file` image media galleries/lightboxes, native Markdown UI blocks (`plot`, `diff`, `metrics`/`cards` with `onDraft`, `:::tabs` / `:::tab[Label]`), `show_html` WebView escape hatch (with historical `show_widget` compatibility), and centered system notices.
+- `decision-cards`: inline `ask_user`, Captain proposals (keeping `captain_proposal` `create_routine` read-compat), `task_draft` confirm/discard, `routine_draft` / `routine_card` with compact Dry-Run `<PipelineSpine />` and Edit (`RuleConfigView` / `RoutineEditor` `draftConfirm`) / Confirm / Discard, and `NextPendingJumpBar` (`rd:<id>`).
+- `rich-cards`: inline artifact cards/trays, grouped `send_file` image media galleries/lightboxes, native Markdown UI blocks (`plot`, `diff`, `metrics`/`cards` with `onDraft`, `:::tabs` / `:::tab[Label]`), `show_html` WebView escape hatch (with historical `show_widget` compatibility), clickable `routine_report` delivery rows (`next-routine-report-row` / `legacy-routine-report-row` deep-linking `/automations/<routineId>?run=<runId>`), and centered system notices.
 - `process-modal`: live process window plus `NextProcessModal` (`next-process-timing` bar, continuous trajectory steps, tool outputs).
 
 ## How to get to it (user POV)
 
-Select any conversation or Captain chat. Send a prompt, hover a completed message for Copy/Retry, click a media image card to open the lightbox, scroll up to load older history, or click a reply's process pill to open `NextProcessModal`.
+Select any conversation or Captain chat. Send a prompt, hover a completed message for Copy/Retry, click a media image card to open the lightbox, scroll up to load older history, click a reply's process pill to open `NextProcessModal`, confirm/edit/discard an inline `routine_draft`, open the group header routines pill when group routines exist, or click a `routine_report` row to open its run.
 
 ## How to verify
 
 ```sh
 bun run --cwd apps/client test test/next-chat-stack3.test.tsx
+bun run --cwd apps/client test test/next-chat-automations-presence.test.tsx test/legacy-chat-automations-presence.test.tsx test/system-notices.test.tsx
 bun run --cwd apps/client test test/next-process.test.tsx
 bun run --cwd apps/client test test/next-media-gallery.test.tsx
 bun run --cwd apps/client test test/legacy-media-gallery.test.tsx
@@ -25,9 +26,9 @@ bun run --cwd apps/client test test/markdown-blocks.test.tsx
 ```
 
 - Send a prompt and wait on settled completion (never fixed sleeps); verify `message` rows in `eta.sqlite` and `sessions/<id>/journal.jsonl`.
-- Verify consecutive agent `send_file` images share one grouped media gallery (preserving per-image captions in cards and lightbox) and toggle `Images in messages` (`expanded` default vs `compact`) in Settings.
-- Open `NextProcessModal` to inspect `next-process-timing` segments and expanded tool input/output blocks.
-- Confirm or discard a `task_draft`, verify single in-place transition + `task` row in `eta.sqlite`, then reload to confirm persistence.
+- Verify groups without routines render 0 DOM nodes (`0px`) for the header routines pill; groups with `>= 1` routine show count + running dot + working Toggle / Run now / Open in Automations popover.
+- Confirm or discard a `task_draft` or `routine_draft`, verify single in-place transition (`routine_draft` -> `routine_card`) + `task`/`routine` row in `eta.sqlite`, then reload to confirm persistence.
+- Click a `routine_report` row with `routineId` + `runId` and verify navigation to `/automations/<routineId>?run=<runId>` (and plain-text fallback when `routineId` is absent).
 
 ## Gotchas
 

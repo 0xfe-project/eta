@@ -2,6 +2,7 @@ import type {
   ArtifactView,
   InboxResponse,
   MessageView,
+  RoutineResults,
   RunView,
   TaskPullRequestState,
   TaskPullRequestView,
@@ -23,6 +24,8 @@ import { follow, relativeTime, useHost } from "../../../services/host";
 import {
   draftData,
   draftTitle,
+  routineDraftData,
+  routineDraftTitle,
   taskStatusLabel,
 } from "../../../shared/chat-helpers";
 import {
@@ -39,7 +42,9 @@ import {
   recentAttentionRuns,
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
+import { routineModeBadgeLabel } from "../../../shared/routines/automations";
 import { routineTime } from "../../../shared/routines/schedule";
+import { buildRoutineDraftDryRunSpine } from "../../../shared/routines/spine";
 import { buildTaskSharePayload } from "../../../shared/share-format";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
@@ -85,7 +90,11 @@ import {
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
-import { NextTaskDraftModal } from "../chat/decision-cards";
+import { PipelineSpine } from "../automations/pipeline-spine";
+import {
+  NextRoutineDraftModal,
+  NextTaskDraftModal,
+} from "../chat/decision-cards";
 import { NextSpinner } from "../chat/process-step";
 
 const previewBarHeight = 44;
@@ -135,6 +144,12 @@ export function inboxKindSpec(
         tone: "warningInk",
         dotColor: c.warning,
       };
+    case "routine_draft":
+      return {
+        label: uiText("autoDraftLabel"),
+        tone: "warningInk",
+        dotColor: c.warning,
+      };
     case "proposal":
       return {
         label: text("nextCaptainProposal"),
@@ -165,6 +180,8 @@ export function inboxItemTitle(item: NextInboxItem): string {
       return item.task.title;
     case "draft":
       return draftTitle(item.message);
+    case "routine_draft":
+      return routineDraftTitle(item.message);
     case "proposal":
       return proposalDisplayTitle(item.operation);
     case "routine":
@@ -218,6 +235,14 @@ export function inboxItemSubtitle(
           : text("nextStatusTodo");
       return join(targetStatus, meta?.agentName, meta?.convName);
     }
+    case "routine_draft": {
+      const data = routineDraftData(item.message);
+      return join(
+        routineModeBadgeLabel(data.modeBadge),
+        data.scheduleText || data.triggerSummary || undefined,
+        meta?.convName,
+      );
+    }
     case "proposal": {
       const kindKey = proposalKindKey(item.operation.kind);
       const kindLabel = kindKey
@@ -239,6 +264,9 @@ export function inboxItemSubtitle(
 function InboxAvatar(props: { item: NextInboxItem; size: number }) {
   if (props.item.variant === "routine") {
     return <KubaiIcon name="routines" sm />;
+  }
+  if (props.item.variant === "routine_draft") {
+    return <KubaiIcon name="workflow" sm />;
   }
   if (props.item.variant === "proposal" || !props.item.agentId) {
     return <CaptainBloomAvatar size={props.size} />;
@@ -1470,6 +1498,38 @@ export function NextInboxPreview(props: {
     }
   }
 
+  async function confirmRoutineDraft() {
+    if (props.item.variant !== "routine_draft" || busy()) return;
+    const msg = props.item.message;
+    busyAction.set("confirm-routine-draft");
+    try {
+      await host.action(() =>
+        host.call<RoutineResults["confirmDraft"]>("routines", "confirmDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+        }),
+      );
+    } finally {
+      busyAction.set("");
+    }
+  }
+
+  async function discardRoutineDraft() {
+    if (props.item.variant !== "routine_draft" || busy()) return;
+    const msg = props.item.message;
+    busyAction.set("discard-routine-draft");
+    try {
+      await host.action(() =>
+        host.call<RoutineResults["discardDraft"]>("routines", "discardDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+        }),
+      );
+    } finally {
+      busyAction.set("");
+    }
+  }
+
   async function markRoutineSeen() {
     if (props.item.variant !== "routine" || busy()) return;
     const routineId = props.item.routine.id;
@@ -1498,6 +1558,9 @@ export function NextInboxPreview(props: {
         return;
       case "draft":
         await confirmDraft();
+        return;
+      case "routine_draft":
+        await confirmRoutineDraft();
         return;
       case "routine":
         if (!routineReady()) return;
@@ -1888,6 +1951,138 @@ export function NextInboxPreview(props: {
                         />
                       </View>
                     )}
+                  </If>
+                </View>
+              );
+            }}
+          </If>
+
+          {/* Variant 4b: Routine Draft */}
+          <If
+            when={
+              props.item.variant === "routine_draft"
+                ? props.item.message
+                : undefined
+            }
+          >
+            {(draftMsg) => {
+              const data = () => routineDraftData(draftMsg());
+              const scopeLabel = () => {
+                const cid = data().conversationId;
+                if (!cid) return uiText("autoDraftGlobalScope");
+                const name = host.conversation(cid)?.name;
+                return uiText("autoDraftGroupScope", { name: name ?? cid });
+              };
+              const whenText = () =>
+                data().scheduleText || data().triggerSummary || "";
+              return (
+                <View
+                  testID="next-inbox-routine-draft-controls"
+                  style={{ gap: space[12] }}
+                >
+                  <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
+                    <View
+                      style={{
+                        paddingVertical: space[2],
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.sm,
+                        backgroundColor: c().blueFill,
+                      }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone="blue"
+                        weight={weight.strong}
+                      >
+                        {routineModeBadgeLabel(data().modeBadge)}
+                      </NextText>
+                    </View>
+                    <View
+                      style={{
+                        paddingVertical: space[2],
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.sm,
+                        ...nextElevation(c()).surfaceStyle,
+                      }}
+                    >
+                      <NextText variant="caption" tone="mutedInk">
+                        {scopeLabel()}
+                      </NextText>
+                    </View>
+                    <If when={whenText()}>
+                      <View
+                        style={{
+                          paddingVertical: space[2],
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.sm,
+                          ...nextElevation(c()).surfaceStyle,
+                        }}
+                      >
+                        <NextText variant="caption" tone="muted" mono>
+                          {whenText()}
+                        </NextText>
+                      </View>
+                    </If>
+                  </View>
+
+                  <If when={data().brief?.trim()}>
+                    {(desc) => (
+                      <View
+                        testID="next-inbox-routine-draft-brief"
+                        style={{
+                          paddingVertical: space[12],
+                          paddingHorizontal: space[12],
+                          borderRadius: radius.lg,
+                          ...nextElevation(c()).surfaceStyle,
+                        }}
+                      >
+                        <NextMarkdown
+                          text={{ text: desc() }}
+                          variant="small"
+                          selectable
+                        />
+                      </View>
+                    )}
+                  </If>
+
+                  <If when={(data().dryRunSteps?.length ?? 0) > 0}>
+                    <View
+                      testID="next-inbox-routine-draft-spine"
+                      style={{
+                        gap: space[8],
+                        padding: space[12],
+                        borderRadius: radius.lg,
+                        ...nextElevation(c()).surfaceStyle,
+                      }}
+                    >
+                      <View
+                        style={{
+                          ...row,
+                          justifyContent: "space-between",
+                          gap: space[8],
+                        }}
+                      >
+                        <NextText
+                          variant="caption"
+                          tone="muted"
+                          weight={weight.medium}
+                        >
+                          {uiText("autoDryRunPreviewTitle")}
+                        </NextText>
+                        <If when={(data().proposedWrites?.length ?? 0) > 0}>
+                          <NextText variant="caption" tone="warningInk" mono>
+                            {uiText("autoDraftWritesCount", {
+                              count: data().proposedWrites?.length ?? 0,
+                            })}
+                          </NextText>
+                        </If>
+                      </View>
+                      <PipelineSpine
+                        testID="next-inbox-routine-draft-pipeline-spine"
+                        idPrefix={`next-inbox-rd-${draftMsg().id}`}
+                        spine={buildRoutineDraftDryRunSpine(data())}
+                      />
+                    </View>
                   </If>
                 </View>
               );
@@ -2501,6 +2696,123 @@ export function NextInboxPreview(props: {
               </View>
             </If>
 
+            {/* Routine Draft dock */}
+            <If when={props.item.variant === "routine_draft"}>
+              <View style={{ ...row, gap: space[8] }}>
+                <View
+                  testID="next-inbox-routine-draft-confirm"
+                  role="button"
+                  focusable
+                  accessibilityState={{
+                    disabled: busy(),
+                    busy: busyAction() === "confirm-routine-draft",
+                  }}
+                  onPress={() => void confirmRoutineDraft()}
+                  hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    height: control.md,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().button,
+                    boxShadow: [...shadowSet().primary],
+                    opacity:
+                      busy() && busyAction() !== "confirm-routine-draft"
+                        ? opacity.disabled
+                        : 1,
+                    cursor: busy() ? "default" : "pointer",
+                  }}
+                >
+                  <If
+                    when={busyAction() === "confirm-routine-draft"}
+                    else={<KubaiIcon name="check" sm tone="buttonInk" />}
+                  >
+                    <NextSpinner
+                      tone="buttonInk"
+                      testID="next-inbox-routine-draft-confirm-spinner"
+                    />
+                  </If>
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {uiText("autoDraftConfirmSave")}
+                  </NextText>
+                </View>
+
+                <View
+                  testID="next-inbox-routine-draft-edit"
+                  role="button"
+                  focusable
+                  accessibilityState={{ disabled: busy() }}
+                  onPress={() => {
+                    if (!busy()) editingDraft.set(true);
+                  }}
+                  hoverStyle={
+                    busy()
+                      ? undefined
+                      : { backgroundColor: nextElevation(c()).cardHover }
+                  }
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    height: control.md,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    ...nextElevation(c()).cardStyle,
+                    opacity: busy() ? opacity.disabled : 1,
+                    cursor: busy() ? "default" : "pointer",
+                  }}
+                >
+                  <KubaiIcon name="pencil" sm />
+                  <NextText variant="small" weight={weight.medium}>
+                    {text("nextEdit")}
+                  </NextText>
+                </View>
+
+                <View
+                  testID="next-inbox-routine-draft-discard"
+                  role="button"
+                  focusable
+                  accessibilityState={{
+                    disabled: busy(),
+                    busy: busyAction() === "discard-routine-draft",
+                  }}
+                  onPress={() => void discardRoutineDraft()}
+                  hoverStyle={
+                    busy() ? undefined : { backgroundColor: c().redFill }
+                  }
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    height: control.md,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    opacity:
+                      busy() && busyAction() !== "discard-routine-draft"
+                        ? opacity.disabled
+                        : 1,
+                    cursor: busy() ? "default" : "pointer",
+                  }}
+                >
+                  <If when={busyAction() === "discard-routine-draft"}>
+                    <NextSpinner
+                      tone="red"
+                      testID="next-inbox-routine-draft-discard-spinner"
+                    />
+                  </If>
+                  <NextText variant="small" tone="red" weight={weight.medium}>
+                    {text("nextDiscard")}
+                  </NextText>
+                </View>
+              </View>
+            </If>
+
             {/* Proposal dock */}
             <If when={props.item.variant === "proposal"}>
               <View style={{ ...row, gap: space[8] }}>
@@ -2654,6 +2966,22 @@ export function NextInboxPreview(props: {
           <NextTaskDraftModal
             draft={draftMsg()}
             initialMode="edit"
+            onClose={() => editingDraft.set(false)}
+          />
+        )}
+      </If>
+
+      {/* Edit & Confirm Routine Draft Modal */}
+      <If
+        when={
+          editingDraft() && props.item.variant === "routine_draft"
+            ? props.item.message
+            : undefined
+        }
+      >
+        {(draftMsg) => (
+          <NextRoutineDraftModal
+            draft={draftMsg()}
             onClose={() => editingDraft.set(false)}
           />
         )}

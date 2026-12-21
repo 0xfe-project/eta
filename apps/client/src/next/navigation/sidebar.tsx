@@ -886,6 +886,7 @@ export function NextSidebar(props: SidebarProps) {
       pending: host.pending(),
       tasks: host.tasks(),
       drafts: host.list<MessageView>("tasks", "drafts"),
+      routineDrafts: host.list<MessageView>("routines", "drafts"),
       operations: host.list<CaptainOperationView>("captain", "operations"),
       routines: host.list<RoutineSummary>("routines"),
     }).length;

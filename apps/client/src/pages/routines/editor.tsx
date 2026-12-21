@@ -14,6 +14,7 @@ import type {
   TriggerProviderStatus,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
+import type { RoutineDraftConfirmSpec } from "../../shared/routines/automations";
 import type {
   StarterRecipe,
   StarterRecipeId,
@@ -110,6 +111,7 @@ export function RoutineEditor(props: {
   inline?: boolean;
   tablet?: boolean;
   item?: RoutineInfo;
+  draftConfirm?: RoutineDraftConfirmSpec;
   brief?: string;
   initialRecipe?: StarterRecipe | null;
   onPlugins?: () => void;
@@ -122,6 +124,8 @@ export function RoutineEditor(props: {
   const type = textFaces();
   const fonts = Fonts();
 
+  const draft = props.item ? null : (props.draftConfirm?.draft ?? null);
+
   const groups = () =>
     host
       .conversations()
@@ -133,14 +137,20 @@ export function RoutineEditor(props: {
     groups(),
   );
 
-  const name = signal(props.item?.name ?? "");
-  const brief = signal(props.item ? initialResolved.body : (props.brief ?? ""));
-  const briefDirty = signal(false);
-  const targetGroupId = signal<string>(initialResolved.conversationId ?? "");
+  const name = signal(props.item?.name ?? draft?.name ?? "");
+  const brief = signal(
+    props.item ? initialResolved.body : (draft?.brief ?? props.brief ?? ""),
+  );
+  const briefDirty = signal(Boolean(draft));
+  const targetGroupId = signal<string>(
+    props.item
+      ? (initialResolved.conversationId ?? "")
+      : (draft?.conversationId ?? initialResolved.conversationId ?? ""),
+  );
   const targetDirty = signal(false);
 
-  const existingSchedule = props.item?.schedule ?? null;
-  const existingTrigger = props.item?.trigger ?? null;
+  const existingSchedule = props.item?.schedule ?? draft?.schedule ?? null;
+  const existingTrigger = props.item?.trigger ?? draft?.trigger ?? null;
   const initialKind: RoutineTriggerKind =
     existingSchedule !== null && existingTrigger !== null
       ? "both"
@@ -173,8 +183,9 @@ export function RoutineEditor(props: {
     cron: "cronSchedule",
   } as const;
 
+  const existingExecution = props.item?.execution ?? draft?.execution ?? null;
   const existingScriptExec: RoutineScriptExecution | null =
-    props.item?.execution?.mode === "script" ? props.item.execution : null;
+    existingExecution?.mode === "script" ? existingExecution : null;
   const preservedTlaFields = existingScriptExec
     ? {
         ...(existingScriptExec.tlaSpec
@@ -249,6 +260,7 @@ export function RoutineEditor(props: {
 
   const timezone = signal(
     props.item?.timezone ??
+      draft?.timezone ??
       new Intl.DateTimeFormat().resolvedOptions().timeZone ??
       "UTC",
   );
@@ -320,7 +332,7 @@ export function RoutineEditor(props: {
 
   let appliedInitialRecipe = false;
   effect(() => {
-    if (!props.item && props.initialRecipe && !appliedInitialRecipe) {
+    if (!props.item && !draft && props.initialRecipe && !appliedInitialRecipe) {
       appliedInitialRecipe = true;
       untracked(() => applyRecipe(props.initialRecipe!));
     }
@@ -763,6 +775,26 @@ export function RoutineEditor(props: {
           ? { trigger: nextTrigger }
           : {}),
     };
+    if (props.draftConfirm) {
+      const draftConfirm = props.draftConfirm;
+      const result = await host.action(() =>
+        host.call<RoutineResults["confirmDraft"]>("routines", "confirmDraft", {
+          conversationId: draftConfirm.conversationId,
+          messageId: draftConfirm.messageId,
+          edits: {
+            ...fields,
+            trigger: nextTrigger,
+          },
+        }),
+      );
+      busy.set(false);
+      if (result) {
+        draftConfirm.onConfirmed?.(result);
+        props.onClose();
+        props.onSave(result.routine.id);
+      }
+      return;
+    }
     const result = await host.action(() =>
       host.call<RoutineResults["create"]>(
         "routines",
@@ -890,7 +922,13 @@ export function RoutineEditor(props: {
         onPress={props.onClose}
       />
       <Button
-        label={props.item ? uiText("save") : uiText("routineCreate")}
+        label={
+          props.draftConfirm
+            ? uiText("autoDraftConfirmSave")
+            : props.item
+              ? uiText("save")
+              : uiText("routineCreate")
+        }
         tone="primary"
         size={sheet() ? controlHeight.touch : controlHeight.md}
         disabled={!valid()}
@@ -927,7 +965,7 @@ export function RoutineEditor(props: {
         borderColor: c().border,
       }}
     >
-      <If when={!props.item}>
+      <If when={!props.item && !props.draftConfirm}>
         <StarterRecipes
           variant="strip"
           phone={props.phone}
@@ -1798,11 +1836,13 @@ export function RoutineEditor(props: {
       else={
         <Modal
           title={
-            props.item
-              ? props.phone
-                ? uiText("edit")
-                : uiText("editRoutine")
-              : uiText("newRoutine")
+            props.draftConfirm
+              ? uiText("autoDraftModalTitle")
+              : props.item
+                ? props.phone
+                  ? uiText("edit")
+                  : uiText("editRoutine")
+                : uiText("newRoutine")
           }
           phone={props.phone}
           sheet={props.phone}

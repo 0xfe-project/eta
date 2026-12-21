@@ -8,6 +8,7 @@ import type {
   InteractionView,
   MemberView,
   MessageView,
+  RoutineSummary,
   TaskResults,
   TranscriptSection,
   ViewCore,
@@ -21,6 +22,7 @@ import type {
 import type { LoadState } from "../../../services/load-status";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { FoldedTimelineMessage } from "../../../shared/chat-timeline";
+import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import type { ShownPicture } from "../../../shared/picture-viewer-state";
 import type { light } from "../../../shared/theme";
 import {
@@ -114,6 +116,7 @@ import {
   processStepCount,
   shownProcessSteps,
 } from "../../../shared/process-helpers";
+import { routineReportDeliveryOf } from "../../../shared/routines/automations";
 import { animateFollow, wheelScroll } from "../../../shared/scroll-follow";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
@@ -145,7 +148,12 @@ import {
 } from "../../ui/markdown-pictures";
 import { NextCaptainReview } from "./captain-review";
 import { cardOpen, setCardOpen } from "./card-folds";
-import { NextProposalCard, NextQuestionCard } from "./decision-cards";
+import {
+  NextProposalCard,
+  NextQuestionCard,
+  NextRoutineCard,
+  NextRoutineDraftCard,
+} from "./decision-cards";
 import { NextInsertedAdditions, NextInsertTrigger } from "./insert-message";
 import { NextProcessModal } from "./process-modal";
 import {
@@ -1143,6 +1151,7 @@ function AgentMessageRow(props: {
   mentionRefs: MentionRef[];
   attachments: ResolvedAttachment[];
   mediaMessages?: readonly MessageView[];
+  routineMessages?: readonly MessageView[];
   questions: InteractionView[];
   isCardHighlighted?: (cardKey: string) => boolean;
   highlightedMessage?: boolean;
@@ -1150,7 +1159,9 @@ function AgentMessageRow(props: {
   additions?: MessageView[];
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
+  onOpenRoutines?: (target?: RoutineDeepLink) => void;
   onEditDraft?: (draft: MessageView, initialMode: "edit" | "preview") => void;
+  onEditRoutineDraft?: (draft: MessageView) => void;
   onMessageUpdated?: (message: MessageView) => void;
   onRetryReply?: (message: MessageView) => void;
   onWidgetDraft?: (text: string) => void;
@@ -1237,6 +1248,8 @@ function AgentMessageRow(props: {
   const active = () =>
     props.message.kind !== "task_draft" &&
     props.message.kind !== "task_card" &&
+    props.message.kind !== "routine_draft" &&
+    props.message.kind !== "routine_card" &&
     activeReply(props.message.status);
   const memberSession = () =>
     props.members.find((m) => m.agentId === props.message.agentId)?.sessionId;
@@ -1999,6 +2012,35 @@ function AgentMessageRow(props: {
         </View>
       </If>
 
+      <If when={(props.routineMessages?.length ?? 0) > 0}>
+        <View style={{ gap: space[8] }}>
+          <Each of={props.routineMessages ?? []} key={(m) => m.id}>
+            {(rm) => (
+              <If
+                when={rm().kind === "routine_draft"}
+                else={
+                  <NextRoutineCard
+                    message={rm()}
+                    onOpenRoutines={props.onOpenRoutines}
+                  />
+                }
+              >
+                <NextRoutineDraftCard
+                  draft={rm()}
+                  highlighted={Boolean(
+                    props.isCardHighlighted?.(`rd:${rm().id}`) ||
+                      props.highlightedMessage,
+                  )}
+                  highlightId={`rd:${rm().id}`}
+                  onEdit={(draft) => props.onEditRoutineDraft?.(draft)}
+                  onUpdated={props.onMessageUpdated}
+                />
+              </If>
+            )}
+          </Each>
+        </View>
+      </If>
+
       <If when={props.questions.length > 0}>
         <View style={{ gap: space[8] }}>
           <Each of={props.questions} key={(q) => q.id}>
@@ -2035,11 +2077,24 @@ function AgentMessageRow(props: {
   );
 }
 
-function SystemNoticeRow(props: { message: MessageView }) {
+function SystemNoticeRow(props: {
+  message: MessageView;
+  onOpenRoutines?: (target?: RoutineDeepLink) => void;
+}) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const notice = () =>
     systemNoticeText(props.message, (id) => host.agent(id)?.name);
+  const report = () =>
+    routineReportDeliveryOf(
+      props.message,
+      host.list<RoutineSummary>("routines"),
+    );
+  const clickableReport = () => {
+    const r = report();
+    return r && r.routineId ? r : undefined;
+  };
 
   const rule = () => (
     <View
@@ -2053,29 +2108,109 @@ function SystemNoticeRow(props: { message: MessageView }) {
   );
 
   return (
-    <View
-      testID="next-system-notice"
-      style={{
-        ...row,
-        alignSelf: "stretch",
-        alignItems: "center",
-        gap: space[12],
-        paddingTop: space[4],
-        paddingBottom: space[16],
-      }}
-    >
-      {rule()}
-      <View selectable style={{ flexShrink: 1, maxWidth: noticeMaxWidth }}>
-        <NextText
-          variant="caption"
-          tone="muted"
-          style={{ textAlign: "center" }}
+    <If
+      when={clickableReport()}
+      else={
+        <View
+          testID="next-system-notice"
+          style={{
+            ...row,
+            alignSelf: "stretch",
+            alignItems: "center",
+            gap: space[12],
+            paddingTop: space[4],
+            paddingBottom: space[16],
+          }}
         >
-          {notice()}
-        </NextText>
-      </View>
-      {rule()}
-    </View>
+          {rule()}
+          <View selectable style={{ flexShrink: 1, maxWidth: noticeMaxWidth }}>
+            <NextText
+              variant="caption"
+              tone="muted"
+              style={{ textAlign: "center" }}
+            >
+              {notice()}
+            </NextText>
+          </View>
+          {rule()}
+        </View>
+      }
+    >
+      {(r) => (
+        <View
+          style={{
+            ...row,
+            alignSelf: "stretch",
+            alignItems: "center",
+            gap: space[12],
+            paddingTop: space[4],
+            paddingBottom: space[16],
+          }}
+        >
+          {rule()}
+          <View
+            testID="next-routine-report-row"
+            role="button"
+            focusable
+            accessibilityLabel={notice()}
+            onPress={() =>
+              props.onOpenRoutines?.({
+                routineId: r().routineId!,
+                ...(r().runId ? { runId: r().runId! } : {}),
+              })
+            }
+            hoverStyle={{ backgroundColor: el().cardHover }}
+            activeStyle={{ opacity: opacity.hover }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              flexShrink: 1,
+              maxWidth: noticeMaxWidth,
+              gap: space[8],
+              paddingVertical: space[4],
+              paddingHorizontal: space[12],
+              borderRadius: radius.pill,
+              ...el().cardStyle,
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="workflow" sm />
+            <NextText
+              variant="caption"
+              tone="ink"
+              weight={weight.strong}
+              lines={1}
+              style={{ flexShrink: 0 }}
+            >
+              {r().routineName}
+            </NextText>
+            <NextText
+              variant="caption"
+              tone="mutedInk"
+              lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            >
+              {r().title ?? uiText("autoReportUntitled")}
+            </NextText>
+            <If when={r().durationLabel}>
+              {(dur) => (
+                <NextText
+                  variant="caption"
+                  tone="muted"
+                  mono
+                  tabular
+                  style={{ flexShrink: 0 }}
+                >
+                  {dur()}
+                </NextText>
+              )}
+            </If>
+            <KubaiIcon name="right" sm tone="muted" />
+          </View>
+          {rule()}
+        </View>
+      )}
+    </If>
   );
 }
 
@@ -2160,7 +2295,9 @@ export function NextMessageStream(props: {
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
   onPending?: (focus?: string) => void;
+  onOpenRoutines?: (target?: RoutineDeepLink) => void;
   onEditDraft?: (draft: MessageView, initialMode: "edit" | "preview") => void;
+  onEditRoutineDraft?: (draft: MessageView) => void;
   onMessageUpdated?: (message: MessageView) => void;
   onVisibleMessageIds?: (ids: ReadonlySet<string>) => void;
   onQuote?: (conversationId: string, text: string) => void;
@@ -3008,6 +3145,11 @@ export function NextMessageStream(props: {
                                           entry().cardMessages,
                                         )}
                                         mediaMessages={entry().mediaMessages}
+                                        routineMessages={entry().cardMessages.filter(
+                                          (m) =>
+                                            m.kind === "routine_draft" ||
+                                            m.kind === "routine_card",
+                                        )}
                                         questions={
                                           questionsByReplyId().get(msg().id) ??
                                           []
@@ -3023,7 +3165,11 @@ export function NextMessageStream(props: {
                                         additions={groupAdditionsOf(entry())}
                                         onOpenArtifact={props.onOpenArtifact}
                                         onOpenTask={props.onOpenTask}
+                                        onOpenRoutines={props.onOpenRoutines}
                                         onEditDraft={props.onEditDraft}
+                                        onEditRoutineDraft={
+                                          props.onEditRoutineDraft
+                                        }
                                         onMessageUpdated={
                                           props.onMessageUpdated
                                         }
@@ -3062,7 +3208,10 @@ export function NextMessageStream(props: {
                               </If>
                             }
                           >
-                            <SystemNoticeRow message={msg()} />
+                            <SystemNoticeRow
+                              message={msg()}
+                              onOpenRoutines={props.onOpenRoutines}
+                            />
                           </If>
                         }
                       >

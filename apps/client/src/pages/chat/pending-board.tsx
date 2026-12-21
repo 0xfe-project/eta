@@ -5,6 +5,7 @@ import type {
   CaptainOperationView,
   InteractionView,
   MessageView,
+  RoutineResults,
   RoutineSummary,
   RunView,
   TaskActivityView,
@@ -38,15 +39,23 @@ import { uiText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
 import { follow, relativeTime, useHost } from "../../services/host";
 import { openExternalLink } from "../../shared/browsers";
-import { taskStatusLabel } from "../../shared/chat-helpers";
+import {
+  routineDraftData,
+  routineDraftTitle,
+  taskStatusLabel,
+} from "../../shared/chat-helpers";
 import {
   extractPullRequests,
   latestAttentionRun,
   proposalDisplayTitle,
 } from "../../shared/inbox-items";
+import { routineModeBadgeLabel } from "../../shared/routines/automations";
+import { buildRoutineDraftDryRunSpine } from "../../shared/routines/spine";
 import { buildTaskSharePayload } from "../../shared/share-format";
 import { showShare, useShareAvailable } from "../../shared/system-share";
 import { Chip } from "../../ui/chip";
+import { RoutineEditor } from "../routines/editor";
+import { PipelineSpine } from "../routines/pipeline-spine";
 import { routineTime } from "../routines/schedule";
 import { TaskActivity } from "../tasks/activity";
 import { TaskReviewDialog } from "../tasks/review-dialog";
@@ -78,6 +87,7 @@ const sourceLines = 4;
 type Entry =
   | { kind: "question"; key: string; at: number; item: InteractionView }
   | { kind: "proposal"; key: string; at: number; op: CaptainOperationView }
+  | { kind: "routine_draft"; key: string; at: number; message: MessageView }
   | { kind: "task"; key: string; at: number; task: BoardTaskView }
   | { kind: "routine"; key: string; at: number; routine: RoutineSummary };
 
@@ -99,6 +109,7 @@ export function PendingBoard(props: {
   focus?: string;
   questions: InteractionView[];
   proposals: CaptainOperationView[];
+  routineDrafts?: MessageView[];
   reviews: BoardTaskView[];
   /** Absent where routines are not shown. */
   reports?: RoutineSummary[];
@@ -125,14 +136,20 @@ export function PendingBoard(props: {
         item,
       })),
     ),
-    proposal: oldestFirst(
-      props.proposals.map((op) => ({
+    proposal: oldestFirst<Entry>([
+      ...props.proposals.map((op) => ({
         kind: "proposal" as const,
         key: pendingKey("proposal", op.id),
         at: op.createdAt,
         op,
       })),
-    ),
+      ...(props.routineDrafts ?? []).map((message) => ({
+        kind: "routine_draft" as const,
+        key: `rd:${message.id}`,
+        at: message.updatedAt || message.createdAt,
+        message,
+      })),
+    ]),
     task: oldestFirst(
       props.reviews.map((task) => ({
         kind: "task" as const,
@@ -389,6 +406,25 @@ export function PendingBoard(props: {
             onPress={line.onPress}
           />
         );
+      case "routine_draft": {
+        const data = routineDraftData(entry.message);
+        return (
+          <PendingRow
+            title={routineDraftTitle(entry.message)}
+            detail={source(
+              routineModeBadgeLabel(data.modeBadge),
+              data.scheduleText || data.triggerSummary || undefined,
+              conversationName(entry.message.conversationId),
+            )}
+            routines
+            when={entry.at}
+            first={line.first}
+            selected={line.selected}
+            chevron={false}
+            onPress={line.onPress}
+          />
+        );
+      }
       case "task":
         return (
           <PendingRow
@@ -524,6 +560,131 @@ export function PendingBoard(props: {
           >
             <Proposal operation={entry.op} sheet wide keys />
           </DetailFrame>
+        );
+      }
+      case "routine_draft": {
+        const editing = signal(false);
+        const busy = signal<"" | "confirm" | "discard">("");
+        const data = () => routineDraftData(entry.message);
+        const open = () =>
+          detail.onMessage
+            ? detail.onMessage(entry.message.conversationId, entry.message.seq)
+            : detail.onConversation?.(entry.message.conversationId);
+        const confirm = async () => {
+          if (busy()) return;
+          busy.set("confirm");
+          try {
+            await host.action(() =>
+              host.call<RoutineResults["confirmDraft"]>(
+                "routines",
+                "confirmDraft",
+                {
+                  conversationId: entry.message.conversationId,
+                  messageId: entry.message.id,
+                },
+              ),
+            );
+          } finally {
+            busy.set("");
+          }
+        };
+        const discard = async () => {
+          if (busy()) return;
+          busy.set("discard");
+          try {
+            await host.action(() =>
+              host.call<RoutineResults["discardDraft"]>(
+                "routines",
+                "discardDraft",
+                {
+                  conversationId: entry.message.conversationId,
+                  messageId: entry.message.id,
+                },
+              ),
+            );
+          } finally {
+            busy.set("");
+          }
+        };
+        return (
+          <>
+            <DetailFrame
+              title={routineDraftTitle(entry.message)}
+              leading={<Icon name="routines" size={icon.lg} />}
+              layout={detail.layout}
+              openLabel={uiText("pendingOpenInConversation")}
+              onOpen={open}
+              actions={
+                <View
+                  style={{ ...row, gap: space[8], justifyContent: "flex-end" }}
+                >
+                  <Button
+                    label={uiText("edit")}
+                    disabled={Boolean(busy())}
+                    onPress={() => {
+                      editing.set(true);
+                      detail.onDialog(true);
+                    }}
+                  />
+                  <Button
+                    label={uiText("discard")}
+                    disabled={Boolean(busy())}
+                    busy={busy() === "discard"}
+                    onPress={() => void discard()}
+                  />
+                  <Button
+                    label={uiText("autoDraftConfirmSave")}
+                    tone="primary"
+                    disabled={Boolean(busy())}
+                    busy={busy() === "confirm"}
+                    onPress={() => void confirm()}
+                  />
+                </View>
+              }
+            >
+              <View style={{ gap: space[12] }}>
+                <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                  <Label variant="caption" tone="ink">
+                    {routineModeBadgeLabel(data().modeBadge)}
+                  </Label>
+                  <If when={data().scheduleText || data().triggerSummary}>
+                    <Label variant="caption" tone="muted">
+                      {data().scheduleText || data().triggerSummary || ""}
+                    </Label>
+                  </If>
+                </View>
+                <If when={data().brief?.trim()}>
+                  {(briefText) => <Markdown value={briefText()} />}
+                </If>
+                <If when={(data().dryRunSteps?.length ?? 0) > 0}>
+                  <PipelineSpine
+                    testID="legacy-pending-routine-draft-spine"
+                    idPrefix={`legacy-pending-rd-${entry.message.id}`}
+                    phone={detail.layout === "phone"}
+                    spine={buildRoutineDraftDryRunSpine(data())}
+                  />
+                </If>
+              </View>
+            </DetailFrame>
+            <If when={editing()}>
+              <RoutineEditor
+                phone={detail.layout === "phone"}
+                draftConfirm={{
+                  conversationId: entry.message.conversationId,
+                  messageId: entry.message.id,
+                  draft: data(),
+                }}
+                onClose={() => {
+                  editing.set(false);
+                  detail.onDialog(false);
+                }}
+                onSave={() => {
+                  editing.set(false);
+                  detail.onDialog(false);
+                }}
+              />
+            </If>
+          </>
         );
       }
       case "task":

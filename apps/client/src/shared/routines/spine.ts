@@ -1,4 +1,5 @@
 import type {
+  RoutineDraftData,
   RoutineRunStepView,
   RoutineStepKind,
   RoutineStepStatus,
@@ -126,7 +127,7 @@ export function formatStepDuration(
     return uiText("autoStepSkipped");
   }
   let ms = durationMs;
-  if (ms === null) {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) {
     if (status === "running" && startedAt !== undefined) {
       ms = Math.max(0, now - startedAt);
     } else if (status === "running") {
@@ -238,6 +239,7 @@ export function buildSpineViewModel(
 
   for (let i = 0; i < ordered.length; i++) {
     const step = ordered[i]!;
+    const commands = Array.isArray(step.commands) ? step.commands : [];
     const iconSpec = resolveStepIcon(step.kind);
     const trimmedSkipReason = step.skipReason?.trim() || null;
     const isShortCircuitDownstream =
@@ -245,14 +247,14 @@ export function buildSpineViewModel(
       trimmedSkipReason !== null &&
       sawNonSkipped &&
       (step.durationMs ?? 0) === 0 &&
-      step.commands.length === 0;
+      commands.length === 0;
 
     if (isShortCircuitDownstream) {
       pushGateStop(`gate-before-${step.id}`, trimmedSkipReason);
     }
 
     const expandable = Boolean(
-      step.commands.length > 0 ||
+      commands.length > 0 ||
         step.preview ||
         step.error ||
         step.sessionId ||
@@ -265,7 +267,7 @@ export function buildSpineViewModel(
         (step.kind === "agent" && step.status !== "skipped"));
     const skippedNote =
       step.status === "skipped" &&
-      step.commands.length === 0 &&
+      commands.length === 0 &&
       !step.preview &&
       !step.error
         ? (trimmedSkipReason ?? uiText("autoStepSkippedNote"))
@@ -287,7 +289,7 @@ export function buildSpineViewModel(
           step.startedAt,
           now,
         ),
-        commands: step.commands,
+        commands: [...commands],
         preview: step.preview,
         error: step.error,
         sessionId: step.sessionId,
@@ -341,4 +343,12 @@ export function buildSpineFromDryRun(
   now = Date.now(),
 ): PipelineSpineVM {
   return buildSpineViewModel(summary.steps ?? [], summary.gateReason, now);
+}
+
+/** Build a compact Pipeline Spine ViewModel from a `routine_draft` card's stored dry-run preview. */
+export function buildRoutineDraftDryRunSpine(
+  data: Pick<RoutineDraftData, "dryRunSteps" | "gateReason">,
+  now = Date.now(),
+): PipelineSpineVM {
+  return buildSpineViewModel(data.dryRunSteps ?? [], data.gateReason, now);
 }

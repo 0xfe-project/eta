@@ -1074,16 +1074,13 @@ describe("captain list_triggers, propose_routine, and Option B plugin boundary",
 
     await t.w.send(t.direct, "watch github commits for acme/eta");
 
-    let card: ReturnType<typeof captainProposalOf<CaptainRoutineProposal>>;
+    let draft: ReturnType<typeof t.w.rows>[number] | undefined;
     await until(() => {
-      card = t.w
-        .rows(t.direct)
-        .map(captainProposalOf<CaptainRoutineProposal>)
-        .find((c) => c?.kind === "create_routine");
-      return card !== undefined;
+      draft = t.w.rows(t.direct).find((row) => row.kind === "routine_draft");
+      return draft !== undefined;
     });
 
-    expect(card!.proposal).toMatchObject({
+    expect(draft!.data).toMatchObject({
       name: "GitHub Commit Watch",
       schedule: null,
       trigger: {
@@ -1105,11 +1102,11 @@ describe("captain list_triggers, propose_routine, and Option B plugin boundary",
     expect(captainPluginRows).toEqual([]);
 
     // Confirming creates both the routine row and its Composio trigger instance.
-    const { operation } = (await t.w.client.call("captain", "decideOperation", {
-      operationId: card!.operationId,
-      decision: "approve",
-    })) as { operation: CaptainOperationView };
-    expect(operation.status).toBe("applied");
+    const confirmed = (await t.w.client.call("routines", "confirmDraft", {
+      conversationId: t.direct,
+      messageId: draft!.id,
+    })) as { message: { kind: string } };
+    expect(confirmed.message.kind).toBe("routine_card");
 
     const routines = t.w.host.product.routines.store.list();
     expect(routines).toHaveLength(1);

@@ -14,7 +14,7 @@ const english = [
   "This message has used its 5 wake-ups; later @mentions stay in the conversation and wake nobody until you write again.",
   "Task #12 has used its 3 group wake-ups; its message stays in the conversation and wakes nobody until you write again.",
   "Created by Captain",
-  "Routine “Weekly digest” sent a report: Five launches",
+  "Routine “Legacy digest” sent a report: Two notes",
 ];
 
 const chinese = [
@@ -25,7 +25,7 @@ const chinese = [
   "这条消息已经用完 5 次唤醒；之后的 @ 只记入对话，等你再发言才会唤醒。",
   "任务 #12 已用完 3 次群唤醒；后续消息会留在群里但不再自动唤醒，等你再发言后重置。",
   "由 Captain 创建",
-  "定时任务「Weekly digest」发来汇报：Five launches",
+  "定时任务「Legacy digest」发来汇报：Two notes",
 ];
 
 const unknown = "The launch checklist was archived by the host.";
@@ -40,6 +40,10 @@ for (const [locale, lines] of [
     expect(app.shows(`text:${unknown}`)).toBe(true);
     // The host's English for a known event is not what the reader sees.
     expect(app.shows("text:Created by Captain.")).toBe(false);
+    // Routine report with routineId renders as a clickable delivery row showing routine name and title.
+    expect(app.shows("id:legacy-routine-report-row")).toBe(true);
+    expect(app.shows("text:Weekly digest")).toBe(true);
+    expect(app.shows("text:Five launches")).toBe(true);
   });
 
 test("a renamed agent's notices use its new name", async () => {

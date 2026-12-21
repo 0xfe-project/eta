@@ -2,6 +2,7 @@ import type {
   BoardTaskView,
   CaptainOperationView,
   InteractionView,
+  MessageView,
   RoutineSummary,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
@@ -26,6 +27,9 @@ import { uiText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { routineDraftData, routineDraftTitle } from "../../shared/chat-helpers";
+import { routineModeBadgeLabel } from "../../shared/routines/automations";
+import { RoutineEditor } from "../routines/editor";
 import { TaskGlyph, taskNeedsAttention } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
 import { PendingBoard } from "./pending-board";
@@ -109,6 +113,7 @@ export function Pending(props: {
   const chosenId = signal("");
   const chosen = () => host.pending().find((entry) => entry.id === chosenId());
   const proposalId = signal("");
+  const routineDraftId = signal("");
   const phone = () => props.layout === "phone";
   follow(() => "routines");
   const load = useLoadState({ targets: () => ["inbox", "tasks"] });
@@ -162,6 +167,17 @@ export function Pending(props: {
           op.payload.originConversationId === props.conversationId),
     );
   const proposal = () => operations().find((op) => op.id === proposalId());
+  const routineDrafts = () =>
+    host
+      .list<MessageView>("routines", "drafts")
+      .filter(
+        (m) =>
+          m.kind === "routine_draft" &&
+          !routineDraftData(m).discarded &&
+          (!props.conversationId || m.conversationId === props.conversationId),
+      );
+  const selectedRoutineDraft = () =>
+    routineDrafts().find((m) => m.id === routineDraftId());
   const reviews = () =>
     host
       .tasks()
@@ -242,7 +258,8 @@ export function Pending(props: {
     );
   }
   function PanelPending() {
-    const asks = () => items().length + proposals().length;
+    const asks = () =>
+      items().length + proposals().length + routineDrafts().length;
     return (
       <If
         when={asks() + reviews().length + reports().length}
@@ -275,6 +292,15 @@ export function Pending(props: {
                       op().kind.replaceAll("_", " "),
                   )}
                   onPress={() => proposalId.set(op().id)}
+                />
+              )}
+            </Each>
+            <Each of={routineDrafts()} key={(draft) => draft.id}>
+              {(draft) => (
+                <AskRow
+                  caption={uiText("autoDraftLabel")}
+                  text={routineDraftTitle(draft())}
+                  onPress={() => routineDraftId.set(draft().id)}
                 />
               )}
             </Each>
@@ -395,7 +421,11 @@ export function Pending(props: {
         <Header title={uiText("pending")} layout={props.layout}>
           <Label variant="caption" tone="muted">
             {uiText("waitingForYou", {
-              value1: items().length + proposals().length + reviews().length,
+              value1:
+                items().length +
+                proposals().length +
+                routineDrafts().length +
+                reviews().length,
             })}
           </Label>
         </Header>
@@ -412,6 +442,7 @@ export function Pending(props: {
               focus={props.focus}
               questions={items()}
               proposals={proposals()}
+              routineDrafts={routineDrafts()}
               reviews={reviews()}
               reports={props.onRoutines ? reports() : undefined}
               load={load}
@@ -424,10 +455,14 @@ export function Pending(props: {
         }
       >
         <SmoothScroll style={grow} scrollbar={false}>
-          <If when={items().length + proposals().length}>
+          <If
+            when={items().length + proposals().length + routineDrafts().length}
+          >
             <PendingSection
               label={uiText("confirmationRequestCaption")}
-              count={items().length + proposals().length}
+              count={
+                items().length + proposals().length + routineDrafts().length
+              }
             />
           </If>
           <Each of={items()} key={(entry) => entry.id}>
@@ -472,11 +507,28 @@ export function Pending(props: {
               />
             )}
           </Each>
+          <Each of={routineDrafts()} key={(draft) => draft.id}>
+            {(draft, index) => (
+              <PendingRow
+                title={routineDraftTitle(draft())}
+                detail={routineModeBadgeLabel(
+                  routineDraftData(draft()).modeBadge,
+                )}
+                routines
+                attention
+                first={index() === 0 && !items().length && !proposals().length}
+                when={draft().updatedAt || draft().createdAt}
+                onPress={() => routineDraftId.set(draft().id)}
+              />
+            )}
+          </Each>
           <If when={reviews().length}>
             <PendingSection
               label={uiText("tasks2")}
               count={reviews().length}
-              gap={items().length + proposals().length > 0}
+              gap={
+                items().length + proposals().length + routineDrafts().length > 0
+              }
             />
           </If>
           <Each of={reviews()} key={(item) => item.id}>
@@ -523,7 +575,12 @@ export function Pending(props: {
             onPress={() => props.onRoutines?.()}
           />
           <If
-            when={!items().length && !proposals().length && !reviews().length}
+            when={
+              !items().length &&
+              !proposals().length &&
+              !routineDrafts().length &&
+              !reviews().length
+            }
           >
             <Nothing />
           </If>
@@ -549,6 +606,24 @@ export function Pending(props: {
                 ? () => props.onConversation!(entry().conversationId!)
                 : undefined
             }
+          />
+        )}
+      </If>
+      <If when={selectedRoutineDraft()}>
+        {(draft) => (
+          <RoutineEditor
+            phone={phone()}
+            draftConfirm={{
+              conversationId: draft().conversationId,
+              messageId: draft().id,
+              draft: routineDraftData(draft()),
+            }}
+            onClose={() => {
+              routineDraftId.set("");
+            }}
+            onSave={() => {
+              routineDraftId.set("");
+            }}
           />
         )}
       </If>

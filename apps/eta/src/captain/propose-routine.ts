@@ -10,30 +10,15 @@
 import type {
   CaptainRoutineProposal,
   CaptainRoutineResult,
-  RoutineSchedule,
-  RoutineTrigger,
   ScriptDryRunSummary,
 } from "@eta/client-contracts";
 import type { RoutineFieldsInput, RoutineService } from "../routines/service";
 import type { ProposalKind, ProposalOrigin } from "./proposals";
-import { describeTrigger } from "../routines/prompts";
-import { describeSchedule } from "../routines/schedule";
+import { describeRoutineWhen } from "../routines/cards";
 import { ScriptGateError } from "../routines/script-gate";
 
 /** A routine proposal as it is stored, without where it was proposed. */
 type RoutineProposal = Omit<CaptainRoutineProposal, keyof ProposalOrigin>;
-
-function describeWhen(
-  schedule: RoutineSchedule | null,
-  trigger: RoutineTrigger | null,
-): string {
-  if (schedule !== null && trigger !== null) {
-    return `${describeSchedule(schedule)} + ${describeTrigger(trigger)}`;
-  }
-  if (schedule !== null) return describeSchedule(schedule);
-  if (trigger !== null) return `on ${describeTrigger(trigger)}`;
-  return "";
-}
 
 export function routineProposals(deps: {
   routines: () => RoutineService;
@@ -75,7 +60,8 @@ export function routineProposals(deps: {
         ...(execution === null ? {} : { execution }),
         ...(dryRunPreview === undefined ? {} : { dryRunPreview }),
         timezone: fields.timezone,
-        scheduleText: describeWhen(fields.schedule, fields.trigger),
+        scheduleText: describeRoutineWhen(fields.schedule, fields.trigger)
+          .scheduleText,
       };
     },
 

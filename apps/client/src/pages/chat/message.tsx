@@ -4,6 +4,8 @@ import type {
   CaptainOperationView,
   MemberView,
   MessageView,
+  RoutineResults,
+  RoutineSummary,
   TranscriptSection,
   ViewCore,
 } from "@eta/client-contracts";
@@ -65,13 +67,22 @@ import {
 import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
 import { reviewItemsOf } from "../../shared/captain-review";
+import {
+  routineCardData,
+  routineDraftData,
+  routineDraftTitle,
+} from "../../shared/chat-helpers";
 import { resolveCaptainAvatarSeed } from "../../shared/etavatar";
 import {
   processStepCount,
   shownProcessSteps,
 } from "../../shared/process-helpers";
+import { routineModeBadgeLabel } from "../../shared/routines/automations";
+import { buildRoutineDraftDryRunSpine } from "../../shared/routines/spine";
 import { showShare, useShareAvailable } from "../../shared/system-share";
 import { Card, Popover } from "../../ui";
+import { MonoKubaiIcon } from "../routines/mono-kubai-icon";
+import { PipelineSpine } from "../routines/pipeline-spine";
 import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
 import { ArtifactRow } from "./artifacts/row";
@@ -274,6 +285,10 @@ export function Message(props: {
   /** A mention's press: the member it names, by agent id. */
   onMember?: (agentId: string) => void;
   onTask: (id: string) => void;
+  /** Opens Automations/Routines at `routineId` and optional `runId`. */
+  onOpenRoutine?: (routineId: string, runId?: string) => void;
+  /** Opens the prefilled Legacy `RoutineEditor` modal for a `routine_draft`. */
+  onEditRoutineDraft?: (item: MessageView) => void;
   /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
   onPending?: (focus?: string) => void;
   /** Re-send the prompt that triggered a completed or failed reply. */
@@ -481,6 +496,7 @@ export function Message(props: {
   };
   const discarded = () => item().data.discarded === true;
   const busy = signal(false);
+  const routineBusy = signal<"" | "confirm" | "discard">("");
   const rowWidth = signal(0);
   const share = () => (props.phone ? bubbleShare.phone : bubbleShare.desktop);
   const bubbleBorderAndPadding = 2 * (1 + space[12]);
@@ -520,6 +536,34 @@ export function Message(props: {
       }),
     );
     busy.set(false);
+  }
+  async function confirmRoutineDraft() {
+    if (routineBusy()) return;
+    routineBusy.set("confirm");
+    try {
+      await host.action(() =>
+        host.call<RoutineResults["confirmDraft"]>("routines", "confirmDraft", {
+          conversationId: item().conversationId,
+          messageId: item().id,
+        }),
+      );
+    } finally {
+      routineBusy.set("");
+    }
+  }
+  async function discardRoutineDraft() {
+    if (routineBusy()) return;
+    routineBusy.set("discard");
+    try {
+      await host.action(() =>
+        host.call<RoutineResults["discardDraft"]>("routines", "discardDraft", {
+          conversationId: item().conversationId,
+          messageId: item().id,
+        }),
+      );
+    } finally {
+      routineBusy.set("");
+    }
   }
   const isTaskCard = () =>
     item().kind === "task_card" || isCaptainDispatchMessage(item());
@@ -862,6 +906,302 @@ export function Message(props: {
           </Card>
         </If>
       </If>
+      <If when={item().kind === "routine_draft"}>
+        {(() => {
+          const data = () => routineDraftData(item());
+          const rdDiscarded = () => data().discarded === true;
+          const scopeLabel = () => {
+            const cid = data().conversationId;
+            if (!cid) return uiText("autoDraftGlobalScope");
+            const name = host.conversation(cid)?.name;
+            return uiText("autoDraftGroupScope", { name: name ?? cid });
+          };
+          const whenText = () =>
+            data().scheduleText || data().triggerSummary || "";
+          const showBrief = () => {
+            const b = (data().brief ?? "").trim();
+            return Boolean(b && b !== (data().name ?? "").trim());
+          };
+          return (
+            <View testID="legacy-routine-draft-card">
+              <Card
+                style={{
+                  alignSelf: "stretch",
+                  borderRadius: 0,
+                  padding: space[12],
+                  gap: space[8],
+                }}
+              >
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    gap: space[8],
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <View
+                    style={{
+                      ...row,
+                      gap: space[8],
+                      flexWrap: "wrap",
+                      minWidth: 0,
+                    }}
+                  >
+                    <MonoKubaiIcon name="workflow" size={icon.sm} tone="ink" />
+                    <Label
+                      tracking="caps"
+                      variant="caption"
+                      tone="muted"
+                      style={{ textTransform: "uppercase" }}
+                    >
+                      {uiText("autoDraftLabel")}
+                    </Label>
+                    <View
+                      style={{
+                        paddingHorizontal: space[4],
+                        borderWidth: 1,
+                        borderColor: c().border,
+                      }}
+                    >
+                      <Label variant="caption" tone="ink">
+                        {routineModeBadgeLabel(data().modeBadge)}
+                      </Label>
+                    </View>
+                    <View
+                      style={{
+                        paddingHorizontal: space[4],
+                        borderWidth: 1,
+                        borderColor: c().border,
+                      }}
+                    >
+                      <Label variant="caption" tone="muted">
+                        {scopeLabel()}
+                      </Label>
+                    </View>
+                  </View>
+                  <View
+                    style={{
+                      paddingHorizontal: space[4],
+                      borderWidth: 1,
+                      borderColor: rdDiscarded() ? c().border : c().warning,
+                    }}
+                  >
+                    <Label
+                      variant="caption"
+                      tone={rdDiscarded() ? "muted" : "warningInk"}
+                    >
+                      {rdDiscarded()
+                        ? uiText("autoDraftDiscarded")
+                        : uiText("autoDraftPending")}
+                    </Label>
+                  </View>
+                </View>
+
+                <View style={{ gap: space[4] }}>
+                  <Label variant="body" tone="ink" weight={weight.strong}>
+                    {routineDraftTitle(item())}
+                  </Label>
+                  <If when={whenText()}>
+                    <Label variant="caption" tone="muted">
+                      {whenText()}
+                    </Label>
+                  </If>
+                  <If when={showBrief()}>
+                    <Label variant="small" tone="muted" lines={2}>
+                      {data().brief}
+                    </Label>
+                  </If>
+                </View>
+
+                <If when={(data().dryRunSteps?.length ?? 0) > 0}>
+                  <View
+                    testID="legacy-routine-draft-spine"
+                    style={{
+                      gap: space[8],
+                      padding: space[8],
+                      borderTopWidth: 1,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <View
+                      style={{
+                        ...row,
+                        justifyContent: "space-between",
+                        gap: space[8],
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <Label variant="caption" tone="muted">
+                        {uiText("autoDryRunPreviewTitle")}
+                      </Label>
+                      <If when={(data().proposedWrites?.length ?? 0) > 0}>
+                        <Label variant="caption" tone="warningInk">
+                          {uiText("autoDraftWritesCount", {
+                            count: data().proposedWrites?.length ?? 0,
+                          })}
+                        </Label>
+                      </If>
+                    </View>
+                    <PipelineSpine
+                      testID="legacy-routine-draft-pipeline-spine"
+                      idPrefix={`legacy-rd-${item().id}`}
+                      phone={props.phone}
+                      spine={buildRoutineDraftDryRunSpine(data())}
+                    />
+                  </View>
+                </If>
+
+                <If when={!rdDiscarded()}>
+                  <View
+                    style={{
+                      ...row,
+                      justifyContent: "flex-end",
+                      gap: space[8],
+                      flexWrap: "wrap",
+                      paddingTop: space[4],
+                    }}
+                  >
+                    <View testID="legacy-routine-draft-edit-btn">
+                      <Button
+                        label={uiText("edit")}
+                        size={control.sm}
+                        disabled={Boolean(routineBusy())}
+                        onPress={() => props.onEditRoutineDraft?.(item())}
+                      />
+                    </View>
+                    <View testID="legacy-routine-draft-discard-btn">
+                      <Button
+                        label={uiText("discard")}
+                        size={control.sm}
+                        disabled={
+                          host.state().status !== "open" ||
+                          Boolean(routineBusy())
+                        }
+                        busy={routineBusy() === "discard"}
+                        onPress={() => void discardRoutineDraft()}
+                      />
+                    </View>
+                    <View testID="legacy-routine-draft-confirm-btn">
+                      <Button
+                        label={uiText("autoDraftConfirmSave")}
+                        tone="primary"
+                        size={control.sm}
+                        disabled={
+                          host.state().status !== "open" ||
+                          Boolean(routineBusy())
+                        }
+                        busy={routineBusy() === "confirm"}
+                        onPress={() => void confirmRoutineDraft()}
+                      />
+                    </View>
+                  </View>
+                </If>
+              </Card>
+            </View>
+          );
+        })()}
+      </If>
+      <If when={item().kind === "routine_card"}>
+        {(() => {
+          const data = () => routineCardData(item());
+          const live = () =>
+            host
+              .list<RoutineSummary>("routines")
+              .find((entry) => entry.id === data().routineId);
+          const deleted = () => data().deleted === true;
+          const enabled = () => live()?.enabled ?? data().enabled;
+          const name = () => live()?.name ?? data().name;
+          const canOpen = () => !deleted() && Boolean(data().routineId);
+          return (
+            <View
+              testID="legacy-routine-card"
+              role={canOpen() ? "button" : undefined}
+              focusable={canOpen()}
+              accessibilityLabel={name()}
+              onPress={
+                canOpen()
+                  ? () => props.onOpenRoutine?.(data().routineId)
+                  : undefined
+              }
+              hoverStyle={
+                canOpen() ? { backgroundColor: c().selected } : undefined
+              }
+              focusVisibleStyle={canOpen() ? focusRing(c()) : undefined}
+              style={{
+                ...row,
+                alignSelf: "stretch",
+                justifyContent: "space-between",
+                gap: space[12],
+                paddingVertical: space[8],
+                paddingHorizontal: space[12],
+                borderWidth: 1,
+                borderColor: c().border,
+                borderRadius: 0,
+                backgroundColor: c().canvas,
+                opacity: deleted() ? opacity.disabled : 1,
+                cursor: canOpen() ? "pointer" : "default",
+              }}
+            >
+              <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
+                <MonoKubaiIcon name="workflow" size={icon.sm} tone="ink" />
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <View
+                    style={{
+                      ...row,
+                      gap: space[8],
+                      minWidth: 0,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <Label
+                      variant="small"
+                      tone="ink"
+                      weight={weight.strong}
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
+                    >
+                      {name()}
+                    </Label>
+                    <Label variant="caption" tone="muted">
+                      {routineModeBadgeLabel(data().modeBadge)}
+                    </Label>
+                  </View>
+                  <If when={data().scheduleText}>
+                    <Label variant="caption" tone="muted" lines={1}>
+                      {data().scheduleText}
+                    </Label>
+                  </If>
+                </View>
+              </View>
+              <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+                <View
+                  style={{
+                    paddingHorizontal: space[4],
+                    borderWidth: 1,
+                    borderColor:
+                      deleted() || !enabled() ? c().border : c().green,
+                  }}
+                >
+                  <Label
+                    variant="caption"
+                    tone={deleted() ? "muted" : enabled() ? "green" : "muted"}
+                  >
+                    {deleted()
+                      ? uiText("autoCardDeleted")
+                      : enabled()
+                        ? uiText("autoCardEnabled")
+                        : uiText("autoCardPaused")}
+                  </Label>
+                </View>
+                <If when={canOpen()}>
+                  <Icon name="right" size={icon.sm} tone="muted" />
+                </If>
+              </View>
+            </View>
+          );
+        })()}
+      </If>
       <If when={operation()}>
         {(op) => (
           <View style={{ gap: space[4] }}>
@@ -904,6 +1244,8 @@ export function Message(props: {
           item().author !== "user" &&
           !isTaskCard() &&
           item().kind !== "task_draft" &&
+          item().kind !== "routine_draft" &&
+          item().kind !== "routine_card" &&
           !operation()
         }
       >

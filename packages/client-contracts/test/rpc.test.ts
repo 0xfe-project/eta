@@ -276,6 +276,22 @@ describe("etaRpcSchema type contracts", () => {
       Promise<RoutineResults["cancelRun"]>
     >();
 
+    const confirmRoutineDraft = typedRpc("routines", "confirmDraft", {
+      conversationId: "c1",
+      messageId: "m1",
+    });
+    expectTypeOf(confirmRoutineDraft).toEqualTypeOf<
+      Promise<RoutineResults["confirmDraft"]>
+    >();
+
+    const discardRoutineDraft = typedRpc("routines", "discardDraft", {
+      conversationId: "c1",
+      messageId: "m1",
+    });
+    expectTypeOf(discardRoutineDraft).toEqualTypeOf<
+      Promise<RoutineResults["discardDraft"]>
+    >();
+
     expect(
       await Promise.all([
         usageQuery,
@@ -289,8 +305,10 @@ describe("etaRpcSchema type contracts", () => {
         convReset,
         catalog,
         cancelRun,
+        confirmRoutineDraft,
+        discardRoutineDraft,
       ]),
-    ).toHaveLength(11);
+    ).toHaveLength(13);
   });
 
   it("rejects mismatched targets, actions, and argument shapes at compile time", () => {
@@ -362,6 +380,8 @@ describe("etaRpcSchema type contracts", () => {
       }
     }
     expect(RPC_METHOD_KINDS.conversations.cancelWatch).toBe("mutation");
+    expect(RPC_METHOD_KINDS.routines.confirmDraft).toBe("mutation");
+    expect(RPC_METHOD_KINDS.routines.discardDraft).toBe("mutation");
     expect(RPC_METHOD_KINDS.usage.query).toBe("query");
     expect(RPC_METHOD_KINDS.memory.inspect).toBe("query");
     expect(RPC_METHOD_KINDS.memory.setSettings).toBe("mutation");

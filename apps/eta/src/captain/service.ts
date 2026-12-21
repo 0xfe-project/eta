@@ -33,6 +33,7 @@ import type { Inbox } from "../inbox/inbox";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { Plugins } from "../plugins/service";
 import type { ProjectStore } from "../projects/store";
+import type { RoutineCards } from "../routines/cards";
 import type { RoutineService } from "../routines/service";
 import type { DependencyInput, TaskBoard } from "../tasks/board";
 import type { TaskRunner } from "../tasks/runner";
@@ -131,6 +132,8 @@ export interface CaptainServiceDeps {
   ) => Promise<{ path: string; exists: boolean; directory: boolean }>;
   /** The routines Captain runs, proposes and changes. */
   routines?: RoutineService | undefined;
+  /** Unified `routine_draft` -> `routine_card` timeline confirmation cards (shared with group agents). */
+  routineCards?: RoutineCards | undefined;
   /** The chat channels, for a message Captain sends to one account; they are made after Captain. */
   channels?: (() => CaptainChannels | undefined) | undefined;
   /**
@@ -276,6 +279,11 @@ export class CaptainService {
     const routines = this.#deps.routines;
     if (routines === undefined) throw new Error("routines are not available");
     return routines;
+  }
+
+  /** Unified `routine_draft` / `routine_card` timeline card service, when wired. */
+  get routineCards(): RoutineCards | undefined {
+    return this.#deps.routineCards;
   }
 
   get store(): CaptainStore {

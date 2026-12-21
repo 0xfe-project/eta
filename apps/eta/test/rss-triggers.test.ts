@@ -1089,16 +1089,13 @@ describe("rss SSRF guard, privateNetwork allowlist, restart dedupe & Captain end
     await t1.w.watch(direct);
     await t1.w.send(direct, "monitor my rss feed");
 
-    let card: ReturnType<typeof captainProposalOf<CaptainRoutineProposal>>;
+    let draft: ReturnType<typeof t1.w.rows>[number] | undefined;
     await until(() => {
-      card = t1.w
-        .rows(direct)
-        .map(captainProposalOf<CaptainRoutineProposal>)
-        .find((c) => c?.kind === "create_routine");
-      return card !== undefined;
+      draft = t1.w.rows(direct).find((row) => row.kind === "routine_draft");
+      return draft !== undefined;
     });
 
-    expect(card!.proposal).toMatchObject({
+    expect(draft!.data).toMatchObject({
       name: "Local RSS Monitor",
       schedule: null,
       trigger: {
@@ -1111,15 +1108,11 @@ describe("rss SSRF guard, privateNetwork allowlist, restart dedupe & Captain end
       scheduleText: "on rss/feed: RSS_NEW_ITEM",
     });
 
-    const { operation } = (await t1.w.client.call(
-      "captain",
-      "decideOperation",
-      {
-        operationId: card!.operationId,
-        decision: "approve",
-      },
-    )) as { operation: CaptainOperationView };
-    expect(operation.status).toBe("applied");
+    const confirmed = (await t1.w.client.call("routines", "confirmDraft", {
+      conversationId: direct,
+      messageId: draft!.id,
+    })) as { message: { kind: string } };
+    expect(confirmed.message.kind).toBe("routine_card");
 
     const routines = t1.w.host.product.routines.store.list();
     expect(routines).toHaveLength(1);

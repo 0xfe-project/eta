@@ -2,7 +2,11 @@ import type {
   ConversationSummary,
   FeedbackView,
   HourlyStep,
+  MessageView,
+  RoutineDraftData,
   RoutineInfo,
+  RoutineModeBadge,
+  RoutineResults,
   RoutineSchedule,
   RoutinesStatus,
   RoutineSummary,
@@ -726,4 +730,102 @@ export function feedbackRevisionMeta(
     };
   }
   return { label: uiText("updatingTheBrief"), tone: "muted" };
+}
+
+export interface RoutineDraftConfirmSpec {
+  conversationId: string;
+  messageId: string;
+  draft: RoutineDraftData;
+  onConfirmed?: (result: RoutineResults["confirmDraft"]) => void;
+}
+
+/**
+ * Routines scoped to a group conversation (`[]` when in Captain DM or when no group routines exist,
+ * preserving zero idle DOM footprint for the Chat header pill).
+ */
+export function groupRoutinesOf(
+  routines: readonly RoutineSummary[],
+  conversationId: string | undefined,
+  isCaptain = false,
+): RoutineSummary[] {
+  if (!conversationId || isCaptain) return [];
+  return routines.filter((item) => item.conversationId === conversationId);
+}
+
+export interface RoutineReportDelivery {
+  routineId: string | null;
+  runId: string | null;
+  routineName: string;
+  title: string | null;
+  durationLabel: string | null;
+}
+
+function formatCompactDuration(ms: number): string {
+  if (ms < 1_000) return `${Math.round(ms)}ms`;
+  const secs = ms / 1_000;
+  if (secs < 60) return `${secs < 10 ? secs.toFixed(1) : Math.round(secs)}s`;
+  const mins = Math.floor(secs / 60);
+  const rem = Math.round(secs % 60);
+  return `${mins}m ${String(rem).padStart(2, "0")}s`;
+}
+
+/** Extracts display metadata for a clickable `routine_report` timeline delivery row. */
+export function routineReportDeliveryOf(
+  message: Pick<MessageView, "kind" | "data" | "text">,
+  routines: readonly RoutineSummary[],
+): RoutineReportDelivery | null {
+  const data = message.data as Record<string, unknown> | undefined;
+  if (!data || data.event !== "routine_report") return null;
+  const routineId =
+    typeof data.routineId === "string" && data.routineId !== ""
+      ? data.routineId
+      : null;
+  const runId =
+    typeof data.runId === "string" && data.runId !== "" ? data.runId : null;
+  const liveRoutine = routineId
+    ? routines.find((item) => item.id === routineId)
+    : undefined;
+  const routineName =
+    liveRoutine?.name ??
+    (typeof data.routineName === "string" && data.routineName !== ""
+      ? data.routineName
+      : "Automation");
+  const title =
+    typeof data.title === "string" && data.title.trim() !== ""
+      ? data.title.trim()
+      : null;
+  let durationMs: number | null =
+    typeof data.durationMs === "number" &&
+    Number.isFinite(data.durationMs) &&
+    data.durationMs >= 0
+      ? data.durationMs
+      : null;
+  if (durationMs === null && liveRoutine && runId) {
+    const matchedRun = liveRoutine.runs.find((run) => run.id === runId);
+    if (matchedRun && matchedRun.finishedAt !== null) {
+      durationMs = Math.max(0, matchedRun.finishedAt - matchedRun.startedAt);
+    }
+  }
+  return {
+    routineId,
+    runId,
+    routineName,
+    title,
+    durationLabel:
+      durationMs === null ? null : formatCompactDuration(durationMs),
+  };
+}
+
+/** Localized short label for a `RoutineModeBadge` on inline draft/card rows. */
+export function routineModeBadgeLabel(mode: RoutineModeBadge): string {
+  switch (mode) {
+    case "code":
+      return uiText("autoModeBadgeCode");
+    case "guard_agent":
+      return uiText("autoModeBadgeGuardAgent");
+    case "hybrid":
+      return uiText("autoModeBadgeHybrid");
+    case "prompt":
+      return uiText("autoModeBadgePrompt");
+  }
 }

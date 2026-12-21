@@ -116,6 +116,7 @@ export function transcriptItems(input: ItemsInput): TranscriptItem[] {
 function isAnchorRow(row: MessageView): boolean {
   if (
     row.data.event === "task_draft_decided" ||
+    row.data.event === "routine_draft_decided" ||
     isCaptainOutcome(row) ||
     isWatchWake(row)
   )
@@ -206,6 +207,25 @@ function rowItems(context: Context, row: MessageView): TranscriptItem[] {
       return [notice(row.id, taskDraftText(context, row))];
     case "task_card":
       return [notice(row.id, taskCardText(context, row))];
+    case "routine_draft": {
+      const name = typeof row.data.name === "string" ? row.data.name : "";
+      const when =
+        typeof row.data.scheduleText === "string" && row.data.scheduleText
+          ? ` (${row.data.scheduleText})`
+          : "";
+      const state = row.data.discarded === true ? " [discarded]" : "";
+      return [notice(row.id, `Automation draft: ${name}${when}${state}`)];
+    }
+    case "routine_card": {
+      const name = typeof row.data.name === "string" ? row.data.name : "";
+      const state =
+        row.data.deleted === true
+          ? " [deleted]"
+          : row.data.enabled === false
+            ? " [paused]"
+            : "";
+      return [notice(row.id, `Automation: ${name}${state}`)];
+    }
     case "message":
     case "mention":
       if (row.author === "user") return userItems(context, row);

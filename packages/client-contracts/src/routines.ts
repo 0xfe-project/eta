@@ -15,6 +15,7 @@
  * instead) attach an external event `trigger` handled by a registered `TriggerProvider`.
  */
 import type { CallFrame } from "@eta/client-wire-proto";
+import type { MessageView } from "./product";
 
 /* ------------------------------------------------------------------ views */
 
@@ -486,9 +487,47 @@ export interface RoutinesStatus {
   reason: RoutinesPausedReason | null;
 }
 
+/** Execution-mode badge shown on inline `routine_draft` and `routine_card` timeline rows. */
+export type RoutineModeBadge = "prompt" | "code" | "guard_agent" | "hybrid";
+
+/** `MessageView.data` of a `routine_draft` row waiting for the user to confirm, edit, or discard. */
+export interface RoutineDraftData {
+  name: string;
+  brief: string;
+  schedule: RoutineSchedule | null;
+  trigger?: RoutineTrigger | null;
+  execution?: RoutineExecution | null;
+  timezone: string;
+  conversationId: string | null;
+  scheduleText: string;
+  triggerSummary: string | null;
+  modeBadge: RoutineModeBadge;
+  dryRunSteps: RoutineRunStepView[];
+  proposedWrites: DryRunWriteRecord[];
+  gateReason?: string | null;
+  turnMessageId?: string;
+  discarded?: boolean;
+}
+
+/** `MessageView.data` of a `routine_card` row: the confirmed routine's live facts. */
+export interface RoutineCardData {
+  routineId: string;
+  name: string;
+  conversationId: string | null;
+  scheduleText: string;
+  triggerSummary: string | null;
+  modeBadge: RoutineModeBadge;
+  timezone: string;
+  enabled: boolean;
+  deleted?: boolean;
+  turnMessageId?: string;
+}
+
 export interface RoutinesSections {
   list: RoutineSummary[];
   status: RoutinesStatus;
+  /** Pending `routine_draft` timeline rows across all conversations, oldest first. */
+  drafts?: MessageView[];
 }
 /** `routines.<id>`: registered for every routine, from startup or from its creation. */
 export interface RoutineSections {
@@ -510,6 +549,8 @@ export const ROUTINE_ACTIONS = [
   "seen",
   "feedback",
   "restoreBrief",
+  "confirmDraft",
+  "discardDraft",
   "triggers",
   "webhookInfo",
   "webhookRotate",
@@ -553,6 +594,14 @@ export interface RoutineArgs {
   feedback: { routineId: string; runId: string; text: string };
   /** Writes an old version's text as the newest one. */
   restoreBrief: { routineId: string; version: number };
+  /** Turns a `routine_draft` row into a routine and retypes the row in-place to `routine_card`. */
+  confirmDraft: {
+    conversationId: string;
+    messageId: string;
+    edits?: Partial<RoutineFields> & { enabled?: boolean };
+  };
+  /** Marks a `routine_draft` row discarded without creating a routine. */
+  discardDraft: { conversationId: string; messageId: string };
   /** Lists aggregated available trigger types across registered trigger providers. */
   triggers: {
     provider?: string;
@@ -589,6 +638,8 @@ export interface RoutineResults {
   seen: { routine: RoutineSummary };
   feedback: { feedback: FeedbackView };
   restoreBrief: { brief: BriefView };
+  confirmDraft: { routine: RoutineSummary; message: MessageView };
+  discardDraft: { message: MessageView };
   triggers: {
     triggers: TriggerCatalogItem[];
     providers?: TriggerProviderStatus[];

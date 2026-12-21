@@ -15,6 +15,7 @@ function isAnchorCandidate(message: MessageView): boolean {
   const safe = withData(message);
   if (
     safe.data.event === "task_draft_decided" ||
+    safe.data.event === "routine_draft_decided" ||
     isCaptainOutcome(safe) ||
     isWatchWake(safe)
   )
@@ -75,6 +76,7 @@ export function indexInserts(messages: MessageView[]) {
     // Written for the agent that drafted the task or woke from a watch to read: not shown.
     if (
       message.data?.event === "task_draft_decided" ||
+      message.data?.event === "routine_draft_decided" ||
       isWatchWake(withData(message))
     )
       return false;

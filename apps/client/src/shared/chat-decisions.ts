@@ -6,7 +6,12 @@ import type {
 } from "@eta/client-contracts";
 import type { FoldedTimelineMessage } from "./chat-timeline";
 import { captainProposalOf } from "@eta/client-contracts";
-import { draftData, draftTitle } from "./chat-helpers";
+import {
+  draftData,
+  draftTitle,
+  routineDraftData,
+  routineDraftTitle,
+} from "./chat-helpers";
 import { proposalDisplayTitle } from "./inbox-items";
 
 export interface ChatFocusTarget {
@@ -150,6 +155,7 @@ export function collectPendingChatDecisions(params: {
   pendingQuestions: readonly InteractionView[];
   operations: readonly CaptainOperationView[];
   publishedDrafts: readonly MessageView[] | undefined;
+  publishedRoutineDrafts?: readonly MessageView[] | undefined;
   loadedMessages: readonly MessageView[];
   historyExhausted: boolean;
 }): PendingChatDecision[] {
@@ -255,6 +261,41 @@ export function collectPendingChatDecisions(params: {
       cardKey: `d:${effective.id}`,
       kind: "draft",
       title: draftTitle(effective),
+      createdAt: effective.createdAt,
+      targetMessageId: effective.id,
+      seq: effective.seq,
+    });
+  }
+
+  const routineDraftSources =
+    params.publishedRoutineDrafts !== undefined
+      ? params.publishedRoutineDrafts
+      : params.loadedMessages;
+  const seenRoutineDraftIds = new Set<string>();
+  for (const row of routineDraftSources) {
+    if (
+      row.conversationId !== params.conversationId ||
+      row.kind !== "routine_draft" ||
+      routineDraftData(row).discarded === true ||
+      seenRoutineDraftIds.has(row.id)
+    ) {
+      continue;
+    }
+    const local = loadedById.get(row.id);
+    if (
+      local &&
+      local.revision >= row.revision &&
+      (local.kind !== "routine_draft" ||
+        routineDraftData(local).discarded === true)
+    ) {
+      continue;
+    }
+    const effective = local && local.revision >= row.revision ? local : row;
+    seenRoutineDraftIds.add(effective.id);
+    decisions.push({
+      cardKey: `rd:${effective.id}`,
+      kind: "draft",
+      title: routineDraftTitle(effective),
       createdAt: effective.createdAt,
       targetMessageId: effective.id,
       seq: effective.seq,

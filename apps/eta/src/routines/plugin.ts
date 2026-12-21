@@ -9,6 +9,7 @@
  * is the next run's alone.
  */
 import type { RoutineSummary, RoutineTrigger } from "@eta/client-contracts";
+import type { RoutineCards } from "./cards";
 import type { RoutineRunner } from "./runner";
 import type { Scheduler } from "./scheduler";
 import type { RoutineService } from "./service";
@@ -29,6 +30,7 @@ import {
 
 export interface RoutinesDeps extends ViewDeps {
   service: RoutineService;
+  cards?: RoutineCards | undefined;
   runner: RoutineRunner;
   scheduler: Scheduler;
   triggers?: TriggerHub | undefined;
@@ -51,7 +53,7 @@ const triggerInputOf = (record: RoutineTriggerRecord): RoutineTrigger => ({
 });
 
 export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
-  const { store, service, runner, scheduler, triggers, webhook } = deps;
+  const { store, service, cards, runner, scheduler, triggers, webhook } = deps;
 
   const existing = (id: string): RoutineRecord => service.existing(id);
   const summary = (routine: RoutineRecord): RoutineSummary =>
@@ -93,6 +95,7 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
           {
             list: () => store.list().map(summary),
             status: () => runner.status(),
+            drafts: () => cards?.pending() ?? [],
           },
           { eager: true },
         ),
@@ -212,6 +215,83 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
           deps.changed(routine.id);
           return {
             result: { brief: briefViewOf(deps, brief) },
+          };
+        }),
+
+        wire.handle("routines", "confirmDraft", async (call) => {
+          if (cards === undefined) {
+            throw new Error("routine drafts are not configured on this host");
+          }
+          const args = new Args(call);
+          const raw = (call.args ?? {}) as Record<string, unknown>;
+          let edits: Record<string, unknown> | undefined;
+          if (raw.edits !== undefined) {
+            if (
+              typeof raw.edits !== "object" ||
+              raw.edits === null ||
+              Array.isArray(raw.edits)
+            ) {
+              throw new TypeError(
+                "routines.confirmDraft: edits must be an object",
+              );
+            }
+            edits = raw.edits as Record<string, unknown>;
+          }
+          const result = await cards.confirm({
+            conversationId: args.string("conversationId"),
+            messageId: args.string("messageId"),
+            ...(edits === undefined
+              ? {}
+              : {
+                  edits: {
+                    ...(typeof edits.name === "string"
+                      ? { name: edits.name }
+                      : {}),
+                    ...(typeof edits.brief === "string"
+                      ? { brief: edits.brief }
+                      : {}),
+                    ...(edits.conversationId === null ||
+                    typeof edits.conversationId === "string"
+                      ? { conversationId: edits.conversationId }
+                      : {}),
+                    ...(edits.schedule !== undefined
+                      ? { schedule: edits.schedule }
+                      : {}),
+                    ...(edits.trigger !== undefined
+                      ? { trigger: edits.trigger }
+                      : {}),
+                    ...(edits.execution !== undefined
+                      ? { execution: edits.execution }
+                      : {}),
+                    ...(typeof edits.timezone === "string"
+                      ? { timezone: edits.timezone }
+                      : {}),
+                    ...(typeof edits.enabled === "boolean"
+                      ? { enabled: edits.enabled }
+                      : {}),
+                  },
+                }),
+          });
+          return {
+            result: {
+              routine: summary(result.routine),
+              message: result.message,
+            },
+          };
+        }),
+
+        wire.handle("routines", "discardDraft", (call) => {
+          if (cards === undefined) {
+            throw new Error("routine drafts are not configured on this host");
+          }
+          const args = new Args(call);
+          return {
+            result: {
+              message: cards.discard({
+                conversationId: args.string("conversationId"),
+                messageId: args.string("messageId"),
+              }),
+            },
           };
         }),
 

@@ -3,6 +3,8 @@ import type {
   BoardTaskView,
   ContextReading,
   MessageView,
+  RoutineCardData,
+  RoutineDraftData,
   RunBlock,
   TaskDraftData,
 } from "@eta/client-contracts";
@@ -20,6 +22,24 @@ export function draftTitle(message: MessageView): string {
 /** Extracts typed `TaskDraftData` from a `task_draft` message. */
 export function draftData(message: MessageView): TaskDraftData {
   return (message.data ?? {}) as unknown as TaskDraftData;
+}
+
+/** Extracts typed `RoutineDraftData` from a `routine_draft` message. */
+export function routineDraftData(message: MessageView): RoutineDraftData {
+  return (message.data ?? {}) as unknown as RoutineDraftData;
+}
+
+/** Extracts the display name of a `routine_draft` or `routine_card` message. */
+export function routineDraftTitle(message: MessageView): string {
+  const name = message.data?.name;
+  if (typeof name === "string" && name.trim()) return name.trim();
+  const text = message.text ?? "";
+  return text.trim() ? text : uiText("draftNoTitle");
+}
+
+/** Extracts typed `RoutineCardData` from a `routine_card` message. */
+export function routineCardData(message: MessageView): RoutineCardData {
+  return (message.data ?? {}) as unknown as RoutineCardData;
 }
 
 /** Returns the effective executor agentId for a `BoardTaskView`. */

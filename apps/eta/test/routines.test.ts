@@ -676,47 +676,50 @@ describe("a routine Captain proposes from a chat", () => {
         });
       return say("Proposed.");
     });
-    const cards = () =>
-      t.w
-        .rows(t.direct)
-        .map(captainProposalOf<CaptainRoutineProposal>)
-        .filter((c) => c?.kind === "create_routine");
-    // The first card is rejected: nothing is made.
+    const drafts = () =>
+      t.w.rows(t.direct).filter((row) => row.kind === "routine_draft");
+    // The first draft is discarded: nothing is made.
     await t.w.send(t.direct, "every Monday at 9, tell me what moved");
-    await until(() => cards().length === 1);
-    const rejected = (await t.w.client.call("captain", "decideOperation", {
-      operationId: cards()[0]!.operationId,
-      decision: "reject",
-    })) as { operation: CaptainOperationView };
-    expect(rejected.operation).toMatchObject({ status: "rejected" });
+    await until(() => drafts().length === 1);
+    const first = drafts()[0]!;
+    const discarded = (await t.w.client.call("routines", "discardDraft", {
+      conversationId: t.direct,
+      messageId: first.id,
+    })) as { message: { kind: string; data: Record<string, unknown> } };
+    expect(discarded.message.kind).toBe("routine_draft");
+    expect(discarded.message.data.discarded).toBe(true);
     expect(t.w.host.product.routines.store.list()).toEqual([]);
 
     await t.w.send(t.direct, "every Monday at 9 after all, tell me what moved");
-    let card: ReturnType<typeof captainProposalOf<CaptainRoutineProposal>>;
+    let second: ReturnType<typeof drafts>[number] | undefined;
     await until(() => {
-      card = cards()[1];
-      return card !== undefined;
+      second = drafts().find((row) => row.id !== first.id);
+      return second !== undefined;
     });
-    expect(card!.proposal).toMatchObject({
+    expect(second!.data).toMatchObject({
       name: "Monday digest",
       brief: "Read the week's tasks and report what moved.",
       schedule: { kind: "weekly", days: [1], time: "09:00" },
       timezone: "Asia/Shanghai",
       scheduleText: "every Mon at 09:00",
-      originConversationId: t.direct,
+      conversationId: null,
     });
     // Nothing is made before the user says so.
     expect(t.w.host.product.routines.store.list()).toEqual([]);
-    const { operation } = (await t.w.client.call("captain", "decideOperation", {
-      operationId: card!.operationId,
-      decision: "approve",
-    })) as { operation: CaptainOperationView };
-    expect(operation).toMatchObject({ status: "applied" });
+    const confirmed = (await t.w.client.call("routines", "confirmDraft", {
+      conversationId: t.direct,
+      messageId: second!.id,
+    })) as {
+      routine: RoutineSummary;
+      message: { kind: string; data: Record<string, unknown> };
+    };
+    expect(confirmed.message.kind).toBe("routine_card");
     const made = t.w.host.product.routines.store.list();
     expect(made).toMatchObject([
       { name: "Monday digest", enabled: true, timezone: "Asia/Shanghai" },
     ]);
-    expect(operation.result).toMatchObject({ routineId: made[0]!.id });
+    expect(confirmed.routine.id).toBe(made[0]!.id);
+    expect(confirmed.message.data.routineId).toBe(made[0]!.id);
     await until(
       () =>
         (t.w.client.section<RoutineSummary[]>("routines", "list") ?? [])
