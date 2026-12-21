@@ -16,7 +16,7 @@ Exercised through chat wakes, non-blocking conversation external watches, task e
 ## How to verify
 
 ```sh
-bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-worktree-release.test.ts test/task-watch.test.ts test/conversation-watch.test.ts test/task-comment-cross-scope.test.ts test/task-group-cross-scope.test.ts
+bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-workspace.test.ts test/task-worktree-release.test.ts test/task-watch.test.ts test/conversation-watch.test.ts test/task-comment-cross-scope.test.ts test/task-group-cross-scope.test.ts
 ```
 
 - Run a conversation wake, non-blocking conversation watch, or task run; inspect `eta.sqlite` (`message`, `task_run`, `task_activity`, `task_watch`), `sessions/<id>/{meta.json,journal.jsonl}`, and worktree branch `eta/task-<n>`.
@@ -34,3 +34,4 @@ bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-w
 - Conversation/Captain watches are soft-cancelled in `task_watch` (`status = 'cancelled'`, never physically deleted), default to silent timeout/failure, and deliver wakes only to `(conversationId, agentId)`.
 - `comment_task` self-wake suppression only applies inside the same task session (`fromTaskId === task.id`); calling `comment_task` from a conversation (or another task) on a task assigned to the same agent wakes or steers its isolated task executor session (and satisfies its parked `reply` watch) within `TASK_AGENT_WAKES` (5) unless `wake: false` is passed.
 - Cross-scope task-to-group wakes (`finish_task` maker auto-wake and `notify`, `ask_group` `mention` plus `wait_external` `reply`, and `TaskAsks` group routing on self-created group-linked tasks) allow waking the same agent's linked group session via `Engine.postFrom` with cross-scope `briefing.ts` framing (`(from task session)` speaker label and isolated-session note), subject to linked-group membership, `reactToResults` / `autoAnswerAsks`, `isCaptain`, and `GROUP_WAKE_BUDGET` (3). Same-conversation `mention` self-suppression stays intact, and unlinked self-created tasks' `ask_user` questions still go straight to the user's Inbox (no self-consult lane).
+- Empty (`git init`, 0-commit / unborn `HEAD`) repositories fall back to `"local"` mode by default in `workspaceChooser` with no side effects, and reject explicit `"worktree"` requests with `<path> has no commits yet, so a git worktree cannot be created; use local mode or make an initial commit first` in both `workspaceChooser` and `prepareWorktree` (unless an explicit `base` resolves to a commit, or the task branch already exists).
