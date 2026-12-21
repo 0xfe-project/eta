@@ -142,6 +142,8 @@ export function mention(options: {
   let editor: EtaEditorHandle | undefined;
   let activeKey: SuggestionKey | null = null;
   let skillsOpenKey: "mention" | "slash" | null = null;
+  /** `@` is open: project files were asked for this opening, not each keystroke. */
+  let filesOpen = false;
   const lastKeys: Record<SuggestionKey, number> = {
     mention: 0,
     task: 0,
@@ -190,7 +192,15 @@ export function mention(options: {
     if (active) {
       const { key, state } = active;
       activeKey = key;
-      if (key === "mention") options.onFiles?.();
+      // Once per opening, same as skills. Closing (below) clears it so the next `@` asks again.
+      if (key === "mention") {
+        if (!filesOpen) {
+          filesOpen = true;
+          options.onFiles?.();
+        }
+      } else {
+        filesOpen = false;
+      }
       if (key === "mention" || key === "slash") {
         if (skillsOpenKey !== key) {
           skillsOpenKey = key;
@@ -253,6 +263,7 @@ export function mention(options: {
     }
     activeKey = null;
     skillsOpenKey = null;
+    filesOpen = false;
     menu.set(null);
     missed.set(null);
   }
