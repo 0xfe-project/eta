@@ -348,7 +348,6 @@ export function NextInboxPage(props: {
     resolveInboxSelection(filtered(), selectedId(), lastIndex);
 
   const current = (): NextInboxItem | undefined => currentSelection().selected;
-  const currentIndex = (): number => currentSelection().nextIndex;
 
   const modalBlocked = computed(
     () => Boolean(pendingTaskRunConfirm()) || previewModalOpen(),
@@ -500,32 +499,9 @@ export function NextInboxPage(props: {
             paddingHorizontal: space[4],
           }}
         >
-          <View style={{ ...row, gap: space[8] }}>
-            <NextText variant="body" weight={weight.bold}>
-              {text("pending")}
-            </NextText>
-            <If when={allItems().length > 0}>
-              <View
-                testID="next-inbox-total-count"
-                style={{
-                  paddingVertical: space[1],
-                  paddingHorizontal: space[4],
-                  borderRadius: radius.sm,
-                  backgroundColor: c().selected,
-                }}
-              >
-                <NextText
-                  variant="caption"
-                  tone="mutedInk"
-                  weight={weight.strong}
-                  mono
-                  tabular
-                >
-                  {String(allItems().length)}
-                </NextText>
-              </View>
-            </If>
-          </View>
+          <NextText variant="body" weight={weight.bold}>
+            {text("pending")}
+          </NextText>
 
           <If when={unseenRoutines().length > 0}>
             <View
@@ -739,10 +715,6 @@ export function NextInboxPage(props: {
         {(item) => (
           <NextInboxPreview
             item={item()}
-            index={currentIndex()}
-            total={filtered().length}
-            onPrev={() => moveSelection(-1)}
-            onNext={() => moveSelection(1)}
             onOpenTarget={openTarget}
             onOpenTaskPage={props.onOpenTaskPage}
             onOpenRoutines={props.onOpenRoutines}
