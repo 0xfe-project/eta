@@ -74,6 +74,12 @@ const rows: MessageView[] = [
     routineName: "Weekly digest",
     runId: "run",
     title: "Five launches",
+    durationMs: 1200,
+  }),
+  system('Routine "Legacy digest" reported: Two notes', {
+    event: "routine_report",
+    routineName: "Legacy digest",
+    title: "Two notes",
   }),
   system("The launch checklist was archived by the host.", {
     event: "checklist_archived",

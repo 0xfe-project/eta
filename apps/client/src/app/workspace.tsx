@@ -40,7 +40,11 @@ import { SystemNotifications } from "../components/system-notifications";
 import { desktopWindow } from "../desktop/material";
 import { WindowBar } from "../desktop/window";
 import { ChatList } from "../navigation/chat-list";
-import { link, workspaceLocation } from "../navigation/location";
+import {
+  link,
+  linkAutomation,
+  workspaceLocation,
+} from "../navigation/location";
 import { PhoneNavigation } from "../navigation/phone-tabs";
 import { SearchPalette } from "../navigation/search/palette";
 import { rememberPlace } from "../navigation/search/recent";
@@ -143,9 +147,9 @@ export function Workspace(props: {
   const settingsAgent = signal<string | undefined>(undefined);
   const conversationWidth = () =>
     chatMaxWidth(props.chatWidth, { narrow: narrowChat() });
-  const routineId = signal("");
+  const routineId = signal(start.routineId ?? "");
   /** The run Routines opens its report at, from a link to it (Pending's "Open run"). */
-  const routineRun = signal("");
+  const routineRun = signal(start.runId ?? "");
   const task = signal("");
   const phone = () => props.layout === "phone";
   // On a phone a page pushed in (a conversation over the chat list, a task, Settings) comes in
@@ -362,6 +366,10 @@ export function Workspace(props: {
           );
         settings.set(next.settings);
         conversation.set(next.conversation);
+        if (next.page === "routines") {
+          routineId.set(next.routineId ?? "");
+          routineRun.set(next.runId ?? "");
+        }
         showConversation(Boolean(next.conversation));
       }),
     );
@@ -511,7 +519,15 @@ export function Workspace(props: {
   function showRoutine(id?: string, run?: string) {
     routineId.set(id ?? "");
     routineRun.set(run ?? "");
-    navigate("routines");
+    openTask("");
+    pluginsIntent.set(undefined);
+    settings.set(undefined);
+    settingsPush.settle();
+    chatPush.settle();
+    page.set("routines");
+    mobileOpen.set(false);
+    if (id) linkAutomation(id, run);
+    else link("routines");
     step("end");
   }
   const activeId = () => (page() === "captain" ? captain() : conversation());

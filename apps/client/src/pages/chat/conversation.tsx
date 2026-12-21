@@ -7,6 +7,8 @@ import type {
   InteractionView,
   MemberView,
   MessageView,
+  RoutinesStatus,
+  RoutineSummary,
   TimelineSection,
 } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
@@ -53,6 +55,7 @@ import {
 } from "../../shared/chat-timeline";
 import { indexInserts } from "../../shared/insert-message";
 import { keptMessages } from "../../shared/kept-messages";
+import { groupRoutinesOf } from "../../shared/routines/automations";
 import { isActiveRunStatus } from "../tasks/run-log";
 import { flashQuestion, PendingStrip, pendingStripHeight } from "./approvals";
 import { defaultFilters } from "./artifacts/filter";
@@ -62,6 +65,7 @@ import { openComposerDraft, placedNow, retryOutgoing } from "./composer-draft";
 import { ConversationPanel, panelAttention } from "./conversation-panel";
 import { ConversationTimeline } from "./conversation-timeline";
 import { ProjectFilePreview } from "./files/file-preview";
+import { GroupRoutinesPill } from "./group-routines-pill";
 import {
   anchorClaimed,
   claimAnchor,
@@ -100,7 +104,7 @@ export function Conversation(props: {
   onRelatedTask: (id: string) => void;
   onReadDraft?: () => void;
   onAccessLost: () => void;
-  onRoutines: (id?: string) => void;
+  onRoutines: (id?: string, run?: string) => void;
   /** Opens the Pending tab, from Captain's approvals strip on a phone. */
   /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
   onPending?: (focus?: string) => void;
@@ -156,6 +160,7 @@ export function Conversation(props: {
   follow(target);
   // Sender names and platform labels are needed even before Settings has been opened.
   follow(() => "channels");
+  follow(() => "routines");
   const reloadArtifacts = follow(() => "artifacts");
   const info = () => host.section<ConversationInfo>(target(), "info");
   const summary = () => host.conversation(props.id);
@@ -166,6 +171,15 @@ export function Conversation(props: {
   const title = () =>
     info()?.name ?? summary()?.name ?? (props.captain ? "Captain" : "Chat");
   const group = () => (info()?.kind ?? summary()?.kind) === "group";
+  const groupRoutines = computed(() =>
+    groupRoutinesOf(
+      host.list<RoutineSummary>("routines"),
+      props.id,
+      Boolean(props.captain) || !group(),
+    ),
+  );
+  const routinesStatus = () =>
+    host.section<RoutinesStatus>("routines", "status");
   const project = () =>
     host
       .projects()
@@ -700,6 +714,11 @@ export function Conversation(props: {
             <If when={!phone()}>
               <View style={{ flex: 1 }} />
             </If>
+            <GroupRoutinesPill
+              routines={groupRoutines()}
+              captainOn={routinesStatus()?.captainOn ?? true}
+              onOpenRoutine={(routineId) => props.onRoutines(routineId)}
+            />
             <If when={!phone() || !props.captain}>
               <View>
                 <If
@@ -916,6 +935,7 @@ export function Conversation(props: {
                   </If>
                 )}
                 onTask={openTask}
+                onOpenRoutine={props.onRoutines}
                 onArtifact={openArtifact}
                 onWidgetDraft={(conversationId, text) =>
                   widgetDraft.set({ conversationId, text })

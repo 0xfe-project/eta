@@ -172,6 +172,7 @@ import { projectsPlugin } from "./projects/plugin";
 import { createPrMetadataLookup } from "./projects/pr-metadata";
 import { ProjectStore } from "./projects/store";
 import { windowsPty } from "./projects/windows-pty";
+import { RoutineCards } from "./routines/cards";
 import {
   currentRoutineCausalChain,
   recordTaskCausalChain,
@@ -408,6 +409,7 @@ export interface Product {
     readonly store: RoutineStore;
     readonly runner: RoutineRunner;
     readonly service: RoutineService;
+    readonly cards: RoutineCards;
     readonly triggers: TriggerHub;
   };
   /** Every feature's per-session hooks, combined into the one set the session manager takes. */
@@ -645,9 +647,12 @@ export function createProduct(options: {
   });
   // A run the last process left going is not going now; reclaim non-expired trigger events back to pending.
   routines.recover(INTERRUPTED, options.routines?.eventTtlMs);
+  let routineCards: RoutineCards | undefined;
   const routinesChanged = (routineId: string): void => {
+    const touched = routineCards?.sync(routineId) ?? [];
     wire?.pushNow("routines");
     wire?.pushNow(`routines.${routineId}`);
+    for (const id of touched) wire?.pushNow(`conversations.${id}`);
   };
   const routineStepBoundary = (routineId: string): void => {
     wire?.pushNow(`routines.${routineId}`);
@@ -734,10 +739,21 @@ export function createProduct(options: {
           created: input.created,
         });
       },
-      // The report is on the routines page; Captain's chat gets a line that says so and links to
-      // it. Its title, never its body's neighbour the handoff.
+      // Group-scoped routines deliver their report notice to `routine.conversationId`; global
+      // routines (`conversationId === null`) continue delivering to Captain's DM only.
       reported: async (routine, run) => {
-        const { conversationId } = await made.captain!.conversation();
+        const groupTarget =
+          routine.conversationId !== null
+            ? conversations.get(routine.conversationId)
+            : undefined;
+        const conversationId =
+          groupTarget !== undefined && groupTarget.kind === "group"
+            ? groupTarget.id
+            : (await made.captain!.conversation()).conversationId;
+        const durationMs =
+          run.finishedAt !== null
+            ? Math.max(0, run.finishedAt - run.startedAt)
+            : null;
         timeline.system(
           conversationId,
           `Routine "${routine.name}" reported: ${run.title ?? "(untitled)"}`,
@@ -747,6 +763,7 @@ export function createProduct(options: {
             routineName: routine.name,
             runId: run.id,
             title: run.title,
+            ...(durationMs === null ? {} : { durationMs }),
           },
         );
         changed([conversationId]);
@@ -1026,6 +1043,14 @@ export function createProduct(options: {
       }),
     now,
     changed: routinesChanged,
+  });
+  routineCards = new RoutineCards({
+    routines: routineService,
+    timeline,
+    conversations,
+    agentName: (id) => agents.get(id)?.name,
+    changed: (ids) => changed(ids),
+    draftsChanged: () => wire?.pushNow("routines"),
   });
 
   // Other machines. What the primary does for them needs the server (its models) and the
@@ -1681,6 +1706,7 @@ export function createProduct(options: {
     warn,
   });
   engine.setWatches(conversationWatches);
+  engine.setRoutineCards(routineCards);
   conversations.onArchived((conversationId) =>
     conversationWatches.cancelForConversation(
       conversationId,
@@ -1863,6 +1889,7 @@ export function createProduct(options: {
       }
     },
     routines: routineService,
+    routineCards,
     channels: () => made.channels,
     modelLevels: (model) => {
       const models = running?.models;
@@ -2518,6 +2545,7 @@ export function createProduct(options: {
       store: routines,
       runner,
       service: routineService,
+      cards: routineCards,
       triggers: triggerHub,
     },
     sessionHooks,
@@ -3051,6 +3079,7 @@ export function createProduct(options: {
           {
             store: routines,
             service: routineService,
+            cards: routineCards,
             runner,
             scheduler,
             triggers: triggerHub,

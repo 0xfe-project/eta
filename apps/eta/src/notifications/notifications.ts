@@ -125,6 +125,7 @@ function isForUser(timeline: Pick<Timeline, "get">, row: MessageView): boolean {
       source !== undefined &&
       (isCaptainOutcome(source) ||
         source.data.event === "task_draft_decided" ||
+        source.data.event === "routine_draft_decided" ||
         source.data.internal != null)
     )
       return false;

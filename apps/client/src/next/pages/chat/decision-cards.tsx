@@ -5,6 +5,8 @@ import type {
   InteractionStatus,
   InteractionView,
   MessageView,
+  RoutineResults,
+  RoutineSummary,
   TaskDraftStatus,
   TaskResults,
 } from "@eta/client-contracts";
@@ -14,13 +16,20 @@ import type {
   PendingChatDecision,
   PendingDecisionKind,
 } from "../../../shared/chat-decisions";
+import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import { draftStatus } from "@eta/client-contracts";
 import { batch, effect, signal, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { chatMaxWidth } from "../../../shared/appearance-types";
-import { draftData, draftTitle } from "../../../shared/chat-helpers";
+import {
+  draftData,
+  draftTitle,
+  routineCardData,
+  routineDraftData,
+  routineDraftTitle,
+} from "../../../shared/chat-helpers";
 import {
   buildQuestionResponse,
   extractProposalFields,
@@ -31,6 +40,8 @@ import {
 import { messageTime } from "../../../shared/message-time";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { canHover } from "../../../shared/pointer";
+import { routineModeBadgeLabel } from "../../../shared/routines/automations";
+import { buildRoutineDraftDryRunSpine } from "../../../shared/routines/spine";
 import {
   colors,
   focusRing,
@@ -63,6 +74,8 @@ import {
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
+import { PipelineSpine } from "../automations/pipeline-spine";
+import { RuleConfigView } from "../automations/rule-config-view";
 import { NextSpinner } from "./process-step";
 
 const proposalKeyWidth = 88;
@@ -71,6 +84,8 @@ const draftModalWidth = 640;
 const draftModalHeight = "82%" as const;
 const draftModalPhoneHeight = "92%" as const;
 const draftModalBodyMinHeight = 260;
+// design-value: fits RuleConfigView 680px column plus modal padding
+const routineDraftModalWidth = 720;
 
 type PillTone = "mutedInk" | "blue" | "red" | "green" | "warningInk";
 type PillBg = "selected" | "blueFill" | "redFill" | "greenFill" | "warningFill";
@@ -1622,5 +1637,437 @@ export function NextPendingJumpBar(props: {
         }}
       </If>
     </If>
+  );
+}
+
+/**
+ * Inline `routine_draft` confirmation card with schedule/trigger summary, mode badge,
+ * compact Dry-Run `<PipelineSpine />` preview, and Edit / Discard / Confirm actions.
+ */
+export function NextRoutineDraftCard(props: {
+  draft: MessageView;
+  highlighted?: boolean;
+  highlightId?: string;
+  onEdit: (draft: MessageView) => void;
+  onUpdated?: (message: MessageView) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const el = () => nextElevation(c());
+  const shadowSet = () => nextShadowFor(c());
+  const busy = signal<"" | "confirm" | "discard">("");
+  const isBusy = () => busy() !== "";
+
+  const data = () => routineDraftData(props.draft);
+  const discarded = () => data().discarded === true;
+  const scopeLabel = () => {
+    const cid = data().conversationId;
+    if (!cid) return uiText("autoDraftGlobalScope");
+    const name = host.conversation(cid)?.name;
+    return name
+      ? uiText("autoDraftGroupScope", { name })
+      : uiText("autoDraftGroupScope", { name: cid });
+  };
+  const whenText = () => data().scheduleText || data().triggerSummary || "";
+  const writesCount = () => data().proposedWrites?.length ?? 0;
+  const hasDryRunSteps = () => (data().dryRunSteps?.length ?? 0) > 0;
+  const showBriefPreview = () => {
+    const b = (data().brief ?? "").trim();
+    return Boolean(b && b !== (data().name ?? "").trim());
+  };
+
+  async function confirm() {
+    if (discarded() || isBusy()) return;
+    busy.set("confirm");
+    try {
+      const res = await host.action(() =>
+        host.call<RoutineResults["confirmDraft"]>("routines", "confirmDraft", {
+          conversationId: props.draft.conversationId,
+          messageId: props.draft.id,
+        }),
+      );
+      if (res?.message) props.onUpdated?.(res.message);
+    } finally {
+      busy.set("");
+    }
+  }
+
+  async function discard() {
+    if (discarded() || isBusy()) return;
+    busy.set("discard");
+    try {
+      const res = await host.action(() =>
+        host.call<RoutineResults["discardDraft"]>("routines", "discardDraft", {
+          conversationId: props.draft.conversationId,
+          messageId: props.draft.id,
+        }),
+      );
+      if (res?.message) props.onUpdated?.(res.message);
+    } finally {
+      busy.set("");
+    }
+  }
+
+  return (
+    <View
+      testID="next-routine-draft-card"
+      style={{
+        position: "relative",
+        borderRadius: radius.lg,
+        paddingVertical: space[12],
+        paddingHorizontal: space[16],
+        gap: space[8],
+        ...el().cardStyle,
+        ...(props.highlighted
+          ? { borderWidth: border.thick, borderColor: c().blue }
+          : {}),
+      }}
+    >
+      <If when={props.highlighted && props.highlightId}>
+        <View
+          testID={`next-jump-highlight-${props.highlightId}`}
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            pointerEvents: "none",
+          }}
+        />
+      </If>
+
+      <View
+        style={{
+          ...row,
+          justifyContent: "space-between",
+          gap: space[8],
+          flexWrap: "wrap",
+        }}
+      >
+        <View
+          style={{
+            ...row,
+            gap: space[8],
+            minWidth: 0,
+            flexShrink: 1,
+            maxWidth: "100%",
+            flexWrap: "wrap",
+          }}
+        >
+          <KubaiIcon name="workflow" sm />
+          <NextText variant="caption" tone="muted" weight={weight.strong} mono>
+            {uiText("autoDraftLabel")}
+          </NextText>
+          <StatusPill
+            label={routineModeBadgeLabel(data().modeBadge)}
+            bg="blueFill"
+            tone="blue"
+          />
+          <StatusPill label={scopeLabel()} bg="selected" tone="mutedInk" />
+        </View>
+        <StatusPill
+          label={
+            discarded()
+              ? uiText("autoDraftDiscarded")
+              : uiText("autoDraftPending")
+          }
+          bg={discarded() ? "selected" : "warningFill"}
+          tone={discarded() ? "mutedInk" : "warningInk"}
+        />
+      </View>
+
+      <View style={{ gap: space[4] }}>
+        <NextText variant="body" tone="ink" weight={weight.strong}>
+          {routineDraftTitle(props.draft)}
+        </NextText>
+        <If when={whenText()}>
+          <NextText variant="caption" tone="mutedInk" mono>
+            {whenText()}
+          </NextText>
+        </If>
+        <If when={showBriefPreview()}>
+          <NextText variant="small" tone="muted" lines={2}>
+            {data().brief}
+          </NextText>
+        </If>
+      </View>
+
+      <If when={hasDryRunSteps()}>
+        <View
+          testID="next-routine-draft-spine"
+          style={{
+            gap: space[8],
+            paddingVertical: space[8],
+            paddingHorizontal: space[8],
+            borderRadius: radius.md,
+            ...el().surfaceStyle,
+          }}
+        >
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              gap: space[8],
+              flexWrap: "wrap",
+            }}
+          >
+            <NextText variant="caption" tone="muted" weight={weight.medium}>
+              {uiText("autoDryRunPreviewTitle")}
+            </NextText>
+            <If when={writesCount() > 0}>
+              <NextText variant="caption" tone="warningInk" mono tabular>
+                {uiText("autoDraftWritesCount", { count: writesCount() })}
+              </NextText>
+            </If>
+          </View>
+          <PipelineSpine
+            testID="next-routine-draft-pipeline-spine"
+            idPrefix={`next-rd-${props.draft.id}`}
+            spine={buildRoutineDraftDryRunSpine(data())}
+          />
+        </View>
+      </If>
+
+      <If when={!discarded()}>
+        <View
+          style={{
+            ...row,
+            justifyContent: "flex-end",
+            gap: space[8],
+            flexWrap: "wrap",
+            paddingTop: space[4],
+          }}
+        >
+          <View
+            testID="next-routine-draft-edit-btn"
+            role="button"
+            focusable
+            accessibilityLabel={uiText("edit")}
+            accessibilityState={{ disabled: isBusy() }}
+            onPress={isBusy() ? undefined : () => props.onEdit(props.draft)}
+            hoverStyle={
+              isBusy() ? undefined : { backgroundColor: el().cardHover }
+            }
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              gap: space[4],
+              height: control.md,
+              paddingHorizontal: space[12],
+              borderRadius: radius.md,
+              ...el().cardStyle,
+              opacity: isBusy() ? opacity.disabled : 1,
+              cursor: isBusy() ? "default" : "pointer",
+            }}
+          >
+            <KubaiIcon name="pencil" sm />
+            <NextText variant="small" tone="ink" weight={weight.medium}>
+              {uiText("edit")}
+            </NextText>
+          </View>
+
+          <View
+            testID="next-routine-draft-discard-btn"
+            role="button"
+            focusable
+            accessibilityLabel={uiText("discard")}
+            accessibilityState={{
+              disabled: isBusy(),
+              busy: busy() === "discard",
+            }}
+            onPress={isBusy() ? undefined : () => void discard()}
+            hoverStyle={isBusy() ? undefined : { backgroundColor: c().redFill }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              gap: space[4],
+              height: control.md,
+              paddingHorizontal: space[12],
+              borderRadius: radius.md,
+              opacity: isBusy() && busy() !== "discard" ? opacity.disabled : 1,
+              cursor: isBusy() ? "default" : "pointer",
+            }}
+          >
+            <If when={busy() === "discard"}>
+              <NextSpinner
+                tone="red"
+                testID="next-routine-draft-discard-spinner"
+              />
+            </If>
+            <NextText variant="small" tone="red" weight={weight.medium}>
+              {uiText("discard")}
+            </NextText>
+          </View>
+
+          <View
+            testID="next-routine-draft-confirm-btn"
+            role="button"
+            focusable
+            accessibilityLabel={uiText("autoDraftConfirmSave")}
+            accessibilityState={{
+              disabled: isBusy(),
+              busy: busy() === "confirm",
+            }}
+            onPress={isBusy() ? undefined : () => void confirm()}
+            hoverStyle={isBusy() ? undefined : { opacity: opacity.hover }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              gap: space[4],
+              height: control.md,
+              paddingHorizontal: space[12],
+              borderRadius: radius.md,
+              backgroundColor: c().button,
+              boxShadow: [...shadowSet().primary],
+              opacity: isBusy() && busy() !== "confirm" ? opacity.disabled : 1,
+              cursor: isBusy() ? "default" : "pointer",
+            }}
+          >
+            <If
+              when={busy() === "confirm"}
+              else={<KubaiIcon name="check" sm tone="buttonInk" />}
+            >
+              <NextSpinner
+                tone="buttonInk"
+                testID="next-routine-draft-confirm-spinner"
+              />
+            </If>
+            <NextText variant="small" tone="buttonInk" weight={weight.strong}>
+              {uiText("autoDraftConfirmSave")}
+            </NextText>
+          </View>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/**
+ * Confirmed inline `routine_card` row linking to `/automations/<routineId>`.
+ * Hydrates live enabled/name state from `host.list("routines")` when available.
+ */
+export function NextRoutineCard(props: {
+  message: MessageView;
+  onOpenRoutines?: (target: RoutineDeepLink) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const el = () => nextElevation(c());
+  const data = () => routineCardData(props.message);
+  const live = () =>
+    host
+      .list<RoutineSummary>("routines")
+      .find((item) => item.id === data().routineId);
+  const deleted = () => data().deleted === true;
+  const enabled = () => live()?.enabled ?? data().enabled;
+  const name = () => live()?.name ?? data().name;
+  const canOpen = () => !deleted() && Boolean(data().routineId);
+
+  return (
+    <View
+      testID="next-routine-card"
+      role={canOpen() ? "button" : undefined}
+      focusable={canOpen()}
+      accessibilityLabel={name()}
+      onPress={
+        canOpen()
+          ? () => props.onOpenRoutines?.({ routineId: data().routineId })
+          : undefined
+      }
+      hoverStyle={canOpen() ? { backgroundColor: el().cardHover } : undefined}
+      focusVisibleStyle={canOpen() ? focusRing(c()) : undefined}
+      style={{
+        ...row,
+        justifyContent: "space-between",
+        gap: space[12],
+        paddingVertical: space[8],
+        paddingHorizontal: space[12],
+        borderRadius: radius.lg,
+        ...el().cardStyle,
+        opacity: deleted() ? opacity.disabled : 1,
+        cursor: canOpen() ? "pointer" : "default",
+      }}
+    >
+      <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
+        <KubaiIcon name="workflow" sm />
+        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <View
+            style={{ ...row, gap: space[8], minWidth: 0, flexWrap: "wrap" }}
+          >
+            <NextText
+              variant="small"
+              tone="ink"
+              weight={weight.strong}
+              lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            >
+              {name()}
+            </NextText>
+            <StatusPill
+              label={routineModeBadgeLabel(data().modeBadge)}
+              bg="blueFill"
+              tone="blue"
+            />
+          </View>
+          <If when={data().scheduleText}>
+            <NextText variant="caption" tone="muted" mono lines={1}>
+              {data().scheduleText}
+            </NextText>
+          </If>
+        </View>
+      </View>
+
+      <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+        <StatusPill
+          label={
+            deleted()
+              ? uiText("autoCardDeleted")
+              : enabled()
+                ? uiText("autoCardEnabled")
+                : uiText("autoCardPaused")
+          }
+          bg={deleted() ? "selected" : enabled() ? "greenFill" : "selected"}
+          tone={deleted() ? "mutedInk" : enabled() ? "green" : "mutedInk"}
+        />
+        <If when={canOpen()}>
+          <KubaiIcon name="right" sm tone="muted" />
+        </If>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Prefilled Automations config modal for editing & confirming a `routine_draft`.
+ */
+export function NextRoutineDraftModal(props: {
+  draft: MessageView;
+  phone?: boolean;
+  onClose: () => void;
+  onUpdated?: (message: MessageView) => void;
+}) {
+  return (
+    <Modal
+      testID="next-routine-draft-modal"
+      title={uiText("autoDraftModalTitle")}
+      subtitle={uiText("autoDraftModalSubtitle")}
+      width={routineDraftModalWidth}
+      onClose={props.onClose}
+    >
+      <RuleConfigView
+        routine={null}
+        phone={props.phone}
+        draftConfirm={{
+          conversationId: props.draft.conversationId,
+          messageId: props.draft.id,
+          draft: routineDraftData(props.draft),
+          onConfirmed: (res) => props.onUpdated?.(res.message),
+        }}
+        onCancel={props.onClose}
+        onSaved={() => props.onClose()}
+        onDeleted={() => props.onClose()}
+      />
+    </Modal>
   );
 }

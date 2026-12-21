@@ -347,6 +347,31 @@ export class Timeline {
       .map(viewOf);
   }
 
+  /** All routine drafts still waiting for a decision, oldest first. */
+  pendingRoutineDrafts(): MessageView[] {
+    return this.#db
+      .query<Row, []>(
+        `SELECT * FROM message
+          WHERE kind = 'routine_draft'
+            AND COALESCE(json_extract(data, '$.discarded'), 0) = 0
+          ORDER BY created_at, seq`,
+      )
+      .all()
+      .map(viewOf);
+  }
+
+  /** The cards that show a confirmed routine across conversations. */
+  routineCardsOf(routineId: string): MessageView[] {
+    return this.#db
+      .query<Row, [string]>(
+        `SELECT * FROM message
+          WHERE kind = 'routine_card' AND json_extract(data, '$.routineId') = ?
+          ORDER BY conversation_id, seq`,
+      )
+      .all(routineId)
+      .map(viewOf);
+  }
+
   repliesTo(messageId: string): MessageView[] {
     return this.#db
       .query<Row, [string]>(

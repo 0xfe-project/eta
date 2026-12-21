@@ -341,6 +341,8 @@ export const RPC_METHOD_KINDS = {
     seen: "mutation",
     feedback: "mutation",
     restoreBrief: "mutation",
+    confirmDraft: "mutation",
+    discardDraft: "mutation",
     triggers: "query",
     webhookInfo: "query",
     webhookRotate: "mutation",

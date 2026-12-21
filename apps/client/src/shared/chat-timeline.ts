@@ -59,7 +59,8 @@ export function isHiddenTimelineMessage(
   return (
     isCaptainOutcome(message) ||
     isWatchWake(message) ||
-    message.data?.event === "task_draft_decided"
+    message.data?.event === "task_draft_decided" ||
+    message.data?.event === "routine_draft_decided"
   );
 }
 
@@ -302,7 +303,12 @@ function sameAgentAuthor(
  */
 export function isCardOnlyMessage(message: MessageView): boolean {
   if (!isAgentOrCaptain(message)) return false;
-  if (message.kind === "task_draft" || message.kind === "task_card") {
+  if (
+    message.kind === "task_draft" ||
+    message.kind === "task_card" ||
+    message.kind === "routine_draft" ||
+    message.kind === "routine_card"
+  ) {
     return true;
   }
   if ((message.text ?? "").trim() !== "") return false;
@@ -377,7 +383,10 @@ function canFoldLegacyCardOnto(
   if (hasTurnLineageConflict(prev.primary, message)) return false;
   if (
     activeReply(prev.primary.status) &&
-    (message.kind === "task_draft" || message.kind === "task_card") &&
+    (message.kind === "task_draft" ||
+      message.kind === "task_card" ||
+      message.kind === "routine_draft" ||
+      message.kind === "routine_card") &&
     !hasMatchingTurnLineage(prev.primary, message)
   ) {
     return false;

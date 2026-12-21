@@ -120,6 +120,22 @@ export function Routines(props: {
   const selectedSummary = () => list().find((item) => item.id === selected());
 
   const seen = signal(props.initialId ?? "");
+  let lastInitialId = props.initialId ?? "";
+  let lastInitialRun = props.initialRun ?? "";
+  effect(() => {
+    const nextId = props.initialId ?? "";
+    const nextRun = props.initialRun ?? "";
+    if (nextId !== lastInitialId || nextRun !== lastInitialRun) {
+      lastInitialId = nextId;
+      lastInitialRun = nextRun;
+      if (nextId) {
+        selected.set(nextId);
+        selectedRunId.set(nextRun);
+        editing.set(null);
+        listTab.set("rules");
+      }
+    }
+  });
   effect(() => {
     if (selected() && listed()) seen.set(selected());
   });

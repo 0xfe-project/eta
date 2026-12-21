@@ -133,13 +133,28 @@ function InboxListRow(props: {
         {/* Line 1: 16px avatar + 6px semantic kind dot + bold title + tabular relativeTime */}
         <View style={{ ...row, gap: space[4], minWidth: 0 }}>
           <If
-            when={props.item.variant !== "proposal" ? props.item.agentId : null}
+            when={
+              props.item.variant !== "proposal" &&
+              props.item.variant !== "routine_draft"
+                ? props.item.agentId
+                : null
+            }
             else={
               <If
-                when={props.item.variant === "routine"}
+                when={
+                  props.item.variant === "routine" ||
+                  props.item.variant === "routine_draft"
+                }
                 else={<CaptainBloomAvatar size={avatar.sm} />}
               >
-                <KubaiIcon name="routines" sm />
+                <KubaiIcon
+                  name={
+                    props.item.variant === "routine_draft"
+                      ? "workflow"
+                      : "routines"
+                  }
+                  sm
+                />
               </If>
             }
           >
@@ -316,6 +331,7 @@ export function NextInboxPage(props: {
       pending: host.pending(),
       tasks: host.tasks(),
       drafts: host.list<MessageView>("tasks", "drafts"),
+      routineDrafts: host.list<MessageView>("routines", "drafts"),
       operations: host.list<CaptainOperationView>("captain", "operations"),
       routines: host.list<RoutineSummary>("routines"),
     });
@@ -429,6 +445,14 @@ export function NextInboxPage(props: {
         messageId: item.message.id,
         seq: item.message.seq,
         cardKey: `d:${item.message.id}`,
+      });
+      return;
+    }
+    if (item.variant === "routine_draft") {
+      props.onOpenConversation(item.message.conversationId, {
+        messageId: item.message.id,
+        seq: item.message.seq,
+        cardKey: `rd:${item.message.id}`,
       });
       return;
     }

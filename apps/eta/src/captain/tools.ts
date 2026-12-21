@@ -48,6 +48,11 @@ import {
 import { Type } from "typebox";
 import { agentHome } from "../agents/store";
 import { interactionId } from "../inbox/store";
+import {
+  routineExecutionSchema,
+  routineScheduleSchema,
+  routineTriggerSchema,
+} from "../routines/cards";
 import { heldIn } from "../session-owner";
 import { ARCHIVED_RULE, archivedNote } from "../tasks/archived";
 import { GroupConflictError } from "./propose-group";
@@ -1710,115 +1715,9 @@ export function captainSessionTools(
       },
     });
 
-    const schedule = Type.Union(
-      [
-        Type.Object({
-          kind: Type.Literal("daily"),
-          time: Type.String({ description: "HH:MM, 24 hours" }),
-        }),
-        Type.Object({
-          kind: Type.Literal("weekly"),
-          days: Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), {
-            minItems: 1,
-            description: "0 is Sunday",
-          }),
-          time: Type.String({ description: "HH:MM, 24 hours" }),
-        }),
-        Type.Object({
-          kind: Type.Literal("hourly"),
-          every: Type.Integer({
-            description: "Hours between runs: 1, 2, 3, 4, 6, 8 or 12",
-          }),
-        }),
-        Type.Object({
-          kind: Type.Literal("cron"),
-          cron: Type.String({
-            description:
-              "Five fields: minute hour day-of-month month day-of-week",
-          }),
-        }),
-      ],
-      { description: "When it runs, in timezone's wall clock" },
-    );
-
-    const triggerSchema = Type.Object(
-      {
-        provider: Type.String({
-          description:
-            "Trigger provider id (e.g. 'composio', 'rss', 'webhook', 'web-monitor', 'file-watch', 'eta-events', or 'watch'). Discover via list_triggers.",
-        }),
-        source: Type.String({
-          description: "External toolkit or source slug (e.g. 'github').",
-        }),
-        trigger: Type.String({
-          description: "Trigger slug (e.g. 'GITHUB_COMMIT_EVENT').",
-        }),
-        accountId: Type.Optional(
-          Type.Union([
-            Type.String({
-              description:
-                "Connected account id from list_triggers when multiple accounts exist.",
-            }),
-            Type.Null(),
-          ]),
-        ),
-        config: Type.Optional(
-          Type.Record(Type.String(), Type.Unknown(), {
-            description:
-              "Trigger parameters matching the trigger's configSchema.",
-          }),
-        ),
-        mode: Type.Optional(
-          Type.Union([
-            Type.Literal("webhook"),
-            Type.Literal("poll"),
-            Type.Null(),
-          ]),
-        ),
-        pollingIntervalMinutes: Type.Optional(
-          Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
-        ),
-      },
-      {
-        description:
-          "External event trigger configuration. Omit or set null for schedule-only routines.",
-      },
-    );
-
-    const executionSchema = Type.Union(
-      [
-        Type.Object({ mode: Type.Literal("prompt") }),
-        Type.Object({
-          mode: Type.Literal("script"),
-          script: Type.String({
-            description:
-              'ESM source importing { routine } from "eta:routine" and/or { ai } from "eta:ai".',
-          }),
-          budgets: Type.Optional(
-            Type.Object({
-              maxAiCalls: Type.Optional(Type.Integer({ minimum: 0 })),
-              maxWrites: Type.Optional(Type.Integer({ minimum: 0 })),
-              maxDurationMs: Type.Optional(Type.Integer({ minimum: 1000 })),
-            }),
-          ),
-          writes: Type.Optional(Type.Array(Type.String())),
-          tlaSpec: Type.Optional(
-            Type.Object({
-              tla: Type.String(),
-              cfg: Type.Optional(Type.String()),
-            }),
-          ),
-          workflowGraph: Type.Optional(
-            Type.Record(Type.String(), Type.Unknown()),
-          ),
-          triggerTarget: Type.Optional(Type.String()),
-        }),
-      ],
-      {
-        description:
-          'Execution mode: default "prompt" (Captain session) or Code-First "script" (verified by TLA+/TLC + AST + dry-run gate).',
-      },
-    );
+    const schedule = routineScheduleSchema;
+    const triggerSchema = routineTriggerSchema;
+    const executionSchema = routineExecutionSchema;
 
     const listTriggers = defineTool({
       name: "list_triggers",
@@ -1897,16 +1796,26 @@ export function captainSessionTools(
     const proposeRoutine = defineTool({
       name: "propose_routine",
       description: [
-        "Propose a routine: work you will do on a schedule and/or external event trigger, each time in a new session of your own. Nothing is created yet: the proposal appears as a card in this conversation, and only the user's confirmation creates it.",
+        "Alias for draft_routine: propose a routine (work run on a schedule and/or external event trigger).",
+        "Nothing is created yet: Gate 1-3 validation and dry-run run immediately, then a routine_draft card appears in this conversation for the user to Confirm, Edit, or Discard.",
         'Use it for recurring tasks ("every Monday morning, …") or event-driven watches ("whenever a GitHub commit lands, …"). Provide schedule, trigger, or both (at least one is required).',
         "When configuring an event trigger, call list_triggers first to inspect exact provider/source/trigger slugs, required config fields, and connected account IDs.",
-        "brief is what each run is asked to do, written as instructions to yourself: what to check or do, and what to report. If the user wants external actions executed (or deep API reads beyond the trigger payload), delegate to an agent that holds those plugins using dispatch_task, or send results to a group.",
+        "brief is what each run is asked to do, written as instructions: what to check or do, and what to report. Pass conversationId to scope reports to a group chat (omit or null for global / Captain DM).",
         "timezone is an IANA zone such as Asia/Shanghai: ask the user if you do not know theirs.",
-        "Do not wait for the decision: end your turn. A message here will tell you the outcome.",
+        "Do not wait for the decision: end your turn.",
       ].join(" "),
       parameters: Type.Object({
         name: Type.String({ description: "A short name" }),
         brief: Type.String({ description: "What each run is asked to do" }),
+        conversationId: Type.Optional(
+          Type.Union([
+            Type.String({
+              description:
+                "Optional group conversation id for scoped report delivery (omit or null for global / Captain DM).",
+            }),
+            Type.Null(),
+          ]),
+        ),
         schedule: Type.Optional(
           Type.Union([schedule, Type.Null()], {
             description:
@@ -1919,11 +1828,41 @@ export function captainSessionTools(
       }),
       execute: async (args) => {
         try {
+          const origin = await proposalOrigin();
+          const routineCards = deps.service.routineCards;
+          if (routineCards !== undefined) {
+            const row = await routineCards.draft({
+              conversationId: origin,
+              agentId: captain.agentId,
+              draft: {
+                name: args.name,
+                brief: args.brief,
+                ...(args.conversationId === undefined
+                  ? {}
+                  : { conversationId: args.conversationId }),
+                schedule: args.schedule ?? null,
+                ...(args.trigger === undefined
+                  ? {}
+                  : { trigger: args.trigger }),
+                ...(args.execution === undefined
+                  ? {}
+                  : { execution: args.execution }),
+                timezone: args.timezone,
+              },
+            });
+            return text(
+              `Drafted routine "${String(row.data.name ?? args.name.trim())}" (draftId: ${row.id}). It is waiting for the user to confirm, edit, or discard on its card.`,
+              { messageId: row.id, draftId: row.id },
+            );
+          }
           const { operation } = await deps.service.proposals.propose(
             deps.service.propose.routine,
             {
               name: args.name,
               brief: args.brief,
+              ...(args.conversationId === undefined
+                ? {}
+                : { conversationId: args.conversationId }),
               schedule: args.schedule ?? null,
               ...(args.trigger === undefined ? {} : { trigger: args.trigger }),
               ...(args.execution === undefined
@@ -1931,7 +1870,7 @@ export function captainSessionTools(
                 : { execution: args.execution }),
               timezone: args.timezone,
             },
-            await proposalOrigin(),
+            origin,
           );
           return text(
             `Proposed routine "${args.name.trim()}" (operation ${operation.id}). It is waiting for the user's confirmation on its card. End this turn; a message will tell you the outcome.`,

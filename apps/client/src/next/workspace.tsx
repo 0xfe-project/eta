@@ -47,7 +47,7 @@ import { exitAppOnBack, registerBackHandler } from "../shared/back-handler";
 import { motion } from "../shared/motion";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { createLeavingSnapshot } from "../shared/push-transition";
-import { link, workspaceLocation } from "../shared/routes";
+import { link, linkAutomation, workspaceLocation } from "../shared/routes";
 import { keyboardShown } from "../shared/safe-area";
 import { rememberPlace } from "../shared/search/recent";
 import { bindSystemNotifications } from "../shared/system-notifications";
@@ -143,7 +143,14 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const newGroup = signal(false);
   const templateGallery = signal<string | undefined>(undefined);
   const templateDraft = signal<ImportedBotDraft | undefined>(undefined);
-  const routineTarget = signal<RoutineDeepLink | undefined>(undefined);
+  const routineTarget = signal<RoutineDeepLink | undefined>(
+    start.routineId
+      ? {
+          routineId: start.routineId,
+          ...(start.runId ? { runId: start.runId } : {}),
+        }
+      : undefined,
+  );
   const pluginsIntent = signal<
     | {
         scene?: "local" | "market";
@@ -234,6 +241,14 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         const next = workspaceLocation();
         page.set(next.page === "onboard" ? "chat" : next.page);
         conversation.set(next.conversation);
+        routineTarget.set(
+          next.routineId
+            ? {
+                routineId: next.routineId,
+                ...(next.runId ? { runId: next.runId } : {}),
+              }
+            : undefined,
+        );
       }),
     );
   }
@@ -324,8 +339,14 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   }
 
   function openRoutines(target?: RoutineDeepLink) {
+    pluginsIntent.set(undefined);
     routineTarget.set(target);
-    navigate("routines");
+    page.set("routines");
+    if (target?.routineId) {
+      linkAutomation(target.routineId, target.runId);
+    } else {
+      link("routines");
+    }
   }
 
   function openSettings(section: SettingsSectionId = "appearance") {
@@ -674,6 +695,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       }}
       onNewConversation={() => newGroup.set(true)}
       onPending={openPending}
+      onOpenRoutines={openRoutines}
     />
   );
 

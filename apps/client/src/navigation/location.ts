@@ -1,1 +1,1 @@
-export { link, workspaceLocation } from "../shared/routes";
+export { link, linkAutomation, workspaceLocation } from "../shared/routes";

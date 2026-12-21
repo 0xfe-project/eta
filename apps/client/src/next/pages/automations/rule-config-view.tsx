@@ -14,7 +14,10 @@ import type {
   TriggerCatalogItem,
   TriggerProviderStatus,
 } from "@eta/client-contracts";
-import type { RoutineTriggerKind } from "../../../shared/routines/automations";
+import type {
+  RoutineDraftConfirmSpec,
+  RoutineTriggerKind,
+} from "../../../shared/routines/automations";
 import type {
   StarterRecipe,
   StarterRecipeId,
@@ -215,6 +218,7 @@ function ChipTimeField(props: {
 
 export function RuleConfigView(props: {
   routine: RoutineSummary | null;
+  draftConfirm?: RoutineDraftConfirmSpec;
   initialRecipe?: StarterRecipe | null;
   phone?: boolean;
   onCancel: () => void;
@@ -230,20 +234,27 @@ export function RuleConfigView(props: {
   const type = textFaces();
 
   const editing = props.routine;
+  const draft = editing ? null : (props.draftConfirm?.draft ?? null);
   const target = () => (editing ? `routines.${editing.id}` : undefined);
   follow(target);
 
   const briefs = () => host.list<BriefView>(target() ?? "", "briefs");
-  const existingSchedule = editing?.schedule ?? null;
-  const existingTrigger = editing?.trigger ?? null;
+  const existingSchedule = editing?.schedule ?? draft?.schedule ?? null;
+  const existingTrigger = editing?.trigger ?? draft?.trigger ?? null;
 
-  const name = signal(editing?.name ?? "");
-  const brief = signal("");
-  const briefDirty = signal(false);
+  const name = signal(editing?.name ?? draft?.name ?? "");
+  const brief = signal(draft ? draft.brief : "");
+  const briefDirty = signal(Boolean(draft));
   const targetDirty = signal(false);
 
   const triggerKind = signal<RoutineTriggerKind>(
-    parseRoutineTriggerKind(editing),
+    draft
+      ? existingSchedule !== null && existingTrigger !== null
+        ? "both"
+        : existingTrigger !== null
+          ? "trigger"
+          : "schedule"
+      : parseRoutineTriggerKind(editing),
   );
   const scheduleChoice = signal<ScheduleChoice>(
     initialScheduleChoice(existingSchedule),
@@ -269,14 +280,18 @@ export function RuleConfigView(props: {
   );
   const timezone = signal(
     editing?.timezone ??
+      draft?.timezone ??
       new Intl.DateTimeFormat().resolvedOptions().timeZone ??
       "UTC",
   );
-  const targetGroupId = signal<string>(editing?.conversationId ?? "");
+  const targetGroupId = signal<string>(
+    editing?.conversationId ?? draft?.conversationId ?? "",
+  );
 
-  // Hydrate execution mode, script, declared writes, and budgets from editing?.execution
+  // Hydrate execution mode, script, declared writes, and budgets from editing/draft execution
+  const existingExecution = editing?.execution ?? draft?.execution ?? null;
   const existingScriptExec: RoutineScriptExecution | null =
-    editing?.execution?.mode === "script" ? editing.execution : null;
+    existingExecution?.mode === "script" ? existingExecution : null;
   const preservedTlaFields = existingScriptExec
     ? {
         ...(existingScriptExec.tlaSpec
@@ -428,7 +443,7 @@ export function RuleConfigView(props: {
 
   let appliedInitialRecipe = false;
   effect(() => {
-    if (!editing && props.initialRecipe && !appliedInitialRecipe) {
+    if (!editing && !draft && props.initialRecipe && !appliedInitialRecipe) {
       appliedInitialRecipe = true;
       untracked(() => applyRecipe(props.initialRecipe!));
     }
@@ -863,6 +878,25 @@ export function RuleConfigView(props: {
     };
 
     try {
+      if (props.draftConfirm) {
+        const draftConfirm = props.draftConfirm;
+        const result = await host.call<RoutineResults["confirmDraft"]>(
+          "routines",
+          "confirmDraft",
+          {
+            conversationId: draftConfirm.conversationId,
+            messageId: draftConfirm.messageId,
+            edits: {
+              ...fields,
+              trigger: nextTrigger,
+            },
+          },
+        );
+        busy.set(false);
+        draftConfirm.onConfirmed?.(result);
+        props.onSaved(result.routine.id);
+        return;
+      }
       const result = await host.call<RoutineResults["create"]>(
         "routines",
         editing ? "update" : "create",
@@ -969,7 +1003,7 @@ export function RuleConfigView(props: {
         gap: space[20],
       }}
     >
-      <If when={!editing}>
+      <If when={!editing && !props.draftConfirm}>
         <StarterRecipes
           variant="strip"
           phone={props.phone}
@@ -2046,7 +2080,11 @@ export function RuleConfigView(props: {
               <AutoButton
                 testID="next-auto-save-btn"
                 label={
-                  editing ? uiText("autoSaveShort") : uiText("autoCreateBtn")
+                  props.draftConfirm
+                    ? uiText("autoDraftConfirmSave")
+                    : editing
+                      ? uiText("autoSaveShort")
+                      : uiText("autoCreateBtn")
                 }
                 variant="primary"
                 compact

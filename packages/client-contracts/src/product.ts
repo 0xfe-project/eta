@@ -209,15 +209,18 @@ export interface ConversationInfo {
 }
 
 /**
- * What a row is. `task_draft` and `task_card` are the task board's (see `tasks.ts`): a draft an
- * agent proposes, and the same row once the user has confirmed it.
+ * What a row is. `task_draft` and `task_card` are the task board's (see `tasks.ts`);
+ * `routine_draft` and `routine_card` are recurring Automations' (see `routines.ts`):
+ * a draft an agent or Captain proposes, and the same row once the user has confirmed it.
  */
 export type MessageKind =
   | "message"
   | "mention"
   | "system"
   | "task_draft"
-  | "task_card";
+  | "task_card"
+  | "routine_draft"
+  | "routine_card";
 
 /**
  * Where a reply stands. A user's or a system row is written straight to `done`. A reply is
@@ -296,7 +299,8 @@ export interface MessageView {
    * failed with (`restart`, `run_failed`, `unavailable`, `gone`) and, like any reply that ran,
    * the `activity` of its tool calls (`ToolActivity[]`, absent when it made none) and the
    * `process` they were steps of (`ProcessStep[]`, absent from rows written before it); a
-   * `task_draft` row has `TaskDraftData` and a `task_card` row has `TaskCardData`.
+   * `task_draft` row has `TaskDraftData`, a `task_card` row has `TaskCardData`, a `routine_draft`
+   * row has `RoutineDraftData`, and a `routine_card` row has `RoutineCardData`.
    */
   data: Record<string, unknown>;
   createdAt: number;

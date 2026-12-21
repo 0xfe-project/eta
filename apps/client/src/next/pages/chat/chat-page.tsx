@@ -5,6 +5,8 @@ import type {
   HistoryResult,
   MemberView,
   MessageView,
+  RoutinesStatus,
+  RoutineSummary,
   TimelineSection,
 } from "@eta/client-contracts";
 import type { JSX, ViewStyle } from "nsh";
@@ -68,6 +70,7 @@ import {
   shownMessageIds,
   waitsForOf,
 } from "../../../shared/outbox";
+import { groupRoutinesOf } from "../../../shared/routines/automations";
 import { screenInsets } from "../../../shared/safe-area";
 import {
   colors,
@@ -97,7 +100,11 @@ import {
 import { CreateTaskModal } from "../tasks/create-task-modal";
 import { NextChatHeader } from "./chat-header";
 import { NextComposer } from "./composer";
-import { NextPendingJumpBar, NextTaskDraftModal } from "./decision-cards";
+import {
+  NextPendingJumpBar,
+  NextRoutineDraftModal,
+  NextTaskDraftModal,
+} from "./decision-cards";
 import { InviteAgentsModal } from "./members-tab";
 import { NextMessageStream } from "./message-stream";
 import { NextRightSidebar } from "./right-sidebar";
@@ -132,6 +139,7 @@ export function NextChatPage(props: {
   onNavigateCaptain: () => void;
   onNewConversation?: () => void;
   onPending?: (focus?: string) => void;
+  onOpenRoutines?: (target?: { routineId: string; runId?: string }) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -221,6 +229,7 @@ export function NextChatPage(props: {
   const editingDraft = signal<
     { draft: MessageView; mode: "edit" | "preview" } | undefined
   >(undefined);
+  const editingRoutineDraft = signal<MessageView | undefined>(undefined);
   const composerDraft = signal<
     { conversationId: string; text: string } | undefined
   >(undefined);
@@ -246,6 +255,7 @@ export function NextChatPage(props: {
   follow(() => "artifacts");
   follow(() => "channels");
   follow(() => "machines");
+  follow(() => "routines");
   const convLoad = useLoadState({
     targets: () => (target() ? [target()!] : []),
   });
@@ -264,6 +274,7 @@ export function NextChatPage(props: {
       exhaustedHistory.set(false);
       scrollRequest.set(undefined);
       editingDraft.set(undefined);
+      editingRoutineDraft.set(undefined);
       composerDraft.set(undefined);
       quote.set(undefined);
       lateInsert.set(false);
@@ -490,10 +501,21 @@ export function NextChatPage(props: {
       pendingQuestions: host.pending(),
       operations: host.list<CaptainOperationView>("captain", "operations"),
       publishedDrafts: host.section<MessageView[]>("tasks", "drafts"),
+      publishedRoutineDrafts: host.section<MessageView[]>("routines", "drafts"),
       loadedMessages: messages(),
       historyExhausted: historyExhausted(),
     }),
   );
+
+  const groupRoutines = computed(() =>
+    groupRoutinesOf(
+      host.list<RoutineSummary>("routines"),
+      props.conversationId,
+      isCaptainConversation(),
+    ),
+  );
+  const routinesStatus = () =>
+    host.section<RoutinesStatus>("routines", "status");
 
   const offScreenDecisions = computed(() =>
     filterOffScreenDecisions(pendingDecisions(), {
@@ -951,6 +973,9 @@ export function NextChatPage(props: {
               }
               isCaptain={isCaptainConversation()}
               memberIds={members().map((m) => m.agentId)}
+              groupRoutines={groupRoutines()}
+              captainOn={routinesStatus()?.captainOn ?? true}
+              onOpenRoutines={props.onOpenRoutines}
               phone={props.phone ?? responsive().phone}
               onBack={props.onBack}
               rightSidebarOpen={responsive().rightSidebarVisible}
@@ -1003,7 +1028,9 @@ export function NextChatPage(props: {
               }
               onOpenTask={openDockedTask}
               onPending={props.onPending}
+              onOpenRoutines={props.onOpenRoutines}
               onEditDraft={(draft, mode) => editingDraft.set({ draft, mode })}
+              onEditRoutineDraft={(draft) => editingRoutineDraft.set(draft)}
               onMessageUpdated={patchWindowMessage}
               onVisibleMessageIds={visibleMessageIds.set}
               onQuote={(conversationId, text) =>
@@ -1257,6 +1284,17 @@ export function NextChatPage(props: {
             projectMachineId={project()?.machineId}
             onClose={() => inviteOpen.set(false)}
           />
+        </If>
+
+        <If when={editingRoutineDraft()}>
+          {(rd) => (
+            <NextRoutineDraftModal
+              draft={rd()}
+              phone={props.phone ?? responsive().phone}
+              onUpdated={patchWindowMessage}
+              onClose={() => editingRoutineDraft.set(undefined)}
+            />
+          )}
         </If>
 
         <If when={editingDraft()}>

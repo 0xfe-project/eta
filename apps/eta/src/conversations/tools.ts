@@ -7,6 +7,7 @@
  */
 import type { KernelTool } from "@eta/core";
 import type { ToolResult } from "@eta/harness";
+import type { RoutineCards } from "../routines/cards";
 import type {
   ConversationWatchOutcome,
   ConversationWatchService,
@@ -15,6 +16,11 @@ import type { WatchRecord } from "../watches/store";
 import type { Engine } from "./engine";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
+import {
+  routineExecutionSchema,
+  routineScheduleSchema,
+  routineTriggerSchema,
+} from "../routines/cards";
 
 export function conversationTools(
   engine: Engine,
@@ -148,6 +154,7 @@ export function conversationTools(
   });
 
   const watches = engine.watches();
+  const routineCards = engine.routineCards();
   const base: KernelTool[] = [
     toKernelTool(mention, () => undefined),
     toKernelTool(info, () => undefined),
@@ -155,8 +162,162 @@ export function conversationTools(
     toKernelTool(readImage, () => undefined),
     toKernelTool(sendFile, () => undefined),
   ];
-  if (watches === undefined) return base;
-  return [...base, ...conversationWatchTools(watches, conversationId, agentId)];
+  return [
+    ...base,
+    ...(watches === undefined
+      ? []
+      : conversationWatchTools(watches, conversationId, agentId)),
+    ...(routineCards === undefined
+      ? []
+      : conversationRoutineDraftTools(routineCards, conversationId, agentId)),
+  ];
+}
+
+function conversationRoutineDraftTools(
+  cards: RoutineCards,
+  conversationId: string,
+  agentId: string,
+): KernelTool[] {
+  const draft = defineTool({
+    name: "draft_routine",
+    label: "draft_routine",
+    description:
+      "Propose a recurring or event-triggered Automation (routine) in this conversation. " +
+      "Nothing is created yet: Gate 1-3 validation and dry-run run immediately (returning any script " +
+      "or trigger errors so you can repair them and call again), then a confirmation card appears " +
+      "in the timeline with a Dry-Run preview and Confirm / Edit / Discard controls. " +
+      "In a group chat, `conversationId` defaults to this group so finished reports deliver here; " +
+      "pass `conversationId: null` for a global Automation that reports to Captain's chat. " +
+      "Do not wait for confirmation: end your turn after drafting.",
+    parameters: Type.Object({
+      name: Type.String({ description: "A short name for the automation" }),
+      brief: Type.String({
+        description: "What each run is asked to do and report",
+      }),
+      conversationId: Type.Optional(
+        Type.Union([
+          Type.String({
+            description:
+              "Group conversation id for scoped report delivery (defaults to this group; pass null for global / Captain DM).",
+          }),
+          Type.Null(),
+        ]),
+      ),
+      schedule: Type.Optional(
+        Type.Union([routineScheduleSchema, Type.Null()], {
+          description:
+            "Cron/clock schedule in timezone's wall clock, or null/omitted for trigger-only automations.",
+        }),
+      ),
+      trigger: Type.Optional(Type.Union([routineTriggerSchema, Type.Null()])),
+      execution: Type.Optional(
+        Type.Union([routineExecutionSchema, Type.Null()]),
+      ),
+      timezone: Type.String({
+        description: "An IANA timezone such as Asia/Shanghai or UTC",
+      }),
+    }),
+    async execute(args) {
+      try {
+        const row = await cards.draft({
+          conversationId,
+          agentId,
+          draft: {
+            name: args.name,
+            brief: args.brief,
+            ...(args.conversationId === undefined
+              ? {}
+              : { conversationId: args.conversationId }),
+            schedule: args.schedule ?? null,
+            ...(args.trigger === undefined ? {} : { trigger: args.trigger }),
+            ...(args.execution === undefined
+              ? {}
+              : { execution: args.execution }),
+            timezone: args.timezone,
+          },
+        });
+        return text(
+          `Drafted routine "${String(row.data.name ?? args.name)}" (draftId: ${row.id}). It is waiting for the user to confirm, edit, or discard on its card.`,
+          { messageId: row.id, draftId: row.id },
+        );
+      } catch (error) {
+        return toolError(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    },
+  });
+
+  const editDraft = defineTool({
+    name: "edit_draft_routine",
+    label: "edit_draft_routine",
+    description:
+      "Update an existing pending routine draft in this conversation in-place before the user confirms it. " +
+      "Only the fields you pass change, and Gate 1-3 validation re-runs before updating the card. " +
+      "Omit `draftId` when there is only one pending routine draft in this conversation.",
+    parameters: Type.Object({
+      draftId: Type.Optional(
+        Type.String({
+          description:
+            "Message ID of the pending routine draft to edit. Omit when only one is pending here.",
+        }),
+      ),
+      name: Type.Optional(Type.String()),
+      brief: Type.Optional(Type.String()),
+      conversationId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+      schedule: Type.Optional(Type.Union([routineScheduleSchema, Type.Null()])),
+      trigger: Type.Optional(Type.Union([routineTriggerSchema, Type.Null()])),
+      execution: Type.Optional(
+        Type.Union([routineExecutionSchema, Type.Null()]),
+      ),
+      timezone: Type.Optional(Type.String()),
+    }),
+    async execute(args) {
+      try {
+        let messageId = args.draftId?.trim();
+        if (!messageId) {
+          const pending = cards
+            .pending()
+            .filter((d) => d.conversationId === conversationId);
+          if (pending.length === 0) {
+            return toolError("no pending routine draft in this conversation");
+          }
+          if (pending.length > 1) {
+            const choices = pending
+              .map(
+                (d) =>
+                  `- ${d.id}: "${String((d.data as { name?: unknown }).name ?? "")}"`,
+              )
+              .join("\n");
+            return toolError(
+              `Multiple pending routine drafts exist in this conversation; specify \`draftId\` to choose one:\n${choices}`,
+            );
+          }
+          messageId = pending[0]!.id;
+        }
+        const { draftId: _draftId, ...edits } = args;
+        const row = await cards.editDraft({
+          conversationId,
+          messageId,
+          edits,
+        });
+        return text(
+          `Updated routine draft "${String(row.data.name ?? "")}" (draftId: ${row.id}).`,
+          { messageId: row.id, draftId: row.id },
+        );
+      } catch (error) {
+        return toolError(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    },
+  });
+
+  const none = (): undefined => undefined;
+  return [
+    toKernelTool(draft, none),
+    toKernelTool(editDraft, none),
+  ] as KernelTool[];
 }
 
 function conversationWatchTools(

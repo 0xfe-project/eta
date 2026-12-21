@@ -13,7 +13,7 @@ import type {
   TaskPullRequestView,
   TaskRunChoices,
 } from "@eta/client-contracts";
-import { draftData, taskExecutorId } from "./chat-helpers";
+import { draftData, routineDraftData, taskExecutorId } from "./chat-helpers";
 import {
   formatTriggerConfigSummary,
   scheduleFor,
@@ -30,6 +30,7 @@ type InboxVariant =
   | "review"
   | "blocked"
   | "draft"
+  | "routine_draft"
   | "proposal"
   | "routine";
 
@@ -68,6 +69,12 @@ interface DraftInboxItem extends InboxItemBase {
   message: MessageView;
 }
 
+interface RoutineDraftInboxItem extends InboxItemBase {
+  group: "other";
+  variant: "routine_draft";
+  message: MessageView;
+}
+
 interface ProposalInboxItem extends InboxItemBase {
   group: "other";
   variant: "proposal";
@@ -85,6 +92,7 @@ export type NextInboxItem =
   | ReviewInboxItem
   | BlockedInboxItem
   | DraftInboxItem
+  | RoutineDraftInboxItem
   | ProposalInboxItem
   | RoutineInboxItem;
 
@@ -291,6 +299,7 @@ export function buildInboxItems(sources: {
   pending: readonly InteractionView[];
   tasks: readonly BoardTaskView[];
   drafts?: readonly MessageView[];
+  routineDrafts?: readonly MessageView[];
   operations: readonly CaptainOperationView[];
   routines: readonly RoutineSummary[];
 }): NextInboxItem[] {
@@ -337,6 +346,26 @@ export function buildInboxItems(sources: {
       variant: "draft",
       timestamp: draft.updatedAt || draft.createdAt,
       agentId: draftData(draft).assignee ?? draft.agentId,
+      conversationId: draft.conversationId,
+      taskId: null,
+      routineId: null,
+      message: draft,
+    });
+  }
+
+  for (const draft of sources.routineDrafts ?? []) {
+    if (
+      draft.kind !== "routine_draft" ||
+      routineDraftData(draft).discarded === true
+    ) {
+      continue;
+    }
+    items.push({
+      id: `rd:${draft.id}`,
+      group: "other",
+      variant: "routine_draft",
+      timestamp: draft.updatedAt || draft.createdAt,
+      agentId: draft.agentId,
       conversationId: draft.conversationId,
       taskId: null,
       routineId: null,

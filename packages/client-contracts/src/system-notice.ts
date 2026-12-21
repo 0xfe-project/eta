@@ -17,23 +17,44 @@ export type SystemNotice =
   | { kind: "wakeBudget"; budget: number }
   | { kind: "taskWakeBudget"; budget: number; taskNumber: number | null }
   | { kind: "createdByCaptain" }
-  | { kind: "routineReport"; name: string; title: string | null }
+  | {
+      kind: "routineReport";
+      name: string;
+      title: string | null;
+      routineId?: string;
+      runId?: string;
+      durationMs?: number;
+    }
   | { kind: "text"; text: string };
 
 export function systemNoticeOf(
   message: Pick<MessageView, "data" | "text">,
 ): SystemNotice {
-  const { event, from, to, reason, budget, taskNumber, routineName, title } =
-    message.data as {
-      event?: unknown;
-      from?: unknown;
-      to?: unknown;
-      reason?: unknown;
-      budget?: unknown;
-      taskNumber?: unknown;
-      routineName?: unknown;
-      title?: unknown;
-    };
+  const {
+    event,
+    from,
+    to,
+    reason,
+    budget,
+    taskNumber,
+    routineId,
+    routineName,
+    runId,
+    title,
+    durationMs,
+  } = message.data as {
+    event?: unknown;
+    from?: unknown;
+    to?: unknown;
+    reason?: unknown;
+    budget?: unknown;
+    taskNumber?: unknown;
+    routineId?: unknown;
+    routineName?: unknown;
+    runId?: unknown;
+    title?: unknown;
+    durationMs?: unknown;
+  };
   if (event === "steward") {
     if (typeof to === "string" && typeof from === "string")
       return { kind: "stewardChanged", to, from };
@@ -57,6 +78,15 @@ export function systemNoticeOf(
       kind: "routineReport",
       name: routineName,
       title: typeof title === "string" && title !== "" ? title : null,
+      ...(typeof routineId === "string" && routineId !== ""
+        ? { routineId }
+        : {}),
+      ...(typeof runId === "string" && runId !== "" ? { runId } : {}),
+      ...(typeof durationMs === "number" &&
+      Number.isFinite(durationMs) &&
+      durationMs >= 0
+        ? { durationMs }
+        : {}),
     };
   return { kind: "text", text: message.text };
 }

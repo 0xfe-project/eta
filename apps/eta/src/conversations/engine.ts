@@ -34,6 +34,7 @@ import type { Database } from "bun:sqlite";
 import type { AgentInput, AgentRecord, AgentStore } from "../agents/store";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
+import type { RoutineCards } from "../routines/cards";
 import type { ConversationWatchService } from "../watches/conversation";
 import type { AttachmentRecord, AttachmentStore } from "./attachments";
 import type { RunUsageSink, SessionHandle, SessionPlace } from "./places";
@@ -262,6 +263,7 @@ export class Engine {
   /** What each session made away from its project's machine is told about that, by `conversation:agent`. */
   readonly #away = new Map<string, string>();
   #watches: ConversationWatchService | undefined;
+  #routineCards: RoutineCards | undefined;
 
   constructor(options: EngineOptions) {
     this.#db = options.db;
@@ -313,6 +315,16 @@ export class Engine {
   /** The conversation watch service, when attached. */
   watches(): ConversationWatchService | undefined {
     return this.#watches;
+  }
+
+  /** Attach the host's routine confirmation card service for `draft_routine` / `edit_draft_routine`. */
+  setRoutineCards(cards: RoutineCards): void {
+    this.#routineCards = cards;
+  }
+
+  /** The routine confirmation card service, when attached. */
+  routineCards(): RoutineCards | undefined {
+    return this.#routineCards;
   }
 
   /**

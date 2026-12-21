@@ -34,12 +34,14 @@ import { control, icon, opacity, shadow, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { routineDraftData } from "../../shared/chat-helpers";
 import { sameFailureAsNext } from "../../shared/chat-message-helpers";
 import {
   filterTimelineMessages,
   groupConsecutiveAgentImages,
   isSystemNotice,
 } from "../../shared/chat-timeline";
+import { RoutineEditor } from "../routines/editor";
 import { channelMarkOf, ChannelMessage } from "./channel-message";
 import { Message } from "./message";
 import { createQuoteSelection, QuoteSelectionOverlay } from "./quote-selection";
@@ -98,6 +100,8 @@ export function ConversationTimeline(props: {
   onInsertClose: () => void;
   insertPanel: () => JSX.Element;
   onTask: (id: string) => void;
+  /** Opens Automations/Routines at `routineId` and optional `runId`. */
+  onOpenRoutine?: (routineId: string, runId?: string) => void;
   /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
   onPending?: (focus?: string) => void;
   onArtifact: (artifact: ArtifactView, version?: number) => void;
@@ -163,6 +167,18 @@ export function ConversationTimeline(props: {
     const id = reading();
     return id && props.accessible
       ? rawRows().find((row) => row.id === id && row.kind === "task_draft")
+      : undefined;
+  };
+  const editingRoutineDraftId = signal<string>();
+  const selectedRoutineDraft = () => {
+    const id = editingRoutineDraftId();
+    return id && props.accessible
+      ? rawRows().find(
+          (row) =>
+            row.id === id &&
+            row.kind === "routine_draft" &&
+            !routineDraftData(row).discarded,
+        )
       : undefined;
   };
   const actions = new Map<string, () => void>();
@@ -535,7 +551,13 @@ export function ConversationTimeline(props: {
                 else={
                   <If
                     when={!isSystemNotice(message())}
-                    else={<SystemNotice item={message()} phone={phone()} />}
+                    else={
+                      <SystemNotice
+                        item={message()}
+                        phone={phone()}
+                        onOpenRoutine={props.onOpenRoutine}
+                      />
+                    }
                   >
                     <Message
                       item={message()}
@@ -559,6 +581,10 @@ export function ConversationTimeline(props: {
                       captain={props.captain}
                       members={props.members}
                       onTask={props.onTask}
+                      onOpenRoutine={props.onOpenRoutine}
+                      onEditRoutineDraft={(draft) =>
+                        editingRoutineDraftId.set(draft.id)
+                      }
                       onPending={props.onPending}
                       onArtifact={props.onArtifact}
                       onWidgetDraft={(text) =>
@@ -643,6 +669,20 @@ export function ConversationTimeline(props: {
               projectName={props.projectName}
               phone={phone()}
               onClose={closeDraft}
+            />
+          )}
+        </If>
+        <If when={selectedRoutineDraft()}>
+          {(message) => (
+            <RoutineEditor
+              phone={phone()}
+              draftConfirm={{
+                conversationId: message().conversationId,
+                messageId: message().id,
+                draft: routineDraftData(message()),
+              }}
+              onClose={() => editingRoutineDraftId.set(undefined)}
+              onSave={() => editingRoutineDraftId.set(undefined)}
             />
           )}
         </If>
