@@ -244,9 +244,6 @@ export function TaskDraftDetail(props: {
               </View>
             }
           >
-            <Label variant="small" tone="muted">
-              {uiText("draftConfirmHint")}
-            </Label>
             <FormRow label={uiText("title")}>
               <Field
                 label={uiText("title")}

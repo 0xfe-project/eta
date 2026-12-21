@@ -33,6 +33,7 @@ function Fixture() {
   const dockedTaskId = signal("");
   const openedTaskId = signal("");
   const inflight = signal("none");
+  const lastEdits = signal("none");
   const probeEntries = signal<string[]>([]);
 
   const probeMap = new Map<string, ProbeEntry>();
@@ -236,9 +237,24 @@ function Fixture() {
       rootMessageId: "m-user-1",
       replyToId: "m-user-1",
       data: {
-        title: "Modal and Inbox draft",
-        description: "Verify modal and inbox loading spinners",
+        title:
+          "Redesign NextTaskDraftModal into document-first Linear-style review layout with full wrapping heading",
+        description: [
+          "## Overview",
+          "Replace the form-heavy dialog with a clean document-first review surface:",
+          "",
+          "- Minimal top bar with compact eyebrow and Preview / Edit toggle",
+          "- Full wrapping bold heading directly above a quiet inline metadata row",
+          "- Unboxed scrollable Markdown body occupying 65%+ of the modal viewport",
+          "- Consolidated decision footer with status segmented control and primary Confirm",
+          "",
+          "## Verification",
+          "- Verify Desktop (`1280x800`), Tablet (`840x900`), and Phone (`390x844`)",
+          "- Verify Light and Dark palettes with zero overflow or clipped buttons",
+        ].join("\n"),
         assignee: "neon",
+        workspace: "worktree",
+        base: "origin/main",
         status: "todo",
         turnMessageId: "m-agent-3",
       },
@@ -362,6 +378,7 @@ function Fixture() {
           ? edits.title.trim()
           : String(old.data.title ?? msgId);
       const status = typeof edits.status === "string" ? edits.status : "todo";
+      lastEdits.set(`${msgId}:${status}:${title}`);
       const assigneeId =
         typeof old.data.assignee === "string"
           ? old.data.assignee
@@ -619,6 +636,7 @@ function Fixture() {
                 <NextText variant="caption">
                   {`inflight:${inflight()}`}
                 </NextText>
+                <NextText variant="caption">{`edits:${lastEdits()}`}</NextText>
                 <NextText variant="caption">
                   {`opened:${openedTaskId()}`}
                 </NextText>
