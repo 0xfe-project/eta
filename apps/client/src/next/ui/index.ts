@@ -18,7 +18,7 @@ export { MarkdownSelectionTestHook, NextMarkdown } from "./markdown";
 export {
   Modal,
   NextFullscreenOverlay,
-  nextModalPadding,
+  nextModalEdges,
   NextPhonePage,
 } from "./modal";
 export { NextNotificationHost } from "./notifications";

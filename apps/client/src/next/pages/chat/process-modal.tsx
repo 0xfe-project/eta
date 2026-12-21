@@ -12,6 +12,7 @@ import {
   cleanup,
   computed,
   effect,
+  keyboardFrame,
   safeArea,
   signal,
   View,
@@ -46,7 +47,7 @@ import {
   Modal,
   NextDetailSkeleton,
   NextMarkdown,
-  nextModalPadding,
+  nextModalEdges,
   NextPhonePage,
   NextStatusBanner,
   NextText,
@@ -427,25 +428,27 @@ export function NextTranscriptBlocks(props: {
  */
 export function processModalWidth(): number {
   const w = windowSize().width;
-  const inset = safeArea();
-  const avail = Math.max(
-    0,
-    w - inset.left - inset.right - nextModalPadding(w) * 2,
+  const root = safeArea();
+  const edges = nextModalEdges(
+    { ...root, bottom: Math.max(root.bottom, keyboardFrame().height) },
+    w,
   );
+  const avail = Math.max(0, w - edges.left - edges.right);
   return Math.min(processPanelWidth, avail);
 }
 
 /**
  * Fixed dialog height matching Legacy `RunPanel` so content changes never resize the frame,
- * subtracting window `safeArea()` and `Modal` outer padding once to avoid status-bar overflow.
+ * subtracting `nextModalEdges` once to avoid status-bar or macOS traffic-light overflow.
  */
 export function processModalHeight(): number {
   const { width, height } = windowSize();
-  const inset = safeArea();
-  const avail = Math.max(
-    0,
-    height - inset.top - inset.bottom - nextModalPadding(width) * 2,
+  const root = safeArea();
+  const edges = nextModalEdges(
+    { ...root, bottom: Math.max(root.bottom, keyboardFrame().height) },
+    width,
   );
+  const avail = Math.max(0, height - edges.top - edges.bottom);
   return width >= processDesktopMinWidth
     ? Math.min(Math.max(0, height - processDesktopMarginY), avail)
     : avail;

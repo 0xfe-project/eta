@@ -31,6 +31,7 @@ import {
 import { EmptyState } from "../../../components/empty-state";
 import { settled } from "../../../components/pending";
 import { startProgress } from "../../../components/progress-notification";
+import { overlaySafeInsets } from "../../../components/safe-area";
 import { showToast } from "../../../components/toast";
 import { icon, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
@@ -65,8 +66,21 @@ export function ArtifactPreview(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const insets = overlaySafeInsets();
   const canShare = useShareAvailable();
   const phone = () => props.layout === "phone";
+  const modalMargin = space[32];
+  const modalWidth = () =>
+    Math.max(
+      0,
+      windowSize().width - insets().left - insets().right - modalMargin * 2,
+    );
+  const modalHeight = () => {
+    if (phone()) return "100%" as const;
+    const topReserve = Math.max(modalMargin, insets().top + space[8]);
+    const bottomReserve = insets().bottom + modalMargin;
+    return Math.max(0, windowSize().height - topReserve - bottomReserve);
+  };
   /**
    * How the version shows:
    * - `frame` (the browser): an `html` page around a sandboxed iframe; Export PDF asks the frame
@@ -467,9 +481,10 @@ export function ArtifactPreview(props: {
 
   return (
     <Modal
+      testID="artifact-preview-modal"
       title={props.artifact.title}
-      width={Math.max(0, windowSize().width - 64)}
-      height={phone() ? "100%" : Math.max(0, windowSize().height - 64)}
+      width={modalWidth()}
+      height={modalHeight()}
       phone={phone()}
       phonePage={phone()}
       hideHeader={!phone()}

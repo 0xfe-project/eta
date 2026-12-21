@@ -23,6 +23,7 @@ import {
 } from "../../components";
 import { CloseButton } from "../../components/navigation-buttons";
 import { startProgress } from "../../components/progress-notification";
+import { overlaySafeInsets } from "../../components/safe-area";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import {
   control,
@@ -188,6 +189,7 @@ export function ConfigurePlugin(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const insets = overlaySafeInsets();
   const type = textFaces();
   const values = signal<Record<string, PluginValue | null>>({});
   const numberInput = signal<Record<string, string>>({});
@@ -679,9 +681,13 @@ export function ConfigurePlugin(props: {
         style={{
           ...fill,
           alignItems: "center",
-          ...(props.tablet
-            ? { paddingTop: sizes.header + space[16] }
-            : { justifyContent: "center", paddingVertical: space[24] }),
+          paddingTop: props.tablet
+            ? Math.max(sizes.header + space[16], insets().top + space[8])
+            : Math.max(space[24], insets().top + space[8]),
+          paddingBottom: Math.max(space[24], insets().bottom + space[24]),
+          paddingLeft: insets().left,
+          paddingRight: insets().right,
+          ...(props.tablet ? {} : { justifyContent: "center" }),
         }}
         backdropStyle={{
           backgroundColor: props.tablet ? c().sheetScrim : c().scrim,

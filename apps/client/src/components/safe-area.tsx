@@ -3,7 +3,11 @@ import { View } from "nsh";
 import { screenInsets } from "../shared/safe-area";
 import { grow } from "./theme";
 
-export { keyboardShown, screenInsets } from "../shared/safe-area";
+export {
+  keyboardShown,
+  overlaySafeInsets,
+  screenInsets,
+} from "../shared/safe-area";
 
 /**
  * The one place the app keeps clear of the screen's unsafe edges: a view

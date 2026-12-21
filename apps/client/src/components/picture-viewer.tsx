@@ -11,7 +11,7 @@ import { createLightboxGesture } from "../shared/sheet-gesture";
 import { NativeDialog, Tooltip } from "../ui";
 import { Button } from "./controls";
 import { CloseButton } from "./navigation-buttons";
-import { screenInsets } from "./safe-area";
+import { overlaySafeInsets } from "./safe-area";
 import { Label } from "./text";
 import { colors, fill, Fonts, monoFontFamily, row } from "./theme";
 import { space } from "./tokens";
@@ -170,7 +170,7 @@ function LightboxDialog(props: {
   onIndex: (index: number | undefined) => void;
 }) {
   const c = colors();
-  const insets = screenInsets();
+  const insets = overlaySafeInsets();
   const actual = signal(false);
   const stage = signal({ width: 0, height: 0 });
   const count = () => props.pictures().length;
@@ -207,6 +207,7 @@ function LightboxDialog(props: {
       }}
     >
       <View
+        testID="picture-viewer-surface"
         style={{
           flex: 1,
           minHeight: 0,

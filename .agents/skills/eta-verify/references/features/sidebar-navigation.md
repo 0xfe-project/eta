@@ -26,6 +26,7 @@ bun run --cwd apps/client test test/next-shell-stack2.test.tsx
 bun run --cwd apps/client test test/next-collapsed-sidebar-peek.test.tsx
 bun run --cwd apps/eta test conversation-reset-context
 bun run --cwd apps/client test test/desktop-window.test.tsx
+bun run --cwd apps/client test test/macos-overlay-insets.test.tsx
 bun run --cwd apps/client test test/next-shell-parity.test.tsx
 bun run --cwd apps/client test test/next-drag-customization.test.tsx
 bun run --cwd apps/client test test/back-handler.test.ts
@@ -45,5 +46,6 @@ bun run --cwd apps/client test test/android-back-navigation.test.tsx
 - Colorful keeps the left sidebar expanded by default across tablet and desktop (`>= 600px`, including unfolded foldables, collapsible via toggle/shortcut or Android Back on `600px–1079px` with smooth collapse/expand animation) and switches to the phone layout below `600px` (while auto-collapsing the inline right rail below `1200px`). Both interface styles support phone layouts.
 - Collapse and reopen both Minimalist and Colorful. Check that the chat stays at the same height, the rail contains the expand button beneath the controls, and the sidebar returns to its previous width. While collapsed, use the plus above the groups to open creation and `Cmd/Ctrl+K` to search. Hover collapsed Colorful items to check single-line tooltips, and click `···` (`next-nav-more`) to open the More popover, navigate to a More item, and confirm it closes.
 - Check for a single top-left control cluster when collapsing, reconnecting, opening Settings and resizing. Hover to check the marks. Native window buttons use system hit-testing, so verify minimize, restore, maximize and close on a disposable platform window.
+- On macOS desktop, overlays, modals, lightboxes, and `NextPhonePage` keep their backdrops full-bleed while reserving reactive hidden `titleBar().height` (`44px`, `0` in native full screen or default title-bar mode) via `overlaySafeInsets()` without padding the root `<SafeArea>` workspace.
 - Empty conversations show a localized fallback string in `NextSidebar` and must never render blank.
 - Active chat card borders clip if horizontal list padding shrinks; native desktop context menus differ from web and need manual checks.

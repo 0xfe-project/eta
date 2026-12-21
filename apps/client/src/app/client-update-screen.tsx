@@ -1,7 +1,7 @@
 import type { createClientUpdate } from "../services/client-update";
 import { View } from "nsh";
 import { colors, dialogWidth, fill, Label, NativeDialog } from "../components";
-import { screenInsets } from "../components/safe-area";
+import { overlaySafeInsets } from "../components/safe-area";
 import { space, weight } from "../components/tokens";
 import { uiText } from "../i18n";
 import { clientUpdate } from "../services/client-update";
@@ -13,7 +13,7 @@ export function ClientUpdateScreen(
   props: { update?: ReturnType<typeof createClientUpdate> } = {},
 ) {
   const c = colors();
-  const insets = screenInsets();
+  const insets = overlaySafeInsets();
   const update = props.update ?? clientUpdate;
   const title = () => {
     const version = update.offer()?.version;
