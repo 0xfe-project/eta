@@ -22,7 +22,7 @@ import {
   NotificationDepth,
   NotificationHost,
 } from "../components/notifications";
-import { screenInsets } from "../components/safe-area";
+import { overlaySafeInsets, screenInsets } from "../components/safe-area";
 import { colors, fill, row } from "../components/theme";
 import {
   control,
@@ -162,6 +162,7 @@ export function Modal(props: {
   blurBackdrop?: boolean;
   modalFocus?: boolean;
   instant?: boolean;
+  testID?: string;
   panelStyle?: ViewStyle;
   /** A centred dialog's distance from the top of the window, in place of the middle: a palette
    * whose height follows its results stays where it opened. */
@@ -326,7 +327,8 @@ export function Modal(props: {
       return true;
     },
   });
-  const insets = screenInsets();
+  const surfaceInsets = screenInsets();
+  const insets = overlaySafeInsets();
   const focused = props.modalFocus && !props.phone;
   const tablet = () => !props.phone && windowSize().width < 1200;
   const sheetChrome = () => Boolean(props.phone) && !props.phonePage;
@@ -334,6 +336,10 @@ export function Modal(props: {
   const centred = () => !props.phone && !props.side;
   const stepHeader = () => Boolean(props.stepHeader) && centred();
   const top = () => (centred() ? props.top : undefined);
+  const overlayTop = () =>
+    top() === undefined
+      ? insets().top
+      : Math.max(insets().top, surfaceInsets().top + top()!);
   const popupStyle = (): ViewStyle => ({
     width: props.phone ? "100%" : (props.width ?? dialogWidth.md),
     maxWidth: "100%",
@@ -374,6 +380,7 @@ export function Modal(props: {
   };
   const dialogContent = () => (
     <View
+      testID={props.testID}
       role="dialog"
       accessibilityLabel={props.title}
       onLayout={
@@ -498,6 +505,7 @@ export function Modal(props: {
         }}
       >
         <View
+          testID={props.testID ? `${props.testID}-backdrop` : undefined}
           style={{
             ...fill,
             ...backdropStyle(),
@@ -526,9 +534,12 @@ export function Modal(props: {
         accessibilityLabel={props.title}
         style={{
           ...fill,
-          alignItems: "center",
+          alignItems: props.side ? "flex-end" : "center",
           justifyContent: top() === undefined ? "center" : "flex-start",
-          paddingTop: top(),
+          paddingTop: overlayTop(),
+          paddingBottom: insets().bottom,
+          paddingLeft: insets().left,
+          paddingRight: insets().right,
         }}
         animation="none"
         closeOnEscape={false}
@@ -550,7 +561,7 @@ export function Modal(props: {
     <View
       style={{
         ...fill,
-        paddingTop: (overlay ? insets().top : 0) + (top() ?? 0),
+        paddingTop: overlay ? overlayTop() : (top() ?? 0),
         paddingBottom: overlay ? insets().bottom : 0,
         paddingLeft: overlay ? insets().left : 0,
         paddingRight: overlay ? insets().right : 0,

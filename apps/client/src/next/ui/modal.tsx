@@ -19,7 +19,11 @@ import {
 } from "../../shared/next-responsive";
 import { NotificationDepth } from "../../shared/notification-depth";
 import { canHover } from "../../shared/pointer";
-import { screenInsets } from "../../shared/safe-area";
+import {
+  macTitleBarTop,
+  overlaySafeInsets,
+  screenInsets,
+} from "../../shared/safe-area";
 import {
   colors,
   fill,
@@ -53,10 +57,28 @@ const FS_SCRUB_SHIFT_Y = 8;
 const FS_SCRUB_OPACITY_DELTA = 0.18;
 
 /** Responsive outer margin around centered Next UI modals across phone, tablet, and desktop. */
-export function nextModalPadding(width = windowSize().width): number {
+function nextModalPadding(width = windowSize().width): number {
   if (width < NEXT_PHONE_WIDTH) return space[8];
   if (width < NEXT_DESKTOP_WIDTH) return space[16];
   return space[24];
+}
+
+/**
+ * Outer padding edges for centered Next UI modals, reserving clean breathing room
+ * below the macOS hidden title bar without stacking full desktop padding on top of it.
+ */
+export function nextModalEdges(
+  insets: Edges,
+  width = windowSize().width,
+): Edges {
+  const pad = nextModalPadding(width);
+  const titleTop = macTitleBarTop();
+  return {
+    top: Math.max(insets.top + pad, titleTop > 0 ? titleTop + space[8] : 0),
+    right: insets.right + pad,
+    bottom: insets.bottom + pad,
+    left: insets.left + pad,
+  };
 }
 
 /**
@@ -169,7 +191,7 @@ export function Modal(props: {
     },
   });
 
-  const insets = combinedSafeInsets();
+  const systemInsets = combinedSafeInsets();
   const parentDepth = NotificationDepth();
   const modalDepth = () => parentDepth() + 1;
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
@@ -177,7 +199,7 @@ export function Modal(props: {
     const w = windowSize().width;
     return w >= NEXT_PHONE_WIDTH && w < NEXT_DESKTOP_WIDTH;
   };
-  const pad = () => nextModalPadding(windowSize().width);
+  const edges = () => nextModalEdges(systemInsets(), windowSize().width);
   const maxPanelHeight = () =>
     props.panelStyle?.height !== undefined
       ? ("100%" as const)
@@ -197,13 +219,18 @@ export function Modal(props: {
               zIndex: layer.modal,
               alignItems: "center",
               justifyContent: "center",
-              paddingTop: insets().top + pad(),
-              paddingBottom: insets().bottom + pad(),
-              paddingLeft: insets().left + pad(),
-              paddingRight: insets().right + pad(),
+              paddingTop: edges().top,
+              paddingBottom: edges().bottom,
+              paddingLeft: edges().left,
+              paddingRight: edges().right,
             }}
           >
             <View
+              testID={
+                props.testID
+                  ? `${props.testID}-backdrop`
+                  : "next-modal-backdrop"
+              }
               style={{
                 ...fill,
                 backgroundColor: el().scrim,
@@ -527,7 +554,7 @@ export function NextPhonePage(props: {
 }) {
   const c = colors();
   const el = () => nextElevation(c());
-  const insets = combinedSafeInsets();
+  const insets = overlaySafeInsets();
   const hairline = () => (el().isDark ? el().surfaceBorder : c().border);
   const bg = () => (props.background === "popover" ? el().popover : c().canvas);
 

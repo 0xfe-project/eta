@@ -1,6 +1,8 @@
 import type { JSX } from "nsh";
 import { windowSize } from "nsh";
 import { Modal } from "../../../components";
+import { overlaySafeInsets } from "../../../components/safe-area";
+import { space } from "../../../components/tokens";
 
 /**
  * The frame a whole run is read in: a task run's log, a member's run, a reply's process. Its size
@@ -11,25 +13,33 @@ import { Modal } from "../../../components";
  */
 /** A run's panel on a desktop-wide window; narrower windows leave a margin around it. */
 const runPanelWidth = 960;
+// design-value: matches Legacy RunPanel 100px total vertical margin (50px top + 50px bottom) on desktop
+const desktopRunMarginY = 50;
 
 export function RunPanel(props: {
   /** The dialog's name; shown only in a phone's page header. */
   title: string;
   phone: boolean;
   hideHeader?: boolean;
+  testID?: string;
   children: JSX.Element;
   onClose: () => void;
 }) {
+  const insets = overlaySafeInsets();
   const desktop = () => windowSize().width >= 1200;
+  const modalHeight = () => {
+    if (props.phone) return "100%" as const;
+    const marginY = desktop() ? desktopRunMarginY : space[24];
+    const topReserve = Math.max(marginY, insets().top + space[8]);
+    const bottomReserve = insets().bottom + marginY;
+    return Math.max(0, windowSize().height - topReserve - bottomReserve);
+  };
   return (
     <Modal
+      testID={props.testID}
       title={props.title}
       width={desktop() ? runPanelWidth : Math.max(0, windowSize().width - 144)}
-      height={
-        props.phone
-          ? "100%"
-          : Math.max(0, windowSize().height - (desktop() ? 100 : 48))
-      }
+      height={modalHeight()}
       phone={props.phone}
       phonePage={props.phone}
       hideHeader={props.hideHeader ?? !props.phone}

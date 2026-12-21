@@ -32,7 +32,7 @@ import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
 import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
 import { touchScreen } from "../../shared/pointer";
-import { screenInsets } from "../../shared/safe-area";
+import { overlaySafeInsets } from "../../shared/safe-area";
 import { messageSearchOf } from "../../shared/search/message-search";
 import {
   jumpSection,
@@ -672,7 +672,7 @@ export function NextSearchPalette(
       "快速跳转群组、任务、页面，或输入 > 执行动作…",
     );
 
-  const insets = screenInsets();
+  const insets = overlaySafeInsets();
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const preventIosZoom = platform.os === "web" && touchScreen;
   // design-value: iOS Safari auto-zooms web inputs smaller than 16px on focus
@@ -680,16 +680,18 @@ export function NextSearchPalette(
     preventIosZoom || isPhone()
       ? Math.max(16, searchInputFontSize)
       : searchInputFontSize;
-  const topPad = () => (isPhone() ? insets().top + space[8] : paletteTop);
+  const topPad = () =>
+    isPhone()
+      ? insets().top + space[8]
+      : Math.max(paletteTop, insets().top + space[8]);
   const bottomPad = () => insets().bottom + space[12];
   const sidePad = () => (isPhone() ? space[12] : space[24]);
   const maxResultsHeight = () => {
-    if (!isPhone()) return resultsMaxHeight;
-    // Reserve space for the 48px search input row + ~40px scope chip row + top/bottom insets
-    const chromeHeight = space[48] + space[48];
+    // Reserve space for the 48px search input row + ~48px scope chip row + desktop footer hints
+    const chromeHeight = space[48] + space[48] + (isPhone() ? 0 : control.md);
     const available =
       windowSize().height - topPad() - bottomPad() - chromeHeight;
-    return Math.max(space[64] * 2, Math.min(resultsMaxHeight, available));
+    return Math.max(space[64], Math.min(resultsMaxHeight, available));
   };
 
   return (
@@ -721,6 +723,7 @@ export function NextSearchPalette(
           style={{
             width: paletteWidth,
             maxWidth: "100%",
+            maxHeight: "100%",
             ...nextElevation(c()).popoverStyle,
             ...floatingMaterial(nextElevation(c()).popover, c().ink),
             borderRadius: radius.lg,
@@ -736,6 +739,7 @@ export function NextSearchPalette(
               gap: space[8],
               borderBottomWidth: 1,
               borderColor: c().border,
+              flexShrink: 0,
             }}
           >
             <KubaiIcon name="search" sm />
@@ -811,6 +815,7 @@ export function NextSearchPalette(
               borderBottomWidth: 1,
               borderColor: c().border,
               backgroundColor: nextElevation(c()).recessed,
+              flexShrink: 0,
             }}
           >
             <Each of={scopeChips} key={(chip) => chip.scope}>
@@ -855,7 +860,11 @@ export function NextSearchPalette(
           {/* Results list */}
           <NextScroll
             testID="next-search-palette-results"
-            style={{ maxHeight: maxResultsHeight(), flexShrink: 1 }}
+            style={{
+              maxHeight: maxResultsHeight(),
+              flexShrink: 1,
+              minHeight: 0,
+            }}
             contentStyle={{ paddingVertical: space[8], gap: space[4] }}
             scrollbar={false}
             onScroll={(event) => {
@@ -1128,6 +1137,7 @@ export function NextSearchPalette(
               borderTopWidth: 1,
               borderColor: c().border,
               backgroundColor: nextElevation(c()).recessed,
+              flexShrink: 0,
             }}
           >
             <NextText variant="caption" tone="muted" mono>

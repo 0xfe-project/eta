@@ -12,7 +12,7 @@ import {
   useHostRestartController,
 } from "../../shared/host-restart-state";
 import { INDETERMINATE_MS } from "../../shared/progress-store";
-import { screenInsets } from "../../shared/safe-area";
+import { overlaySafeInsets } from "../../shared/safe-area";
 import {
   colors,
   fill,
@@ -158,7 +158,7 @@ export function NextHostRestartScreen(props: { onConnect: () => void }) {
   const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
-  const insets = screenInsets();
+  const insets = overlaySafeInsets();
   const ctrl = useHostRestartController(host);
 
   const stepList = (shown: UpgradeStatusView) => (
@@ -529,7 +529,7 @@ export function NextClientUpdateScreen(
 ) {
   const c = colors();
   const el = () => nextElevation(c());
-  const insets = screenInsets();
+  const insets = overlaySafeInsets();
   const update = props.update ?? clientUpdate;
 
   const title = () => {

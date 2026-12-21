@@ -28,6 +28,7 @@ import {
   touchScreen,
 } from "../../components/menu";
 import { CloseButton } from "../../components/navigation-buttons";
+import { overlaySafeInsets } from "../../components/safe-area";
 import { showToast } from "../../components/toast";
 import {
   avatar,
@@ -206,6 +207,7 @@ export function InviteAgents(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const insets = overlaySafeInsets();
   const phone = () => props.layout === "phone";
   const title = () => uiText("inviteAgents");
   const selected = signal<string[]>([]);
@@ -253,7 +255,8 @@ export function InviteAgents(props: {
       Math.min(windowSize().width / 2 + 16, windowSize().width - 400),
     ),
     top: Math.max(
-      16,
+      space[16],
+      insets().top + space[8],
       Math.min(windowSize().height / 2 - 32, windowSize().height - 264),
     ),
   });

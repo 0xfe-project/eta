@@ -11,7 +11,7 @@ import {
   NativeDialog,
   row,
 } from "../../components";
-import { screenInsets } from "../../components/safe-area";
+import { overlaySafeInsets } from "../../components/safe-area";
 import { dotSize, StatusDot } from "../../components/status-dot";
 import { space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
@@ -25,7 +25,7 @@ import {
 export function HostRestartScreen(props: { onConnect: () => void }) {
   const host = useHost();
   const c = colors();
-  const insets = screenInsets();
+  const insets = overlaySafeInsets();
   const ctrl = useHostRestartController(host);
 
   const mark = (state: HostRestartStepState) => {

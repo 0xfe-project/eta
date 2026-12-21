@@ -15,6 +15,7 @@ import {
   Image,
   keymap,
   reduceMotion,
+  safeArea,
   Scroll,
   signal,
   untracked,
@@ -47,7 +48,7 @@ import {
   getKnownPictureSize,
   setKnownPictureSize,
 } from "../../shared/picture-viewer-state";
-import { screenInsets } from "../../shared/safe-area";
+import { macTitleBarTop, screenInsets } from "../../shared/safe-area";
 import { createLightboxGesture } from "../../shared/sheet-gesture";
 import { fileDialogsAvailable, revealSaved } from "../../shared/system-save";
 import {
@@ -176,7 +177,24 @@ function NextLightboxOverlay(props: {
 }) {
   const c = colors();
   const el = () => nextElevation(c());
-  const insets = screenInsets();
+  const surface = screenInsets();
+  const baseInsets = () => {
+    const root = safeArea();
+    const s = surface();
+    return {
+      top: Math.max(root.top, s.top),
+      right: Math.max(root.right, s.right),
+      bottom: Math.max(root.bottom, s.bottom),
+      left: Math.max(root.left, s.left),
+    };
+  };
+  const topPad = () => {
+    const titleTop = macTitleBarTop();
+    return Math.max(
+      baseInsets().top + space[16],
+      titleTop > 0 ? titleTop + space[8] : 0,
+    );
+  };
   const actual = signal(false);
   const stage = signal({ width: 0, height: 0 });
   const count = () => props.pictures().length;
@@ -230,10 +248,10 @@ function NextLightboxOverlay(props: {
         })}
         style={{
           ...fill,
-          paddingTop: insets().top + space[16],
-          paddingBottom: Math.max(space[16], insets().bottom + space[16]),
-          paddingLeft: insets().left + space[16],
-          paddingRight: insets().right + space[16],
+          paddingTop: topPad(),
+          paddingBottom: Math.max(space[16], baseInsets().bottom + space[16]),
+          paddingLeft: baseInsets().left + space[16],
+          paddingRight: baseInsets().right + space[16],
           gap: space[12],
           // design-value: dark glass lightbox backdrop for crisp contrast in both light and dark themes
           backgroundColor: "rgba(10, 10, 12, 0.92)",
