@@ -7,36 +7,56 @@ import type {
   WebhookTriggerInfo,
 } from "@eta/client-contracts";
 import type { Layout } from "../../components";
-import { effect, signal, untracked, View } from "nsh";
+import type { RailRunItemVM } from "../../shared/routines/spine";
+import { effect, signal, untracked, View, windowSize } from "nsh";
 import {
-  ActionItem,
-  ActionMenu,
   Button,
   colors,
+  Field,
   focusRing,
   grow,
   Label,
+  Modal,
   row,
   SmoothScroll,
   textFaces,
   textStyle,
 } from "../../components";
-import { EmptyState } from "../../components/empty-state";
+import { UserFace } from "../../components/agent-face";
+import { chatText, shownMentions } from "../../components/eta-editor";
 import { showToast } from "../../components/toast";
-import { ToggleSwitch } from "../../components/toggle-switch";
-import { control, icon, space, weight } from "../../components/tokens";
-import { uiText } from "../../i18n";
+import {
+  avatar,
+  border,
+  control,
+  space,
+  weight,
+} from "../../components/tokens";
+import { formatLocale, localizedText, uiText } from "../../i18n";
+import { useAgentMentions } from "../../services/agent-mentions";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import {
+  formatRunStamp,
+  reportBody,
+  runHeadline,
+  runStatusBadge,
+} from "../../shared/routines/automations";
+import {
+  buildSpineFromRun,
+  formatStepDuration,
+  groupRunsByDay,
+  runDotToneOf,
+} from "../../shared/routines/spine";
 import {
   Badge,
   Callout,
   ConfirmDialog,
   CopyButton,
-  Field,
   WarningLine,
 } from "../../ui";
-import { EarlierReportCard, LatestReportCard } from "./history";
+import { MonoKubaiIcon, RoutineStatusDot } from "./mono-kubai-icon";
+import { PipelineSpine } from "./pipeline-spine";
 import {
   clockDistance,
   clockTime,
@@ -44,6 +64,7 @@ import {
   feedTime,
   formatTriggerConfigSummary,
   isLoopbackWebhookUrl,
+  runStartedByLabel,
   scheduleFor,
   shortDate,
   triggerModeLabel,
@@ -53,8 +74,22 @@ import {
   webhookFullUrl,
 } from "./schedule";
 
-/** The schedule and brief labels, and the time column of the timeline under them. */
-const labelWidth = 72;
+// design-value: Prototype v5 collapses run rail to .phone-run-picker below 768px
+const phoneRailCollapseWidth = 768;
+// design-value: Prototype v5 .run-rail width is 204px
+const desktopRailWidth = 204;
+// design-value: Prototype v5 .ed-wrap max-width is 680px
+const editorialMaxWidth = 680;
+// design-value: Prototype v5 .ed-wrap horizontal padding (36px wide, 18px phone)
+const editorialPadXDesktop = 36;
+const editorialPadXPhone = 18;
+// design-value: Prototype v5 .rail-item horizontal padding is 10px
+const railItemPadX = 10;
+// design-value: Prototype v5 .rail-day top padding is 14px
+const railDayPadTop = 14;
+// design-value: Prototype v5 chevron glyph size is 13px
+const smallChevronSize = 13;
+const feedbackHeight = 40;
 const secretMask = "••••••••••••••••••••••••••••••••";
 
 function webhookAuthLabel(info: WebhookTriggerInfo) {
@@ -71,11 +106,18 @@ function webhookAuthLabel(info: WebhookTriggerInfo) {
   return uiText("webhookAuthNone");
 }
 
-function InboundWebhookPanel(props: {
-  routine: RoutineInfo;
-  phone: boolean;
-  inset: number;
-}) {
+function runDay(at: number) {
+  const date = new Date(at);
+  if (date.toDateString() === new Date().toDateString()) {
+    return localizedText("Today", "今天");
+  }
+  return date.toLocaleDateString(formatLocale(), {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function InboundWebhookPanel(props: { routine: RoutineInfo; phone: boolean }) {
   const host = useHost();
   const c = colors();
   const type = textFaces();
@@ -198,11 +240,11 @@ function InboundWebhookPanel(props: {
     <If when={info() || loading() || loadError()}>
       <View
         style={{
-          paddingVertical: space[12],
-          paddingHorizontal: props.inset,
+          padding: space[12],
           gap: space[8],
-          borderTopWidth: 1,
+          borderWidth: border.hair,
           borderColor: c().border,
+          backgroundColor: c().surface,
         }}
       >
         <View
@@ -265,9 +307,9 @@ function InboundWebhookPanel(props: {
                 style={{
                   gap: space[8],
                   padding: space[8],
-                  borderWidth: 1,
+                  borderWidth: border.hair,
                   borderColor: c().border,
-                  backgroundColor: c().surface,
+                  backgroundColor: c().canvas,
                 }}
               >
                 <Label variant="small" mono>
@@ -391,7 +433,7 @@ function TriggerSummaryDetail(props: {
   const statusMeta = () => triggerStatusMeta(props.trigger.status);
   const configSummary = () => formatTriggerConfigSummary(props.trigger.config);
   return (
-    <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
+    <View style={{ gap: space[4] }}>
       <View
         style={{
           ...row,
@@ -473,7 +515,7 @@ function TriggerSummaryDetail(props: {
       </View>
       <If when={configSummary()}>
         {(summary) => (
-          <Label variant="caption" tone="muted">
+          <Label variant="caption" tone="muted" mono>
             {summary()}
           </Label>
         )}
@@ -500,392 +542,741 @@ function TriggerSummaryDetail(props: {
   );
 }
 
+/**
+ * Minimalist Editorial Routine Detail matching Prototype v5 `[data-ui="minimalist"]`:
+ * - 204px Left Run Rail (`1px` right border, active row `1px solid strong`, zero shadow)
+ * - Collapses below `768px` to sharp `0px`-radius `.phone-run-picker` opening a bottom sheet
+ * - 680px Editorial Reader with collapsible `Brief vN`, `.run-h1`, `.run-sub`,
+ *   `<PipelineSpine />`, Markdown `.prose`, and inline feedback composer
+ */
 export function RoutineDetail(props: {
   routine: RoutineInfo;
   brief?: BriefView;
   firstBrief?: BriefView;
   layout: Layout;
   runs: RunView[];
+  selectedRunId?: string;
+  onSelectRun?: (runId: string) => void;
   canRun: boolean;
   starting?: boolean;
+  feedback?: string;
+  sendingFeedback?: boolean;
+  onFeedback?: (value: string) => void;
+  onSendFeedback?: (runId: string) => void;
   onRun: () => void;
-  onReport: (id: string) => void;
-  onReadBrief: () => void;
-  onEdit: () => void;
-  /** Dimmed when the connection cannot delete routines. */
-  canDelete: boolean;
-  onDelete: () => void;
-  onToggle: () => void;
 }) {
+  const agentMentions = useAgentMentions();
   const c = colors();
-  const phone = () => props.layout === "phone";
-  const inset = () => (phone() ? space[16] : space[24]);
+  const type = textFaces();
+  const briefExpanded = signal(false);
+  const runPickerOpen = signal(false);
+
+  const width = () => windowSize().width;
+  const collapseRail = () =>
+    props.layout === "phone" || width() < phoneRailCollapseWidth;
+  const editorialPadX = () =>
+    collapseRail() ? editorialPadXPhone : editorialPadXDesktop;
+
   const trigger = () => props.routine.trigger ?? null;
-  const latest = () => props.runs.find((run) => run.status === "sent");
-  const earlier = () => props.runs.filter((run) => run.id !== latest()?.id);
-  // Two cards a row on the desktop, one on the narrower layouts.
-  const earlierRows = () => {
-    const perRow = props.layout === "desktop" ? 2 : 1;
-    const rows: RunView[][] = [];
-    for (let index = 0; index < earlier().length; index += perRow)
-      rows.push(earlier().slice(index, index + perRow));
-    return rows;
+
+  const activeIndex = () => {
+    if (!props.runs.length) return -1;
+    if (props.selectedRunId) {
+      const idx = props.runs.findIndex((run) => run.id === props.selectedRunId);
+      if (idx >= 0) return idx;
+    }
+    return 0;
   };
+  const activeRun = () => props.runs[activeIndex()];
+  const dayGroups = () => groupRunsByDay(props.runs);
+
+  const activeRunItem = (): RailRunItemVM<RunView> | undefined => {
+    const current = activeRun();
+    if (!current) return undefined;
+    for (const group of dayGroups()) {
+      const match = group.items.find((entry) => entry.id === current.id);
+      if (match) return match;
+    }
+    return undefined;
+  };
+
+  const activeSpine = () => {
+    const run = activeRun();
+    return run ? buildSpineFromRun(run) : { items: [] };
+  };
+
+  const spineShowsError = () => {
+    const run = activeRun();
+    if (!run?.error?.trim()) return false;
+    const normalized = run.error.trim();
+    return activeSpine().items.some(
+      (item) =>
+        item.type === "step" &&
+        item.step.status === "failed" &&
+        item.step.error?.trim() === normalized,
+    );
+  };
+
+  const markdownBody = () => {
+    const run = activeRun();
+    if (!run?.report?.trim()) return "";
+    return reportBody(run).trim();
+  };
+
+  const errorBody = () => {
+    const run = activeRun();
+    if (!run) return "";
+    if (run.error?.trim()) return problemText(run.error);
+    if (run.status === "skipped") return uiText("theRoutineWasSkipped");
+    return "";
+  };
+
   const nextStatusText = () => {
     if (props.routine.nextRunAt) {
       return uiText("nextReportOn", {
-        // The phone has no time column, so the time joins the day.
-        day: phone()
-          ? `${dayWord(props.routine.nextRunAt)} ${clockTime(props.routine.nextRunAt)}`
-          : dayWord(props.routine.nextRunAt),
+        day: `${dayWord(props.routine.nextRunAt)} ${clockTime(props.routine.nextRunAt)}`,
         clockDistance: clockDistance(props.routine.nextRunAt),
       });
     }
     if (!props.routine.enabled) return uiText("paused");
     const activeTrigger = trigger();
     if (props.routine.schedule === null && activeTrigger) {
-      if (activeTrigger.status === "error")
+      if (activeTrigger.status === "error") {
         return uiText("triggerErrorDetailHint");
-      if (activeTrigger.status === "disabled")
+      }
+      if (activeTrigger.status === "disabled") {
         return uiText("triggerStatusDisabled");
+      }
       return uiText("triggerWaitingForEvents");
     }
     return uiText("noUpcomingRun");
   };
+
   const nextStatusTone = () =>
     props.routine.enabled &&
     props.routine.schedule === null &&
     trigger()?.status === "error"
       ? ("red" as const)
-      : ("mutedInk" as const);
+      : ("muted" as const);
+
+  const selectRun = (runId: string) => {
+    props.onSelectRun?.(runId);
+  };
+
+  const renderRunListItems = (onPicked?: () => void) => (
+    <View style={{ gap: space[4] }}>
+      <Each of={dayGroups()} key={(group) => group.key}>
+        {(group) => (
+          <View style={{ gap: space[2] }}>
+            <View
+              style={{
+                paddingTop: railDayPadTop,
+                paddingBottom: space[4],
+                paddingHorizontal: railItemPadX,
+              }}
+            >
+              <Label variant="caption" tone="faint" weight={weight.strong}>
+                {group().label}
+              </Label>
+            </View>
+            <Each of={group().items} key={(entry) => entry.id}>
+              {(entry) => {
+                const isSelected = () => entry().id === activeRun()?.id;
+                return (
+                  <View
+                    testID={
+                      onPicked
+                        ? `legacy-routine-run-sheet-item-${entry().id}`
+                        : `legacy-routine-run-rail-item-${entry().id}`
+                    }
+                    role="option"
+                    accessibilityLabel={entry().pickerLabel}
+                    accessibilityState={{ selected: isSelected() }}
+                    onPress={() => {
+                      selectRun(entry().id);
+                      onPicked?.();
+                    }}
+                    hoverStyle={
+                      isSelected()
+                        ? undefined
+                        : { backgroundColor: c().selectedSoft }
+                    }
+                    focusVisibleStyle={focusRing(c(), "inset")}
+                    style={{
+                      ...row,
+                      height: onPicked ? control.touch : control.lg,
+                      paddingHorizontal: railItemPadX,
+                      justifyContent: "space-between",
+                      gap: space[8],
+                      borderWidth: border.hair,
+                      borderColor: isSelected() ? c().strong : "transparent",
+                      backgroundColor: isSelected()
+                        ? c().surface
+                        : "transparent",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <View
+                      style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
+                    >
+                      <RoutineStatusDot tone={entry().dotTone} />
+                      <Label
+                        variant="small"
+                        tone="ink"
+                        weight={isSelected() ? weight.strong : weight.regular}
+                        mono
+                        tabular
+                        lines={1}
+                      >
+                        {onPicked ? entry().pickerLabel : entry().timeLabel}
+                      </Label>
+                    </View>
+                    <Label
+                      variant="caption"
+                      tone="muted"
+                      mono
+                      tabular
+                      lines={1}
+                    >
+                      {entry().durationLabel}
+                    </Label>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+
+  const feedbackText = () => props.feedback ?? "";
+  const canSendFeedback = () =>
+    Boolean(
+      props.onSendFeedback &&
+        activeRun() &&
+        activeRun()!.status !== "running" &&
+        feedbackText().trim() &&
+        !props.routine.revising &&
+        !props.sendingFeedback,
+    );
+
   return (
-    <View style={grow}>
-      <If when={props.layout !== "phone"}>
+    <View
+      testID="legacy-routine-detail"
+      style={{
+        ...grow,
+        width: "100%",
+        backgroundColor: c().canvas,
+        ...(collapseRail() ? {} : { ...row, alignItems: "stretch" }),
+      }}
+    >
+      {/* Phone < 768px sharp 0px collapsed run picker bar */}
+      <If when={collapseRail() && props.runs.length > 0}>
         <View
+          testID="legacy-routine-phone-run-picker"
+          role="button"
+          accessibilityLabel={uiText("autoSelectRunTitle")}
+          onPress={() => runPickerOpen.set(true)}
+          hoverStyle={{ backgroundColor: c().selected }}
+          focusVisibleStyle={focusRing(c(), "inset")}
           style={{
+            ...row,
+            justifyContent: "space-between",
             paddingVertical: space[12],
-            paddingHorizontal:
-              props.layout === "desktop" ? space[32] : space[24],
-            gap: space[4],
-            borderBottomWidth: 1,
+            paddingHorizontal: editorialPadXPhone,
+            backgroundColor: c().surface,
+            borderBottomWidth: border.hair,
             borderColor: c().border,
+            flexShrink: 0,
+            cursor: "pointer",
           }}
         >
-          <View style={{ ...row, height: space[24], gap: space[16] }}>
-            <Label
-              variant="subtitle"
-              weight={weight.strong}
-              style={{ flex: 1 }}
-            >
-              {props.routine.name}
+          <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+            <RoutineStatusDot tone={activeRunItem()?.dotTone ?? "strong"} />
+            <Label variant="small" tone="ink" mono tabular lines={1}>
+              {activeRunItem()?.pickerLabel ?? "—"}
             </Label>
-            <View style={{ ...row, gap: space[8] }}>
-              <ToggleSwitch
-                label={
-                  props.routine.enabled ? uiText("pause") : uiText("resume")
-                }
-                checked={props.routine.enabled}
-                compact
-                onChange={props.onToggle}
-              />
-              <Button
-                label={uiText("runNow")}
-                icon="play"
-                iconSize={icon.md}
-                iconOnly
-                tone="ghost"
-                disabled={!props.canRun}
-                busy={props.starting}
-                onPress={props.onRun}
-              />
-              <ActionMenu
-                label={uiText("routineActions")}
-                iconSize={icon.md}
-                triggerStyle={{
-                  minWidth: space[24],
-                  width: space[24],
-                  height: space[24],
-                  paddingHorizontal: 0,
-                }}
-              >
-                <ActionItem label={uiText("edit")} onSelect={props.onEdit} />
-                <ActionItem
-                  label={uiText("deleteRoutineMenu")}
-                  tone="red"
-                  disabled={!props.canDelete}
-                  onSelect={props.onDelete}
-                />
-              </ActionMenu>
-            </View>
           </View>
-          <If when={props.routine.schedule !== null}>
-            <View style={{ ...row, gap: space[12] }}>
-              <Label variant="small" tone="muted" style={{ width: labelWidth }}>
-                {uiText("schedule")}
-              </Label>
-              <Label variant="small" tone="mutedInk" style={{ flex: 1 }}>
-                {scheduleFor(props.routine.schedule, props.routine.timezone)}
-              </Label>
-            </View>
-          </If>
-          <If when={trigger()}>
-            {(entry) => (
-              <View
-                style={{ ...row, alignItems: "flex-start", gap: space[12] }}
-              >
-                <Label
-                  variant="small"
-                  tone="muted"
-                  style={{ width: labelWidth, flexShrink: 0 }}
-                >
-                  {uiText("triggerLabel")}
-                </Label>
-                <TriggerSummaryDetail trigger={entry()} />
-              </View>
-            )}
-          </If>
-          <View style={{ ...row, gap: space[12] }}>
-            <Label variant="small" tone="muted" style={{ width: labelWidth }}>
-              {uiText("briefV", {
-                value1: props.brief?.version ?? 1,
-              })}
+          <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+            <Label variant="caption" tone="muted" mono tabular lines={1}>
+              {activeRunItem()?.durationLabel ?? "—"}
             </Label>
-            <Label
-              variant="small"
-              tone="mutedInk"
-              lines={1}
-              style={{ flex: 1 }}
-            >
-              {props.brief?.text ?? ""}
-            </Label>
-            <View
-              role="button"
-              accessibilityLabel={uiText("readBrief")}
-              onPress={props.onReadBrief}
-              focusVisibleStyle={focusRing(c(), "inset")}
-              style={{ flexShrink: 0, cursor: "pointer" }}
-            >
-              <Label
-                variant="small"
-                style={{
-                  textDecorationLine: "underline",
-                  textDecorationThickness: 1,
-                }}
-              >
-                {uiText("readBrief")}
-              </Label>
-            </View>
+            <MonoKubaiIcon name="down" size={smallChevronSize} tone="muted" />
           </View>
         </View>
       </If>
+
+      {/* Desktop / Tablet 204px Left Run Rail */}
+      <If when={!collapseRail() && props.runs.length > 0}>
+        <View
+          testID="legacy-routine-runs-rail"
+          role="listbox"
+          accessibilityLabel={uiText("autoRecentRuns")}
+          style={{
+            width: desktopRailWidth,
+            flexShrink: 0,
+            backgroundColor: c().canvas,
+            borderRightWidth: border.hair,
+            borderColor: c().border,
+            minHeight: 0,
+          }}
+        >
+          <SmoothScroll style={grow} scrollbar={false}>
+            <View
+              style={{
+                paddingTop: space[4],
+                paddingHorizontal: railItemPadX,
+                paddingBottom: space[20],
+              }}
+            >
+              {renderRunListItems()}
+            </View>
+          </SmoothScroll>
+        </View>
+      </If>
+
+      {/* 680px Editorial Reader column */}
       <SmoothScroll style={grow} scrollbar={false}>
-        <If when={phone()}>
-          <View
-            style={{
-              paddingVertical: space[12],
-              paddingHorizontal: space[16],
-              gap: space[4],
-              borderBottomWidth: 1,
-              borderColor: c().border,
-            }}
-          >
-            <If when={props.routine.schedule !== null}>
-              <View style={{ ...row, alignItems: "baseline", gap: space[12] }}>
-                <Label
-                  variant="small"
-                  tone="muted"
-                  style={{ width: space[64] }}
-                >
-                  {uiText("schedule")}
-                </Label>
-                <Label variant="small" tone="mutedInk" style={{ flex: 1 }}>
-                  {scheduleFor(props.routine.schedule, props.routine.timezone)}
-                </Label>
-              </View>
-            </If>
-            <If when={trigger()}>
-              {(entry) => (
-                <View
-                  style={{ ...row, alignItems: "flex-start", gap: space[12] }}
-                >
-                  <Label
-                    variant="small"
-                    tone="muted"
-                    style={{ width: space[64], flexShrink: 0 }}
+        <View
+          style={{
+            width: "100%",
+            maxWidth: editorialMaxWidth + editorialPadX() * 2,
+            alignSelf: "center",
+            paddingTop: space[20],
+            paddingHorizontal: editorialPadX(),
+            paddingBottom: collapseRail() ? space[40] : space[64],
+            gap: space[16],
+          }}
+        >
+          <View style={{ width: "100%", maxWidth: editorialMaxWidth }}>
+            {/* Collapsible Brief vN disclosure */}
+            <If when={props.brief}>
+              {(brief) => (
+                <View style={{ marginBottom: space[12], gap: space[8] }}>
+                  <View
+                    testID="legacy-routine-brief-toggle"
+                    role="button"
+                    accessibilityLabel={
+                      briefExpanded()
+                        ? uiText("autoHideBrief")
+                        : uiText("readBrief")
+                    }
+                    accessibilityState={{ expanded: briefExpanded() }}
+                    onPress={() => briefExpanded.set(!briefExpanded())}
+                    focusVisibleStyle={focusRing(c(), "inset")}
+                    style={{
+                      ...row,
+                      alignSelf: "flex-start",
+                      gap: space[4],
+                      paddingVertical: space[2],
+                      cursor: "pointer",
+                    }}
                   >
-                    {uiText("triggerLabel")}
-                  </Label>
-                  <TriggerSummaryDetail trigger={entry()} compact />
+                    <MonoKubaiIcon
+                      name={briefExpanded() ? "down" : "right"}
+                      size={smallChevronSize}
+                      tone="muted"
+                    />
+                    <Label variant="small" tone="muted" weight={weight.strong}>
+                      {uiText("briefV", { value1: brief().version })}
+                    </Label>
+                  </View>
+
+                  <If when={briefExpanded()}>
+                    <View
+                      testID="legacy-routine-brief-body"
+                      style={{
+                        paddingVertical: space[12],
+                        paddingHorizontal: space[16],
+                        borderWidth: border.hair,
+                        borderColor: c().border,
+                        backgroundColor: c().surface,
+                      }}
+                    >
+                      <chatText.View
+                        plugins={[shownMentions()]}
+                        text={{
+                          text: brief().text,
+                          mentions: agentMentions(),
+                        }}
+                        label={uiText("routineBrief")}
+                      />
+                    </View>
+                  </If>
                 </View>
               )}
             </If>
-            <View style={{ ...row, alignItems: "baseline", gap: space[12] }}>
-              <Label variant="small" tone="muted" style={{ width: space[64] }}>
-                {uiText("briefV", { value1: props.brief?.version ?? 1 })}
-              </Label>
-              <Label lines={3} style={{ flex: 1 }}>
-                {props.brief?.text ?? ""}
-              </Label>
-            </View>
-          </View>
-        </If>
-        <View
-          style={{
-            ...row,
-            ...(phone() ? { height: control.touch } : { minHeight: space[32] }),
-            paddingHorizontal: inset(),
-            gap: space[12],
-          }}
-        >
-          <If when={phone() ? null : props.routine.nextRunAt}>
-            {(at) => (
-              <Label
-                variant="small"
-                tone="mutedInk"
-                style={{ width: labelWidth, flexShrink: 0 }}
+
+            {/* Schedule / trigger metadata when present */}
+            <If when={props.routine.schedule !== null || trigger()}>
+              <View
+                style={{
+                  gap: space[8],
+                  marginBottom: space[20],
+                  paddingBottom: space[12],
+                  borderBottomWidth: border.hair,
+                  borderColor: c().border,
+                }}
               >
-                {clockTime(at())}
-              </Label>
-            )}
-          </If>
-          <Label variant="small" tone={nextStatusTone()} style={{ flex: 1 }}>
-            {nextStatusText()}
-          </Label>
-          <Button
-            label={uiText("runNow")}
-            icon="play"
-            tone="ghost"
-            disabled={!props.canRun}
-            busy={props.starting}
-            style={{ gap: space[4], paddingHorizontal: 0 }}
-            onPress={props.onRun}
-          />
+                <View
+                  style={{
+                    ...row,
+                    gap: space[12],
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                  }}
+                >
+                  <If when={props.routine.schedule !== null}>
+                    <Label variant="small" tone="mutedInk">
+                      {scheduleFor(
+                        props.routine.schedule,
+                        props.routine.timezone,
+                      )}
+                    </Label>
+                  </If>
+                  <Label variant="caption" tone={nextStatusTone()} mono tabular>
+                    {nextStatusText()}
+                  </Label>
+                </View>
+                <If when={trigger()}>
+                  {(entry) => (
+                    <TriggerSummaryDetail
+                      trigger={entry()}
+                      compact={collapseRail()}
+                    />
+                  )}
+                </If>
+                <If when={trigger()?.provider === "webhook"}>
+                  <InboundWebhookPanel
+                    routine={props.routine}
+                    phone={collapseRail()}
+                  />
+                </If>
+              </View>
+            </If>
+
+            {/* Run editorial header + Minimalist Pipeline Spine + Markdown prose */}
+            <If
+              when={activeRun()}
+              else={
+                <View
+                  style={{
+                    paddingVertical: space[24],
+                    paddingHorizontal: space[16],
+                    borderWidth: border.hair,
+                    borderColor: c().border,
+                    backgroundColor: c().surface,
+                    gap: space[8],
+                  }}
+                >
+                  <Label variant="small" tone="muted">
+                    {props.routine.nextRunAt
+                      ? uiText("routineNoRunsYetNext", {
+                          time: `${dayWord(props.routine.nextRunAt)} ${clockTime(props.routine.nextRunAt)}`,
+                        })
+                      : props.routine.schedule === null && trigger()
+                        ? uiText("routineNoRunsYetTrigger")
+                        : uiText("routineNoRunsYet")}
+                  </Label>
+                  <Label variant="caption" tone="muted" mono>
+                    {uiText("routineCreatedMarker", {
+                      version: props.firstBrief?.version ?? 1,
+                      date: shortDate(props.routine.createdAt),
+                    })}
+                  </Label>
+                </View>
+              }
+            >
+              {(run) => {
+                const badge = () => runStatusBadge(run());
+                const isFailed = () => run().status === "failed";
+                const isSkipped = () => run().status === "skipped";
+                const duration = () =>
+                  run().finishedAt !== null &&
+                  run().finishedAt! >= run().startedAt &&
+                  run().status !== "skipped"
+                    ? formatStepDuration(
+                        run().finishedAt! - run().startedAt,
+                        "completed",
+                      )
+                    : "";
+                return (
+                  <View
+                    testID="legacy-routine-report-doc"
+                    style={{ width: "100%" }}
+                  >
+                    <Label
+                      variant="title"
+                      tone="ink"
+                      weight={weight.strong}
+                      tracking="tight"
+                      style={{ marginBottom: space[8] }}
+                    >
+                      {runHeadline(run())}
+                    </Label>
+
+                    <View
+                      style={{
+                        ...row,
+                        gap: space[8],
+                        flexWrap: "wrap",
+                        marginBottom: space[24],
+                      }}
+                    >
+                      <RoutineStatusDot tone={runDotToneOf(run())} />
+                      <Label variant="caption" tone="muted" mono tabular>
+                        {formatRunStamp(run().startedAt)}
+                      </Label>
+                      <If when={duration()}>
+                        {(dur) => (
+                          <>
+                            <Label variant="caption" tone="faint" mono>
+                              ·
+                            </Label>
+                            <Label variant="caption" tone="muted" mono tabular>
+                              {dur()}
+                            </Label>
+                          </>
+                        )}
+                      </If>
+                      <Label variant="caption" tone="faint" mono>
+                        ·
+                      </Label>
+                      <Label
+                        variant="caption"
+                        tone={isFailed() ? "red" : "muted"}
+                        mono
+                      >
+                        {badge().label}
+                      </Label>
+                      <Label variant="caption" tone="faint" mono>
+                        ·
+                      </Label>
+                      <Label variant="caption" tone="muted" mono>
+                        {runStartedByLabel(run().startedBy)}
+                      </Label>
+                      <If
+                        when={
+                          run().startedBy === "trigger"
+                            ? props.routine.trigger
+                            : undefined
+                        }
+                      >
+                        {(t) => (
+                          <Label variant="caption" tone="faint" mono>
+                            {triggerTargetLabel(t())}
+                          </Label>
+                        )}
+                      </If>
+                    </View>
+
+                    <If when={activeSpine().items.length > 0}>
+                      <View style={{ marginBottom: space[24] }}>
+                        <PipelineSpine
+                          testID="legacy-routine-report-spine"
+                          idPrefix="legacy-routine-spine"
+                          spine={activeSpine()}
+                          phone={collapseRail()}
+                        />
+                      </View>
+                    </If>
+
+                    <If when={markdownBody()}>
+                      {(body) => (
+                        <chatText.View
+                          plugins={[shownMentions()]}
+                          text={{
+                            text: body(),
+                            mentions: agentMentions(),
+                          }}
+                          streaming={run().status === "running"}
+                          label={runHeadline(run())}
+                        />
+                      )}
+                    </If>
+
+                    <If when={!markdownBody() && errorBody()}>
+                      <View
+                        style={{
+                          padding: space[16],
+                          borderWidth: border.hair,
+                          borderColor: isFailed() ? c().red : c().border,
+                          backgroundColor: isFailed()
+                            ? c().redFill
+                            : c().surface,
+                          gap: space[12],
+                        }}
+                      >
+                        <If when={!spineShowsError()}>
+                          <Label
+                            variant="small"
+                            tone={isFailed() ? "red" : "mutedInk"}
+                            mono
+                          >
+                            {errorBody()}
+                          </Label>
+                        </If>
+                        <If when={isFailed() || isSkipped()}>
+                          <View style={{ ...row, gap: space[8] }}>
+                            <Button
+                              label={uiText("retry")}
+                              icon="play"
+                              disabled={!props.canRun}
+                              busy={props.starting}
+                              onPress={props.onRun}
+                            />
+                          </View>
+                        </If>
+                      </View>
+                    </If>
+
+                    <If when={!markdownBody() && !errorBody()}>
+                      <Label variant="small" tone="muted">
+                        {run().status === "running"
+                          ? (run().activeStepTitle ?? runHeadline(run()))
+                          : uiText("noReport")}
+                      </Label>
+                    </If>
+
+                    {/* Inline feedback history & input */}
+                    <If
+                      when={
+                        props.onSendFeedback &&
+                        run().status !== "running" &&
+                        (isFailed() || isSkipped() || Boolean(run().report))
+                      }
+                    >
+                      <View
+                        style={{
+                          marginTop: space[24],
+                          paddingTop: space[16],
+                          borderTopWidth: border.hair,
+                          borderColor: c().border,
+                          gap: space[12],
+                        }}
+                      >
+                        <Each of={run().feedback} key={(entry) => entry.id}>
+                          {(entry) => (
+                            <View
+                              style={{
+                                ...row,
+                                alignItems: "flex-start",
+                                gap: space[8],
+                              }}
+                            >
+                              <UserFace size={avatar.md} />
+                              <View
+                                style={{ flex: 1, minWidth: 0, gap: space[4] }}
+                              >
+                                <View
+                                  style={{
+                                    ...row,
+                                    alignItems: "baseline",
+                                    gap: space[8],
+                                  }}
+                                >
+                                  <Label variant="small" weight={weight.strong}>
+                                    {uiText("me")}
+                                  </Label>
+                                  <Label variant="small" tone="muted">
+                                    {`${runDay(entry().createdAt)} ${clockTime(entry().createdAt)}`}
+                                  </Label>
+                                </View>
+                                <Label>{entry().text}</Label>
+                                <Label
+                                  variant="small"
+                                  tone={
+                                    entry().revisionFailed ? "red" : "muted"
+                                  }
+                                >
+                                  {entry().revisionFailed
+                                    ? uiText("theBriefCouldntBeUpdated")
+                                    : entry().briefVersion
+                                      ? uiText("briefUpdatedToV", {
+                                          briefVersion: entry().briefVersion,
+                                        })
+                                      : uiText("updatingTheBrief")}
+                                </Label>
+                              </View>
+                            </View>
+                          )}
+                        </Each>
+                        <View
+                          style={{
+                            ...row,
+                            height: feedbackHeight,
+                            gap: space[8],
+                            paddingHorizontal: space[12],
+                            borderWidth: border.hair,
+                            borderColor: c().border,
+                            backgroundColor: c().canvas,
+                          }}
+                        >
+                          <Field
+                            label={uiText("feedback")}
+                            placeholder={uiText("feedbackEGSkipFundingNews")}
+                            value={feedbackText()}
+                            onChange={(val) => props.onFeedback?.(val)}
+                            onSubmit={() => {
+                              if (canSendFeedback()) {
+                                props.onSendFeedback?.(run().id);
+                              }
+                            }}
+                            style={{
+                              flex: 1,
+                              height: feedbackHeight - 2 * border.hair,
+                              ...textStyle(type("small")),
+                              paddingHorizontal: 0,
+                              borderWidth: 0,
+                            }}
+                          />
+                          <Button
+                            label={uiText("sendFeedback")}
+                            icon="send"
+                            iconOnly
+                            tone="ghost"
+                            disabled={!canSendFeedback()}
+                            busy={props.sendingFeedback}
+                            style={{ marginRight: -space[4] }}
+                            onPress={() => props.onSendFeedback?.(run().id)}
+                          />
+                        </View>
+                      </View>
+                    </If>
+                  </View>
+                );
+              }}
+            </If>
+          </View>
         </View>
-        <If when={trigger()?.provider === "webhook"}>
-          <InboundWebhookPanel
-            routine={props.routine}
-            phone={phone()}
-            inset={inset()}
-          />
-        </If>
-        <If when={!props.runs.length}>
-          <EmptyState
-            size="row"
-            status="empty"
-            loading={null}
-            error={null}
-            empty={{
-              title: props.routine.nextRunAt
-                ? uiText("routineNoRunsYetNext", {
-                    time: `${dayWord(props.routine.nextRunAt)} ${clockTime(props.routine.nextRunAt)}`,
-                  })
-                : props.routine.schedule === null && trigger()
-                  ? uiText("routineNoRunsYetTrigger")
-                  : uiText("routineNoRunsYet"),
-            }}
-            style={{
-              paddingVertical: space[16],
-              paddingHorizontal: inset(),
-              borderTopWidth: 1,
-              borderColor: c().border,
-            }}
-          />
-        </If>
-        <If when={latest()}>
-          {(run) => (
+      </SmoothScroll>
+
+      {/* Phone sharp 0px bottom-sheet run selector */}
+      <If when={runPickerOpen()}>
+        <Modal
+          title={uiText("autoSelectRunTitle")}
+          phone
+          sheet
+          plainSheetHeader
+          overPhoneNavigation
+          onClose={() => runPickerOpen.set(false)}
+        >
+          <SmoothScroll style={{ flexShrink: 1 }} scrollbar={false}>
             <View
+              testID="legacy-routine-phone-run-sheet"
               style={{
-                paddingVertical: space[16],
-                paddingHorizontal: inset(),
-                borderTopWidth: 1,
+                paddingHorizontal: space[12],
+                paddingBottom: space[24],
+                borderTopWidth: border.hair,
                 borderColor: c().border,
               }}
             >
-              <LatestReportCard
-                run={run()}
-                phone={phone()}
-                onOpen={() => props.onReport(run().id)}
-              />
+              {renderRunListItems(() => runPickerOpen.set(false))}
             </View>
-          )}
-        </If>
-        <If when={earlier().length}>
-          <View
-            style={{
-              ...(phone()
-                ? { padding: space[16], gap: space[12] }
-                : {
-                    paddingTop: space[8],
-                    paddingBottom: space[16],
-                    gap: space[8],
-                  }),
-              paddingHorizontal: inset(),
-              borderTopWidth: 1,
-              borderColor: c().border,
-            }}
-          >
-            <Label variant="small" tone="muted">
-              {uiText("earlierReports")}
-            </Label>
-            <View
-              style={{ gap: props.layout === "desktop" ? space[12] : space[8] }}
-            >
-              <Each of={earlierRows()} key={(cards) => cards[0]!.id}>
-                {(cards) => (
-                  <View
-                    style={{ ...row, alignItems: "stretch", gap: space[12] }}
-                  >
-                    <Each of={cards()} key={(run) => run.id}>
-                      {(run) => (
-                        <EarlierReportCard
-                          run={run()}
-                          onOpen={() => props.onReport(run().id)}
-                          onRetry={props.onRun}
-                          canRetry={props.canRun}
-                          compact={props.layout === "tablet"}
-                        />
-                      )}
-                    </Each>
-                    <If
-                      when={cards().length === 1 && props.layout === "desktop"}
-                    >
-                      <View style={grow} />
-                    </If>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-        <View
-          style={{
-            ...row,
-            ...(phone()
-              ? { height: control.touch, borderBottomWidth: 1 }
-              : { minHeight: space[32] }),
-            paddingHorizontal: inset(),
-            gap: space[12],
-            borderTopWidth: 1,
-            borderColor: c().border,
-          }}
-        >
-          <If when={!phone()}>
-            <Label
-              variant="small"
-              tone="muted"
-              style={{ width: labelWidth, flexShrink: 0 }}
-            >
-              {shortDate(props.routine.createdAt)}
-            </Label>
-          </If>
-          <Label variant="small" tone="muted" style={{ flex: 1 }}>
-            {uiText("routineCreatedMarker", {
-              version: props.firstBrief?.version ?? 1,
-              date: shortDate(props.routine.createdAt),
-            })}
-          </Label>
-        </View>
-      </SmoothScroll>
+          </SmoothScroll>
+        </Modal>
+      </If>
     </View>
   );
 }

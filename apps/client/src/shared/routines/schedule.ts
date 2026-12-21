@@ -1,6 +1,5 @@
 import type {
   RoutineSchedule,
-  RoutineSummary,
   RoutineTrigger,
   RoutineTriggerMode,
   RoutineTriggerStatus,
@@ -57,17 +56,6 @@ function distance(minutes: number, direction: "In" | "Ago") {
 
 export function runAgo(at: number) {
   return distance(Math.floor((Date.now() - at) / 60_000), "Ago");
-}
-
-export function runHistory(runs: RoutineSummary["runs"]) {
-  const history = runs
-    .slice(0, 7)
-    .reverse()
-    .map((run) => run.status);
-  return Array.from(
-    { length: 7 },
-    (_, index) => history[index - (7 - history.length)] ?? null,
-  );
 }
 
 export function routineTime(at: number) {
