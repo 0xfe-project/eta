@@ -36,9 +36,18 @@ test("NextInboxPage previews all 5 variants, supports full actions, and jumps to
   await app.keyboard.press("k");
   await app.waitFor("id:next-inbox-question-source");
 
-  // Variant 1: Question shows SourceContext, Skip button, and submits silent digit selection + comment
+  // Variant 1: Question shows SourceContext, reply input aligned under options (above dock), Skip button, and submits silent digit selection + comment
   expect(app.texts()).toContain("Should we split PR #1329?");
   await app.waitFor("id:next-inbox-skip-question");
+  const optBox = app.layout("id:next-inbox-opt-Ask author to split")!;
+  const replyBox = app.layout("id:next-inbox-reply-input")!;
+  const dockBox = app.layout("id:next-inbox-triage-dock")!;
+  const skipBox = app.layout("id:next-inbox-skip-question")!;
+  expect(replyBox.x).toBe(optBox.x);
+  expect(replyBox.width).toBe(optBox.width);
+  expect(replyBox.y).toBeGreaterThan(optBox.y);
+  expect(replyBox.y + replyBox.height).toBeLessThanOrEqual(dockBox.y);
+  expect(skipBox.y).toBeGreaterThanOrEqual(dockBox.y);
   await app.keyboard.press("1");
   await app.type("id:next-inbox-reply-input", "Keep PRs small");
   await app.press("id:next-inbox-submit-answer");

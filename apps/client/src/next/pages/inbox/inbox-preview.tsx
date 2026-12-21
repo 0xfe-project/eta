@@ -1797,79 +1797,98 @@ export function NextInboxPreview(props: {
                 )}
               </Each>
 
-              <If
-                when={
-                  props.item.variant === "question" &&
-                  props.item.interaction.options.length > 0
-                }
-              >
-                <View style={{ gap: space[8] }}>
-                  <Each
-                    of={
-                      props.item.variant === "question"
-                        ? props.item.interaction.options
-                        : []
-                    }
-                  >
-                    {(opt) => {
-                      const active = () => selectedOptions().includes(opt());
-                      return (
-                        <View
-                          testID={`next-inbox-opt-${opt()}`}
-                          role="button"
-                          focusable
-                          accessibilityState={{ selected: active() }}
-                          onPress={() =>
-                            selectedOptions.set(
-                              toggleQuestionOption(
-                                selectedOptions(),
-                                opt(),
-                                props.item.variant === "question"
-                                  ? props.item.interaction.multi
-                                  : false,
-                              ),
-                            )
-                          }
-                          hoverStyle={{
-                            backgroundColor: nextElevation(c()).cardHover,
-                          }}
-                          focusVisibleStyle={focusRing(c())}
-                          style={{
-                            ...row,
-                            justifyContent: "space-between",
-                            gap: space[12],
-                            paddingVertical: space[8],
-                            paddingHorizontal: space[12],
-                            borderRadius: radius.lg,
-                            backgroundColor: active()
-                              ? nextElevation(c()).cardActive
-                              : nextElevation(c()).card,
-                            borderWidth: border.hair,
-                            borderColor: active()
-                              ? c().ink
-                              : nextElevation(c()).cardBorder,
-                            boxShadow: active() ? [] : [...shadowSet().btn],
-                            cursor: "pointer",
-                          }}
+              <View style={{ gap: space[8] }}>
+                <Each
+                  of={
+                    props.item.variant === "question"
+                      ? props.item.interaction.options
+                      : []
+                  }
+                >
+                  {(opt) => {
+                    const active = () => selectedOptions().includes(opt());
+                    return (
+                      <View
+                        testID={`next-inbox-opt-${opt()}`}
+                        role="button"
+                        focusable
+                        accessibilityState={{ selected: active() }}
+                        onPress={() =>
+                          selectedOptions.set(
+                            toggleQuestionOption(
+                              selectedOptions(),
+                              opt(),
+                              props.item.variant === "question"
+                                ? props.item.interaction.multi
+                                : false,
+                            ),
+                          )
+                        }
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          ...row,
+                          justifyContent: "space-between",
+                          gap: space[12],
+                          paddingVertical: space[8],
+                          paddingHorizontal: space[12],
+                          borderRadius: radius.lg,
+                          backgroundColor: active()
+                            ? nextElevation(c()).cardActive
+                            : nextElevation(c()).card,
+                          borderWidth: border.hair,
+                          borderColor: active()
+                            ? c().ink
+                            : nextElevation(c()).cardBorder,
+                          boxShadow: active() ? [] : [...shadowSet().btn],
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText
+                          variant="small"
+                          weight={weight.medium}
+                          style={{ flex: 1 }}
                         >
-                          <NextText
-                            variant="small"
-                            weight={weight.medium}
-                            style={{ flex: 1 }}
-                          >
-                            {opt()}
-                          </NextText>
-                          <View
-                            style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}
-                          >
-                            <KubaiIcon name="check" sm />
-                          </View>
+                          {opt()}
+                        </NextText>
+                        <View
+                          style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}
+                        >
+                          <KubaiIcon name="check" sm />
                         </View>
-                      );
-                    }}
-                  </Each>
-                </View>
-              </If>
+                      </View>
+                    );
+                  }}
+                </Each>
+
+                <Input
+                  testID="next-inbox-reply-input"
+                  accessibilityLabel={text("nextCustomAnswerPlaceholder")}
+                  value={replyText()}
+                  onChange={({ value }) => replyText.set(value)}
+                  submitBehavior="submit"
+                  onSubmit={() => void submitQuestion()}
+                  placeholder={text("nextCustomAnswerPlaceholder")}
+                  style={{
+                    width: "100%",
+                    height: control.lg,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.lg,
+                    backgroundColor: nextElevation(c()).input,
+                    borderWidth: border.hair,
+                    borderColor: nextElevation(c()).isDark
+                      ? nextElevation(c()).cardBorder
+                      : c().border,
+                    fontFamily: fontFamily(fonts().interface, nextSansFont),
+                    fontSize: replyFontSize,
+                    color: c().ink,
+                    placeholderColor: c().faint,
+                    caretColor: c().ink,
+                  }}
+                />
+              </View>
             </View>
           </If>
 
@@ -2049,31 +2068,6 @@ export function NextInboxPreview(props: {
             {/* Question dock */}
             <If when={props.item.variant === "question"}>
               <View style={{ ...row, gap: space[8] }}>
-                <Input
-                  testID="next-inbox-reply-input"
-                  accessibilityLabel={text("nextCustomAnswerPlaceholder")}
-                  value={replyText()}
-                  onChange={({ value }) => replyText.set(value)}
-                  submitBehavior="submit"
-                  onSubmit={() => void submitQuestion()}
-                  placeholder={text("nextCustomAnswerPlaceholder")}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    height: control.md,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    backgroundColor: c().surface,
-                    borderWidth: border.hair,
-                    borderColor: c().border,
-                    fontFamily: fontFamily(fonts().interface, nextSansFont),
-                    fontSize: replyFontSize,
-                    color: c().ink,
-                    placeholderColor: c().faint,
-                    caretColor: c().ink,
-                  }}
-                />
-
                 <View
                   testID="next-inbox-skip-question"
                   role="button"
