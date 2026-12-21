@@ -543,3 +543,48 @@ describe("the Eta Platform section", () => {
     ).toBe("");
   });
 });
+
+describe("native Markdown UI blocks guidance", () => {
+  const eta = { ...base, memoryExists: true };
+  const runtime = { configPath: base.configPath };
+
+  it("documents plot, diff, metrics/cards, and :::tabs in both eta and runtime blocks", () => {
+    for (const text of [
+      renderPlatformBlock({
+        ...eta,
+        tools: ["show_html", "publish_artifact"],
+      }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["show_html", "publish_artifact"],
+      }),
+    ]) {
+      expect(text).toContain("Native UI blocks in Markdown");
+      expect(text).toContain('```plot type="bar|line|area|pie|donut"');
+      expect(text).toContain('```diff path="src/app.ts" collapsed');
+      expect(text).toContain("```metrics columns=3");
+      expect(text).toContain("```cards");
+      expect(text).toContain(":::tabs");
+      expect(text).toContain(":::tab[Label]");
+      expect(text).toContain("`show_html`");
+      expect(text).toContain("`publish_artifact`");
+      expect(text).not.toContain("show_widget");
+    }
+  });
+
+  it("gates show_html and publish_artifact mentions on tools present", () => {
+    const bare = renderRuntimePlatformBlock({
+      ...runtime,
+      tools: ["web_search"],
+    });
+    expect(bare).toContain("Native UI blocks in Markdown");
+    expect(bare).not.toContain("show_html");
+    expect(bare).not.toContain("publish_artifact");
+    expect(bare).not.toContain("artifact");
+
+    const showHtmlOnly = renderRuntimePlatformBlock({ tools: ["show_html"] });
+    expect(showHtmlOnly.startsWith("<platform>")).toBe(true);
+    expect(showHtmlOnly).toContain("`show_html`");
+    expect(showHtmlOnly).not.toContain("publish_artifact");
+  });
+});

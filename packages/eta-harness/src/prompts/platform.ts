@@ -154,6 +154,31 @@ function platformBoardLines(tools?: readonly string[]): string[] {
 }
 
 /**
+ * Concise syntax guidance for native NSH Markdown UI blocks (`plot`, `diff`, `metrics`/`cards`,
+ * `:::tabs`), keeping `show_html` and `publish_artifact` mentions gated on the session's tools so
+ * bare toolsets stay faithful to what they actually have.
+ */
+function markdownBlockLines(tools?: readonly string[]): string[] {
+  const hasShowHtml = tools?.includes("show_html") ?? false;
+  const hasPublishArtifact = tools?.includes("publish_artifact") ?? false;
+  const fallbackNames = [
+    ...(hasShowHtml ? ["`show_html`"] : []),
+    ...(hasPublishArtifact ? ["`publish_artifact`"] : []),
+  ];
+  const fallback =
+    fallbackNames.length > 0
+      ? ` Reserve ${fallbackNames.join(" / ")} for bespoke HTML/SVG canvases or full pages.`
+      : "";
+  return [
+    "Native UI blocks in Markdown (preferred over raw HTML/tables when they fit):",
+    '- Chart: ```` ```plot type="bar|line|area|pie|donut" title="…" subtitle="…" unit="…" stacked ```` with JSON row objects e.g. `[{"day":"Mon","api":120,"worker":45}]`, `{ labels, series }`, or CSV/TSV rows.',
+    '- Diff: ```` ```diff path="src/app.ts" collapsed ```` with unified diff hunks: `---`/`+++`, `@@ -a,b +c,d @@`, `+`/`-`/context lines.',
+    '- Metrics / cards: ```` ```metrics columns=3 title="…" ```` or ```` ```cards ```` with a JSON array of `{ label, value, delta?, tone?, detail?, prompt? }` — `tone`: `positive|negative|warning|info|neutral`; `prompt` adds a draft follow-up button.',
+    `- Tabs: \`:::tabs\` wrapping \`:::tab[Label]\` … \`:::\` containers supporting nested Markdown, tables, \`plot\`, and \`diff\` blocks.${fallback}`,
+  ];
+}
+
+/**
  * How eta expects artifacts to be used: the report goes in the artifact, the decision stays in
  * the reply. Written only for a session that has `publish_artifact`; the task line only for one
  * that has `finish_task`. The end of `publish_artifact`'s own description says the same, in short:
@@ -313,6 +338,7 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   );
   const artifacts = artifactLines(info.tools ?? []);
   if (artifacts.length > 0) lines.push("", ...artifacts);
+  lines.push("", ...markdownBlockLines(info.tools));
   const waitExternal = waitExternalLines(info.tools ?? []);
   if (waitExternal.length > 0) lines.push("", ...waitExternal);
   const etaPlatform = etaPlatformLines(info.etaPlatform, info.tools);
@@ -372,15 +398,16 @@ export function renderRuntimePlatformBlock(
             "- Use eta's MCP memory tools (`memory_read`, `memory_search`, `memory_write`, `memory_archive`; possibly prefixed like `mcp__eta__memory_read`) to read indexed topics/journals, search older notes, or save concise shared rules (<= 400 chars; pass `supersedes` to replace outdated ones). Store all shared team/project decisions via `memory_write` rather than hiding them only in your runtime's private local memory, and never modify human-authored `## pinned` rules.",
           ]
         : [];
-  if (
-    paths.length === 0 &&
-    board.length === 0 &&
-    artifacts.length === 0 &&
-    waitExternal.length === 0 &&
-    etaPlatform.length === 0 &&
-    memory.length === 0
-  )
-    return "";
+  const hasContent =
+    paths.length > 0 ||
+    board.length > 0 ||
+    artifacts.length > 0 ||
+    waitExternal.length > 0 ||
+    etaPlatform.length > 0 ||
+    memory.length > 0 ||
+    info.tools.includes("show_html");
+  if (!hasContent) return "";
+  const markdownBlocks = markdownBlockLines(info.tools);
   return [
     "<platform>",
     "eta is the app running this session, on top of your runtime.",
@@ -389,6 +416,8 @@ export function renderRuntimePlatformBlock(
       : ["", "Its own files are readable:", "", ...paths]),
     ...(board.length === 0 ? [] : ["", ...board]),
     ...(artifacts.length === 0 ? [] : ["", ...artifacts]),
+    "",
+    ...markdownBlocks,
     ...(waitExternal.length === 0 ? [] : ["", ...waitExternal]),
     ...(etaPlatform.length === 0 ? [] : ["", ...etaPlatform]),
     ...(memory.length === 0 ? [] : ["", ...memory]),

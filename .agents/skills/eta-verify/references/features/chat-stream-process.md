@@ -7,7 +7,7 @@ Chat header, message stream, decision cards, jump bar, and live/historical execu
 - `chat-header`: title, shortened project path chip (`next-chat-header-path`), and right-sidebar toggle (`next-chat-rail-toggle`).
 - `message-stream`: virtualized `NextMessageStream`, older-history paging, and hover-revealed Copy/Share/Retry bottom bars (native `Share` on messages and code blocks with `anchor` popover when `Share.available()` is true).
 - `decision-cards`: inline `ask_user`, Captain proposals, `task_draft` confirm/discard, and `NextPendingJumpBar`.
-- `rich-cards`: inline artifact cards/trays, grouped `send_file` image media galleries/lightboxes, widgets, and centered system notices.
+- `rich-cards`: inline artifact cards/trays, grouped `send_file` image media galleries/lightboxes, native Markdown UI blocks (`plot`, `diff`, `metrics`/`cards` with `onDraft`, `:::tabs` / `:::tab[Label]`), `show_html` WebView escape hatch (with historical `show_widget` compatibility), and centered system notices.
 - `process-modal`: live process window plus `NextProcessModal` (`next-process-timing` bar, continuous trajectory steps, tool outputs).
 
 ## How to get to it (user POV)
@@ -21,6 +21,7 @@ bun run --cwd apps/client test test/next-chat-stack3.test.tsx
 bun run --cwd apps/client test test/next-process.test.tsx
 bun run --cwd apps/client test test/next-media-gallery.test.tsx
 bun run --cwd apps/client test test/legacy-media-gallery.test.tsx
+bun run --cwd apps/client test test/markdown-blocks.test.tsx
 ```
 
 - Send a prompt and wait on settled completion (never fixed sleeps); verify `message` rows in `eta.sqlite` and `sessions/<id>/journal.jsonl`.

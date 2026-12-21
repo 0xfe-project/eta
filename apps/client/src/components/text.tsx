@@ -1,7 +1,9 @@
 import type { JSX, ViewRef } from "nsh";
 import type {
+  TextViewBlock,
   TextViewCodeAction,
   TextViewCodeActionEvent,
+  TextViewCustomNode,
   TextViewDocument,
   TextViewImage,
   TextViewLinkPressEvent,
@@ -12,8 +14,14 @@ import { View } from "nsh";
 import { TextView } from "nsh/base";
 import { uiText } from "../i18n";
 import { MarkdownPicture, useShownLocal } from "../services/local-files";
+import {
+  createMarkdownBlockStateStore,
+  ETA_MARKDOWN_EXTENSIONS,
+} from "../shared/markdown-blocks";
+import { neededExtensions } from "../shared/markdown-view";
 import { showShare, useShareAvailable } from "../shared/system-share";
 import { Icon, Label } from "../ui/text";
+import { renderLegacyMarkdownCustomBlock } from "./eta-editor/plugins/markdown-blocks";
 import { selectShown, takeShownCopies } from "./eta-editor/shown-selection";
 import {
   colors,
@@ -104,6 +112,8 @@ export function Markdown(props: {
    * (`MarkdownPicture`), and a press opens any image larger. */
   renderImage?: (value: TextViewImage) => JSX.Element;
   onSelectionChange?: (event: TextViewSelectionEvent) => void;
+  /** Optional callback to populate the composer draft (e.g., from a card `prompt` button). */
+  onDraft?: (text: string) => void;
   /** A press on one of the document's links, reported instead of opened: the
    * app decides what a link does. Without it a link to a file on the
    * project's machine opens in the app's preview, and any other opens as the
@@ -143,10 +153,83 @@ export function Markdown(props: {
   // open in the app (services/local-files); other links open as the platform opens a URL.
   const local = useShownLocal();
   const codeActions = useLegacyCodeBlockActions();
+  const blockState = createMarkdownBlockStateStore();
+  const viewStyles = () => ({
+    root: {
+      fontFamily: props.mono
+        ? monoFontFamily(fonts())
+        : fontFamily(fonts().interface),
+      fontSize: body().size,
+      lineHeight: props.dense ? body().line : body().prose,
+      color: c().ink,
+    },
+    paragraph: { marginTop: 0, marginBottom: 0 },
+    codeBlockCode: { ...code(), ...fit() },
+    code: code(),
+    heading1: headings() ? heading() : undefined,
+    heading2: headings() ? heading() : undefined,
+    heading3: headings() ? heading() : undefined,
+    heading4: compact() ? heading() : undefined,
+    heading5: compact() ? heading() : undefined,
+    heading6: compact() ? heading() : undefined,
+    tableGrid: {
+      borderTopColor: c().border,
+      borderLeftColor: c().border,
+    },
+    tableHead: { backgroundColor: c().selectedSoft },
+    tableCell: {
+      ...fit(),
+      borderRightColor: c().border,
+      borderBottomColor: c().border,
+    },
+    tableHeaderCell: {
+      ...fit(),
+      color: c().mutedInk,
+      fontWeight: weight.strong,
+      borderRightColor: c().border,
+      borderBottomColor: c().border,
+    },
+    link: { color: c().blue },
+  });
+  const renderImageView =
+    props.renderImage ??
+    ((image: TextViewImage) => (
+      <MarkdownPicture image={image} picture={local.pictureOf(image)} />
+    ));
+  const renderCustomNode = (node: TextViewCustomNode): JSX.Element =>
+    renderLegacyMarkdownCustomBlock(node, {
+      state: blockState,
+      onDraft: props.onDraft,
+      renderNestedBlocks: (blocks: TextViewBlock[]) => (
+        <TextView
+          document={{ blocks }}
+          options={{ html: false, streaming: props.streaming }}
+          selectable
+          links="report"
+          onLinkPress={props.onLinkPress ?? local.onLinkPress}
+          renderImage={renderImageView}
+          onImagePress={
+            props.renderImage
+              ? undefined
+              : ({ image }) => local.openImage(image)
+          }
+          styles={viewStyles()}
+          renderCustom={renderCustomNode}
+          codeBlockActions={codeActions.actions()}
+          renderCodeBlockAction={codeActions.renderAction}
+          onCodeBlockAction={codeActions.onAction}
+        />
+      ),
+    }) ?? <Label>{node.text ?? ""}</Label>;
   return (
     <TextView
       markdown={props.value}
       document={props.document}
+      extensions={
+        props.value
+          ? neededExtensions(ETA_MARKDOWN_EXTENSIONS, [], props.value)
+          : undefined
+      }
       options={{ html: false, streaming: props.streaming }}
       selectable
       onSelectionChange={(event) => {
@@ -155,52 +238,12 @@ export function Markdown(props: {
       }}
       links="report"
       onLinkPress={props.onLinkPress ?? local.onLinkPress}
-      renderImage={
-        props.renderImage ??
-        ((image) => (
-          <MarkdownPicture image={image} picture={local.pictureOf(image)} />
-        ))
-      }
+      renderImage={renderImageView}
       onImagePress={
         props.renderImage ? undefined : ({ image }) => local.openImage(image)
       }
-      styles={{
-        root: {
-          fontFamily: props.mono
-            ? monoFontFamily(fonts())
-            : fontFamily(fonts().interface),
-          fontSize: body().size,
-          lineHeight: props.dense ? body().line : body().prose,
-          color: c().ink,
-        },
-        paragraph: { marginTop: 0, marginBottom: 0 },
-        codeBlockCode: { ...code(), ...fit() },
-        code: code(),
-        heading1: headings() ? heading() : undefined,
-        heading2: headings() ? heading() : undefined,
-        heading3: headings() ? heading() : undefined,
-        heading4: compact() ? heading() : undefined,
-        heading5: compact() ? heading() : undefined,
-        heading6: compact() ? heading() : undefined,
-        tableGrid: {
-          borderTopColor: c().border,
-          borderLeftColor: c().border,
-        },
-        tableHead: { backgroundColor: c().selectedSoft },
-        tableCell: {
-          ...fit(),
-          borderRightColor: c().border,
-          borderBottomColor: c().border,
-        },
-        tableHeaderCell: {
-          ...fit(),
-          color: c().mutedInk,
-          fontWeight: weight.strong,
-          borderRightColor: c().border,
-          borderBottomColor: c().border,
-        },
-        link: { color: c().blue },
-      }}
+      styles={viewStyles()}
+      renderCustom={renderCustomNode}
       codeBlockActions={codeActions.actions()}
       renderCodeBlockAction={codeActions.renderAction}
       onCodeBlockAction={codeActions.onAction}

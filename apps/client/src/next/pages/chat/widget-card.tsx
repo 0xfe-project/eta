@@ -29,8 +29,8 @@ import { KubaiIcon, NextCardSkeleton, NextText } from "../../ui";
 
 /**
  * Sandboxed HTML/SVG interactive widget card rendered inline inside `NextMessageStream`
- * for `show_widget` tool calls, hydrated with Next UI palette variables, shipped fonts,
- * and click-gated `window.sendPrompt` drafting back into `NextComposer`.
+ * for `show_html` (and legacy `show_widget`) tool calls, hydrated with Next UI palette variables,
+ * shipped fonts, and click-gated `window.sendPrompt` drafting back into `NextComposer`.
  */
 export function NextWidgetCard(props: {
   value: WidgetSpec;

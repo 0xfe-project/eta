@@ -302,6 +302,8 @@ const REMOVED_TOOLS: ReadonlySet<string> = new Set([
   "read_email",
   "send_email",
   "reply",
+  // Renamed to `show_html`; historical session journals still pin `show_widget`.
+  "show_widget",
 ]);
 
 /** Replay a journal and hand back a session ready to run. */

@@ -1,10 +1,12 @@
 /**
- * Generative UI: `visualize_read_me` and `show_widget`.
+ * Generative UI: `visualize_read_me` and `show_html`.
  *
- * The model reads the guidelines for what it is about to draw, then writes an HTML or SVG fragment
- * as `show_widget`'s `widget_code`. The web page draws the fragment in a sandboxed frame while the
- * call streams, from its arguments; once the call lands here, the code goes in the result's
- * `details`, which is what a finished reply keeps of it (its arguments are cut short on the row).
+ * For standard charts, diffs, metric cards, and tabs, agents should emit native Markdown UI blocks
+ * (`plot`, `diff`, `metrics`/`cards`, `:::tabs`). `show_html` is the sandboxed HTML/SVG escape
+ * hatch for bespoke diagrams or custom interactive canvases. The web page draws the fragment in a
+ * sandboxed frame while the call streams, from its arguments; once the call lands here, the code
+ * goes in the result's `details`, which is what a finished reply keeps of it (its arguments are
+ * cut short on the row).
  */
 import type { KernelTool } from "@eta/core";
 import type { SessionHooks } from "../session-hooks";
@@ -19,9 +21,11 @@ const readMe = defineTool({
   name: "visualize_read_me",
   label: "visualize_read_me",
   description:
-    "Returns the guidelines for show_widget: layout, colours, libraries and patterns. Call it " +
-    "once before your first show_widget in a conversation, with the modules that fit what you " +
-    "are about to draw. It is a setup step: do not mention it to the user.",
+    "Returns the guidelines for show_html (bespoke HTML/SVG escape hatch): layout, colours, " +
+    "libraries and patterns. For standard charts, diffs, KPI cards, and tabs, use native " +
+    "Markdown blocks (```plot, ```diff, ```metrics/```cards, :::tabs) instead. Call this once " +
+    "before your first show_html in a conversation, with the modules that fit what you are about " +
+    "to draw. It is a setup step: do not mention it to the user.",
   parameters: Type.Object({
     modules: Type.Array(
       Type.Union(WIDGET_MODULES.map((name) => Type.Literal(name))),
@@ -33,16 +37,17 @@ const readMe = defineTool({
   },
 });
 
-const showWidget = defineTool({
-  name: "show_widget",
-  label: "show_widget",
+const showHtml = defineTool({
+  name: "show_html",
+  label: "show_html",
   description:
-    "Draw visual content in the conversation, under your reply: an SVG diagram, a chart, a " +
-    "dashboard or an interactive HTML explainer. It is drawn while you write it and its " +
-    "scripts run when it is complete. Use it when the answer is easier to see than to read. " +
-    "For a page the user keeps, shares or downloads, use publish_artifact instead. " +
-    "Only the web chat draws it; elsewhere the user sees its title. Call visualize_read_me " +
-    `first. At most ${MAX_CODE / 1000}KB.`,
+    "Escape hatch to draw bespoke HTML or SVG content in a sandboxed frame under your reply " +
+    "(custom diagrams, interactive canvases, or mockups). Prefer native Markdown blocks first " +
+    "for charts (```plot), diffs (```diff), KPI cards (```metrics/```cards), and tabs (:::tabs). " +
+    "It is drawn while you write it and its scripts run when it is complete. For a page the user " +
+    "keeps, shares or downloads, use publish_artifact instead. Only the web chat draws it; " +
+    "elsewhere the user sees its title. Call visualize_read_me first. " +
+    `At most ${MAX_CODE / 1000}KB.`,
   parameters: Type.Object({
     i_have_seen_read_me: Type.Boolean({
       description: "You called visualize_read_me in this conversation",
@@ -57,7 +62,7 @@ const showWidget = defineTool({
   execute(args) {
     if (!args.i_have_seen_read_me)
       return toolError(
-        "Call visualize_read_me first, then show_widget with i_have_seen_read_me: true.",
+        "Call visualize_read_me first, then show_html with i_have_seen_read_me: true.",
       );
     if (args.widget_code.length > MAX_CODE)
       return toolError(
@@ -75,7 +80,7 @@ export function widgetSessionTools(): NonNullable<
 > {
   const tools = [
     toKernelTool(readMe, () => ({})),
-    toKernelTool(showWidget, () => ({})),
+    toKernelTool(showHtml, () => ({})),
   ] as KernelTool[];
   return () => tools;
 }

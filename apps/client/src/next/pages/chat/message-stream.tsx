@@ -1747,6 +1747,7 @@ function AgentMessageRow(props: {
               mentions: props.mentionRefs,
               files: attachedFilesOf(props.message),
             }}
+            onDraft={props.onWidgetDraft}
             onSelectionChange={
               props.onSelectionChange
                 ? (event) => props.onSelectionChange?.(event, replyRef)

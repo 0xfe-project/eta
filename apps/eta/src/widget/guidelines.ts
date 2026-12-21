@@ -14,7 +14,12 @@ export const WIDGET_MODULES = [
 
 export type WidgetModule = (typeof WIDGET_MODULES)[number];
 
-const CORE = `# Widgets
+const CORE = `# Widgets (show_html)
+
+Prefer native Markdown UI blocks first for standard charts (\`\`\`plot), unified diffs (\`\`\`diff),
+KPI metric grids (\`\`\`metrics / \`\`\`cards), and tabbed panels (:::tabs / :::tab[Label]). They
+render natively across desktop, mobile, and web without a WebView. Reserve \`show_html\` for bespoke
+SVG diagrams, custom canvases, or interactive HTML mockups that native blocks cannot express.
 
 A widget is an HTML or SVG fragment drawn in the conversation, under your reply, in a sandboxed
 frame as wide as the chat column (about 640px; it may be narrower on a phone). It is drawn while

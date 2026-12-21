@@ -21,14 +21,17 @@
     "@eta/client-contracts": "*",
     "@trpc/client": "11.36.15",
     "@trpc/server": "11.36.15",
+    "d3-dsv": "^3.0.2",
     "es-module-lexer": "2.3.2",
     "html2canvas-pro": "2.6.4",
     "jsqr": "^1.4.0",
     "kubai-icons": "0.23.1",
+    "partial-json": "0.1.7",
     "qrcode-generator": "^2.0.4",
     "tanstack-query-nsh": "0.1.2"
   },
   "devDependencies": {
-    "@ast-grep/cli": "0.51.3"
+    "@ast-grep/cli": "0.51.3",
+    "@types/d3-dsv": "^3.0.7"
   }
 }
