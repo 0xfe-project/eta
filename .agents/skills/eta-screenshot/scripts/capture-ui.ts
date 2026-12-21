@@ -13,11 +13,12 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import { Database } from "bun:sqlite";
 import { buildEtaStorageInitEntries } from "./video-helpers.ts";
 
 type ThemeMode = "light" | "dark";
 type UiMode = "legacy" | "next";
-type SeedPreset = "none" | "basic" | "rich";
+type SeedPreset = "none" | "basic" | "rich" | "inbox";
 
 interface ViewportSpec {
   width: number;
@@ -229,7 +230,7 @@ function usageText(): string {
     "  --fill <spec>        Repeatable fill before capture: [shotName:]selector=value",
     "  --type <spec>        Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
     "  --scale <number>     Device scale factor (default: 2)",
-    "  --seed <preset>      Seed preset: none | basic | rich (default: basic)",
+    "  --seed <preset>      Seed preset: none | basic | rich | inbox (default: basic)",
     "  --html               Generate self-contained <out>/index.html for publish_artifact",
     '  --title <text>       HTML gallery title (default: "Eta UI Captures")',
     "  --full-page          Capture full scrollable page instead of viewport",
@@ -298,8 +299,17 @@ function parseUiMode(raw: string): UiMode {
 
 function parseSeedPreset(raw: string): SeedPreset {
   const token = raw.trim().toLowerCase();
-  if (token === "none" || token === "basic" || token === "rich") return token;
-  failCli(`invalid --seed value "${raw}" (expected none, basic, or rich)`);
+  if (
+    token === "none" ||
+    token === "basic" ||
+    token === "rich" ||
+    token === "inbox"
+  ) {
+    return token;
+  }
+  failCli(
+    `invalid --seed value "${raw}" (expected none, basic, rich, or inbox)`,
+  );
 }
 
 function parsePositiveNumber(raw: string, flag: string): number {
@@ -1076,7 +1086,7 @@ async function seedHostData(
     });
   }
 
-  if (preset === "rich") {
+  if (preset === "rich" || preset === "inbox") {
     const { tasks } = await wire.call<{ tasks: Array<{ id: string }> }>(
       "tasks",
       "create",
@@ -1164,6 +1174,66 @@ async function seedHostData(
       },
     );
     summary.routineId = routine.id;
+
+    if (preset === "inbox") {
+      if (summary.taskIds[0]) {
+        await wire.call("tasks", "update", {
+          taskId: summary.taskIds[0],
+          status: "blocked",
+        });
+      }
+      const now = Date.now();
+      const db = new Database(join(shotHome, ".eta", "eta.sqlite"));
+      try {
+        db.prepare(
+          `INSERT OR REPLACE INTO interaction (
+            id, session_id, question_id, agent_id, conversation_id, reply_id,
+            task_id, prompt, context, options, multi, status, answer,
+            revision, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          "shot-sess:q-1",
+          "shot-sess",
+          "q-1",
+          ada.id,
+          conversation.id,
+          null,
+          null,
+          "Split PR #1329 into a minimal PR?",
+          "The diff mixes protocol wire types with Colorful UI token updates.",
+          JSON.stringify([
+            "Ask author to split into two focused PRs",
+            "Review as-is in a single pass",
+            "Defer non-critical cleanup to follow-up",
+          ]),
+          0,
+          "pending",
+          null,
+          1,
+          now,
+          now,
+        );
+        if (summary.taskIds[1]) {
+          db.prepare(
+            `INSERT OR REPLACE INTO task_activity (
+              id, task_id, run_id, kind, actor, actor_agent, body, data, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            "act-shot-summary",
+            summary.taskIds[1],
+            null,
+            "comment",
+            "agent",
+            lin.id,
+            "Verified WS seeding, theme switching, and HTML gallery output across desktop and phone viewports.\n\nDelivered in https://github.com/0xfe-project/eta/pull/1398.",
+            "{}",
+            now - 1000,
+          );
+        }
+      } finally {
+        db.close();
+      }
+    }
   }
 
   return summary;

@@ -1,6 +1,5 @@
 import type {
   ArtifactView,
-  BoardTaskView,
   InboxResponse,
   MessageView,
   RunView,
@@ -42,7 +41,6 @@ import {
 } from "../../../shared/inbox-items";
 import { routineTime } from "../../../shared/routines/schedule";
 import { buildTaskSharePayload } from "../../../shared/share-format";
-import { sendShortcut } from "../../../shared/shortcuts";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   extractActivityArtifactRef,
@@ -93,7 +91,6 @@ import { NextSpinner } from "../chat/process-step";
 const previewBarHeight = 44;
 const detailMaxWidth = 680;
 const proposalKeyWidth = 88;
-const keycapSize = space[20];
 const sourceContextLines = 4;
 // design-value: concept v73 preview heading is 18px / 1.35
 const titleFontSize = 18;
@@ -280,6 +277,7 @@ function prStateStyle(
 function InboxDeliverablePrRow(props: {
   pr: TaskPullRequestView;
   primaryRepo?: string;
+  showDivider?: boolean;
   onOpenUrl: (url: string) => void;
 }) {
   const c = colors();
@@ -341,10 +339,7 @@ function InboxDeliverablePrRow(props: {
         paddingVertical: space[8],
         paddingHorizontal: space[12],
         gap: space[4],
-        backgroundColor: nextElevation(c()).isDark
-          ? nextElevation(c()).card
-          : c().canvas,
-        borderTopWidth: border.hair,
+        borderTopWidth: props.showDivider ? border.hair : 0,
         borderColor: nextElevation(c()).isDark
           ? nextElevation(c()).surfaceBorder
           : c().border,
@@ -706,9 +701,6 @@ function InboxQuestionSourceContext(props: {
             borderColor: c().border,
           }}
         >
-          <NextText variant="caption" tone="muted">
-            {uiText("pendingFromConversation")}
-          </NextText>
           <Each of={sourceLines()}>
             {(line) => (
               <View style={{ gap: space[2] }}>
@@ -869,47 +861,23 @@ function InboxTaskPreviewBody(props: {
             testID="next-inbox-deliverables"
             style={{
               borderRadius: radius.lg,
-              borderWidth: border.hair,
-              borderColor: nextElevation(c()).isDark
-                ? nextElevation(c()).surfaceBorder
-                : c().border,
-              backgroundColor: nextElevation(c()).recessed,
+              ...nextElevation(c()).surfaceStyle,
               overflow: "hidden",
             }}
           >
-            <View
-              style={{
-                ...row,
-                justifyContent: "space-between",
-                height: control.md,
-                paddingHorizontal: space[12],
-              }}
-            >
-              <NextText
-                variant="caption"
-                tone="faint"
-                weight={weight.medium}
-                mono
-              >
-                {text("nextInboxDeliverables")}
-              </NextText>
-              <NextText variant="caption" tone="faint" mono tabular>
-                {String(deliverables().length + taskArtifacts().length)}
-              </NextText>
-            </View>
-
             <Each of={deliverables()} key={(pr) => `${pr.repo}#${pr.number}`}>
-              {(pull) => (
+              {(pull, idx) => (
                 <InboxDeliverablePrRow
                   pr={pull()}
                   primaryRepo={primaryRepo()}
+                  showDivider={idx() > 0}
                   onOpenUrl={openPrUrl}
                 />
               )}
             </Each>
 
             <Each of={taskArtifacts()} key={(art) => art.id}>
-              {(art) => (
+              {(art, idx) => (
                 <View
                   testID={`next-inbox-artifact-${art().id}`}
                   role="button"
@@ -930,10 +898,8 @@ function InboxTaskPreviewBody(props: {
                     gap: space[8],
                     paddingVertical: space[8],
                     paddingHorizontal: space[12],
-                    backgroundColor: nextElevation(c()).isDark
-                      ? nextElevation(c()).card
-                      : c().canvas,
-                    borderTopWidth: border.hair,
+                    borderTopWidth:
+                      deliverables().length > 0 || idx() > 0 ? border.hair : 0,
                     borderColor: nextElevation(c()).isDark
                       ? nextElevation(c()).surfaceBorder
                       : c().border,
@@ -998,7 +964,7 @@ function InboxTaskPreviewBody(props: {
             testID="next-inbox-referenced-prs"
             style={{ ...row, flexWrap: "wrap", gap: space[8] }}
           >
-            <NextText variant="caption" tone="faint" mono>
+            <NextText variant="caption" tone="faint">
               {`${text("nextInboxReferenced")}:`}
             </NextText>
             <Each of={referencedPrs()} key={(pr) => `${pr.repo}#${pr.number}`}>
@@ -1047,13 +1013,8 @@ function InboxTaskPreviewBody(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText
-                variant="caption"
-                tone="muted"
-                weight={weight.medium}
-                mono
-              >
-                {`${activityExpanded() ? "▾" : "▸"} ${text("nextInboxRecentActivity")} (${recentTaskEntries().length})`}
+              <NextText variant="caption" tone="muted" weight={weight.medium}>
+                {`${activityExpanded() ? "▾" : "▸"} ${text("nextInboxRecentActivity")}`}
               </NextText>
             </View>
 
@@ -1278,10 +1239,6 @@ function InboxRoutinePreviewBody(props: {
 
 export function NextInboxPreview(props: {
   item: NextInboxItem;
-  index?: number;
-  total?: number;
-  onPrev?: () => void;
-  onNext?: () => void;
   onOpenTarget: (item: NextInboxItem) => void;
   onOpenTaskPage: (taskId: string) => void;
   onOpenRoutines: (target?: RoutineDeepLink) => void;
@@ -1373,39 +1330,6 @@ export function NextInboxPreview(props: {
       return host.agent(props.item.agentId)?.name ?? props.item.agentId;
     }
     return host.captain()?.name ?? "Captain";
-  };
-
-  const linkedTask = () => {
-    if (props.item.variant === "review" || props.item.variant === "blocked") {
-      return props.item.task;
-    }
-    const taskId = props.item.taskId;
-    if (!taskId) return undefined;
-    return (
-      host.tasks().find((t) => t.id === taskId) ??
-      host.list<BoardTaskView>("tasks", "archived").find((t) => t.id === taskId)
-    );
-  };
-
-  const sourceLabel = () => {
-    const parts: string[] = [];
-    if (props.item.conversationId) {
-      const conv = host.conversation(props.item.conversationId);
-      if (conv?.name) parts.push(`${text("nextGroupChatPrefix")} ${conv.name}`);
-    }
-    const task = linkedTask();
-    if (task) {
-      parts.push(`${text("nextTaskPrefix")} #${task.number}`);
-    } else if (props.item.variant === "routine") {
-      const latest = latestAttentionRun(props.item.routine);
-      parts.push(
-        latest
-          ? routineTime(latest.startedAt)
-          : relativeTime(props.item.timestamp),
-      );
-      return parts.join(" › ");
-    }
-    return parts.join(" › ") || relativeTime(props.item.timestamp);
   };
 
   const kind = () => inboxKindSpec(props.item, text, c());
@@ -1621,23 +1545,6 @@ export function NextInboxPreview(props: {
     { when: "always" },
   );
 
-  const shortcutHint = () => {
-    switch (props.item.variant) {
-      case "question":
-        return uiText("pendingKeysQuestion", { send: sendShortcut });
-      case "proposal":
-        return uiText("pendingKeysProposal", { send: sendShortcut });
-      case "review":
-        return `${uiText("pendingKeysBlocked")} · ${sendShortcut} ${text("nextInboxMarkDone")}`;
-      case "blocked":
-        return uiText("pendingKeysBlocked");
-      case "draft":
-        return uiText("pendingKeysProposal", { send: sendShortcut });
-      case "routine":
-        return uiText("pendingKeysRoutine", { send: sendShortcut });
-    }
-  };
-
   const dockReady = () => {
     if (props.item.variant === "review" || props.item.variant === "blocked") {
       return taskReady();
@@ -1648,10 +1555,6 @@ export function NextInboxPreview(props: {
     return true;
   };
 
-  const showStepper = () => (props.total ?? 0) > 1;
-  const canPrev = () => (props.index ?? 0) > 0;
-  const canNext = () => (props.index ?? 0) + 1 < (props.total ?? 0);
-
   return (
     <View
       testID="next-inbox-preview"
@@ -1661,13 +1564,13 @@ export function NextInboxPreview(props: {
         overflow: "hidden",
       }}
     >
-      {/* Flush 44px Preview Header: breadcrumb + queue stepper | secondary actions */}
+      {/* Flush 44px Preview Header: right-aligned quick-open actions with bottom divider */}
       <View
         testID="next-inbox-preview-bar"
         style={{
           ...row,
-          justifyContent: "space-between",
-          gap: space[12],
+          justifyContent: "flex-end",
+          gap: space[8],
           height: previewBarHeight,
           paddingHorizontal: space[20],
           borderBottomWidth: border.hair,
@@ -1676,173 +1579,58 @@ export function NextInboxPreview(props: {
           flexShrink: 0,
         }}
       >
-        <View style={{ ...row, gap: space[8], minWidth: 0, flex: 1 }}>
-          <NextText variant="caption" tone="muted" mono lines={1}>
-            {sourceLabel()}
-          </NextText>
-
-          <If when={showStepper()}>
+        <If when={props.item.variant !== "question" ? props.item.taskId : null}>
+          {(tid) => (
             <View
-              testID="next-inbox-queue-stepper"
+              testID="next-inbox-open-tasks-btn"
+              role="button"
+              focusable
+              accessibilityLabel={text("nextTasksPageBtn")}
+              onPress={() => props.onOpenTaskPage(tid())}
+              hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+              focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
-                gap: space[2],
-                paddingLeft: space[8],
-                borderLeftWidth: border.hair,
-                borderColor: c().border,
-                flexShrink: 0,
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                ...nextElevation(c()).cardStyle,
+                cursor: "pointer",
               }}
             >
-              <View
-                testID="next-inbox-prev-btn"
-                role="button"
-                focusable={canPrev()}
-                accessibilityLabel={text("nextInboxPrevItem")}
-                accessibilityState={{ disabled: !canPrev() }}
-                onPress={() => {
-                  if (canPrev()) props.onPrev?.();
-                }}
-                hoverStyle={
-                  canPrev() ? { backgroundColor: c().selectedSoft } : undefined
-                }
-                focusVisibleStyle={focusRing(c(), "inset")}
-                style={{
-                  ...row,
-                  justifyContent: "center",
-                  width: control.sm,
-                  height: control.sm,
-                  borderRadius: radius.md,
-                  opacity: canPrev() ? 1 : opacity.disabled,
-                  cursor: canPrev() ? "pointer" : "default",
-                }}
-              >
-                <KubaiIcon name="back" sm tone="mutedInk" />
-              </View>
-
-              <NextText variant="caption" tone="faint" mono tabular>
-                {`${(props.index ?? 0) + 1}/${props.total ?? 1}`}
+              <NextText variant="caption" tone="ink" weight={weight.medium}>
+                {text("nextTasksPageBtn")}
               </NextText>
-
-              <View
-                testID="next-inbox-next-btn"
-                role="button"
-                focusable={canNext()}
-                accessibilityLabel={text("nextInboxNextItem")}
-                accessibilityState={{ disabled: !canNext() }}
-                onPress={() => {
-                  if (canNext()) props.onNext?.();
-                }}
-                hoverStyle={
-                  canNext() ? { backgroundColor: c().selectedSoft } : undefined
-                }
-                focusVisibleStyle={focusRing(c(), "inset")}
-                style={{
-                  ...row,
-                  justifyContent: "center",
-                  width: control.sm,
-                  height: control.sm,
-                  borderRadius: radius.md,
-                  opacity: canNext() ? 1 : opacity.disabled,
-                  cursor: canNext() ? "pointer" : "default",
-                }}
-              >
-                <KubaiIcon name="right" sm tone="mutedInk" />
-              </View>
             </View>
-          </If>
-        </View>
+          )}
+        </If>
 
-        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
-          <If when={primaryPr()}>
-            {(pr) => (
-              <View
-                testID="next-inbox-header-pr-btn"
-                role="button"
-                focusable
-                accessibilityLabel={`${text("nextInboxOpenPr")} #${pr().number}`}
-                onPress={() => void host.action(() => openUrl(pr().url))}
-                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  ...nextElevation(c()).cardStyle,
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="gitBranch" sm tone="mutedInk" />
-                <NextText
-                  variant="caption"
-                  tone="ink"
-                  weight={weight.medium}
-                  mono
-                  tabular
-                >
-                  {`#${pr().number}`}
-                </NextText>
-                <KubaiIcon name="external" sm tone="mutedInk" />
-              </View>
-            )}
-          </If>
-
-          <If
-            when={props.item.variant !== "question" ? props.item.taskId : null}
-          >
-            {(tid) => (
-              <View
-                testID="next-inbox-open-tasks-btn"
-                role="button"
-                focusable
-                accessibilityLabel={text("nextTasksPageBtn")}
-                onPress={() => props.onOpenTaskPage(tid())}
-                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  ...nextElevation(c()).cardStyle,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="caption" tone="ink" weight={weight.medium}>
-                  {text("nextTasksPageBtn")}
-                </NextText>
-              </View>
-            )}
-          </If>
-
-          <View
-            testID="next-inbox-open-btn"
-            role="button"
-            focusable
-            accessibilityLabel={
-              props.item.variant === "question" && props.item.taskId
-                ? uiText("pendingOpenTask")
-                : text("nextInboxOpenInChat")
-            }
-            onPress={() => props.onOpenTarget(props.item)}
-            hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              gap: space[4],
-              height: control.sm,
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              ...nextElevation(c()).cardStyle,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="caption" tone="ink" weight={weight.medium}>
-              {text("nextOpen")}
-            </NextText>
-            <KubaiIcon name="external" sm tone="mutedInk" />
-          </View>
+        <View
+          testID="next-inbox-open-btn"
+          role="button"
+          focusable
+          accessibilityLabel={
+            props.item.variant === "question" && props.item.taskId
+              ? uiText("pendingOpenTask")
+              : text("nextInboxOpenInChat")
+          }
+          onPress={() => props.onOpenTarget(props.item)}
+          hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            ...row,
+            gap: space[4],
+            height: control.sm,
+            paddingHorizontal: space[8],
+            borderRadius: radius.md,
+            ...nextElevation(c()).cardStyle,
+            cursor: "pointer",
+          }}
+        >
+          <NextText variant="caption" tone="ink" weight={weight.medium}>
+            {text("nextOpen")}
+          </NextText>
+          <KubaiIcon name="external" sm tone="mutedInk" />
         </View>
       </View>
 
@@ -1930,104 +1718,98 @@ export function NextInboxPreview(props: {
                 )}
               </Each>
 
-              <If
-                when={
-                  props.item.variant === "question" &&
-                  props.item.interaction.options.length > 0
-                }
-              >
-                <View style={{ gap: space[8] }}>
-                  <Each
-                    of={
-                      props.item.variant === "question"
-                        ? props.item.interaction.options
-                        : []
-                    }
-                  >
-                    {(opt, idx) => {
-                      const active = () => selectedOptions().includes(opt());
-                      return (
-                        <View
-                          testID={`next-inbox-opt-${opt()}`}
-                          role="button"
-                          focusable
-                          accessibilityState={{ selected: active() }}
-                          onPress={() =>
-                            selectedOptions.set(
-                              toggleQuestionOption(
-                                selectedOptions(),
-                                opt(),
-                                props.item.variant === "question"
-                                  ? props.item.interaction.multi
-                                  : false,
-                              ),
-                            )
-                          }
-                          hoverStyle={{
-                            backgroundColor: nextElevation(c()).cardHover,
-                          }}
-                          focusVisibleStyle={focusRing(c())}
-                          style={{
-                            ...row,
-                            justifyContent: "space-between",
-                            gap: space[12],
-                            paddingVertical: space[8],
-                            paddingHorizontal: space[12],
-                            borderRadius: radius.lg,
-                            backgroundColor: active()
-                              ? nextElevation(c()).cardActive
-                              : nextElevation(c()).card,
-                            borderWidth: border.hair,
-                            borderColor: active()
-                              ? c().ink
-                              : nextElevation(c()).cardBorder,
-                            boxShadow: active() ? [] : [...shadowSet().btn],
-                            cursor: "pointer",
-                          }}
+              <View style={{ gap: space[8] }}>
+                <Each
+                  of={
+                    props.item.variant === "question"
+                      ? props.item.interaction.options
+                      : []
+                  }
+                >
+                  {(opt) => {
+                    const active = () => selectedOptions().includes(opt());
+                    return (
+                      <View
+                        testID={`next-inbox-opt-${opt()}`}
+                        role="button"
+                        focusable
+                        accessibilityState={{ selected: active() }}
+                        onPress={() =>
+                          selectedOptions.set(
+                            toggleQuestionOption(
+                              selectedOptions(),
+                              opt(),
+                              props.item.variant === "question"
+                                ? props.item.interaction.multi
+                                : false,
+                            ),
+                          )
+                        }
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          ...row,
+                          justifyContent: "space-between",
+                          gap: space[12],
+                          paddingVertical: space[8],
+                          paddingHorizontal: space[12],
+                          borderRadius: radius.lg,
+                          backgroundColor: active()
+                            ? nextElevation(c()).cardActive
+                            : nextElevation(c()).card,
+                          borderWidth: border.hair,
+                          borderColor: active()
+                            ? c().ink
+                            : nextElevation(c()).cardBorder,
+                          boxShadow: active() ? [] : [...shadowSet().btn],
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText
+                          variant="small"
+                          weight={weight.medium}
+                          style={{ flex: 1 }}
                         >
-                          <If when={idx() < 9}>
-                            <View
-                              testID={`next-inbox-opt-key-${idx() + 1}`}
-                              style={{
-                                width: keycapSize,
-                                height: keycapSize,
-                                borderRadius: radius.sm,
-                                borderWidth: border.hair,
-                                borderColor: c().border,
-                                backgroundColor: nextElevation(c()).recessed,
-                                alignItems: "center",
-                                justifyContent: "center",
-                                flexShrink: 0,
-                              }}
-                            >
-                              <NextText
-                                variant="caption"
-                                tone="muted"
-                                weight={weight.medium}
-                                mono
-                              >
-                                {String(idx() + 1)}
-                              </NextText>
-                            </View>
-                          </If>
-                          <NextText
-                            variant="small"
-                            weight={weight.medium}
-                            style={{ flex: 1 }}
-                          >
-                            {opt()}
-                          </NextText>
-                          <View
-                            style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}
-                          >
-                            <KubaiIcon name="check" sm />
-                          </View>
+                          {opt()}
+                        </NextText>
+                        <View
+                          style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}
+                        >
+                          <KubaiIcon name="check" sm />
                         </View>
-                      );
-                    }}
-                  </Each>
-                </View>
-              </If>
+                      </View>
+                    );
+                  }}
+                </Each>
+
+                <Input
+                  testID="next-inbox-reply-input"
+                  accessibilityLabel={text("nextCustomAnswerPlaceholder")}
+                  value={replyText()}
+                  onChange={({ value }) => replyText.set(value)}
+                  submitBehavior="submit"
+                  onSubmit={() => void submitQuestion()}
+                  placeholder={text("nextCustomAnswerPlaceholder")}
+                  style={{
+                    width: "100%",
+                    height: control.lg,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.lg,
+                    backgroundColor: nextElevation(c()).input,
+                    borderWidth: border.hair,
+                    borderColor: nextElevation(c()).isDark
+                      ? nextElevation(c()).cardBorder
+                      : c().border,
+                    fontFamily: fontFamily(fonts().interface, nextSansFont),
+                    fontSize: replyFontSize,
+                    color: c().ink,
+                    placeholderColor: c().faint,
+                    caretColor: c().ink,
+                  }}
+                />
+              </View>
             </View>
           </If>
 
@@ -2069,40 +1851,15 @@ export function NextInboxPreview(props: {
                   style={{ gap: space[12] }}
                 >
                   <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
-                    <View
-                      style={{
-                        paddingVertical: space[2],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        ...nextElevation(c()).surfaceStyle,
-                      }}
-                    >
-                      <NextText variant="caption" tone="mutedInk">
-                        {`${text("nextInitialStatus")}: ${targetStatusLabel()}`}
-                      </NextText>
-                    </View>
-                    <View
-                      style={{
-                        paddingVertical: space[2],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        ...nextElevation(c()).surfaceStyle,
-                      }}
-                    >
-                      <NextText variant="caption" tone="mutedInk">
-                        {workspaceLabel()}
-                      </NextText>
-                    </View>
+                    <NextText variant="caption" tone="muted">
+                      {`${targetStatusLabel()} · ${workspaceLabel()}`}
+                    </NextText>
                     <If when={data().base}>
                       {(base) => (
-                        <View
-                          style={{
-                            paddingVertical: space[2],
-                            paddingHorizontal: space[8],
-                            borderRadius: radius.sm,
-                            ...nextElevation(c()).surfaceStyle,
-                          }}
-                        >
+                        <View style={{ ...row, gap: space[8] }}>
+                          <NextText variant="caption" tone="faint">
+                            ·
+                          </NextText>
                           <NextText variant="caption" tone="muted" mono>
                             {`${uiText("draftBase")}: ${base()}`}
                           </NextText>
@@ -2123,15 +1880,7 @@ export function NextInboxPreview(props: {
 
                   <If when={data().description?.trim()}>
                     {(desc) => (
-                      <View
-                        testID="next-inbox-draft-description"
-                        style={{
-                          paddingVertical: space[12],
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.lg,
-                          ...nextElevation(c()).surfaceStyle,
-                        }}
-                      >
+                      <View testID="next-inbox-draft-description">
                         <NextMarkdown
                           text={{ text: desc() }}
                           variant="small"
@@ -2222,49 +1971,24 @@ export function NextInboxPreview(props: {
       </NextScroll>
 
       {/* Pinned Bottom Triage Dock (single primary CTA per variant, always visible) */}
-      <View
-        testID="next-inbox-triage-dock"
-        style={{
-          borderTopWidth: border.hair,
-          borderColor: c().border,
-          backgroundColor: c().canvas,
-          paddingVertical: space[12],
-          paddingHorizontal: space[24],
-          flexShrink: 0,
-        }}
-      >
+      <If when={dockReady()}>
         <View
-          style={{ maxWidth: detailMaxWidth, width: "100%", gap: space[8] }}
+          testID="next-inbox-triage-dock"
+          style={{
+            borderTopWidth: border.hair,
+            borderColor: c().border,
+            backgroundColor: c().canvas,
+            paddingVertical: space[12],
+            paddingHorizontal: space[24],
+            flexShrink: 0,
+          }}
         >
-          <If when={dockReady()}>
+          <View
+            style={{ maxWidth: detailMaxWidth, width: "100%", gap: space[8] }}
+          >
             {/* Question dock */}
             <If when={props.item.variant === "question"}>
               <View style={{ ...row, gap: space[8] }}>
-                <Input
-                  testID="next-inbox-reply-input"
-                  accessibilityLabel={text("nextCustomAnswerPlaceholder")}
-                  value={replyText()}
-                  onChange={({ value }) => replyText.set(value)}
-                  submitBehavior="submit"
-                  onSubmit={() => void submitQuestion()}
-                  placeholder={text("nextCustomAnswerPlaceholder")}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    height: control.md,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    backgroundColor: c().surface,
-                    borderWidth: border.hair,
-                    borderColor: c().border,
-                    fontFamily: fontFamily(fonts().interface, nextSansFont),
-                    fontSize: replyFontSize,
-                    color: c().ink,
-                    placeholderColor: c().faint,
-                    caretColor: c().ink,
-                  }}
-                />
-
                 <View
                   testID="next-inbox-skip-question"
                   role="button"
@@ -2914,16 +2638,9 @@ export function NextInboxPreview(props: {
                 </View>
               </View>
             </If>
-          </If>
-
-          {/* Keyboard triage hint footer */}
-          <View testID="next-inbox-shortcuts">
-            <NextText variant="caption" tone="faint" mono>
-              {shortcutHint()}
-            </NextText>
           </View>
         </View>
-      </View>
+      </If>
 
       {/* Edit & Confirm Task Draft Modal */}
       <If

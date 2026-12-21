@@ -13,26 +13,65 @@ test("NextInboxPage previews all 5 variants, supports full actions, and jumps to
   await app.press("id:next-nav-pending");
   await app.waitFor("id:next-inbox-page");
 
-  // All 5 variants are present in the list with total count badge
+  // All 5 variants are present in the list without decluttered chrome/counters
   expect(app.texts()).toContain("Split PR #1329 into a minimal PR?");
   expect(app.texts()).toContain("Upgrade nsh-file-dialogs to 0.9.0");
   expect(app.texts()).toContain("Windows signing verification failed");
   expect(app.texts()).toContain("nsh-file-dialogs");
   expect(app.texts()).toContain("Nightly Dependency Audit");
+  expect(app.shows("id:next-inbox-total-count")).toBe(false);
+  expect(app.shows("id:next-inbox-queue-stepper")).toBe(false);
+  expect(app.shows("id:next-inbox-prev-btn")).toBe(false);
+  expect(app.shows("id:next-inbox-next-btn")).toBe(false);
+  expect(app.shows("id:next-inbox-opt-key-1")).toBe(false);
+  expect(app.shows("id:next-inbox-shortcuts")).toBe(false);
 
-  // Variant 1: Question shows SourceContext, Skip button, and submits selection + comment
+  // Silent j/k keyboard navigation works without visible keycaps/stepper/footer
   await app.waitFor("id:next-inbox-question-source");
+  await app.keyboard.press("j");
+  await app.waitFor("id:next-inbox-review-controls");
+  await app.waitFor("id:next-inbox-pr-1398");
+  await app.waitFor("id:next-inbox-artifact-art-1");
+  expect(app.texts()).not.toContain("交付产物");
+  await app.keyboard.press("k");
+  await app.waitFor("id:next-inbox-question-source");
+
+  // Variant 1: Question shows SourceContext, reply input aligned under options (above dock), Skip button, and submits silent digit selection + comment
   expect(app.texts()).toContain("Should we split PR #1329?");
   await app.waitFor("id:next-inbox-skip-question");
-  await app.press("id:next-inbox-opt-Ask author to split");
+  const optBox = app.layout("id:next-inbox-opt-Ask author to split")!;
+  const replyBox = app.layout("id:next-inbox-reply-input")!;
+  const dockBox = app.layout("id:next-inbox-triage-dock")!;
+  const skipBox = app.layout("id:next-inbox-skip-question")!;
+  expect(replyBox.x).toBe(optBox.x);
+  expect(replyBox.width).toBe(optBox.width);
+  expect(replyBox.y).toBeGreaterThan(optBox.y);
+  expect(replyBox.y + replyBox.height).toBeLessThanOrEqual(dockBox.y);
+  expect(skipBox.y).toBeGreaterThanOrEqual(dockBox.y);
+  await app.keyboard.press("1");
   await app.type("id:next-inbox-reply-input", "Keep PRs small");
   await app.press("id:next-inbox-submit-answer");
   await app.waitFor("id:next-inbox-review-controls");
 
-  // Variant 2: In Review task shows executor summary, PR #1398 chip, clickable artifact, and safe dock (no inline rework input)
+  // Variant 2: In Review task shows executor summary, PR #1398 chip, clickable artifact, right-aligned header actions (no duplicate PR button), and safe dock (no inline rework input)
   await app.waitFor("id:next-inbox-task-summary");
   await app.waitFor("id:next-inbox-pr-1398");
   await app.waitFor("id:next-inbox-artifact-art-1");
+  expect(app.shows("id:next-inbox-header-pr-btn")).toBe(false);
+  expect(app.shows("id:next-inbox-open-tasks-btn")).toBe(true);
+  expect(app.shows("id:next-inbox-open-btn")).toBe(true);
+  const barBox = app.layout("id:next-inbox-preview-bar")!;
+  const openBtnBox = app.layout("id:next-inbox-open-btn")!;
+  const previewBox = app.layout("id:next-inbox-preview")!;
+  const reviewDockBox = app.layout("id:next-inbox-triage-dock")!;
+  expect(openBtnBox.x).toBeGreaterThan(barBox.x + barBox.width / 2);
+  expect(
+    Math.abs(
+      reviewDockBox.y +
+        reviewDockBox.height -
+        (previewBox.y + previewBox.height),
+    ),
+  ).toBeLessThanOrEqual(1);
   expect(app.shows("id:next-inbox-mark-done")).toBe(true);
   expect(app.shows("id:next-inbox-review-open-task")).toBe(true);
   expect(app.shows("id:next-inbox-review-input")).toBe(false);
@@ -195,7 +234,7 @@ test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task
   await app.waitFor("id:next-inbox-page");
   await app.waitFor("id:next-inbox-row-q:q-task");
   expect(app.texts()).toContain("Hydrogen · 任务 #811 · eta");
-  expect(app.texts()).toContain("群聊 eta › 任务 #811");
+  expect(app.texts()).not.toContain("群聊 eta › 任务 #811");
   // Header Open button jumps directly to Tasks, so the duplicate Tasks button is hidden.
   expect(app.shows("id:next-inbox-open-tasks-btn")).toBe(false);
 

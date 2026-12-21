@@ -155,12 +155,15 @@ test("NextInboxPage restores ↑↓/1-9/Cmd+Enter triage, modal key guard, and p
 
   await app.press("id:next-nav-pending");
   await app.waitFor("id:next-inbox-page");
-  await app.waitFor("id:next-inbox-opt-key-1");
-  expect(app.shows("id:next-inbox-shortcuts")).toBe(true);
+  await app.waitFor("id:next-inbox-opt-2px inset ring");
+  expect(app.shows("id:next-inbox-opt-key-1")).toBe(false);
+  expect(app.shows("id:next-inbox-shortcuts")).toBe(false);
+  expect(app.shows("id:next-inbox-queue-stepper")).toBe(false);
+  expect(app.shows("id:next-inbox-total-count")).toBe(false);
 
   // Order: [q-1 (1m), #802 review (3m), #806 blocked (5m), Nightly Parity Check (7m)].
-  // Move selection down with ArrowDown x2 -> shows task-806 blocked controls, ArrowUp x2 returns to q-1.
-  await app.keyboard.press("down");
+  // Move selection down with j/ArrowDown -> shows task-806 blocked controls, k/ArrowUp returns to q-1.
+  await app.keyboard.press("j");
   await app.keyboard.press("down");
   await app.waitFor("id:next-inbox-rerun");
 
@@ -172,9 +175,9 @@ test("NextInboxPage restores ↑↓/1-9/Cmd+Enter triage, modal key guard, and p
   await app.press("id:next-run-confirm-cancel");
 
   // Move back up to question q-1, toggle option 1 via digit key, submit via mod+enter.
+  await app.keyboard.press("k");
   await app.keyboard.press("up");
-  await app.keyboard.press("up");
-  await app.waitFor("id:next-inbox-opt-key-1");
+  await app.waitFor("id:next-inbox-opt-2px inset ring");
   await app.keyboard.press("1");
   await app.keyboard.press("mod+enter");
   await app.waitUntil(() =>
