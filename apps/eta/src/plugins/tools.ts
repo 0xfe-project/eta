@@ -262,7 +262,7 @@ function createEtaPluginTool(deps: {
     return mcp.host.manager.scope({
       owner: agentId,
       sources: plugins.pluginMcpSourcesFor(agentId),
-      cwd: meta.cwd,
+      ...(plugins.machineScopeFor(meta) === "remote" ? {} : { cwd: meta.cwd }),
     });
   };
 

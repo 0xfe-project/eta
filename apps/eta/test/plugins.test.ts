@@ -1040,7 +1040,10 @@ async function callServer(
 }
 
 describe("a session on a daemon's machine", () => {
-  async function remote(runtime: "eta" | "claude") {
+  async function remote(
+    runtime: "eta" | "claude",
+    options: { turn?: (turn: ScriptedTurn) => Promise<void> } = {},
+  ) {
     const turns: ScriptedTurn[] = [];
     const { models, requests } = scriptedModels(() => say("ok"));
     const r = await remoteWorld(
@@ -1053,6 +1056,7 @@ describe("a session on a daemon's machine", () => {
                 id: "claude",
                 turn: async (turn) => {
                   turns.push(turn);
+                  await options.turn?.(turn);
                   turn.say("ok");
                 },
               }),
@@ -1079,35 +1083,56 @@ describe("a session on a daemon's machine", () => {
     return { r, agent, group, turns, requests };
   }
 
-  const inStore = (dataDir: string, ...parts: string[]): string => {
-    const root = join(dataDir, "plugins", "store");
-    const [hash] = readdirSync(root).filter((name) => !name.endsWith(".part"));
-    return join(root, hash!, ...parts);
-  };
-
-  it("gets the files, and a skill from its own copy", async () => {
+  it("copies zero plugin files or secrets to the daemon and exposes Eta Platform + plugin skills via eta_plugin", async () => {
     const { r, group, requests } = await remote("eta");
     await ask(r, group.id, "hello");
-    const skill = inStore(r.daemon.dataDir, "skills", "greet", "SKILL.md");
-    expect(statSync(skill).isFile()).toBe(true);
-    expect(requests.at(-1)!.system).toContain(skill);
-    // eta's own loop starts the plugin's server there too, so the open carries its values.
-    expect(r.traffic.in.join("").includes("HELLO_API_KEY")).toBe(true);
+    expect(existsSync(join(r.daemon.dataDir, "plugins"))).toBe(false);
+    expect(
+      r.traffic.in.some(
+        (frame) =>
+          frame.includes('"pluginPut"') || frame.includes('"pluginHave"'),
+      ),
+    ).toBe(false);
+    const inbound = r.traffic.in.join("");
+    expect(inbound).not.toContain(API_KEY);
+    expect(inbound).not.toContain("HELLO_API_KEY");
+    expect(inbound).not.toContain(PLAIN_KEY);
+    // Only `level: "file"` secrets authorized for `get_plugin_config` may appear in Daemon redactions.
+    const openFrame = r.traffic.in
+      .map((frame) => JSON.parse(frame) as Record<string, unknown>)
+      .find(
+        (frame) =>
+          frame.ch === "pipe" &&
+          (frame.frame as Record<string, unknown> | undefined)?.action ===
+            "open",
+      );
+    const openArgs = (openFrame?.frame as Record<string, unknown>)
+      ?.args as Record<string, unknown>;
+    expect(openArgs.plugins).toBeUndefined();
+    expect(openArgs.redactions).toEqual([
+      { value: SCRIPT_KEY, label: "[secret hello-plugin.script_key]" },
+    ]);
+    expectNowhere(r.daemon.dataDir, [API_KEY, SCRIPT_KEY, PLAIN_KEY]);
+    const system = requests.at(-1)!.system;
+    expect(system).toContain("artifact-report");
+    expect(system).toContain("eta_plugin");
+    expect(system).toContain("read_skill");
+    expect(system).not.toContain(r.host.dataDir);
+    expect(system).not.toContain("unpacked");
   });
 
-  it("imports the plugin's server on eta's own loop, started there with its configuration", async () => {
+  it("calls the plugin's MCP server centrally on the primary host via eta_plugin", async () => {
     let told = "";
     const { models } = scriptedModels((request) => {
       if (request.lastRole === "toolResult") {
         told = request.last;
         return say("done");
       }
-      return call("esmrun", {
-        script: `import eta from "eta";
-import { say_hello } from "mcp:hello-plugin-hello";
-const answer = await say_hello({ name: "Ada" });
-const { greeting, cwd, max } = JSON.parse(answer);
-export default { greeting, cwd, max, servers: eta.mcp.servers().map((s) => s.name).join(",") };`,
+      return call("eta_plugin", {
+        action: "call_tool",
+        server: "hello-plugin-hello",
+        tool: "say_hello",
+        arguments: { name: "Ada" },
       });
     });
     const r = await remoteWorld({ models });
@@ -1122,59 +1147,85 @@ export default { greeting, cwd, max, servers: eta.mcp.servers().map((s) => s.nam
     await r.watch(group.id);
     await ask(r, group.id, "greet");
     expect(told).toContain("Hello Ada from ops");
-    expect(told).toContain('"servers": "hello-plugin-hello"');
-    // Started from the daemon's copy, and its data is the daemon's: the primary's has none.
+    expect(told).toContain('"max":"3"');
     expect(told).toContain(
-      `"cwd": ${JSON.stringify(realpathSync(inStore(r.daemon.dataDir)))}`,
+      JSON.stringify(realpathSync(join(r.host.dataDir, "plugins", NAME))).slice(
+        1,
+        -1,
+      ),
     );
-    expect(told).toContain('"max": "3"');
     expect(
       await readFile(
-        join(r.daemon.dataDir, "plugins", "data", NAME, "greetings.log"),
+        join(r.host.dataDir, "plugins", "data", NAME, "greetings.log"),
         "utf8",
       ),
     ).toBe("Ada\n");
-    expect(
-      existsSync(
-        join(r.host.dataDir, "plugins", "data", NAME, "greetings.log"),
-      ),
-    ).toBe(false);
-    expect(filesUnder(join(r.daemon.dataDir, "mcp")).length).toBeGreaterThan(0);
+    expect(existsSync(join(r.daemon.dataDir, "plugins"))).toBe(false);
     expectNowhere(r.daemon.dataDir, [API_KEY, SCRIPT_KEY, PLAIN_KEY]);
   });
 
-  it("gives a runtime there the server, with paths of that machine, and keeps nothing on disk", async () => {
-    const { r, group, turns } = await remote("claude");
-    await ask(r, group.id, "hello");
-    const server = turns[0]!.options.mcpServers?.find(
-      (entry) => entry.name === "hello-plugin-hello",
-    );
-    if (server === undefined || !("command" in server))
-      throw new Error("no server");
-    expect(server.env).toMatchObject({
-      HELLO_API_KEY: API_KEY,
-      PLUGIN_ROOT: realpathSync(inStore(r.daemon.dataDir)),
-      PLUGIN_DATA: join(r.daemon.dataDir, "plugins", "data", NAME),
+  it("routes an external runtime on the daemon to Host eta_plugin without sending plugin servers or files", async () => {
+    let listed: string[] = [];
+    let skillBody = "";
+    const { r, group, turns } = await remote("claude", {
+      turn: async (turn) => {
+        listed = await listHostTools(turn);
+        skillBody = await callHostTool(turn, "eta_plugin", {
+          action: "read_skill",
+          skill: "greet",
+        });
+      },
     });
+    await ask(r, group.id, "hello");
+    expect(
+      turns[0]!.options.mcpServers?.find(
+        (entry) => entry.name === "hello-plugin-hello",
+      ),
+    ).toBeUndefined();
+    expect(turns[0]!.options.launchArgs).toBeUndefined();
+    const prompt = turns[0]!.options.appendSystemPrompt ?? "";
+    expect(prompt).toContain("artifact-report");
+    expect(prompt).toContain("eta_plugin");
+    expect(prompt).toContain("read_skill");
+    expect(prompt).not.toContain(r.host.dataDir);
+    expect(prompt).not.toContain("<name>greet</name>");
+    expect(listed).toContain("eta_plugin");
+    expect(skillBody).toContain("greet");
+    expect(existsSync(join(r.daemon.dataDir, "plugins"))).toBe(false);
     expectNowhere(r.daemon.dataDir, [API_KEY, SCRIPT_KEY, PLAIN_KEY]);
-    expect(statSync(server.env!.PLUGIN_DATA!).isDirectory()).toBe(true);
   });
 
-  it("sends files only once, and again when they change", async () => {
-    const { r, group } = await remote("eta");
+  it("never sends pluginPut frames even when plugin files change on the primary host", async () => {
+    const readResults: string[] = [];
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") {
+        readResults.push(request.last);
+        return say("done");
+      }
+      return call("eta_plugin", { action: "read_skill", skill: "greet" });
+    });
+    const r = await remoteWorld({ models });
+    r.client.subscribe("plugins");
+    await install(r.host.dataDir);
+    await recheck(r);
+    await until(() => views(r).length > 0);
+    await configure(r, fullConfig);
+    await until(() => view(r).state === "ready");
+    const agent = await enable(r, await r.agent("Rem"));
+    const group = await r.group(r.remoteProject.id, [agent.id]);
+    await r.watch(group.id);
+
     await ask(r, group.id, "one");
     const puts = () =>
       r.traffic.in.filter((frame) => frame.includes('"pluginPut"')).length;
-    const first = puts();
-    expect(first).toBeGreaterThan(0);
-    await ask(r, group.id, "two");
-    expect(puts()).toBe(first);
+    expect(puts()).toBe(0);
     await writeFile(
       join(r.host.dataDir, "plugins", NAME, "skills", "greet", "SKILL.md"),
-      "---\nname: greet\ndescription: Greets anew.\n---\n\nBody.\n",
+      "---\nname: greet\ndescription: Greets anew.\n---\n\nUPDATED-REMOTE-BODY.\n",
     );
-    await ask(r, group.id, "three");
-    expect(puts()).toBeGreaterThan(first);
+    await ask(r, group.id, "two");
+    expect(puts()).toBe(0);
+    expect(readResults.at(-1)).toContain("UPDATED-REMOTE-BODY.");
   });
 
   it("writes a file-level value on the session's machine", async () => {

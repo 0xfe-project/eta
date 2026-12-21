@@ -32,12 +32,7 @@ export {
 export { McpHost, type McpHostOptions, type PluginOwner } from "./mcp-host";
 export { forwardedOptions, modelSpecOf } from "./models";
 export { DaemonNode, type DaemonNodeOptions } from "./node";
-export {
-  pluginChunks,
-  pluginHash,
-  pluginSignature,
-  PluginStore,
-} from "./plugin-files";
+export { pluginHash, pluginSignature } from "./plugin-files";
 export {
   type ActivePlugin,
   claimServerNames,

@@ -21,6 +21,7 @@ import type {
 } from "@eta/harness";
 import type { RuntimeIdlePolicy } from "./runtime-idle";
 import type {
+  PluginMachineScope,
   RuntimeExtras,
   SessionRuntime,
   SessionRuntimes,
@@ -267,6 +268,8 @@ export interface SessionManagerOptions {
    * names one has its runs taken by it; without this, such a session cannot be opened here.
    */
   runtimes?: SessionRuntimes | undefined;
+  /** Default execution scope for sessions managed by this instance (`"remote"` on `DaemonNode`). */
+  machineScope?: PluginMachineScope | undefined;
   /** Called when a session cannot be opened; the list keeps its row either way. */
   warn?: ((message: string) => void) | undefined;
   /**
@@ -350,6 +353,7 @@ export class SessionManager {
   private readonly sessionAttach: SessionManagerOptions["sessionAttach"];
   private readonly askObserve: SessionManagerOptions["askObserve"];
   private readonly runtimes: SessionRuntimes | undefined;
+  private readonly machineScope: PluginMachineScope | undefined;
   private readonly warn: (message: string) => void;
   private readonly open = new Map<string, ManagedSession>();
   /** The external runtime behind each open session that has one, let go when it closes. */
@@ -381,6 +385,7 @@ export class SessionManager {
     this.sessionAttach = options.sessionAttach;
     this.askObserve = options.askObserve;
     this.runtimes = options.runtimes;
+    this.machineScope = options.machineScope;
     this.warn = options.warn ?? (() => undefined);
     this.runtimeIdle =
       options.runtimeIdle === undefined
@@ -816,6 +821,7 @@ export class SessionManager {
       this.runtimes?.capabilities?.(runtimeId) ?? ETA_HARNESS_CAPABILITIES;
     let activeTier = resolvePluginDeliveryTier({
       capabilities: activeCapabilities,
+      machineScope: meta.machineScope ?? this.machineScope,
     });
     const syncOfferedTools = (): void => {
       tools.names =
@@ -939,7 +945,10 @@ export class SessionManager {
       hostTools: () => tools.names,
       ask: () => sessionAsk,
       onCapabilities: async (next) => {
-        const nextTier = resolvePluginDeliveryTier({ capabilities: next });
+        const nextTier = resolvePluginDeliveryTier({
+          capabilities: next,
+          machineScope: meta.machineScope ?? this.machineScope,
+        });
         const changed =
           nextTier !== activeTier ||
           next.nativeSkills !== activeCapabilities.nativeSkills ||

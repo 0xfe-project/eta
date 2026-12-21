@@ -1,17 +1,10 @@
-/** A plugin's identity and its trip to a daemon: hashing, chunks, and the copy kept there. */
-import { chmodSync, realpathSync, statSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+/** A plugin's identity: content hashing and signature checks. */
+import { chmodSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { pluginChunks, pluginHash, pluginSignature, PluginStore } from "../src";
+import { pluginHash, pluginSignature } from "../src";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -32,13 +25,6 @@ async function tree(files: Record<string, string>): Promise<string> {
     await writeFile(join(root, path), content);
   }
   return root;
-}
-
-function send(root: string, store: PluginStore, hash: string): void {
-  const batches = [...pluginChunks(root)];
-  batches.forEach((files, index) =>
-    store.put(hash, files, index === batches.length - 1),
-  );
 }
 
 describe("a plugin's hash", () => {
@@ -69,9 +55,10 @@ describe("a plugin's hash", () => {
     const plain = pluginHash(root);
     await symlink(join(outside, "secret"), join(root, "leak"));
     expect(pluginHash(root)).toBe(plain);
+    const plainSig = pluginSignature(root);
     await symlink(join(root, "a.txt"), join(root, "link.txt"));
-    const files = [...pluginChunks(root)].flat();
-    expect(files.map((file) => file.path)).toEqual(["a.txt", "link.txt"]);
+    expect(pluginHash(root)).not.toBe(plain);
+    expect(pluginSignature(root)).not.toBe(plainSig);
   });
 
   it("survives a symlink loop", async () => {
@@ -88,74 +75,5 @@ describe("a plugin's signature", () => {
     expect(pluginSignature(root)).toBe(before);
     await writeFile(join(root, "a.txt"), "22");
     expect(pluginSignature(root)).not.toBe(before);
-  });
-});
-
-describe("the copies a daemon keeps", () => {
-  it("rebuilds a plugin that hashes the same, executable bits included", async () => {
-    const root = await tree({ "plugin.json": "{}", "bin/run": "#!/bin/sh\n" });
-    chmodSync(join(root, "bin", "run"), 0o755);
-    const hash = pluginHash(root);
-    const store = new PluginStore(await temp());
-    expect(store.has(hash)).toBe(false);
-    send(root, store, hash);
-    expect(store.has(hash)).toBe(true);
-    expect(pluginHash(store.dir(hash))).toBe(hash);
-    if (process.platform !== "win32") {
-      expect(statSync(join(store.dir(hash), "bin", "run")).mode & 0o111).toBe(
-        0o111,
-      );
-    }
-  });
-
-  it("moves a file larger than a frame in pieces", async () => {
-    const big = "x".repeat(7 * 1024 * 1024);
-    const root = await tree({ big, small: "y" });
-    const hash = pluginHash(root);
-    const batches = [...pluginChunks(root)];
-    expect(batches.length).toBeGreaterThan(2);
-    for (const batch of batches)
-      expect(
-        batch.reduce((sum, file) => sum + file.base64.length, 0),
-      ).toBeLessThan(5 * 1024 * 1024);
-    const store = new PluginStore(await temp());
-    send(root, store, hash);
-    expect(await readFile(join(store.dir(hash), "big"), "utf8")).toBe(big);
-  });
-
-  it("moves an empty plugin file, and an empty file among others", async () => {
-    const root = await tree({ empty: "", "plugin.json": "{}" });
-    const hash = pluginHash(root);
-    const store = new PluginStore(await temp());
-    send(root, store, hash);
-    expect(pluginHash(store.dir(hash))).toBe(hash);
-  });
-
-  it("refuses a copy that does not hash to what it was told", async () => {
-    const root = await tree({ "a.txt": "1" });
-    const store = new PluginStore(await temp());
-    const wrong = "0".repeat(64);
-    expect(() => send(root, store, wrong)).toThrow(/arrived as/);
-    expect(store.has(wrong)).toBe(false);
-  });
-
-  it("refuses a path out of the copy, and a name that is not a hash", async () => {
-    const store = new PluginStore(await temp());
-    const hash = "1".repeat(64);
-    expect(() =>
-      store.put(
-        hash,
-        [
-          {
-            path: "../../evil",
-            executable: false,
-            append: false,
-            base64: "",
-          },
-        ],
-        false,
-      ),
-    ).toThrow(/not a path inside/);
-    expect(() => store.dir("../x")).toThrow(/not a plugin hash/);
   });
 });

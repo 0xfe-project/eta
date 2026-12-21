@@ -21,6 +21,7 @@
  * it is: the machine on the link must be the machine of the session's project, or of the task run
  * the session works for.
  */
+import type { Redaction } from "@eta/client-contracts";
 import type { AssistantMessage, KernelModels, KernelTool } from "@eta/core";
 import type { SessionMeta } from "@eta/server";
 import type { ConversationStore } from "../conversations/store";
@@ -30,7 +31,7 @@ import type { MachineLink } from "./hub";
 import type { MachineStore } from "./store";
 import type { DirectoryTool } from "./uploads";
 import { forwardedOptions } from "@eta/daemon";
-import { withSessionHeader } from "@eta/server";
+import { redactionMiddleware, withSessionHeader } from "@eta/server";
 import { ReceivedDirectories, UploadRefused, Uploads } from "./uploads";
 
 export interface LinkServiceDeps {
@@ -55,6 +56,10 @@ export interface LinkServiceDeps {
   approvals: () => readonly string[];
   /** A daemon's read or write of an MCP server's OAuth state; the credentials are the primary's. */
   mcpCredential: (raw: unknown) => Promise<unknown>;
+  /** Secrets scrubbed on the primary host before a `tool.call` result crosses the link. */
+  redactions?:
+    | ((agentId: string | undefined) => readonly Redaction[])
+    | undefined;
   /** A generation ended: count it. */
   generated: (meta: SessionMeta, message: AssistantMessage) => void;
   warn: (message: string) => void;
@@ -84,6 +89,7 @@ export function serveLink(link: MachineLink, deps: LinkServiceDeps): void {
           cwd: run.cwd,
           agentId: run.agentId,
           conversationId: run.key,
+          machineScope: "remote",
         },
       };
     }
@@ -104,6 +110,7 @@ export function serveLink(link: MachineLink, deps: LinkServiceDeps): void {
         cwd: project.path,
         agentId: found.agentId,
         conversationId: found.conversationId,
+        machineScope: "remote",
       },
     };
   };
@@ -237,12 +244,26 @@ export function serveLink(link: MachineLink, deps: LinkServiceDeps): void {
       }
       received = new ReceivedDirectories(byParameter);
     }
-    return await tool.execute(params.args, {
+    const found = held(params.session);
+    const result = await tool.execute(params.args, {
       turn: 0,
       toolCallId: params.toolCallId,
       signal,
       toolContext: received ?? {},
     });
+    const scrub =
+      deps.redactions === undefined
+        ? undefined
+        : redactionMiddleware(() => deps.redactions!(found?.meta.agentId))
+            .after;
+    return scrub === undefined
+      ? result
+      : await scrub(params.name, params.args, result, {
+          turn: 0,
+          toolCallId: params.toolCallId,
+          signal,
+          toolContext: received ?? {},
+        });
   });
 
   link.peer.onNotify("ask.observe", (raw) => {

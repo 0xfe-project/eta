@@ -3,12 +3,16 @@
  * catalog is every set's, one after another.
  */
 import type { AgentRuntimeInfo } from "@eta/client-contracts";
+import type { KernelTool } from "@eta/core";
 import type { SessionRuntime, SessionRuntimeInput } from "../src/index";
+import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it } from "vitest";
 import {
   composeRuntimes,
   ETA_HARNESS_CAPABILITIES,
+  MemorySessionStore,
   resolvePluginDeliveryTier,
+  SessionManager,
 } from "../src/index";
 
 const info = (id: string): AgentRuntimeInfo =>
@@ -133,5 +137,74 @@ describe("composeRuntimes", () => {
         machineScope: "remote",
       }),
     ).toBe("tier2");
+  });
+
+  it("keeps eta_plugin offered and omits extras.skills on machineScope remote even for capable runtimes", async () => {
+    let captured: SessionRuntimeInput | undefined;
+    let negotiatedTools: readonly string[] = [];
+    let negotiatedPrompt: string | undefined;
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      machineScope: "remote",
+      modelsFor: () => fakeModels([assistantMessage({ content: [] })]),
+      platformFor: () => ({
+        cwd: "/remote/project",
+        home: "/remote",
+        memoryTarget: "/remote/project/.eta/MEMORY.md",
+        memoryExists: false,
+        etaPlatform: {
+          baseline: ["Use Eta Platform rules."],
+          skills: [{ name: "artifact-report", description: "HTML reports." }],
+        },
+      }),
+      runtimeExtrasFor: async () => ({
+        skills: "<available_skills>SHOULD-NOT-APPEAR</available_skills>",
+      }),
+      sessionTools: () => [
+        {
+          name: "eta_plugin",
+          description: "Access Eta plugins.",
+          parameters: { type: "object", properties: {} },
+          execute: async () => ({ content: [{ type: "text", text: "ok" }] }),
+        } as KernelTool,
+      ],
+      runtimes: {
+        capabilities: () => ETA_HARNESS_CAPABILITIES,
+        open: (runtimeInput) => {
+          captured = runtimeInput;
+          return {
+            models: fakeModels([]),
+            delegate: {
+              run: async () => {
+                await runtimeInput.onCapabilities?.(ETA_HARNESS_CAPABILITIES);
+                negotiatedTools = runtimeInput.hostTools();
+                negotiatedPrompt = runtimeInput.agentPrompt();
+                return { status: "completed" as const };
+              },
+            },
+            dispose: async () => undefined,
+          };
+        },
+      },
+    });
+
+    const managed = await manager.create({
+      cwd: "/remote/project",
+      runtime: "claude",
+    });
+    expect(captured).toBeDefined();
+    expect(captured!.hostTools()).toContain("eta_plugin");
+    const promptBefore = captured!.agentPrompt() ?? "";
+    expect(promptBefore).toContain("eta_plugin");
+    expect(promptBefore).toContain("artifact-report");
+    expect(promptBefore).not.toContain("SHOULD-NOT-APPEAR");
+
+    await managed.session.runner.run();
+    expect(negotiatedTools).toContain("eta_plugin");
+    expect(negotiatedPrompt).toContain(
+      "read the full `SKILL.md` on demand via `eta_plugin` `read_skill`",
+    );
+    expect(negotiatedPrompt).not.toContain("SHOULD-NOT-APPEAR");
+    await manager.closeAll();
   });
 });

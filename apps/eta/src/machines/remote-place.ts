@@ -23,7 +23,7 @@ import type {
   ToolSpec,
 } from "@eta/client-contracts";
 import type { KernelModels } from "@eta/core";
-import type { Settings } from "@eta/server";
+import type { SessionMeta, Settings } from "@eta/server";
 import type {
   BackgroundWait,
   EnsureInput,
@@ -61,7 +61,7 @@ export interface RemotePlaceDeps {
   defaults: () => Promise<Settings>;
   /** The product's per-session hooks; not there until the product is made. */
   hooks: () => Required<SessionHooks> | undefined;
-  /** What an agent's sessions load; the files and values go along with the session. */
+  /** What an agent's sessions load; remote sessions route plugins centrally through Host `eta_plugin`. */
   plugins: Plugins;
   /** The primary's home: where the user's own persona cards are. */
   home: string;
@@ -318,10 +318,26 @@ export class RemotePlace implements SessionPlace {
       ? undefined
       : this.#deps.models()?.getModel(identity.provider, identity.modelId);
     // The Composio toolkits are no files, so they are named in the open (an eta agent's are not
-    // sent: its servers come from the plugins' files).
+    // sent). Plugin files and credentials stay strictly on the primary host and run via `eta_plugin`.
     const toolkits = external
       ? this.#deps.plugins.toolkitServersFor(agent.id)
       : [];
+    const remoteMeta: SessionMeta = {
+      id: input.existing ?? "",
+      createdAt: 0,
+      cwd: input.cwd,
+      agentId: agent.id,
+      conversationId: conversation.id,
+      ...(external ? { runtime: agent.runtime } : {}),
+      machineScope: "remote",
+    };
+    const [tools, etaPlatform] = await Promise.all([
+      this.#tools(remoteMeta),
+      this.#deps.plugins.etaPlatformFor(remoteMeta),
+    ]);
+    const redactions = this.#deps.plugins.redactionsFor(agent.id, {
+      machineScope: "remote",
+    });
     const { session } = await link.machine("open", {
       ...(input.existing === null ? {} : { session: input.existing }),
       cwd: input.cwd,
@@ -343,10 +359,10 @@ export class RemotePlace implements SessionPlace {
               id: identity.modelId,
             }),
           }),
-      tools: this.#tools(conversation.id, agent.id, input.cwd),
-      plugins: await this.#deps.plugins.openOn(link, agent.id),
+      tools,
+      ...(etaPlatform === undefined ? {} : { etaPlatform }),
       ...(toolkits.length === 0 ? {} : { mcpServers: toolkits }),
-      redactions: this.#deps.plugins.redactionsFor(agent.id),
+      ...(redactions.length === 0 ? {} : { redactions }),
     });
     if (session !== input.existing) input.created(session);
     mirrors.register(session, machine.id);
@@ -405,27 +421,34 @@ export class RemotePlace implements SessionPlace {
   }
 
   /** What the product adds to this agent's sessions, as the daemon needs to know it. */
-  #tools(conversationId: string, agentId: string, cwd: string): ToolSpec[] {
+  async #tools(meta: SessionMeta): Promise<ToolSpec[]> {
     const hooks = this.#deps.hooks();
     if (hooks === undefined) return [];
     const made = hooks.sessionTools({
-      meta: { id: "", createdAt: 0, cwd, agentId, conversationId },
+      meta,
       session: undefined as never,
     });
-    return made.map((tool: DirectoryTool) => ({
-      name: tool.name,
-      ...(tool.description === undefined
-        ? {}
-        : { description: tool.description }),
-      parameters: (tool as { parameters?: unknown }).parameters ?? {
-        type: "object",
-        properties: {},
-      },
-      // A directory it takes is read on the daemon's machine and sent (`uploads.ts`).
-      ...(tool.directories === undefined
-        ? {}
-        : { directories: [...tool.directories] }),
-    }));
+    const specs: ToolSpec[] = [];
+    for (const tool of made as (DirectoryTool & {
+      refresh?: () => Promise<void>;
+    })[]) {
+      await tool.refresh?.();
+      specs.push({
+        name: tool.name,
+        ...(tool.description === undefined
+          ? {}
+          : { description: tool.description }),
+        parameters: (tool as { parameters?: unknown }).parameters ?? {
+          type: "object",
+          properties: {},
+        },
+        // A directory it takes is read on the daemon's machine and sent (`uploads.ts`).
+        ...(tool.directories === undefined
+          ? {}
+          : { directories: [...tool.directories] }),
+      });
+    }
+    return specs;
   }
 
   /** The persona cards the user keeps here; the built-in ones are on every machine already. */

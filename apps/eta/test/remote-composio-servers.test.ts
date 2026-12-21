@@ -43,7 +43,7 @@ async function opened(runtime: "eta" | "codex", servers: SessionMcpServer[]) {
     defaults: async () => ({}),
     hooks: () => undefined,
     plugins: {
-      openOn: async () => [],
+      etaPlatformFor: async () => undefined,
       redactionsFor: () => [{ value: KEY, label: "[secret composio api key]" }],
       toolkitServersFor: () => servers,
     } as unknown as Plugins,

@@ -1105,6 +1105,8 @@ export function createProduct(options: {
           if (later.mcp === undefined) throw new Error("the host is starting");
           return await later.mcp.relay(raw);
         },
+        redactions: (agentId) =>
+          later.plugins?.etaPluginRedactionsFor(agentId) ?? [],
         generated,
         warn,
       }),
@@ -1157,6 +1159,44 @@ export function createProduct(options: {
     warn,
     fetchFn: mcp.refreshFetch,
     runtimeCapabilities: options.runtimeCapabilities,
+    machineScopeFor: (meta) => {
+      if (meta.machineScope !== undefined) return meta.machineScope;
+      if (meta.id !== "") {
+        const machineId =
+          conversations.ofSession(meta.id)?.machineId ??
+          runRows.bySession(meta.id)?.machineId;
+        if (machineId != null)
+          return machines.get(machineId)?.kind === "daemon"
+            ? "remote"
+            : "primary";
+      }
+      if (meta.agentId !== undefined) {
+        const pinned = agents.get(meta.agentId)?.machineId;
+        if (pinned != null)
+          return machines.get(pinned)?.kind === "daemon" ? "remote" : "primary";
+      }
+      const owner = ownerOf(meta.conversationId, taskOfRun);
+      if (owner?.kind === "conversation") {
+        const conversation = conversations.get(owner.conversationId);
+        const project =
+          conversation === undefined
+            ? undefined
+            : projects.get(conversation.projectId);
+        if (project !== undefined)
+          return machines.get(project.machineId)?.kind === "daemon"
+            ? "remote"
+            : "primary";
+      } else if (owner?.kind === "task" && owner.taskId !== undefined) {
+        const task = taskRows.get(owner.taskId);
+        const project =
+          task?.projectId == null ? undefined : projects.get(task.projectId);
+        if (project !== undefined)
+          return machines.get(project.machineId)?.kind === "daemon"
+            ? "remote"
+            : "primary";
+      }
+      return "primary";
+    },
   });
   later.plugins = plugins;
   const storedSecrets = hostSecrets(

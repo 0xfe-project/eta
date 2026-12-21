@@ -2,7 +2,7 @@
 
 Plugins give agents skills and MCP servers, in the format [Agent Plugins 1.0.0](https://agent-plugins.org): a `plugin.json` at the root, with `skills/<name>/SKILL.md` and `mcp.json` in fixed locations. eta's private data lives in `extensions["tech.0xfe.eta"]`; clients that do not recognize this extension load it as an ordinary plugin.
 
-The code is in `apps/daemon/src/plugin-*.ts` (reading, startup, and file sync shared by the main node and the daemon) and `apps/eta/src/plugins/` (sources, configuration, tools, wire). Field validation is a pure function in `packages/client-contracts/src/plugin-fields.ts`, shared by the host and the frontend; the host's result is authoritative.
+The code is in `apps/daemon/src/plugin-*.ts` (reading, hashing, and startup helpers shared by the main node and the daemon) and `apps/eta/src/plugins/` (sources, configuration, tools, wire). Field validation is a pure function in `packages/client-contracts/src/plugin-fields.ts`, shared by the host and the frontend; the host's result is authoritative.
 
 ## Chat channel adapters
 
@@ -88,14 +88,14 @@ When config is no longer valid after an upgrade, fall back to pending configurat
 
 A plugin also has one global switch (table `plugin_disabled`, default on; `plugins.setEnabled`). Off, `Plugins.#split` leaves it out for every agent, so `skillDirsFor`, `runtimeExtrasFor`, `mcpSourcesFor` and `stampOf` all see nothing of it, whatever the agent enabled; it applies at read time and open sessions reopen. On does not enable it for an agent: each agent's own choice (`agent_plugin`) is never touched by the switch. An off plugin stays installed with its values; removing its git source clears the switch.
 
-| Runtime             | Skill                                                                                        | MCP                                                              |
-| ------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Built-in kernel     | Directory wired into `skillDirsFor`, included in the skills block of the system prompt       | `McpHost`, source `plugin:<plugin>` (main node only)             |
-| Claude Code         | `--plugin-dir` natively loads a generated directory containing only valid skills             | oar's `mcpServers`                                               |
-| Codex, OpenCode, Pi | Name, description, and path written into the system prompt; the agent reads the files itself | oar's `mcpServers`                                               |
-| Tier-2 / restricted | Omitted from system prompt; read on demand via Host `eta_plugin` (`list`, `read_skill`)      | Proxied on the Host via `eta_plugin` (`list_tools`, `call_tool`) |
+| Runtime                | Skill                                                                                        | MCP                                                              |
+| ---------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Built-in kernel        | Directory wired into `skillDirsFor`, included in the skills block of the system prompt       | `McpHost`, source `plugin:<plugin>` (main node only)             |
+| Claude Code            | `--plugin-dir` natively loads a generated directory containing only valid skills             | oar's `mcpServers`                                               |
+| Codex, OpenCode, Pi    | Name, description, and path written into the system prompt; the agent reads the files itself | oar's `mcpServers`                                               |
+| Tier-2 / remote Daemon | Omitted from system prompt; read on demand via Host `eta_plugin` (`list`, `read_skill`)      | Proxied on the Host via `eta_plugin` (`list_tools`, `call_tool`) |
 
-Plugin delivery selects Tier 1 vs Tier 2 from each runtime adapter's explicit capability declaration (`nativeSkills`, `nativeMcp`, `supportsHttpMcp`, plus dynamic ACP `initialize` negotiation for `sessionCapabilities.systemPrompt` and `mcpCapabilities.http`). Tier-1 primary-host sessions (`eta` and capable local OAR runtimes) never mount `eta_plugin`. Tier-2 sessions mount `eta_plugin` on Eta's Host MCP with a dynamic one-line-per-item index description refreshed via `notifications/tools/list_changed`, strict path-traversal and symlink containment on `read_skill`, and Host-side `McpManager` proxying so credentials never leave the Host.
+Plugin delivery selects Tier 1 vs Tier 2 from each runtime adapter's explicit capability declaration (`nativeSkills`, `nativeMcp`, `supportsHttpMcp`, plus dynamic ACP `initialize` negotiation for `sessionCapabilities.systemPrompt` and `mcpCapabilities.http`) and the session's `machineScope` (`"primary"` vs `"remote"`). Tier-1 primary-host sessions (`eta` and capable local OAR runtimes) never mount `eta_plugin`. Tier-2 sessions — including **all** remote Daemon sessions (Daemon `eta`, OAR, and ACP) — mount `eta_plugin` on Eta's Host MCP (or proxy it back to the primary host over `tool.call`) with a dynamic one-line-per-item index description refreshed via `notifications/tools/list_changed`, strict path-traversal and symlink containment on `read_skill`, and Host-side `McpManager` proxying so credentials never leave the Host.
 
 Claude Code cannot use the plugin directory directly: `--plugin-dir` treats it as a Claude plugin, runs its `hooks/`, and loads its `commands/`, which eta does not support. The generated directory is at `<dataDir>/plugin-runtime/claude/<content hash>/<plugin name>/skills/`, containing symlinks to valid skills.
 
@@ -106,15 +106,18 @@ Both go through one resolution, `resolvePluginServers` in `apps/daemon/src/plugi
 
 The server name is built by `sessionServerName`: both `<plugin>` and `<server>` have invalid characters (outside `[\w-]`) replaced with `_`. When the two normalized names match (case-insensitively) and are not reserved (`eta`, `composio`, or the `Object.prototype` names OAR refuses: `__proto__`, `__defineGetter__`, `__defineSetter__`, `__lookupGetter__`, `__lookupSetter__`), the repeated segment is omitted and the name is `<plugin>` (e.g. `firecrawl` + `firecrawl` → `firecrawl`, `google-drive` + `google-drive` → `google-drive`); otherwise it is `<plugin>-<server>` (e.g. `eta` + `eta` → `eta-eta`, `composio` + `composio` → `composio-composio`). Two servers can end up with one name (`a-b` + `c` and `a` + `b-c`, `a-b` + `a-b` and `a` + `b`, or two that differ only where `_` replaced something): in a session of an agent that has both enabled, the first in plugin-name order keeps it and the later is left out, with a warning. The settings page checks the installed plugins against each other and puts the clash in the later one's `reports`, saying it is skipped where both are enabled.
 
-`PLUGIN_ROOT` and `PLUGIN_DATA` are set by eta and override environment variables with the same names. `PLUGIN_DATA` is at `<dataDir>/plugins/data/<name>`, retained across plugin updates, with separate copies for the main node and the daemon.
+`PLUGIN_ROOT` and `PLUGIN_DATA` are set by eta and override environment variables with the same names. `PLUGIN_DATA` lives strictly on the primary host at `<dataDir>/plugins/data/<name>` and is retained across plugin updates.
 
 When config or files change, the session's stamp changes with it (`<name>@<content hash>:<config save time>`), and affected sessions reopen on next open.
 
 ## Other machines
 
-When a session is opened on a daemon, `RemotePlace` first uses `machine.pluginHave` to ask which content hashes it lacks, then sends files in chunks with `machine.pluginPut` (each batch no larger than one frame, symlinks followed, anything outside the plugin root skipped); the daemon places them in `<dataDir>/plugins/store/<hash>/` only after verifying the hashes.
+Remote Daemons follow a **zero-copy policy**: neither built-in `Eta Platform` nor user-installed plugins are copied onto remote Daemon disks, and plugin `.env` secrets, HTTP headers, `level: "none"` config secrets, Cursor credentials, and OAuth tokens never leave the primary host.
 
-`machine.open` includes `plugins` (hashes and the values for each server) and `redactions`. These live only in daemon memory, are injected when the server starts, and are never written to disk. The values are sent whatever runtime the agent is on: an external runtime and eta's own loop (through the daemon's `McpHost`, see [MCP](mcp.md)) both start the servers on the daemon's machine.
+- All remote Daemon sessions (Daemon `eta`, OAR, and ACP) run in Tier 2 (`machineScope: "remote"`). `eta_plugin` (`list`, `read_skill`, `list_tools`, `call_tool`) executes centrally on the primary host over the existing Daemon↔Host `tool.call` proxy.
+- `machine.open` sends pathless `etaPlatform` (baseline rules + skill manifest pointing to `eta_plugin` `read_skill`) so `<platform>` carries no dead host-only filesystem paths.
+- `pluginChunks` syncing and `PluginStore` are retired; `machine.pluginHave` and `machine.pluginPut` remain only as zero-write no-ops for rolling-upgrade wire compatibility with older hosts.
+- Only virtual Composio toolkit servers (`OpenSessionArgs.mcpServers` on external runtimes) and `level: "file"` redactions authorized for that session are passed over the link; Daemon-local workspace tools and Daemon-local `~/.eta/mcp.json` / `<cwd>/.mcp.json` continue running directly on the Daemon.
 
 ## Agent reads config
 
@@ -137,7 +140,7 @@ Every read of `file` or `value` writes an audit entry (`plugin_audit`: session, 
 
 ## Redaction
 
-Before tool results and progress updates enter the model and journal, the built-in kernel replaces known secrets with `[secret <plugin>.<field>]` (`redactionMiddleware`, installed on both the main node and the daemon). The scope is all secrets saved by all plugins, except those this agent can read with `value`.
+Before tool results and progress updates enter the model and journal, the built-in kernel replaces known secrets with `[secret <plugin>.<field>]` (`redactionMiddleware`). On the primary host, the scope is all secrets saved by all plugins except those this agent can read with `value`; `tool.call` results returning to a remote daemon are scrubbed on the primary host with `etaPluginRedactionsFor` before crossing the link. On a remote daemon, `redactionMiddleware` only receives virtual toolkit secrets and `level: "file"` config secrets authorized for that session, so host-only plugin secrets never enter daemon memory.
 
 This is only a safeguard against accidents: it matches exact text, cannot catch values encoded by scripts, and ignores values shorter than 4 characters. eta cannot see or control tool output inside external runtimes.
 

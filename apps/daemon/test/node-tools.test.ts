@@ -1,5 +1,7 @@
 import type { OpenSessionArgs, RunOutcome } from "@eta/client-contracts";
 import type { ClientFrame, ServerFrame } from "@eta/client-wire-proto";
+import { Buffer } from "node:buffer";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,9 +27,11 @@ async function scratch(): Promise<string> {
 function connectPrimary(
   node: DaemonNode,
   seenTools: string[][],
+  seenSystem?: string[],
 ): {
   open: (args: OpenSessionArgs) => Promise<{ session: string }>;
   run: (session: string, text: string) => Promise<RunOutcome>;
+  callMachine: <T>(action: string, args: unknown) => Promise<T>;
   close: () => void;
 } {
   let daemonPeer!: Peer;
@@ -67,10 +71,11 @@ function connectPrimary(
   primaryPeer.handle("model.stream", async (raw, { signal, emit }) => {
     const params = raw as {
       model: { provider: string; id: string };
-      context: { tools?: { name: string }[] };
+      context: { tools?: { name: string }[]; systemPrompt?: string };
       options?: Record<string, unknown>;
     };
     seenTools.push((params.context.tools ?? []).map((tool) => tool.name));
+    seenSystem?.push(params.context.systemPrompt ?? "");
     const model = models.getModel(params.model.provider, params.model.id)!;
     const stream = models.streamSimple(model, params.context as never, {
       ...params.options,
@@ -111,6 +116,7 @@ function connectPrimary(
     open: (args) => callMachine<{ session: string }>("open", args),
     run: async (session, text) =>
       (await primaryPeer.call("run", { session, text })) as RunOutcome,
+    callMachine,
     close: () => attached.close(),
   };
 }
@@ -217,5 +223,80 @@ describe("daemon session web_search / web_fetch pin repair", () => {
 
     primary2.close();
     await node2.close();
+  });
+
+  it("treats pluginHave/pluginPut as zero-write no-ops and renders etaPlatform without host paths", async () => {
+    const dataDir = await scratch();
+    const cwd = await scratch();
+    const seenTools: string[][] = [];
+    const seenSystem: string[] = [];
+
+    const baseModel = fakeModels([]).getModel("fake", "fake-model")!;
+    const modelSpec = modelSpecOf(baseModel, {
+      provider: "fake",
+      id: "fake-model",
+    });
+
+    const node = new DaemonNode({
+      dataDir,
+      home: dataDir,
+      version: "test",
+      warn: () => undefined,
+    });
+    await node.start();
+    const primary = connectPrimary(node, seenTools, seenSystem);
+
+    const hash = "a".repeat(64);
+    expect(await primary.callMachine("pluginHave", { hashes: [hash] })).toEqual(
+      { missing: [] },
+    );
+    expect(
+      await primary.callMachine("pluginPut", {
+        hash,
+        files: [
+          {
+            path: "plugin.json",
+            executable: false,
+            append: false,
+            base64: Buffer.from("{}").toString("base64"),
+          },
+        ],
+        done: true,
+      }),
+    ).toEqual({});
+    expect(existsSync(join(dataDir, "plugins"))).toBe(false);
+
+    const { session } = await primary.open({
+      cwd,
+      title: "Platform check",
+      agentId: "agent-1",
+      conversationId: "conv-1",
+      model: "fake:fake-model",
+      modelSpec,
+      agentPrompt: "You are Ada.",
+      stamp: "v1",
+      tools: [
+        {
+          name: "eta_plugin",
+          description: "Access Eta plugins.",
+          parameters: { type: "object", properties: {} },
+        },
+      ],
+      etaPlatform: {
+        baseline: ["Always verify."],
+        skills: [{ name: "artifact-report", description: "HTML reports." }],
+      },
+    });
+    const outcome = await primary.run(session, "hello");
+    expect(outcome.status).toBe("completed");
+    expect(seenSystem[0]).toContain("Always verify.");
+    expect(seenSystem[0]).toContain("artifact-report");
+    expect(seenSystem[0]).toContain("eta_plugin");
+    expect(seenSystem[0]).toContain("read_skill");
+    expect(seenSystem[0]).not.toContain("/unpacked/");
+    expect(seenSystem[0]).not.toContain("builtin-plugins");
+
+    primary.close();
+    await node.close();
   });
 });

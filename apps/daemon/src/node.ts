@@ -41,7 +41,6 @@ import type {
   Socket,
 } from "@eta/server";
 import type { Peer } from "./link/peer";
-import type { ActivePlugin } from "./plugin-launch";
 import { Buffer } from "node:buffer";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
@@ -71,13 +70,7 @@ import { Context } from "cordis";
 import { relayAuthProviderFor } from "./mcp-auth";
 import { McpHost } from "./mcp-host";
 import { ModelCatalog, remoteModels } from "./models";
-import { PluginStore } from "./plugin-files";
-import {
-  pluginMcpSources,
-  runtimeExtras,
-  withSessionServers,
-} from "./plugin-launch";
-import { loadPlugin } from "./plugin-package";
+import { withSessionServers } from "./plugin-launch";
 import { Reports } from "./reports";
 import { lastSeq, runAndWait, waitBackground } from "./run";
 import { TerminalSet } from "./terminal/set";
@@ -127,9 +120,9 @@ interface Opening {
   stamp: string;
   tools: readonly ToolSpec[];
   cards: PersonaCard[];
-  /** The agent's plugins, read from this machine's copies. */
-  plugins: ActivePlugin[];
-  /** The servers the primary named for an external runtime, beyond the plugins'. */
+  /** Built-in `Eta Platform` baseline rules and skill manifest forwarded from the primary (no Host paths). */
+  etaPlatform: OpenSessionArgs["etaPlatform"];
+  /** The servers the primary named for an external runtime (e.g. Composio toolkits). */
   servers: readonly SessionMcpServer[];
   redact: readonly Redaction[];
 }
@@ -167,10 +160,8 @@ export class DaemonNode {
   readonly #runtimes: ListedRuntimes;
   /** This machine's `~/.eta/acp.json`, as the primary's settings page edits it. */
   readonly #acp: AcpAdmin | undefined;
-  /** MCP for the sessions on eta's own loop; its OAuth credentials are the primary's. */
+  /** MCP for the sessions on eta's own loop (`~/.eta/mcp.json`, `<cwd>/.mcp.json`); OAuth credentials are the primary's. */
   readonly #mcp: McpHost;
-  /** The plugins the primary sent, by contents. */
-  readonly #plugins: PluginStore;
   /** This machine's directories, answered here (`@eta/places`), as the primary answers its own. */
   readonly #places: Places;
   /** The openings the primary sent, by `conversation:agent`; read when a session opens. */
@@ -209,7 +200,6 @@ export class DaemonNode {
       warn,
     });
     const home = options.home ?? homedir();
-    this.#plugins = new PluginStore(join(options.dataDir, "plugins", "store"));
     this.#places = options.places ?? new Places({ home, os: platform() });
     // Use the same home this node advertises to the primary.
     this.#skillFiles = new SkillFiles(this.#places.rules.home);
@@ -232,18 +222,11 @@ export class DaemonNode {
       // Credentials are the primary's: a token this machine refreshes is saved there.
       authProviderFor: relayAuthProviderFor(() => this.#peer),
       fetch: options.mcpFetch ?? createRefreshDedupingFetch(),
-      // The plugins the primary opened this agent's session in this conversation with, and the
-      // values it sent for their servers; nothing for the status page, which is the primary's.
-      pluginSources: ({ agentId, conversationId }) => {
-        if (conversationId === undefined) return [];
-        const opening = this.#openings.get(keyOf(conversationId, agentId));
-        if (opening === undefined || opening.plugins.length === 0) return [];
-        return pluginMcpSources(opening.plugins, options.dataDir, warn);
-      },
       manager: options.mcp,
     });
     this.#manager = new SessionManager({
       store: this.#store,
+      machineScope: "remote",
       // Built-in and community OAR runtimes (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok
       // Build, Qwen Code, Qoder, CodeBuddy Code, Devin, DeepSeek Harness, Factory Droid, Kimi Code,
       // Muse Code, Bottega, MiniMax Code, Bub, Cybion, Dim, fx, Mister Morph, oi, Mistral Vibe): an
@@ -256,18 +239,19 @@ export class DaemonNode {
           catalog: this.#catalog,
           peer: () => this.#peer,
         }),
-      // The realm and the platform briefing of eta's own loop, as the primary gives its own
-      // sessions (`@eta/server`'s `platformFor`): scripts run on this machine, in the session's
-      // directory here. The config line is left out: the providers are the primary's.
+      // The realm and the platform briefing, as the primary gives its own sessions (without the
+      // config line: the providers are the primary's). Includes the primary-forwarded `Eta Platform`
+      // baseline + manifest without Host filesystem paths for both eta and external runtimes.
       platformFor: (meta) => {
-        if (meta.runtime !== undefined) return undefined;
         const target = join(meta.cwd, ".eta", "MEMORY.md");
+        const etaPlatform = this.#openingOf(meta)?.etaPlatform;
         return {
           cwd: meta.cwd,
           home,
           sessionDir: join(options.dataDir, "sessions", meta.id),
           memoryTarget: target,
           memoryExists: existsSync(target),
+          ...(etaPlatform === undefined ? {} : { etaPlatform }),
         };
       },
       // The project's memory is read here, where the project is; nothing extracts to it yet.
@@ -283,25 +267,16 @@ export class DaemonNode {
         return await renderSkillsBlock({
           cwd: meta.cwd,
           home,
-          extraDirs: this.#skillDirsOf(meta),
           warn,
         });
       },
-      // `import "mcp:<server>"` in eta's own loop: the agent's plugins, the user's file and the
-      // project's, as on the primary. A server starts on this machine, with the session.
+      // `import "mcp:<server>"` in eta's own loop: daemon-local user and project files only.
+      // Plugin MCP servers run centrally on the primary host via `eta_plugin`.
       mcpFor: (meta) => this.#mcp.sessionMcp(meta),
-      // The agent's plugins, then what the primary named beyond them (its Composio toolkits).
+      // Non-plugin servers the primary named directly (e.g. Composio toolkits on external runtimes).
       runtimeExtrasFor: async (meta) => {
         const opening = this.#openingOf(meta);
-        return withSessionServers(
-          await runtimeExtras(opening?.plugins ?? [], {
-            dataDir: options.dataDir,
-            runtime: meta.runtime,
-            warn,
-          }),
-          opening?.servers ?? [],
-          warn,
-        );
+        return withSessionServers({}, opening?.servers ?? [], warn);
       },
       toolMiddleware: ({ meta }) => [
         redactionMiddleware(() => this.#openingOf(meta)?.redact ?? []),
@@ -662,31 +637,6 @@ export class DaemonNode {
     return this.#openings.get(keyOf(meta.conversationId, meta.agentId));
   }
 
-  #skillDirsOf(meta: SessionMeta): string[] {
-    return (this.#openingOf(meta)?.plugins ?? []).flatMap(({ plugin }) =>
-      plugin.skills.map((skill) => skill.dir),
-    );
-  }
-
-  /** The plugins an open names, from the copies kept here; one that cannot be read is left out. */
-  async #openedPlugins(args: OpenSessionArgs): Promise<Opening["plugins"]> {
-    const opened: Opening["plugins"] = [];
-    for (const { name, hash, servers } of args.plugins ?? []) {
-      try {
-        opened.push({
-          plugin: await loadPlugin(this.#plugins.dir(hash)),
-          hash,
-          config: servers,
-        });
-      } catch (error) {
-        this.#warn(
-          `[eta-daemon] plugin ${name} is not usable: ${messageOf(error)}`,
-        );
-      }
-    }
-    return opened;
-  }
-
   /* ------------------------------------------------------------ machine.* */
 
   #register(wire: WireService): (() => void)[] {
@@ -718,13 +668,9 @@ export class DaemonNode {
             Bun.which(command, { PATH: process.env.PATH ?? "" }) !== null,
         ),
       }),
-      pluginHave: ({ hashes }) => ({
-        missing: hashes.filter((hash) => !this.#plugins.has(hash)),
-      }),
-      pluginPut: ({ hash, files, done }) => {
-        this.#plugins.put(hash, files, done);
-        return {};
-      },
+      // Rolling-upgrade wire-compatibility no-ops: zero plugin files are written to daemon disk.
+      pluginHave: () => ({ missing: [] }),
+      pluginPut: () => ({}),
       config: async ({ session }) => {
         const { managed } = await this.#service().open(session);
         const config = managed.session.kernel.config;
@@ -790,7 +736,7 @@ export class DaemonNode {
       stamp: args.stamp,
       tools: args.tools,
       cards: external ? [] : ((args.personaCards ?? []) as PersonaCard[]),
-      plugins: await this.#openedPlugins(args),
+      etaPlatform: args.etaPlatform,
       servers: args.mcpServers ?? [],
       redact: args.redactions ?? [],
     });
