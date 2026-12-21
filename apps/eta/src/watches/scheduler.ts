@@ -42,6 +42,7 @@ import {
   runWatchRealm,
   validateEsmWatchMachine,
 } from "./realm";
+import { timerFiredPatch } from "./timer";
 import {
   decideWatch,
   validateWatchMachine,
@@ -242,6 +243,7 @@ export class WatchScheduler {
     const now = this.#now();
     let concerned = 0;
     for (const watch of this.#deps.store.recover()) {
+      if (watch.mode !== "declarative") continue;
       let spec: WatchProbeSpec;
       try {
         const machine = machineOfWatch(watch);
@@ -338,6 +340,11 @@ export class WatchScheduler {
       return;
     }
     const now = this.#now();
+    if (watch.mode === "timer") {
+      if (watch.nextCheckAt > now && watch.expiresAt > now) return;
+      this.#end(watch, "woken", timerFiredPatch(watch, now, HISTORY_KEPT));
+      return;
+    }
     if (watch.expiresAt <= now) {
       this.#end(watch, "timed_out", {});
       return;

@@ -119,9 +119,9 @@ export interface TaskActor {
 }
 
 /**
- * What a `declarative`, `esm`, or `event` watch ran as.
+ * What a `declarative`, `esm`, `event`, or `timer` watch ran as.
  */
-export type TaskWatchMode = "declarative" | "esm" | "event";
+export type TaskWatchMode = "declarative" | "esm" | "event" | "timer";
 
 /** Where a watch stands: waiting (`active`) or one of its endings. */
 export type TaskWatchStatus =
@@ -685,7 +685,7 @@ export interface TaskWatchEntry {
   wokeExecutor?: boolean | undefined;
 }
 
-const WATCH_MODES: readonly string[] = ["declarative", "esm", "event"];
+const WATCH_MODES: readonly string[] = ["declarative", "esm", "event", "timer"];
 
 /** A `watch` entry's `data` read, or undefined when it is not one this reader knows. */
 export function watchEntry(

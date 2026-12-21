@@ -310,6 +310,7 @@ describe("etaRpcSchema type contracts", () => {
     // @ts-expect-error memory.inspect for project scope requires projectId, not agentId
     void typedRpc("memory", "inspect", { scope: "project", agentId: "a1" });
 
+    expect(CONVERSATION_ACTIONS).toContain("cancelWatch");
     expect(MCP_ACTIONS).toContain("servers");
     expect(MEMORY_ACTIONS).toContain("inspect");
     expect(USAGE_ACTIONS).toContain("query");
@@ -360,6 +361,7 @@ describe("etaRpcSchema type contracts", () => {
         expect(kind === "query" || kind === "mutation").toBe(true);
       }
     }
+    expect(RPC_METHOD_KINDS.conversations.cancelWatch).toBe("mutation");
     expect(RPC_METHOD_KINDS.usage.query).toBe("query");
     expect(RPC_METHOD_KINDS.memory.inspect).toBe("query");
     expect(RPC_METHOD_KINDS.memory.setSettings).toBe("mutation");

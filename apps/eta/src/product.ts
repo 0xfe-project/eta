@@ -1252,11 +1252,14 @@ export function createProduct(options: {
     warn,
   });
 
+  // External waits (#1285, #1079): created early so `conversations.<id>` can push live watch lists.
+  const watchStore = new WatchStore(db);
   const memberPending = new MemberPending();
   const targets = new ConversationTargets({
     conversations,
     timeline,
     pending: memberPending,
+    watches: watchStore,
   });
   const created = (id: string): void => targets.add(id);
 
@@ -1581,7 +1584,6 @@ export function createProduct(options: {
   const memoryGovernanceSettings = new SettingStore(db);
   // External waits (#1285, #1079): the host checks them with the read-only adapters from the
   // machine a watch was made on, and dispatches ends by `ownerKind` (TaskRunner vs conversations).
-  const watchStore = new WatchStore(db);
   const watchProbe = (
     spec: Parameters<ReturnType<typeof adapterProbe>>[0],
     machineId: string | null,
@@ -2996,6 +2998,7 @@ export function createProduct(options: {
             attachments,
             targets,
             pending: memberPending,
+            watches: conversationWatches,
             search,
             skillsForConversation: async (conversation) => {
               const project = projects.get(conversation.projectId);

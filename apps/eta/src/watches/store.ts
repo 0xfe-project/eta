@@ -21,7 +21,7 @@ import type { Database } from "bun:sqlite";
 
 export type WatchOwnerKind = "task" | "conversation" | "routine";
 
-type WatchMode = "declarative" | "esm" | "event";
+type WatchMode = "declarative" | "esm" | "event" | "timer";
 
 type WatchStatus = "active" | "woken" | "timed_out" | "failed" | "cancelled";
 
