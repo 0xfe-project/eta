@@ -123,6 +123,92 @@ describe("skill file management in isolated homes", () => {
     expect(broken.text).toBe("---\n[bad yaml\n---\n");
     await call("save", { skill: "other", text: raw, version: broken.version });
   });
+  it("previews only the manifest of a personal installer link and rejects mutations", async () => {
+    const root = join(home, ".agents/skills");
+    const bundle = await mkdtemp(join(tmpdir(), "eta-app-bundle-"));
+    try {
+      await mkdir(root, { recursive: true });
+      await writeFile(join(bundle, "SKILL.md"), raw);
+      await writeFile(join(bundle, "private.txt"), "private");
+      const pointer = join(home, "installer");
+      await symlink(bundle, pointer, "dir");
+      await symlink(pointer, join(root, "demo"), "dir");
+      expect((await call("list", {})).entries).toMatchObject([
+        {
+          path: "demo",
+          kind: "directory",
+          description: "works",
+          writable: false,
+          diagnostics: [],
+        },
+      ]);
+      const opened = await call("open", { skill: "demo" });
+      expect(opened.writable).toBe(false);
+      const { detail } = opened;
+      expect(
+        (await call("directory", { detail, path: "" })).entries,
+      ).toMatchObject([{ path: "SKILL.md", kind: "file" }]);
+      const content = await call("read", { detail, path: "SKILL.md" });
+      if (content.kind !== "text") throw new Error("expected manifest");
+      expect(content.text).toBe(raw);
+      for (const path of ["private.txt", "../SKILL.md"])
+        await expect(call("read", { detail, path })).rejects.toThrow(
+          "outside_skill",
+        );
+      const args = { skill: "demo", version: content.version };
+      await expect(call("save", { ...args, text: raw })).rejects.toThrow(
+        "link_refused",
+      );
+      await expect(call("planDelete", { skill: "demo" })).rejects.toThrow(
+        "link_refused",
+      );
+      await expect(call("delete", args)).rejects.toThrow("link_refused");
+      expect(await readFile(join(bundle, "SKILL.md"), "utf8")).toBe(raw);
+      location = { home, scope: "project", projectPath: home };
+      await expect(call("open", { skill: "demo" })).rejects.toThrow(
+        "link_refused",
+      );
+      expect((await call("list", {})).entries[0]?.kind).toBe("blocked");
+      location = { home, scope: "personal" };
+      await rm(pointer);
+      await expect(call("directory", { detail, path: "" })).rejects.toThrow(
+        "skill_files:changed",
+      );
+      await expect(call("open", { skill: "demo" })).rejects.toThrow(
+        "skill_files:link_refused",
+      );
+      await symlink(home, pointer, "dir");
+      await expect(call("read", { detail, path: "SKILL.md" })).rejects.toThrow(
+        "changed",
+      );
+    } finally {
+      await rm(bundle, { recursive: true, force: true });
+    }
+  });
+  it("keeps missing entries and missing linked manifests scoped to the displayed path", async () => {
+    const root = join(home, ".agents/skills");
+    await mkdir(root, { recursive: true });
+    await expect(call("open", { skill: "demo" })).rejects.toThrow(
+      "skill_files:missing_skill",
+    );
+    const bundle = join(home, "private-bundle");
+    await mkdir(bundle);
+    await symlink(bundle, join(root, "demo"), "dir");
+    await expect(call("open", { skill: "demo" })).rejects.toThrow(
+      new Error(`skill_files:link_refused: ${join(root, "demo")}`),
+    );
+  });
+  it("does not follow a linked manifest inside a linked directory", async () => {
+    const root = join(home, ".agents/skills");
+    await mkdir(root, { recursive: true });
+    await writeFile(join(home, "other"), raw);
+    await symlink(join(home, "other"), join(home, "SKILL.md"), "file");
+    await symlink(home, join(root, "demo"), "dir");
+    expect((await call("list", {})).entries[0]?.kind).toBe("blocked");
+    await expect(call("open", { skill: "demo" })).rejects.toThrow(
+      "link_refused",
+    );
+  });
   it("rejects traversal, root/internal/outbound/dangling links without affecting unrelated skills", async () => {
     const { detail } = await setup();
     for (const skill of ["..", "/tmp/x", "a/b", "a\\b", "", "CON"])

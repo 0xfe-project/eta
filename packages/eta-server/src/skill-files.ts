@@ -190,10 +190,33 @@ function validate(text: string, path: string) {
     fail("invalid_skill", parsed.diagnostics.join("; ") || path);
   return parsed;
 }
+/** A personal installer may link to an app bundle. Grant access to its manifest only,
+ * never to the surrounding directory or to another link inside it. */
+async function linkedManifest(skill: string, expectedTarget?: string) {
+  try {
+    if (!(await lstat(skill)).isSymbolicLink()) fail("link_refused", skill);
+    const target = await realpath(skill);
+    if (expectedTarget !== undefined && target !== expectedTarget)
+      fail("changed", skill);
+    const path = join(target, "SKILL.md");
+    const info = await lstat(path);
+    if (!info.isFile() || info.nlink !== 1) fail("link_refused", skill);
+    const { data, version } = await bytes(path, LIMIT.textBytes);
+    const text = textOf(data);
+    if (text.includes("\0")) fail("invalid_skill", skill);
+    const parsed = metadata(text, join(skill, "SKILL.md"));
+    if (!parsed.valid || !parsed.preview) fail("invalid_skill", skill);
+    return { target, parsed, text, version, size: data.length };
+  } catch {
+    // Do not expose an installer's external target in filesystem errors.
+    fail(expectedTarget === undefined ? "link_refused" : "changed", skill);
+  }
+}
 interface Detail {
   root: string;
   skill: string;
   identity: string;
+  linkedTarget?: string;
   entries: Set<string>;
   images: Map<string, number>;
   touched: number;
@@ -238,7 +261,13 @@ export class SkillFiles {
       action === "list" || action === "create",
     );
     if (action === "list")
-      return this.#list(base, root, exists, args.offset ?? 0);
+      return this.#list(
+        base,
+        root,
+        exists,
+        args.offset ?? 0,
+        location.scope === "personal",
+      );
     if (action === "create")
       return this.#create(base, root, args.skill, args.text);
     if (!exists) fail("missing_root", root);
@@ -248,13 +277,22 @@ export class SkillFiles {
     }
     if (action === "open") {
       const skill = join(root, childName(args.skill));
-      await this.#skill(base, skill);
-      // Entries without SKILL.md are containers/legacy sources, not deletable skills.
-      const info = await this.#summary(base, root, {
-        path: args.skill,
-        kind: "directory",
-        size: 0,
+      const entry = await lstat(skill).catch((error: unknown) => {
+        if (codeOf(error) === "ENOENT") fail("missing_skill", skill);
+        throw error;
       });
+      const linked =
+        location.scope === "personal" && entry.isSymbolicLink()
+          ? await linkedManifest(skill)
+          : undefined;
+      if (!linked) await this.#skill(base, skill);
+      const info = linked
+        ? { writable: false, diagnostics: linked.parsed.diagnostics }
+        : await this.#summary(base, root, {
+            path: args.skill,
+            kind: "directory",
+            size: 0,
+          });
       const now = Date.now();
       for (const [key, value] of this.#details)
         if (now - value.touched > 30 * 60_000) this.#details.delete(key);
@@ -263,7 +301,8 @@ export class SkillFiles {
       this.#details.set(detail, {
         root,
         skill,
-        identity: JSON.stringify(identity(await lstat(skill))),
+        identity: JSON.stringify(identity(entry)),
+        ...(linked ? { linkedTarget: linked.target } : {}),
         entries: new Set(),
         images: new Map(),
         touched: now,
@@ -283,13 +322,46 @@ export class SkillFiles {
         Date.now() - detail.touched > 30 * 60_000
       )
         fail("detail_expired", args.detail);
-      await this.#skill(base, detail.skill);
-      if (
-        JSON.stringify(identity(await lstat(detail.skill))) !== detail.identity
-      )
+      if (detail.linkedTarget !== undefined) {
+        if (location.scope !== "personal") fail("changed", detail.skill);
+      } else await this.#skill(base, detail.skill);
+      const current = await lstat(detail.skill).catch(() =>
+        fail("changed", detail.skill),
+      );
+      if (JSON.stringify(identity(current)) !== detail.identity)
         fail("changed", detail.skill);
       detail.touched = Date.now();
       const path = filePath(detail.skill, args.path);
+      if (detail.linkedTarget !== undefined) {
+        if (
+          path !==
+          (action === "directory"
+            ? detail.skill
+            : join(detail.skill, "SKILL.md"))
+        )
+          fail("outside_skill", args.path);
+        const manifest = await linkedManifest(
+          detail.skill,
+          detail.linkedTarget,
+        );
+        if (action === "directory") {
+          if ((args.offset ?? 0) !== 0) fail("entry_limit", path);
+          return {
+            entries: [{ path: "SKILL.md", kind: "file", size: manifest.size }],
+            next: null,
+          };
+        }
+        return {
+          kind: "text",
+          text: manifest.text,
+          size: manifest.size,
+          version: manifest.version,
+          diagnostics: manifest.parsed.diagnostics,
+          ...(manifest.parsed.preview
+            ? { preview: manifest.parsed.preview }
+            : {}),
+        };
+      }
       await checked(base, path);
       if (action === "directory") {
         if (
@@ -408,12 +480,33 @@ export class SkillFiles {
     root: string,
     exists: boolean,
     offset: number,
+    personal: boolean,
   ): Promise<SkillList> {
     if (!exists) return { root, exists: false, entries: [], next: null };
     const page = await this.#directory(root, offset);
     const entries = [];
-    for (const entry of page.entries)
+    for (const entry of page.entries) {
+      if (personal && entry.kind === "blocked") {
+        try {
+          const { parsed } = await linkedManifest(
+            join(root, childName(entry.path)),
+          );
+          entries.push({
+            path: entry.path,
+            kind: "directory" as const,
+            size: entry.size,
+            name: parsed.name.slice(0, 64),
+            description: parsed.description.slice(0, 1024),
+            diagnostics: parsed.diagnostics.map((d) => d.slice(0, 2048)),
+            writable: false,
+          });
+          continue;
+        } catch {
+          // Broken links and invalid manifests stay blocked without hiding other entries.
+        }
+      }
       entries.push(await this.#summary(base, root, entry));
+    }
     return { root, exists: true, entries, next: page.next };
   }
   async #read(path: string, detail: Detail): Promise<SkillFileContent> {
