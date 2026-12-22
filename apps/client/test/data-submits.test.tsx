@@ -3,12 +3,17 @@ import { expect, open, test } from "nsh/test";
 
 type Skin = "legacy" | "next";
 
-const start = async (skin: Skin, before: string[] = []) => {
+const start = async (
+  skin: Skin,
+  before: string[] = [],
+  modules: Record<string, unknown> = {},
+) => {
   const app = await open("./fixtures/data-submits.tsx", {
     width: 1280,
     height: 2400,
     locale: "en-US",
     platform: "macos",
+    modules,
   });
   for (const command of before) await app.host.send(command);
   await app.host.send(`show-${skin}`);
@@ -561,7 +566,26 @@ test("next bundle is made once and says why it could not", async () => {
 
 for (const previewed of [false, true]) {
   test(`next bundle ${previewed ? "previewed first" : "saved at once"} hands over what was made`, async () => {
-    const app = await start("next");
+    const written: string[] = [];
+    const app = await start("next", [], {
+      "fs/promises": {
+        mkdir: () => undefined,
+        exists: () => false,
+        writeFile: (_path: string, data: Record<number, number>) => {
+          written.push(
+            new TextDecoder().decode(Uint8Array.from(Object.values(data))),
+          );
+        },
+      },
+      os: { homedir: "/Users/tester" },
+      "nsh-directories": {
+        "Directories.available": true,
+        "Directories.userDirs": {
+          homeDir: "/Users/tester",
+          downloadDir: "/Users/tester/Downloads",
+        },
+      },
+    });
     await app.press("id:next-diagnostics-export-bundle-btn");
     const save = "id:next-diagnostics-bundle-save-btn";
     if (previewed) {
@@ -575,8 +599,9 @@ for (const previewed of [false, true]) {
       await sent(app, 1);
       await app.host.send("ok");
     }
-    await app.waitUntil(() => app.clipboard() === "bundle body text");
+    await app.waitUntil(() => written.length > 0);
     await settledAt(app, 1);
+    expect(written).toEqual(["bundle body text"]);
   });
 }
 
