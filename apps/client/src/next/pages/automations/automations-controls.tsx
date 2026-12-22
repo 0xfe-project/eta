@@ -2,6 +2,9 @@ import type { RoutineSummary } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
 import type { KubaiIconName } from "../../ui/kubai-icon";
 import { reduceMotion, signal, View } from "nsh";
+import { createParts } from "nsh-ui-sdk";
+import { switchControl } from "nsh-ui-sdk/primitives";
+import { fromHeldKey } from "../../../shared/key-repeat";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
@@ -29,6 +32,8 @@ const btnPadX = 11;
 const btnSecondaryPadX = 10;
 const btnQuietPadX = 7;
 
+const SwitchParts = createParts(switchControl);
+
 export function TogglePill(props: {
   on: boolean;
   label: string;
@@ -38,13 +43,13 @@ export function TogglePill(props: {
 }) {
   const c = colors();
   return (
-    <View
+    <SwitchParts.Root
       testID={props.testID}
-      role="switch"
       accessibilityLabel={props.label}
-      accessibilityState={{ checked: props.on, disabled: props.disabled }}
-      onPress={() => {
-        if (!props.disabled) props.onToggle();
+      checked={props.on}
+      disabled={props.disabled}
+      onCheckedChange={(_, details) => {
+        if (!fromHeldKey(details)) props.onToggle();
       }}
       focusVisibleStyle={focusRing(c())}
       style={{
@@ -82,7 +87,7 @@ export function TogglePill(props: {
               }),
         }}
       />
-    </View>
+    </SwitchParts.Root>
   );
 }
 

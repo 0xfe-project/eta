@@ -10,7 +10,10 @@ import {
   reduceMotion,
   View,
 } from "nsh";
+import { createParts } from "nsh-ui-sdk";
+import { switchControl } from "nsh-ui-sdk/primitives";
 import { Input } from "nsh/base";
+import { fromHeldKey } from "../../../shared/key-repeat";
 import {
   colors,
   focusRing,
@@ -340,6 +343,8 @@ export function SetSectionIntro(props: {
   );
 }
 
+const SwitchParts = createParts(switchControl);
+
 /**
  * Pill toggle switch matching concept v73 `.toggle`.
  */
@@ -352,13 +357,13 @@ export function SetToggle(props: {
 }) {
   const c = colors();
   return (
-    <View
+    <SwitchParts.Root
       testID={props.testID}
-      role="switch"
       accessibilityLabel={props.label}
-      accessibilityState={{ checked: props.checked, disabled: props.disabled }}
-      onPress={() => {
-        if (!props.disabled) props.onChange(!props.checked);
+      checked={props.checked}
+      disabled={props.disabled}
+      onCheckedChange={(next, details) => {
+        if (!fromHeldKey(details)) props.onChange(next);
       }}
       focusVisibleStyle={focusRing(c())}
       style={{
@@ -395,7 +400,7 @@ export function SetToggle(props: {
               }),
         }}
       />
-    </View>
+    </SwitchParts.Root>
   );
 }
 
