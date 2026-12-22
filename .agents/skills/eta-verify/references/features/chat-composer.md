@@ -8,7 +8,6 @@
 - `recipients-mentions`: sticky recipient bar plus `@` regular group member (Captain is a singleton global brain and is never offered in group `@` autocomplete, recipient pills, or group create/invite/steward pickers; group agents coordinate across groups or with Captain via `coordinate_group`), skill (always including built-in `eta-platform` skills with silent non-disableable `project > user > installed plugin > builtin` override), and project file mentions; `#` board task suggestions; and `/` start-of-line or inline session skill completion (`Skills` / `技能` header, inserting `/<skill-name> ` while excluding URLs like `https://...` and paths like `./foo`, `../bar`, `a/b`, or `/home/user`).
 - `attachments`: `+` file/image picker and clipboard image paste (`MAX_ATTACHMENTS`).
 - `held-outbox`: `NextHeldMessages` live queued-messages card and failed-outbox retry/discard controls.
-- `active-watches-strip`: zero-idle-footprint (`0px` / zero timers when empty) strip above the composer (`next-active-watches-strip` / `active-watches-strip`) showing 1 active watch inline (`28px`) or 2–10 watches collapsed with upward expansion and 1-click Cancel via `conversations.cancelWatch` (no right-sidebar tab, no watch→routine conversion).
 - `blocked-and-drafts`: archived/empty blocked banner (`next-composer-blocked`) and per-conversation `Storage` drafts (`eta.composer.v2.*`).
 - `ios-keyboard-toolbar`: iOS/iPadOS-only `InputAccessoryView` (`NextComposerAccessory`) wired via per-instance `inputAccessoryViewID` with smart-spaced `@`, `#`, `/`, attach, and dismiss-keyboard actions (`44px` touch targets, `reduceMotion()`-aware).
 - `next-line`: after a reply finishes (`status === "done"`), a user-voice sentence can show on a strictly empty draft. Desktop Tab fills it and does not send. A phone uses the Fill button and does not take Tab. Both skins use `ChatInputField`.
@@ -20,7 +19,6 @@ Click the composer at the bottom of a conversation. Type `@` to mention, click `
 ## How to verify
 
 ```sh
-bun run --cwd apps/client test test/active-watches.test.ts test/next-active-watches-strip.test.tsx test/active-watches-strip.test.tsx
 bun run --cwd apps/client test test/next-composer-parity.test.tsx
 bun run --cwd apps/client test test/composer.test.tsx
 bun run --cwd apps/client test test/composer-skills.test.tsx
@@ -43,5 +41,5 @@ bun run --cwd apps/eta test test/next-line.test.ts
 - `@` project files are fetched via `projectsApi.queries.files` each time that menu opens, not on each keystroke and not once per composer. A new unignored file shows on the next open. Gitignored paths stay out, and the host still returns at most 2000 shallow-first paths. A failed refresh keeps the cached list already shown; with no project id yet, the open does not latch, so a later open still asks.
 - Built-in `eta-platform` skills (such as `artifact-report`) are always present via `conversations.skills`, and same-named overrides cannot hide or disable them with `disable-model-invocation: true`.
 - In Skills, open a personal skill installed as a directory symlink. Verify aliases appear once, `SKILL.md` and bundled resources are read-only, and replacing the link requires reopening the detail. Project links and links inside the bundle remain blocked in the file manager.
-- Active watch strip renders `null` when `conversations.<id>` section `watches` is empty; one-shot `timer` watches wake as `"woken"` (never silent `"timed_out"`).
+- Active conversation triggers (`conversations.<id>` section `watches`) render solely beneath their originating agent replies (`NextReplyWatches` / `ReplyWatches`), with no duplicate strip above the composer.
 - The next-line hint is host state on `conversations.<id>` (`nextLine.text`), not a timeline row, and it does not wake the agent. It shows only on a strictly empty draft (whitespace counts as typed), while not composing, and while the field can be typed in. The sentence is the field's own placeholder, on the caret's line. Tab or Fill at the end of that line writes it in and does not send. An open `@` / `#` / `/` menu keeps Tab. Clearing the draft keeps the same sentence; sending it hides that sentence until a different one arrives. Switching chats does not carry it. A failed or stopped reply does not ask. The side completion is CPA `POST /v1/chat/completions` (non-streaming, the session's model) and is skipped when the gateway is down. The switch is `chat.nextLine` (absent means on).
