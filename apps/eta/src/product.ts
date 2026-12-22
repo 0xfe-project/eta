@@ -29,6 +29,7 @@ import type { PromptIn } from "./channels/decisions";
 import type { DiscordOptions } from "./channels/discord";
 import type { ChannelFetch } from "./channels/service";
 import type { StoredTarget } from "./channels/store";
+import type { NextLineComplete } from "./conversations/next-line";
 import type { RunUsageSink } from "./conversations/places";
 import type { DiagnosticsStore } from "./diagnostics/store";
 /**
@@ -126,6 +127,7 @@ import {
   RESTART_TEXT,
 } from "./conversations/engine";
 import { groupPolicy } from "./conversations/group-policy";
+import { NextLine, readNextLineEnabled } from "./conversations/next-line";
 import { conversationsPlugin } from "./conversations/plugin";
 import { ConversationPolicies } from "./conversations/policy";
 import { ConversationStore } from "./conversations/store";
@@ -571,6 +573,11 @@ export function createProduct(options: {
   /** Test tuning for built-in ESM watch triggers. */
   watch?: WatchTuning | undefined;
   search?: Partial<SearchTiming> | undefined;
+  /**
+   * The side completion for an empty draft's next line. Absent (tests that are not about it)
+   * asks nothing. A call that fails or returns nothing clears the hint and does not touch the turn.
+   */
+  nextLine?: { complete: NextLineComplete } | undefined;
 }): Product {
   const { db, dataDir, diagnostics, warn } = options;
   const captainOn = options.captain !== false;
@@ -1285,11 +1292,18 @@ export function createProduct(options: {
   // External waits (#1285, #1079): created early so `conversations.<id>` can push live watch lists.
   const watchStore = new WatchStore(db);
   const memberPending = new MemberPending();
+  const nextLineSettings = new SettingStore(db);
+  const nextLine = new NextLine({
+    enabled: readNextLineEnabled(nextLineSettings),
+    onConversation: (id) => wire?.pushNow(`conversations.${id}`),
+    onList: () => wire?.pushNow("conversations"),
+  });
   const targets = new ConversationTargets({
     conversations,
     timeline,
     pending: memberPending,
     watches: watchStore,
+    nextLine: (id) => nextLine.suggestion(id),
   });
   const created = (id: string): void => targets.add(id);
 
@@ -1563,6 +1577,26 @@ export function createProduct(options: {
         });
         made.captain?.replyEnded(run.replyId);
         return sayToChannels(run);
+      },
+    },
+    {
+      started: (run) => {
+        if (options.nextLine === undefined) return;
+        nextLine.invalidate(run.conversationId);
+      },
+      afterRun: (run) => {
+        const complete = options.nextLine?.complete;
+        if (complete === undefined) return;
+        nextLine.onFinished(
+          {
+            status: run.status,
+            conversationId: run.conversationId,
+            model: run.model ?? "",
+            user: run.trigger.author === "user" ? run.trigger.text : "",
+            assistant: run.said,
+          },
+          complete,
+        );
       },
     },
   ]);
@@ -3082,6 +3116,8 @@ export function createProduct(options: {
             targets,
             pending: memberPending,
             watches: conversationWatches,
+            nextLine,
+            nextLineSettings,
             search,
             skillsForConversation: async (conversation) => {
               const project = projects.get(conversation.projectId);

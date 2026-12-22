@@ -4,7 +4,7 @@ Appearance preferences (`uiVersion`, theme, fonts, widths), Diagnostics tabs, SQ
 
 ## Sub-features
 
-- `appearance`: theme, Colorful (`colorful`) and Minimalist (`minimalist`) `uiVersion`, desktop window transparency, `iconVariant`, palette/flavor, `chatWidth`, virtualized `NextFontPicker`, language, picture/process detail, browser/element picker.
+- `appearance`: theme, Colorful (`colorful`) and Minimalist (`minimalist`) `uiVersion`, desktop window transparency, `iconVariant`, palette/flavor, `chatWidth`, virtualized `NextFontPicker`, language, picture/process detail, browser/element picker, and the next-line switch (`chat.nextLine`, on when absent).
 - `diagnostics`: 6 tabs (Overview, Runs, Logs, Data, Tools, Telemetry), diagnostics bundle export, DB check, manual/daily backups, copyable `eta-host restore`/`reset`.
 - `workflow-and-app`: `Updates`, `Memory`, `Notifications`, `Tasks`, and `Archived` restore sections.
 
@@ -36,3 +36,4 @@ bun run --cwd apps/client test test/desktop-settings-page.test.tsx
 - Both shells lay out the Settings column from `SETTINGS_GROUPS` in `src/shared/settings-sections.ts`: Back and search at the top, three groups, short counts on the right. In Minimalist a row search result opens its section without scrolling to or highlighting the row; Colorful does both.
 - `NextFontPicker` switches to manual input if native or browser Local Font Access enumeration is denied or unsupported.
 - `eta-host restore` and `eta-host reset` require the host stopped; diagnostics bundles omit `eta.sqlite` and `config.json` values.
+- Next-line prediction is Settings → Appearance in both shells (`settings-next-line` / search `appearance-next-line`). Off stops new requests and clears hints. The value is the host setting `chat.nextLine`, not client `Storage`.

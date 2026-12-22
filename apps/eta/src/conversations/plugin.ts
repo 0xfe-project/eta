@@ -14,9 +14,11 @@ import type { AgentStore } from "../agents/store";
 import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { SearchService } from "../search/service";
+import type { SettingStore } from "../settings/store";
 import type { ConversationWatchService } from "../watches/conversation";
 import type { AttachmentStore } from "./attachments";
 import type { Engine } from "./engine";
+import type { NextLine } from "./next-line";
 import type { ConversationPolicies } from "./policy";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { ConversationTargets } from "./targets";
@@ -30,6 +32,7 @@ import {
   removeGroupMember,
   setGroupSteward,
 } from "./groups";
+import { NEXT_LINE_SETTING } from "./next-line";
 import { summaryOf } from "./views";
 
 export interface ConversationsDeps {
@@ -45,6 +48,9 @@ export interface ConversationsDeps {
   /** The background work of members' sessions, shared with `targets`. */
   pending: MemberPending;
   watches?: ConversationWatchService;
+  /** The empty-draft next line, and the setting that turns it off. */
+  nextLine: NextLine;
+  nextLineSettings: Pick<SettingStore, "set">;
   search: SearchService;
   skillsForConversation?: (
     conversation: ConversationRecord,
@@ -129,6 +135,7 @@ export function conversationsPlugin(
                 .list()
                 .filter((conversation) => deps.policies.listed(conversation))
                 .map(summary),
+            nextLine: () => ({ enabled: deps.nextLine.enabled() }),
           },
           { eager: true },
         ),
@@ -308,6 +315,30 @@ export function conversationsPlugin(
           const id = new Args(call).string("conversationId");
           existing(id);
           return { result: { cleared: engine.resetContext(id) } };
+        }),
+
+        wire.handle("conversations", "setNextLine", (call) => {
+          const args = new Args(call);
+          const enabled = args.optionalBoolean("enabled");
+          if (enabled === undefined)
+            throw new Error("conversations.setNextLine needs enabled");
+          deps.nextLineSettings.set(NEXT_LINE_SETTING, enabled);
+          deps.nextLine.setEnabled(enabled);
+          return { result: { enabled } };
+        }),
+
+        wire.handle("conversations", "invalidateNextLine", (call) => {
+          const id = new Args(call).string("conversationId");
+          existing(id);
+          deps.nextLine.invalidate(id);
+          return { result: {} };
+        }),
+
+        wire.handle("conversations", "consumeNextLine", (call) => {
+          const id = new Args(call).string("conversationId");
+          existing(id);
+          deps.nextLine.consume(id);
+          return { result: {} };
         }),
 
         wire.handle("conversations", "stop", (call) => {

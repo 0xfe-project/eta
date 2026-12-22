@@ -47,6 +47,7 @@ import {
   iconVariantPreference,
   setActiveIconVariant,
 } from "../../../app/appearance-preferences";
+import { useNextLineEnabled } from "../../../app/next-line";
 import {
   desktopWindow,
   setWindowTransparency,
@@ -186,6 +187,7 @@ export interface AppearanceSectionProps {
 
 export function AppearanceSection(props: AppearanceSectionProps) {
   const text = useText();
+  const nextLine = useNextLineEnabled();
   const lang = useLang();
   const language = LanguageSettings();
   const pictures = PictureModes();
@@ -538,6 +540,22 @@ export function AppearanceSection(props: AppearanceSectionProps) {
               onChange={(family) => updateFont("mono", family)}
               onInvalidChange={(next) => monoInvalid.set(next)}
               onUnavailableChange={(next) => monoUnavailable.set(next)}
+            />
+          }
+        />
+      </SetSection>
+
+      <SetSection title={uiText("nextLine")}>
+        <SetRow
+          searchRowId="appearance-next-line"
+          title={uiText("nextLine")}
+          description={uiText("nextLineHint")}
+          trailing={
+            <SetToggle
+              testID="settings-next-line"
+              label={uiText("nextLine")}
+              checked={nextLine.enabled()}
+              onChange={nextLine.setEnabled}
             />
           }
         />

@@ -1,7 +1,10 @@
 import { effect, mount, signal, Storage, Text, View } from "nsh";
 import { createAppearancePreferences } from "../../src/app/appearance-preferences";
 import { AppearanceSection } from "../../src/next/pages/settings/sections-general";
+import { createHost, Host } from "../../src/services/host";
 import { Fonts } from "../../src/shared/theme";
+
+const host = createHost();
 
 const families = ["Zapfino", "Arial", "思源黑体", "Menlo", "Arial"];
 
@@ -37,27 +40,29 @@ export function mountNextFontPicker(mode: Mode) {
         });
     });
     return (
-      <Fonts.Provider value={prefs.fonts}>
-        <View style={{ padding: 16, gap: 12 }}>
-          <Text testID="next-font-state">{`fonts:${prefs.fonts().interface}/${prefs.fonts().mono}`}</Text>
-          <Text testID="next-font-stored">{`stored:${stored()}`}</Text>
-          <AppearanceSection
-            theme="light"
-            onTheme={() => {}}
-            paletteId="default"
-            onPalette={() => {}}
-            flavor="mocha"
-            onFlavor={() => {}}
-            chatWidth="standard"
-            onChatWidth={() => {}}
-            chatRail={false}
-            onChatRail={() => {}}
-            onFonts={prefs.changeFonts}
-            uiVersion="colorful"
-            onUiVersion={() => {}}
-          />
-        </View>
-      </Fonts.Provider>
+      <Host.Provider value={host}>
+        <Fonts.Provider value={prefs.fonts}>
+          <View style={{ padding: 16, gap: 12 }}>
+            <Text testID="next-font-state">{`fonts:${prefs.fonts().interface}/${prefs.fonts().mono}`}</Text>
+            <Text testID="next-font-stored">{`stored:${stored()}`}</Text>
+            <AppearanceSection
+              theme="light"
+              onTheme={() => {}}
+              paletteId="default"
+              onPalette={() => {}}
+              flavor="mocha"
+              onFlavor={() => {}}
+              chatWidth="standard"
+              onChatWidth={() => {}}
+              chatRail={false}
+              onChatRail={() => {}}
+              onFonts={prefs.changeFonts}
+              uiVersion="colorful"
+              onUiVersion={() => {}}
+            />
+          </View>
+        </Fonts.Provider>
+      </Host.Provider>
     );
   }
   mount(() => <Fixture />);
