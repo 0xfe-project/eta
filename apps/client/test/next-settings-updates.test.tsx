@@ -468,3 +468,33 @@ test("Advanced section auto-expands for custom upstream and NextSettingsPage sid
   await pageApp.press("id:ctrl-set-page-client-offer");
   await pageApp.waitFor("text:1.3.0");
 });
+
+test("a Windows Host that is not a service says how to set one up, with its own path", async () => {
+  const app = await openFixture({
+    hostScenario: "blocked-windows-service",
+    hostProgram: "& 'D:\\tools\\eta-host.exe'",
+  });
+  const command = "& 'D:\\tools\\eta-host.exe' install-service";
+  await app.waitFor("id:next-updates-windows-service");
+  expect(app.texts()).toContain(
+    "Set up the Windows service to update this Host from Settings.",
+  );
+  expect(app.texts()).toContain(command);
+  expect(app.texts()).toContain(
+    "Then press Ctrl+C in the window of the Host you started by hand. The service takes over from it.",
+  );
+  await app.press("id:next-updates-windows-service-copy");
+  await app.waitFor("text:Copied");
+  expect(app.clipboard()).toBe(command);
+});
+
+test("the Windows service steps are in Chinese too", async () => {
+  const app = await openFixture(
+    { hostScenario: "blocked-windows-service" },
+    "zh-CN",
+  );
+  await app.waitFor("id:next-updates-windows-service");
+  expect(app.texts()).toContain(
+    "然后在手动启动的主机窗口里按 Ctrl+C 停止它，服务会接替它运行。",
+  );
+});

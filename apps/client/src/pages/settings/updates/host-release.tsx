@@ -9,6 +9,7 @@ import { control, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { openExternalLink } from "../../../shared/browsers";
+import { CopyButton } from "../../../ui";
 import { isDesktopPlatform } from "../../connection/local-host";
 import { BusyList } from "./busy-list";
 import {
@@ -62,6 +63,50 @@ export function ReleaseStatus(props: {
   );
 }
 
+/** How to set up the Windows service, on the Host's own computer. */
+function WindowsServiceSetup(props: { command: string; phone: boolean }) {
+  const c = colors();
+  return (
+    <View
+      testID="update-windows-service"
+      style={{ gap: space[8], paddingTop: space[8] }}
+    >
+      <Label variant="small" tone="mutedInk">
+        {uiText("updateWindowsServiceRun")}
+      </Label>
+      <View
+        style={{
+          ...row,
+          gap: space[8],
+          padding: space[12],
+          borderWidth: 1,
+          borderColor: c().border,
+          backgroundColor: c().surface,
+        }}
+      >
+        <Label
+          mono
+          variant="small"
+          style={{ flex: 1, minWidth: 0, userSelect: "text" }}
+        >
+          {props.command}
+        </Label>
+        <CopyButton
+          label={uiText("copy")}
+          value={() => props.command}
+          size={props.phone ? control.touch : control.sm}
+        />
+      </View>
+      <Label variant="small" tone="mutedInk">
+        {uiText("updateWindowsServicePassword")}
+      </Label>
+      <Label variant="small" tone="mutedInk">
+        {uiText("updateWindowsServiceHandOver")}
+      </Label>
+    </View>
+  );
+}
+
 export function HostRelease(props: {
   update: HostUpdate;
   phone: boolean;
@@ -73,6 +118,7 @@ export function HostRelease(props: {
     version,
     offer,
     canUpdate,
+    windowsServiceCommand,
     result,
     starting,
     updateNow,
@@ -444,6 +490,11 @@ export function HostRelease(props: {
               <Label variant="small" tone="muted">
                 {uiText(blockedExplanation[blocked()])}
               </Label>
+            )}
+          </If>
+          <If when={windowsServiceCommand()}>
+            {(command) => (
+              <WindowsServiceSetup command={command()} phone={props.phone} />
             )}
           </If>
         </View>

@@ -148,6 +148,18 @@ export const updatesMessages = {
     "Set up the Windows service to update this Host from Settings.",
     "请先配置 Windows 服务，才能从设置中更新此主机。",
   ],
+  updateWindowsServiceRun: [
+    "On this Host's computer, open PowerShell as Administrator and run this command. If you start this Host with flags, add them at the end.",
+    "在此主机所在的电脑上，以管理员身份打开 PowerShell，运行下面的命令。如果启动主机时带了参数，把参数加在命令末尾。",
+  ],
+  updateWindowsServicePassword: [
+    "When it asks for a password, enter your Windows account password, not your PIN. If you sign in with a Microsoft account, use that account's password.",
+    "提示输入密码时，输入 Windows 账户的密码，不是 PIN。用微软账户登录的，输入微软账户的密码。",
+  ],
+  updateWindowsServiceHandOver: [
+    "Then press Ctrl+C in the window of the Host you started by hand. The service takes over from it.",
+    "然后在手动启动的主机窗口里按 Ctrl+C 停止它，服务会接替它运行。",
+  ],
   updateDifferentBinary: [
     "The service runs a different Host binary. Connect to that Host to update it.",
     "服务正在运行另一个主机程序。请连接到该主机进行更新。",

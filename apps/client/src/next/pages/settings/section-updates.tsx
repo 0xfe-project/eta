@@ -12,6 +12,7 @@ import type { ClientUpdatePlatform } from "../../../shared/client-update-notice"
 import {
   appInfo,
   cleanup,
+  Clipboard,
   effect,
   platform,
   signal,
@@ -48,6 +49,7 @@ import {
   Modal,
   NextMarkdown,
   NextSpinner,
+  NextStatusBanner,
   NextText,
   SegControl,
 } from "../../ui";
@@ -65,6 +67,8 @@ import {
 const confirmModalWidth = 460;
 const sourceModalWidth = 480;
 const hintMaxWidth = 560;
+/** How long Copy reads "Copied" after a press. */
+const copiedResetMs = 2500;
 const isDesktopPlatform = ["macos", "linux", "windows"].includes(platform.os);
 const totalUpgradeSteps = stepNames.length - 1;
 
@@ -155,6 +159,67 @@ function HostBusyList(props: {
   );
 }
 
+/** How to set up the Windows service, on the Host's own computer. */
+function WindowsServiceSetup(props: { command: string }) {
+  const c = colors();
+  const host = useHost();
+  const el = () => nextElevation(c());
+  const copied = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(timer));
+
+  async function copy() {
+    await Clipboard.writeText(props.command);
+    copied.set(true);
+    clearTimeout(timer);
+    timer = setTimeout(() => copied.set(false), copiedResetMs);
+  }
+
+  return (
+    <View
+      testID="next-updates-windows-service"
+      style={{ gap: space[8], paddingTop: space[4] }}
+    >
+      <NextText variant="small" tone="mutedInk">
+        {uiText("updateWindowsServiceRun")}
+      </NextText>
+      <View
+        style={{
+          ...row,
+          gap: space[8],
+          paddingVertical: space[8],
+          paddingHorizontal: space[12],
+          backgroundColor: el().card,
+          borderWidth: border.hair,
+          borderColor: c().border,
+          borderRadius: radius.md,
+        }}
+      >
+        <NextText
+          variant="small"
+          mono
+          style={{ flex: 1, minWidth: 0, userSelect: "text" }}
+        >
+          {props.command}
+        </NextText>
+        <SetButton
+          testID="next-updates-windows-service-copy"
+          label={copied() ? uiText("copied") : uiText("copy")}
+          icon={copied() ? "check" : "copy"}
+          tone="quiet"
+          onPress={() => void host.action(copy)}
+        />
+      </View>
+      <NextText variant="small" tone="mutedInk">
+        {uiText("updateWindowsServicePassword")}
+      </NextText>
+      <NextText variant="small" tone="mutedInk">
+        {uiText("updateWindowsServiceHandOver")}
+      </NextText>
+    </View>
+  );
+}
+
 function mapResultTone(
   tone: ReturnType<typeof resultTone>,
 ): "green" | "warning" | "red" | "muted" {
@@ -225,6 +290,7 @@ export function UpdatesSection(props: UpdatesSectionProps) {
     version,
     offer,
     canUpdate,
+    windowsServiceCommand,
     token,
     source,
     refresh,
@@ -968,11 +1034,26 @@ export function UpdatesSection(props: UpdatesSectionProps) {
                 paddingVertical: space[12],
               }}
             >
-              <SetStatusBanner
-                testID="next-updates-host-blocked-banner"
-                tone="warning"
-                text={uiText(blockedExplanation[blocked()])}
-              />
+              <If
+                when={windowsServiceCommand()}
+                else={
+                  <SetStatusBanner
+                    testID="next-updates-host-blocked-banner"
+                    tone="warning"
+                    text={uiText(blockedExplanation[blocked()])}
+                  />
+                }
+              >
+                {(command) => (
+                  <NextStatusBanner
+                    testID="next-updates-host-blocked-banner"
+                    tone="warning"
+                    message={uiText(blockedExplanation[blocked()])}
+                  >
+                    <WindowsServiceSetup command={command()} />
+                  </NextStatusBanner>
+                )}
+              </If>
             </View>
           )}
         </If>

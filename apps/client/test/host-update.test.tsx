@@ -20,6 +20,9 @@ async function settings(
     switchChannel?: boolean;
     fresh?: boolean;
     offline?: boolean;
+    blocked?: string;
+    program?: string;
+    locale?: "en-US" | "zh-CN";
     modules?: OpenOptions["modules"];
     ready?: string;
   } = {},
@@ -27,7 +30,7 @@ async function settings(
   const app = await open(fixture, {
     width: options.size?.width ?? 1440,
     height: options.size?.height ?? 900,
-    locale: "en-US",
+    locale: options.locale ?? "en-US",
     platform: options.platform ?? "web",
     storage: {
       page,
@@ -39,6 +42,8 @@ async function settings(
       switchChannel: String(!!options.switchChannel),
       fresh: String(!!options.fresh),
       offline: String(!!options.offline),
+      blocked: options.blocked ?? "",
+      program: options.program ?? "",
     },
     modules: options.modules,
     clock: {},
@@ -460,4 +465,82 @@ test("the whole 'Where updates come from' row opens and closes the source settin
   await app.press(row);
   expect(app.accessibility(row)?.expanded).toBe(false);
   expect(app.shows("text:Updates from")).toBe(false);
+});
+
+test("a Windows Host that is not a service says how to set one up, with its own path", async () => {
+  const app = await settings("update", "", {
+    blocked: "no-windows-service",
+    program: "& 'D:\\tools\\eta-host.exe'",
+  });
+  const command = "& 'D:\\tools\\eta-host.exe' install-service";
+  expect(app.texts()).toContain(command);
+  expect(app.texts()).toContain(
+    "On this Host's computer, open PowerShell as Administrator and run this command. If you start this Host with flags, add them at the end.",
+  );
+  expect(app.texts()).toContain(
+    "When it asks for a password, enter your Windows account password, not your PIN. If you sign in with a Microsoft account, use that account's password.",
+  );
+  await app.press("id:update-windows-service >> label:Copy");
+  await app.waitUntil(() => app.clipboard() === command);
+});
+
+test("a Windows Host too old to say its path gets the one the install guide uses", async () => {
+  const app = await settings("update", "", { blocked: "no-windows-service" });
+  expect(app.texts()).toContain(
+    '& "$env:LOCALAPPDATA\\eta-host\\eta-host.exe" install-service',
+  );
+});
+
+test("a Windows Host with a home of its own keeps it in the command", async () => {
+  const program =
+    "$env:USERPROFILE='D:\\Jo''s home'; & 'D:\\Jo''s tools\\eta-host-windows-x64.exe'";
+  const app = await settings("update", "", {
+    blocked: "no-windows-service",
+    program,
+  });
+  expect(app.texts()).toContain(`${program} install-service`);
+});
+
+for (const [what, program] of [
+  ["a second command", "& 'D:\\eta-host.exe'; calc.exe; & 'D:\\eta-host.exe'"],
+  ["a second line", "& 'D:\\eta-host.exe'\ncalc.exe; & 'D:\\eta-host.exe'"],
+  ["a curly quote", "& 'D:\\a\u2019; calc.exe; & \u2018eta-host.exe'"],
+  [
+    "a home on the network",
+    "$env:USERPROFILE='\\\\elsewhere\\share'; & 'D:\\eta-host.exe'",
+  ],
+  [
+    "a home on the network in forward slashes",
+    "$env:USERPROFILE='//elsewhere/share'; & 'D:\\eta-host.exe'",
+  ],
+  ["a network path", "& '\\\\elsewhere\\share\\eta-host.exe'"],
+] as const) {
+  test(`a path with ${what} is not offered to paste`, async () => {
+    const app = await settings("update", "", {
+      blocked: "no-windows-service",
+      program,
+    });
+    expect(app.texts()).toContain(
+      '& "$env:LOCALAPPDATA\\eta-host\\eta-host.exe" install-service',
+    );
+    expect(app.texts().join("\n")).not.toContain(program);
+  });
+}
+
+test("the Windows service steps are in Chinese too", async () => {
+  const app = await settings("update", "", {
+    blocked: "no-windows-service",
+    locale: "zh-CN",
+  });
+  expect(app.texts()).toContain(
+    "提示输入密码时，输入 Windows 账户的密码，不是 PIN。用微软账户登录的，输入微软账户的密码。",
+  );
+});
+
+test("a Host that needs a service elsewhere than Windows shows no Windows steps", async () => {
+  const app = await settings("update", "", { blocked: "no-service" });
+  expect(app.texts()).toContain(
+    "This Host must run as a service to update from Settings.",
+  );
+  expect(app.shows("id:update-windows-service")).toBe(false);
 });

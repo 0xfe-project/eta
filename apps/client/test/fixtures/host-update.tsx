@@ -1,5 +1,6 @@
 import type {
   MachineView,
+  UpgradeBlock,
   UpgradeCheckView,
   UpgradeStatusView,
 } from "@eta/client-contracts";
@@ -20,7 +21,8 @@ import { createHost, Host } from "../../src/services/host";
 // Storage `checks` lets the Host and this app check for updates, each answering when "Answer"
 // is pressed, or failing with `checkFailure`; `fresh` opens the page before any answer, `offline`
 // with the Host not connected. `switchChannel` starts this app's own check and moves it to the
-// rc channel while it runs.
+// rc channel while it runs. `blocked` is why the Host cannot update itself, and `program` how it
+// says it is run.
 
 const start = Date.now();
 const base: UpgradeStatusView = {
@@ -127,6 +129,8 @@ function Fixture(props: {
   switchChannel: boolean;
   fresh: boolean;
   offline: boolean;
+  blocked: UpgradeBlock | null;
+  program: string;
 }) {
   const host = createHost();
   const layout = () => (windowSize().width < 600 ? "phone" : "desktop");
@@ -144,10 +148,21 @@ function Fixture(props: {
         "upgrade.cancel",
         "upgrade.setPrerelease",
         "machines.upgrade",
+        ...(props.program ? ["data.check"] : []),
       ],
+      targets: props.program
+        ? {
+            ...state.targets,
+            data: {
+              sections: { program: props.program },
+              revisions: {},
+              version: 0,
+            },
+          }
+        : state.targets,
     }));
   open(props.offline ? "reconnecting" : "open");
-  if (!props.fresh) host.upgradeCheck.set(check);
+  if (!props.fresh) host.upgradeCheck.set({ ...check, blocked: props.blocked });
   if (props.switchChannel) {
     void clientUpdate.check();
     clientUpdate.changeChannel("rc");
@@ -283,6 +298,8 @@ void Promise.all([
   Storage.getItem("switchChannel"),
   Storage.getItem("fresh"),
   Storage.getItem("offline"),
+  Storage.getItem("blocked"),
+  Storage.getItem("program"),
 ]).then(
   ([
     page,
@@ -294,6 +311,8 @@ void Promise.all([
     switchChannel,
     fresh,
     offline,
+    blocked,
+    program,
   ]) =>
     mount(() => (
       <Fixture
@@ -306,6 +325,8 @@ void Promise.all([
         switchChannel={switchChannel === "true"}
         fresh={fresh === "true"}
         offline={offline === "true"}
+        blocked={(blocked || null) as UpgradeBlock | null}
+        program={program ?? ""}
       />
     )),
 );

@@ -19,6 +19,8 @@ bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-font-picker.test.tsx
 bun run --cwd apps/client test test/diagnostics-settings.test.tsx
 bun run --cwd apps/client test test/desktop-settings-page.test.tsx
+bun run --cwd apps/client test test/host-update.test.tsx
+bun run --cwd apps/client test test/next-settings-updates.test.tsx
 ```
 
 - Toggle theme, `chatWidth`, `iconVariant`, `eta.messages.pictures` (`Expanded` default vs `Compact`), and `uiVersion` (Colorful ↔ Minimalist), reload, and confirm `Storage` keys and active shell persist.
@@ -27,6 +29,7 @@ bun run --cwd apps/client test test/desktop-settings-page.test.tsx
 - In Settings → Tasks → Task follow-up, switch from creator review (on by default) to Captain acceptance and back in both shells. Reload and restart the host. Verify `tasks.captainAcceptance` and `tasks.reactToResults` in `setting` are never both true. Both can be off. Older hosts omit the Captain switch.
 - In Settings → Tasks → Task follow-up, verify `Cross-group coordination` (`Steward` default / `Captain`) persists as `tasks.crossGroupMode` in `setting` across both shells without affecting open tickets or session tool pins.
 - In Settings → Tasks → Automatic wake limit (both Minimalist and Colorful UIs), confirm `Maximum automatic wake-ups` defaults to `10`, rejects values outside `10..100`, persists valid upward edits to `tasks.maxAutoWakeLimit` in SQLite `setting` across reload/restart, and syncs with `captain.settings.maxAutoWakeLimit`.
+- In Settings → Updates of a Windows Host started by hand (`blocked: "no-windows-service"`), both shells show the `install-service` command under the notice. Its path is the Host's own `data` section `program`; a Host without `data.check` gets the INSTALL.md path. Copy it, run it in an Administrator PowerShell, then stop the hand-started Host and confirm the page reconnects to the service.
 - Captain acceptance covers approval and automatic rework together. Turning it off during inspection must prevent both actions.
 
 ## Gotchas
@@ -37,3 +40,4 @@ bun run --cwd apps/client test test/desktop-settings-page.test.tsx
 - `NextFontPicker` switches to manual input if native or browser Local Font Access enumeration is denied or unsupported.
 - `eta-host restore` and `eta-host reset` require the host stopped; diagnostics bundles omit `eta.sqlite` and `config.json` values.
 - Next-line prediction is Settings → Appearance in both shells (`settings-next-line` / search `appearance-next-line`). Off stops new requests and clears hints. The value is the host setting `chat.nextLine`, not client `Storage`.
+- `install-service` succeeds while a hand-started Host still runs: Windows reports the service as running, and its Host exits on the data directory lock and is started again every 10 seconds until the other one stops.

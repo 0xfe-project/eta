@@ -1,9 +1,29 @@
 import type { UpgradeArgs, UpgradeResults } from "@eta/client-contracts";
 import { cleanup, effect, signal } from "nsh";
 import { uiText } from "../i18n";
-import { useHost } from "../services/host";
+import { follow, useHost } from "../services/host";
 import { problemText } from "../services/problem-text";
 import { recentResult } from "./update-progress";
+
+/** Where INSTALL.md puts the Host, for one that does not say how it was started. */
+const WINDOWS_PROGRAM = '& "$env:LOCALAPPDATA\\eta-host\\eta-host.exe"';
+
+/**
+ * How the Host said to run it, when that is one Windows executable on a drive and nothing else: it
+ * is pasted into an Administrator's PowerShell, and what answers at an address is not always the
+ * Host. PowerShell takes curly single quotes for straight ones, so they are refused.
+ */
+function windowsProgram(said: string | undefined): string {
+  const path = String.raw`[A-Za-z]:\\(?:[^'\u2018-\u201B\p{C}]|'')*`;
+  return said !== undefined &&
+    said.length <= 1000 &&
+    new RegExp(
+      `^(?:\\$env:USERPROFILE='${path}'; )?& '${path}\\.exe'$`,
+      "u",
+    ).test(said)
+    ? said
+    : WINDOWS_PROGRAM;
+}
 
 function describeError(error: unknown) {
   return problemText(error);
@@ -207,6 +227,16 @@ export function useHostUpdate(
     draft.set("");
   }
 
+  const needsWindowsService = () => check()?.blocked === "no-windows-service";
+  const saysProgram = () => host.can("data.check");
+  follow(() => (needsWindowsService() && saysProgram() ? "data" : undefined));
+  /** The PowerShell command that sets up the service; undefined until the Host says its path. */
+  const windowsServiceCommand = () => {
+    if (!needsWindowsService()) return undefined;
+    if (saysProgram() && !host.state().targets.data) return undefined;
+    return `${windowsProgram(host.section<string>("data", "program"))} install-service`;
+  };
+
   const canUpdate = () =>
     host.can("upgrade.start") && editable() && !check()?.blocked && offer();
 
@@ -235,6 +265,7 @@ export function useHostUpdate(
     version,
     offer,
     canUpdate,
+    windowsServiceCommand,
     token,
     source,
     refresh,
