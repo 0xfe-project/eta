@@ -14,6 +14,7 @@ import { createParts } from "nsh-ui-sdk";
 import { switchControl } from "nsh-ui-sdk/primitives";
 import { Input } from "nsh/base";
 import { fromHeldKey } from "../../../shared/key-repeat";
+import { switchTransition } from "../../../shared/motion";
 import {
   colors,
   focusRing,
@@ -377,6 +378,7 @@ export function SetToggle(props: {
         height: toggleHeight,
         borderRadius: radius.pill,
         backgroundColor: props.checked ? c().button : c().border,
+        ...switchTransition("background-color"),
         justifyContent: "center",
         paddingHorizontal: space[2],
         opacity: props.disabled ? opacity.disabled : 1,
@@ -397,13 +399,7 @@ export function SetToggle(props: {
                 : 0,
             },
           ],
-          ...(reduceMotion()
-            ? {}
-            : {
-                transitionProperty: "transform",
-                transitionDuration: 150,
-                transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
-              }),
+          ...switchTransition("transform"),
         }}
       />
     </SwitchParts.Root>

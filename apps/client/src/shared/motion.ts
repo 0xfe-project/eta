@@ -21,6 +21,7 @@ export const motion = {
   menuIn: 150,
   menuOut: 110,
   menuScale: 0.96,
+  switchSlide: 150,
   toastIn: 240,
   toastOut: 160,
   shift: space[16],
@@ -127,6 +128,15 @@ export function menuEnter(
     easing: motion.close,
   });
   return () => ({ transformOrigin: origin, ...enter.style() });
+}
+
+export function switchTransition(property: string): ViewStyle {
+  if (reduceMotion()) return {};
+  return {
+    transitionProperty: property,
+    transitionDuration: motion.switchSlide,
+    transitionTimingFunction: curve(motion.open),
+  };
 }
 
 function curve(points: Easing) {

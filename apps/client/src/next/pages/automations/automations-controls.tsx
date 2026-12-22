@@ -1,10 +1,11 @@
 import type { RoutineSummary } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
 import type { KubaiIconName } from "../../ui/kubai-icon";
-import { reduceMotion, signal, View } from "nsh";
+import { signal, View } from "nsh";
 import { createParts } from "nsh-ui-sdk";
 import { switchControl } from "nsh-ui-sdk/primitives";
 import { fromHeldKey } from "../../../shared/key-repeat";
+import { switchTransition } from "../../../shared/motion";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
@@ -60,6 +61,7 @@ export function TogglePill(props: {
         borderRadius: radius.pill,
         padding: space[2],
         backgroundColor: props.on ? c().button : c().strong,
+        ...switchTransition("background-color"),
         justifyContent: "flex-start",
         flexShrink: 0,
         cursor: props.disabled ? "default" : "pointer",
@@ -79,13 +81,7 @@ export function TogglePill(props: {
                 : 0,
             },
           ],
-          ...(reduceMotion()
-            ? {}
-            : {
-                transitionProperty: "transform",
-                transitionDuration: 150,
-                transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
-              }),
+          ...switchTransition("transform"),
         }}
       />
     </SwitchParts.Root>
