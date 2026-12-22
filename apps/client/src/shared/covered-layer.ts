@@ -1,3 +1,4 @@
+import type { LayerEntry, LayerStack } from "nsh-ui-sdk/behaviors";
 import { platform } from "nsh";
 import { dispatchBackPress, registerBackHandler } from "./back-handler";
 import { layerStack } from "./dismissable";
@@ -30,4 +31,19 @@ export function createCoveredCancel(layer: {
     onBack: receive,
   });
   return receive;
+}
+
+export function createTrackedLayer() {
+  let id: string | undefined;
+  const stack: LayerStack = {
+    ...layerStack,
+    push(entry: LayerEntry) {
+      id = entry.id;
+      return layerStack.push(entry);
+    },
+  };
+  return {
+    stack,
+    isTop: () => id !== undefined && layerStack.isTop(id),
+  };
 }
