@@ -87,3 +87,13 @@ test("Escape closes a layer opened after an earlier layer has closed", async () 
     expect(app.shows("text:layer open")).toBe(false);
   }
 });
+
+test("a screen that reads isTop re-renders as layers come and go above it", async () => {
+  const app = await open("./fixtures/ui-behaviors.tsx", {
+    width: 800,
+    height: 600,
+  });
+  expect(app.shows("text:first on top: false")).toBe(true);
+  await app.press("text:Dismiss top");
+  expect(app.shows("text:first on top: true")).toBe(true);
+});

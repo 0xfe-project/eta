@@ -6,9 +6,8 @@ import {
   createPressable,
   createRovingFocus,
   createTypeahead,
-  dismissStackSize,
-  dismissTop,
 } from "../../src/ui/behaviors";
+import { layerStack } from "../../src/shared/dismissable";
 
 function keyEvent(key: string, shift = false): KeyEvent {
   return {
@@ -43,7 +42,7 @@ function App() {
   const dismissLog = signal<string[]>([]);
   const topEnabled = signal(true);
   const showSecond = signal(true);
-  createDismissable({
+  const first = createDismissable({
     onDismiss: () => dismissLog.update((all) => [...all, "first"]),
   });
 
@@ -97,13 +96,14 @@ function App() {
           }}
         />
       </If>
-      <View onPress={() => dismissTop()}>
+      <View onPress={() => layerStack.dismissTop("escape-key")}>
         <Text>Dismiss top</Text>
       </View>
       <View onPress={() => topEnabled.set(!topEnabled())}>
         <Text>Toggle top enabled</Text>
       </View>
-      <Text testID="dismiss-state">{`stack:${dismissStackSize()} log:${dismissLog().join(",")}`}</Text>
+      <Text>{`first on top: ${first.isTop()}`}</Text>
+      <Text testID="dismiss-state">{`stack:${layerStack.size()} log:${dismissLog().join(",")}`}</Text>
 
       <View onPress={() => roving.onKeyDown(keyEvent("ArrowRight"))}>
         <Text>Rove right</Text>

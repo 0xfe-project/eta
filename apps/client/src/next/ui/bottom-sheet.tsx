@@ -6,7 +6,7 @@ import {
   dispatchBackPress,
   registerBackHandler,
 } from "../../shared/back-handler";
-import { createDismissable, dismissTop } from "../../shared/dismissable";
+import { createDismissable, layerStack } from "../../shared/dismissable";
 import { NotificationDepth } from "../../shared/notification-depth";
 import { screenInsets } from "../../shared/safe-area";
 import {
@@ -127,7 +127,7 @@ export function NextBottomSheet(props: {
           dispatchingNestedOverlay = false;
         }
       }
-      dismissTop();
+      layerStack.dismissTop("escape-key");
       return;
     }
     handleEscapeOnce();
