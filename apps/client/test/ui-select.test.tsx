@@ -111,3 +111,21 @@ test("ModelSelect keeps desktop popup behavior on linux", async () => {
   await app.press("label:GPT-5");
   await app.waitFor("text:desktop-model:llm:gpt-5");
 });
+
+test("LayoutSelect chooses by typing in its phone sheet", async () => {
+  const app = await open(fixture, {
+    width: 393,
+    height: 852,
+    locale: "en-US",
+    platform: "linux",
+  });
+
+  await app.press("label:Phone select");
+  await app.waitFor("label:Gamma");
+  for (let step = 0; step < 4; step++) {
+    await app.keyboard.press("tab");
+    await app.keyboard.press("g");
+    if (app.shows("text:phone:gamma")) break;
+  }
+  expect(app.shows("text:phone:gamma")).toBe(true);
+});

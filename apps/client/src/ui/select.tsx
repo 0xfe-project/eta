@@ -1,7 +1,8 @@
 import type { TextStyle, ViewRef, ViewStyle } from "nsh";
 import type { SelectProps } from "nsh/base";
 import type { light } from "../components/theme";
-import { safeArea, signal, View, windowSize } from "nsh";
+import { cleanup, safeArea, signal, View, windowSize } from "nsh";
+import { createTypeahead } from "nsh-ui-sdk/behaviors";
 import { Select } from "nsh/base";
 import {
   canHover,
@@ -30,7 +31,6 @@ import { control, icon, space, weight } from "../components/tokens";
 import { uiText, useText } from "../i18n";
 import { useHost } from "../services/host";
 import { listAvailableEtaModels } from "../shared/captain-model";
-import { createTypeahead } from "./behaviors";
 import { Button } from "./button";
 import { Icon, Label } from "./text";
 
@@ -100,13 +100,14 @@ export function LayoutSelect(
   const typeahead = createTypeahead({
     items: () =>
       items().map((item) => ({
-        id: item.value,
+        key: item.value,
         label: item.title,
         disabled: item.disabled,
       })),
-    activeId: () => props.value ?? undefined,
+    activeKey: () => props.value ?? null,
     onMatch: choose,
   });
+  cleanup(typeahead.reset);
   return (
     <If
       when={native()}

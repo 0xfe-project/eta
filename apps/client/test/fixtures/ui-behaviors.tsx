@@ -4,7 +4,6 @@ import {
   createAdjustable,
   createDismissable,
   createPressable,
-  createTypeahead,
 } from "../../src/ui/behaviors";
 import { layerStack } from "../../src/shared/dismissable";
 
@@ -45,22 +44,6 @@ function App() {
     onDismiss: () => dismissLog.update((all) => [...all, "first"]),
   });
 
-  const items = [
-    { id: "alpha", label: "Alpha" },
-    { id: "beta", label: "Beta", disabled: true },
-    { id: "gamma", label: "Gamma" },
-    { id: "delta", label: "Delta" },
-  ] as const;
-  const active = signal<(typeof items)[number]["id"]>("alpha");
-  const matched = signal("");
-  const typeahead = createTypeahead({
-    items: () => items,
-    activeId: active,
-    onMatch: (id) => {
-      matched.set(id);
-      active.set(id as (typeof items)[number]["id"]);
-    },
-  });
   const width = signal(300);
   const adjustable = createAdjustable({
     min: () => 200,
@@ -100,14 +83,6 @@ function App() {
       </View>
       <Text>{`first on top: ${first.isTop()}`}</Text>
       <Text testID="dismiss-state">{`stack:${layerStack.size()} log:${dismissLog().join(",")}`}</Text>
-
-      <View onPress={() => typeahead.onKeyDown(keyEvent("b"))}>
-        <Text>Type b</Text>
-      </View>
-      <View onPress={() => typeahead.onKeyDown(keyEvent("d"))}>
-        <Text>Type d</Text>
-      </View>
-      <Text testID="typeahead-state">{`active:${active()} match:${matched()}`}</Text>
 
       <View onPress={() => adjustable.onKeyDown(keyEvent("ArrowRight"))}>
         <Text>Step up</Text>
