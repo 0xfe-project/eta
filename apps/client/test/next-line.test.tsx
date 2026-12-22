@@ -101,6 +101,36 @@ test("clearing the draft keeps the sentence, sending hides it until a different 
   await app.waitFor("text:Tab Ask about the title.");
 });
 
+test("sending other words keeps the sentence, and sending it hides that sentence", async () => {
+  const app = await fixture();
+  const other = "File the notes tomorrow.";
+  await app.press("label:Show next line");
+  await app.waitFor(`text:Tab ${sentence}`);
+  await focusField(app);
+  await app.type(input, other);
+  expect(app.shows(ghost)).toBe(false);
+  await app.keyboard.press("enter");
+  await app.waitFor(
+    `text:sent ${JSON.stringify(["alpha", other, "queue", []])}`,
+  );
+  expect(screen(app)).not.toContain(
+    `sent ${JSON.stringify(["alpha", sentence, "queue", []])}`,
+  );
+  await app.waitFor(`text:Tab ${sentence}`);
+
+  await focusField(app);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  await app.waitFor(
+    `text:sent ${JSON.stringify(["alpha", sentence, "queue", []])}`,
+  );
+  expect(app.shows(ghost)).toBe(false);
+  await app.press("label:Show next line");
+  expect(app.shows(ghost)).toBe(false);
+  await app.press("label:Show another line");
+  await app.waitFor("text:Tab Ask about the title.");
+});
+
 test("switching chats does not carry the sentence", async () => {
   const app = await fixture();
   await app.press("label:Show next line");
