@@ -266,8 +266,7 @@ export class McpService {
   /**
    * Add a server to the file the scope names, change one in place (`previousName` is its name)
    * or rename one. The entry is checked against the file's rules (`McpServersFile.save`); what
-   * it does not name stays as the file has it. The next session picks the file up; nothing is
-   * restarted here.
+   * it does not name stays as the file has it. Open sessions can load the new tools on demand.
    */
   saveServer(
     scope: McpFileScope,
@@ -280,7 +279,7 @@ export class McpService {
         ? (raw as Record<string, unknown>).name
         : undefined;
     file.save(typeof name === "string" ? name : "", raw, previousName);
-    // What the file now holds is what the settings page reads back.
+    this.host.refreshFile(file.path);
     this.#options.changed();
     return { path: file.path };
   }
@@ -289,6 +288,7 @@ export class McpService {
   deleteServer(scope: McpFileScope, name: string): { path: string } {
     const file = this.#fileOf(scope);
     file.remove(name);
+    this.host.refreshFile(file.path);
     this.#options.changed();
     return { path: file.path };
   }

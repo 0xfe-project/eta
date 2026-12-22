@@ -10,7 +10,7 @@
  * Where servers are declared, later overriding earlier by name: the agent's plugins (a source
  * `plugin:<plugin>` each, servers named `<plugin>-<server>`, given by `pluginSources`), then the
  * user's `~/.eta/mcp.json`, then the `.mcp.json` of the session's working directory. All are read
- * when a session opens, so an edit reaches the next session.
+ * when a session opens; settings writes also update that file in open sessions.
  *
  * OAuth: `authProviderFor` is the caller's. On the primary it reads the credential table; on a
  * daemon it reads the same rows over the link (`./mcp-auth`), so a daemon keeps no credentials.
@@ -26,7 +26,13 @@ import type {
 import type { SessionMcpWiring, SessionMeta } from "@eta/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createMcpRealmAdapter, McpManager, parseMcpServers } from "@eta/mcp";
+import {
+  createMcpRealmAdapter,
+  globalMcpPath,
+  McpManager,
+  parseMcpServers,
+  projectMcpPath,
+} from "@eta/mcp";
 
 /** Whose plugins a session gets. */
 export interface PluginOwner {
@@ -109,8 +115,11 @@ export class McpHost {
   readonly #options: McpHostOptions;
   /** One background warm-up at a time per owner: a second session finds the cache the first filled. */
   readonly #warming = new Map<string, Promise<unknown>>();
-  /** The scopes the open sessions hold, by owner, for the status page. */
-  readonly #live = new Map<string, Set<McpScope>>();
+  /** Open sessions retain their source order across settings writes. */
+  readonly #live = new Map<
+    McpScope,
+    { owner: string; cwd: string; sources: McpConfigSource[] }
+  >();
   /** One scope per owner that no session holds, for the status page and sign-ins. */
   readonly #inspectors = new Map<string, McpScope>();
 
@@ -173,30 +182,57 @@ export class McpHost {
 
   /** The scopes the open sessions hold, for the status page. */
   scopes(): { owner: string; scope: McpScope }[] {
-    return [...this.#live].flatMap(([owner, scopes]) =>
-      [...scopes].map((scope) => ({ owner, scope })),
-    );
+    return [...this.#live].map(([scope, { owner }]) => ({ owner, scope }));
   }
 
-  /** The `mcpFor` hook of the session manager: undefined when no server is declared. */
-  readonly sessionMcp = (meta: SessionMeta): SessionMcpWiring | undefined => {
+  /** Replace only the written file, preserving plugin sources and project precedence. */
+  refreshFile(path: string): void {
+    const global = path === globalMcpPath(this.#options.home);
+    const name = global ? "~/.eta/mcp.json" : ".mcp.json";
+    const source = readSource(name, path, this.#options.warn);
+    const hasServers = source && Object.keys(source.servers).length > 0;
+    for (const [scope, live] of this.#live) {
+      if (!global && projectMcpPath(live.cwd) !== path) continue;
+      const sources = live.sources.filter((item) => item.name !== name);
+      if (hasServers) {
+        const project = global
+          ? sources.findIndex((item) => item.name === ".mcp.json")
+          : -1;
+        if (project < 0) sources.push(source);
+        else sources.splice(project, 0, source);
+      }
+      live.sources = sources;
+      scope.setSources(sources);
+      if (hasServers) this.#warm(live.owner, scope);
+    }
+  }
+
+  /** Keep the realm wired even before settings adds its first server. */
+  readonly sessionMcp = (meta: SessionMeta): SessionMcpWiring => {
     const sources = this.sourcesFor(
       meta.agentId === undefined
         ? undefined
         : { agentId: meta.agentId, conversationId: meta.conversationId },
       meta.cwd,
     );
-    if (sources.length === 0) return undefined;
     const owner = meta.agentId ?? BARE;
     const scope = this.manager.scope({ owner, sources, cwd: meta.cwd });
-    let live = this.#live.get(owner);
-    if (live === undefined) this.#live.set(owner, (live = new Set()));
-    live.add(scope);
-    let closed = false;
+    this.#live.set(scope, { owner, cwd: meta.cwd, sources });
+    if (sources.length) this.#warm(owner, scope);
+    return {
+      sink: createMcpRealmAdapter(scope),
+      dispose: () => {
+        scope.dispose();
+        this.#live.delete(scope);
+      },
+    };
+  };
+
+  #warm(owner: string, scope: McpScope): void {
     // Discovery reads the cache; a server never read yet is read once in the background, so
     // opening a session never waits for one. `import "mcp:<server>"` connects on its own.
     const warming = (this.#warming.get(owner) ?? Promise.resolve())
-      .then(() => (closed ? undefined : scope.warmUp()))
+      .then(() => (this.#live.has(scope) ? scope.warmUp() : undefined))
       .catch((error: unknown) =>
         this.#options.warn(
           `[eta] MCP warm-up for ${owner}: ${messageOf(error)}`,
@@ -206,17 +242,7 @@ export class McpHost {
         if (this.#warming.get(owner) === warming) this.#warming.delete(owner);
       });
     this.#warming.set(owner, warming);
-    return {
-      sink: createMcpRealmAdapter(scope),
-      dispose: () => {
-        closed = true;
-        scope.dispose();
-        const scopes = this.#live.get(owner);
-        scopes?.delete(scope);
-        if (scopes?.size === 0) this.#live.delete(owner);
-      },
-    };
-  };
+  }
 
   async close(): Promise<void> {
     await this.manager.closeAll();
