@@ -4,6 +4,7 @@ const fixture = "./fixtures/next-inbox-tasks.tsx";
 
 test("NextInboxPage previews all 5 variants, supports full actions, and jumps to Chat with docked task", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",
@@ -111,6 +112,7 @@ test("NextInboxPage previews all 5 variants, supports full actions, and jumps to
 test("NextTasksPage supports List/Board switching, Display Options, Detail pane, and 560px Modal", async () => {
   const opened: string[] = [];
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",
@@ -234,6 +236,7 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
 
 test("entering Tasks does not restore a task detail opened earlier", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",
@@ -268,6 +271,7 @@ test("entering Tasks does not restore a task detail opened earlier", async () =>
 
 test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task for task-origin questions", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",

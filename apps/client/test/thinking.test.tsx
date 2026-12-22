@@ -5,6 +5,7 @@ import { expect, open, test } from "nsh/test";
 
 const editor = (agent: string) =>
   open("./fixtures/thinking.tsx", {
+    reducedMotion: true,
     width: 1440,
     height: 900,
     locale: "en-US",

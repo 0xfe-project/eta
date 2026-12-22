@@ -45,6 +45,7 @@ function assertZeroLayoutShift(
 
 test("NextChatPage renders header, message stream, attachments, recipient bar, and all 5 right-sidebar tabs", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",
@@ -173,6 +174,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
 
 test("NextChatPage message Copy & Retry bottom bars reveal on hover and focus with zero layout shift", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",

@@ -4,6 +4,7 @@ const fixture = "./fixtures/composer-captain.tsx";
 
 test("Next UI never offers @Captain in group mentions, recipient pills, or member list", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     platform: "macos",
     width: 1280,
     height: 800,
@@ -26,6 +27,7 @@ test("Next UI never offers @Captain in group mentions, recipient pills, or membe
 
 test("Legacy UI never offers @Captain in group mentions, recipient pills, or member list", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     platform: "macos",
     width: 1280,
     height: 800,

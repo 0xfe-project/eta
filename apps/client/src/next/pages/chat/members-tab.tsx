@@ -9,6 +9,7 @@ import type {
   SessionCompaction,
   StoredTask,
 } from "@eta/client-contracts";
+import type { LifecycleStateId } from "../../../shared/etavatar";
 import { isExternalRuntime } from "@eta/client-contracts";
 import { Canvas, Image, signal, View } from "nsh";
 import { paneWidth } from "../../../app/pane-width";
@@ -16,6 +17,7 @@ import { uiText, useText } from "../../../i18n";
 import { onlyOnMachineNote } from "../../../services/agent-machine";
 import { followSession, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { memberFaceState } from "../../../shared/avatar-state";
 import {
   channelSenderProfile,
   PLATFORM_LOGO_SOURCES,
@@ -98,6 +100,7 @@ function ContextRingAvatar(props: {
   id: string;
   pct: number | null;
   working: boolean;
+  state: LifecycleStateId;
 }) {
   const c = colors();
 
@@ -150,7 +153,7 @@ function ContextRingAvatar(props: {
           }
         }}
       />
-      <WinkfoldAvatar id={props.id} size={cardAvatarSize} />
+      <WinkfoldAvatar id={props.id} size={cardAvatarSize} state={props.state} />
     </View>
   );
 }
@@ -661,6 +664,7 @@ function MemberCard(props: {
               id={props.member.agentId}
               pct={ctxPct()}
               working={working()}
+              state={memberFaceState(props.member.status, isCompacting())}
             />
           </View>
 
