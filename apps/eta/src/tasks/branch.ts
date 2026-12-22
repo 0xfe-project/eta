@@ -23,7 +23,7 @@ const RESERVED_GIT_NAMES = new Set([
 const TRUNK_NAMES = new Set(["main", "master"]);
 
 const INVALID_BRANCH_CHARS = /[ ~^:?*[\]]/;
-const ASCII_BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
+const ASCII_BRANCH_RE = /^[\w./-]+$/;
 const HEX_40_RE = /^[0-9a-f]{40}$/i;
 const CONVENTIONAL_DIRTY_RE = /^([a-z]{2,16})(?:\(([^)/]+)\))?:(.+)$/i;
 const CONVENTIONAL_TITLE_RE =
