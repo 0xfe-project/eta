@@ -138,6 +138,7 @@ export const RPC_METHOD_KINDS = {
     ensure: "mutation",
     direct: "mutation",
     setModel: "mutation",
+    setAvatar: "mutation",
     assign: "mutation",
     decideOperation: "mutation",
     setMemoryPaused: "mutation",
