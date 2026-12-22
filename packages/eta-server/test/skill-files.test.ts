@@ -4,6 +4,7 @@ import type {
   SkillFileResults,
 } from "@eta/client-contracts";
 import {
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -123,13 +124,23 @@ describe("skill file management in isolated homes", () => {
     expect(broken.text).toBe("---\n[bad yaml\n---\n");
     await call("save", { skill: "other", text: raw, version: broken.version });
   });
-  it("previews only the manifest of a personal installer link and rejects mutations", async () => {
+  it("browses a personal installer link read-only without following nested links", async () => {
     const root = join(home, ".agents/skills");
     const bundle = await mkdtemp(join(tmpdir(), "eta-app-bundle-"));
     try {
       await mkdir(root, { recursive: true });
       await writeFile(join(bundle, "SKILL.md"), raw);
-      await writeFile(join(bundle, "private.txt"), "private");
+      await mkdir(join(bundle, "references"));
+      await writeFile(join(bundle, "references", "usage.md"), "usage");
+      await writeFile(join(home, "private.txt"), "private");
+      await symlink(home, join(bundle, "escape"), "dir");
+      await symlink(bundle, join(bundle, "cycle"), "dir");
+      await symlink(
+        join(home, "private.txt"),
+        join(bundle, "file-link"),
+        "file",
+      );
+      await link(join(home, "private.txt"), join(bundle, "hard-link"));
       const pointer = join(home, "installer");
       await symlink(bundle, pointer, "dir");
       await symlink(pointer, join(root, "demo"), "dir");
@@ -145,13 +156,39 @@ describe("skill file management in isolated homes", () => {
       const opened = await call("open", { skill: "demo" });
       expect(opened.writable).toBe(false);
       const { detail } = opened;
+      const page = await call("directory", { detail, path: "" });
+      await expect(
+        call("read", { detail, path: "references" }),
+      ).rejects.toThrow("not_regular_file");
       expect(
-        (await call("directory", { detail, path: "" })).entries,
-      ).toMatchObject([{ path: "SKILL.md", kind: "file" }]);
+        Object.fromEntries(page.entries.map((e) => [e.path, e.kind])),
+      ).toEqual({
+        "SKILL.md": "file",
+        references: "directory",
+        escape: "blocked",
+        cycle: "blocked",
+        "file-link": "blocked",
+        "hard-link": "blocked",
+      });
+      expect(
+        (await call("directory", { detail, path: "references" })).entries,
+      ).toMatchObject([{ path: "usage.md", kind: "file" }]);
+      expect(
+        await call("read", { detail, path: "references/usage.md" }),
+      ).toMatchObject({ kind: "text", text: "usage" });
+      for (const path of [
+        "escape/private.txt",
+        "cycle/SKILL.md",
+        "file-link",
+        "hard-link",
+      ])
+        await expect(call("read", { detail, path })).rejects.toThrow(
+          "link_refused",
+        );
       const content = await call("read", { detail, path: "SKILL.md" });
       if (content.kind !== "text") throw new Error("expected manifest");
       expect(content.text).toBe(raw);
-      for (const path of ["private.txt", "../SKILL.md"])
+      for (const path of ["../private.txt", "references/../../SKILL.md"])
         await expect(call("read", { detail, path })).rejects.toThrow(
           "outside_skill",
         );

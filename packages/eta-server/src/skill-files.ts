@@ -190,33 +190,38 @@ function validate(text: string, path: string) {
     fail("invalid_skill", parsed.diagnostics.join("; ") || path);
   return parsed;
 }
-/** A personal installer may link to an app bundle. Grant access to its manifest only,
- * never to the surrounding directory or to another link inside it. */
-async function linkedManifest(skill: string, expectedTarget?: string) {
+/** Only the personal installation entry may be a link. Its canonical directory
+ * becomes the read boundary; never follow another link beneath it. */
+async function linkedRoot(skill: string) {
   try {
-    if (!(await lstat(skill)).isSymbolicLink()) fail("link_refused", skill);
     const target = await realpath(skill);
-    if (expectedTarget !== undefined && target !== expectedTarget)
-      fail("changed", skill);
-    const path = join(target, "SKILL.md");
-    const info = await lstat(path);
+    if (inside(target, skill)) fail("link_refused", skill);
+    const info = await lstat(join(target, "SKILL.md"));
     if (!info.isFile() || info.nlink !== 1) fail("link_refused", skill);
-    const { data, version } = await bytes(path, LIMIT.textBytes);
-    const text = textOf(data);
-    if (text.includes("\0")) fail("invalid_skill", skill);
-    const parsed = metadata(text, join(skill, "SKILL.md"));
-    if (!parsed.valid || !parsed.preview) fail("invalid_skill", skill);
-    return { target, parsed, text, version, size: data.length };
+    return { target, stamp: JSON.stringify(stamp(info)) };
   } catch {
-    // Do not expose an installer's external target in filesystem errors.
-    fail(expectedTarget === undefined ? "link_refused" : "changed", skill);
+    // Filesystem errors can disclose the installer's external path.
+    fail("link_refused", skill);
   }
+}
+
+async function linkedManifest(skill: string) {
+  const root = await linkedRoot(skill);
+  const { data } = await bytes(
+    join(root.target, "SKILL.md"),
+    LIMIT.textBytes,
+  ).catch(() => fail("link_refused", skill));
+  const text = textOf(data);
+  if (text.includes("\0")) fail("invalid_skill", skill);
+  const parsed = metadata(text, join(skill, "SKILL.md"));
+  if (!parsed.valid || !parsed.preview) fail("invalid_skill", skill);
+  return { root, parsed };
 }
 interface Detail {
   root: string;
   skill: string;
   identity: string;
-  linkedTarget?: string;
+  linked?: { target: string; stamp: string };
   entries: Set<string>;
   images: Map<string, number>;
   touched: number;
@@ -302,7 +307,7 @@ export class SkillFiles {
         root,
         skill,
         identity: JSON.stringify(identity(entry)),
-        ...(linked ? { linkedTarget: linked.target } : {}),
+        ...(linked ? { linked: linked.root } : {}),
         entries: new Set(),
         images: new Map(),
         touched: now,
@@ -322,8 +327,14 @@ export class SkillFiles {
         Date.now() - detail.touched > 30 * 60_000
       )
         fail("detail_expired", args.detail);
-      if (detail.linkedTarget !== undefined) {
+      const linked = detail.linked;
+      if (linked) {
         if (location.scope !== "personal") fail("changed", detail.skill);
+        const now = await linkedRoot(detail.skill).catch(() =>
+          fail("changed", detail.skill),
+        );
+        if (now.target !== linked.target || now.stamp !== linked.stamp)
+          fail("changed", detail.skill);
       } else await this.#skill(base, detail.skill);
       const current = await lstat(detail.skill).catch(() =>
         fail("changed", detail.skill),
@@ -331,55 +342,41 @@ export class SkillFiles {
       if (JSON.stringify(identity(current)) !== detail.identity)
         fail("changed", detail.skill);
       detail.touched = Date.now();
-      const path = filePath(detail.skill, args.path);
-      if (detail.linkedTarget !== undefined) {
-        if (
-          path !==
-          (action === "directory"
-            ? detail.skill
-            : join(detail.skill, "SKILL.md"))
-        )
-          fail("outside_skill", args.path);
-        const manifest = await linkedManifest(
-          detail.skill,
-          detail.linkedTarget,
-        );
+      const boundary = linked?.target ?? detail.skill;
+      const path = filePath(boundary, args.path);
+      try {
+        await checked(linked ? boundary : base, path);
         if (action === "directory") {
-          if ((args.offset ?? 0) !== 0) fail("entry_limit", path);
-          return {
-            entries: [{ path: "SKILL.md", kind: "file", size: manifest.size }],
-            next: null,
-          };
+          if (
+            relative(boundary, path).split(sep).filter(Boolean).length >=
+            LIMIT.depth
+          )
+            fail("depth_limit", path);
+          const page = await this.#directory(path, args.offset ?? 0, !!linked);
+          const keys = page.entries.map((e) =>
+            relative(boundary, join(path, e.path)).split(sep).join("/"),
+          );
+          const additional = keys.filter((k) => !detail.entries.has(k));
+          if (detail.entries.size + additional.length > LIMIT.entries)
+            fail("entry_limit", path);
+          for (const key of keys) detail.entries.add(key);
+          return page;
         }
-        return {
-          kind: "text",
-          text: manifest.text,
-          size: manifest.size,
-          version: manifest.version,
-          diagnostics: manifest.parsed.diagnostics,
-          ...(manifest.parsed.preview
-            ? { preview: manifest.parsed.preview }
-            : {}),
-        };
-      }
-      await checked(base, path);
-      if (action === "directory") {
-        if (
-          relative(detail.skill, path).split(sep).filter(Boolean).length >=
-          LIMIT.depth
-        )
-          fail("depth_limit", path);
-        const page = await this.#directory(path, args.offset ?? 0);
-        const keys = page.entries.map((e) =>
-          relative(detail.skill, join(path, e.path)).split(sep).join("/"),
+        if (linked) {
+          const info = await lstat(path);
+          if (!info.isFile()) fail("not_regular_file", path);
+          if (info.nlink !== 1) fail("link_refused", path);
+        }
+        return await this.#read(path, detail);
+      } catch (error) {
+        if (!linked) throw error;
+        const code =
+          error instanceof Error && /^skill_files:(\w+):/.exec(error.message);
+        fail(
+          code ? code[1]! : "unavailable",
+          join(detail.skill, relative(boundary, path)),
         );
-        const additional = keys.filter((k) => !detail.entries.has(k));
-        if (detail.entries.size + additional.length > LIMIT.entries)
-          fail("entry_limit", path);
-        for (const key of keys) detail.entries.add(key);
-        return page;
       }
-      return this.#read(path, detail);
     }
     const skill = join(root, childName(args.skill));
     await this.#skill(base, skill);
@@ -419,18 +416,35 @@ export class SkillFiles {
     await checked(base, skill);
     if (!(await lstat(skill)).isDirectory()) fail("not_directory", skill);
   }
-  async #directory(path: string, offset: number): Promise<SkillDirectory> {
+  async #directory(
+    path: string,
+    offset: number,
+    linked = false,
+    priorLinks?: Set<string>,
+  ): Promise<SkillDirectory> {
     if (!Number.isInteger(offset) || offset < 0 || offset >= LIMIT.entries)
       fail("entry_limit", path);
     const entries: SkillFileEntry[] = [];
     let index = 0;
     for await (const entry of await opendir(path)) {
-      if (index++ < offset) continue;
-      if (entries.length === Math.min(LIMIT.batch, LIMIT.entries - offset))
+      if (index++ < offset) {
+        // Offsets refer to raw entries, including aliases omitted on an earlier page.
+        if (priorLinks && entry.isSymbolicLink()) {
+          const target = await realpath(join(path, entry.name)).catch(
+            () => undefined,
+          );
+          if (target) priorLinks.add(target);
+        }
+        continue;
+      }
+      if (offset + entries.length >= LIMIT.entries) fail("entry_limit", path);
+      if (entries.length === LIMIT.batch)
         return { entries, next: offset + entries.length };
       const info = await lstat(join(path, entry.name));
       const kind =
-        info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())
+        info.isSymbolicLink() ||
+        (linked && info.isFile() && info.nlink !== 1) ||
+        (!info.isDirectory() && !info.isFile())
           ? "blocked"
           : info.isDirectory()
             ? "directory"
@@ -483,14 +497,27 @@ export class SkillFiles {
     personal: boolean,
   ): Promise<SkillList> {
     if (!exists) return { root, exists: false, entries: [], next: null };
-    const page = await this.#directory(root, offset);
+    const seen = new Set<string>();
+    const page = await this.#directory(
+      root,
+      offset,
+      false,
+      personal ? seen : undefined,
+    );
     const entries = [];
     for (const entry of page.entries) {
       if (personal && entry.kind === "blocked") {
         try {
-          const { parsed } = await linkedManifest(
-            join(root, childName(entry.path)),
-          );
+          const skill = join(root, childName(entry.path));
+          if (!(await lstat(skill)).isSymbolicLink())
+            fail("link_refused", skill);
+          const {
+            parsed,
+            root: { target },
+          } = await linkedManifest(skill);
+          // Prefer a real, editable entry even if its alias was enumerated first.
+          if (dirname(target) === root || seen.has(target)) continue;
+          seen.add(target);
           entries.push({
             path: entry.path,
             kind: "directory" as const,
@@ -561,7 +588,14 @@ export class SkillFiles {
     if (text.includes("\0"))
       return { kind: "unsupported", size: data.length, reason: "binary" };
     const parsed =
-      basename(path) === "SKILL.md" ? metadata(text, path) : undefined;
+      basename(path) === "SKILL.md"
+        ? metadata(
+            text,
+            detail.linked
+              ? join(detail.skill, relative(detail.linked.target, path))
+              : path,
+          )
+        : undefined;
     return {
       kind: "text",
       text,

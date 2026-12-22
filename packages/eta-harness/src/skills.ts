@@ -18,7 +18,7 @@
  * the process's working directory, and symlinks are followed.
  */
 
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import ignore from "ignore";
 import { parse } from "yaml";
@@ -161,6 +161,7 @@ export async function loadSkills(
 ): Promise<{ skills: Skill[]; diagnostics: SkillDiagnostic[] }> {
   const skills: Skill[] = [];
   const diagnostics: SkillDiagnostic[] = [];
+  const manifests = new Set<string>();
   for (const dir of Array.isArray(dirs) ? dirs : [dirs]) {
     const rootInfoResult = await fileInfo(resolve(dir));
     if (!rootInfoResult.ok) {
@@ -181,6 +182,8 @@ export async function loadSkills(
       true,
       ignore(),
       rootInfo.path,
+      new Set(),
+      manifests,
     );
     skills.push(...result.skills);
     diagnostics.push(...result.diagnostics);
@@ -193,24 +196,31 @@ async function loadSkillsFromDirInternal(
   includeRootFiles: boolean,
   ignoreMatcher: IgnoreMatcher,
   rootDir: string,
+  visited: Set<string>,
+  manifests: Set<string>,
 ): Promise<{ skills: Skill[]; diagnostics: SkillDiagnostic[] }> {
   const skills: Skill[] = [];
   const diagnostics: SkillDiagnostic[] = [];
 
-  const dirInfoResult = await fileInfo(resolve(dir));
-  if (!dirInfoResult.ok) {
-    if (dirInfoResult.error.code !== "not_found") {
+  // Preserve the first visible path in root precedence order, but never
+  // descend through an alias back into a directory already being scanned.
+  let target: string;
+  try {
+    target = await realpath(dir);
+  } catch (error) {
+    const failure = fsError(error);
+    if (failure.code !== "not_found") {
       diagnostics.push({
         type: "warning",
         code: "file_info_failed",
-        message: dirInfoResult.error.message,
+        message: failure.message,
         path: dir,
       });
     }
     return { skills, diagnostics };
   }
-  const dirInfo = dirInfoResult.value;
-  if (dirInfo.kind !== "directory") return { skills, diagnostics };
+  if (visited.has(target)) return { skills, diagnostics };
+  visited.add(target);
 
   await addIgnoreRules(ignoreMatcher, dir, rootDir, diagnostics);
 
@@ -233,7 +243,9 @@ async function loadSkillsFromDirInternal(
     const relPath = relativeEnvPath(rootDir, fullPath);
     if (ignoreMatcher.ignores(relPath)) continue;
 
-    const result = await loadSkillFromFile(fullPath, dirInfo.name);
+    if (manifests.has(target)) return { skills, diagnostics };
+    manifests.add(target);
+    const result = await loadSkillFromFile(fullPath, basename(dir));
     if (result.skill) skills.push(result.skill);
     diagnostics.push(...result.diagnostics);
     return { skills, diagnostics };
@@ -255,6 +267,8 @@ async function loadSkillsFromDirInternal(
         false,
         ignoreMatcher,
         rootDir,
+        visited,
+        manifests,
       );
       skills.push(...result.skills);
       diagnostics.push(...result.diagnostics);
@@ -263,7 +277,7 @@ async function loadSkillsFromDirInternal(
 
     if (kind !== "file" || !includeRootFiles || !entry.name.endsWith(".md"))
       continue;
-    const result = await loadSkillFromFile(fullPath, dirInfo.name);
+    const result = await loadSkillFromFile(fullPath, basename(dir));
     if (result.skill) skills.push(result.skill);
     diagnostics.push(...result.diagnostics);
   }

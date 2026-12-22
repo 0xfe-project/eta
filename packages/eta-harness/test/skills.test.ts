@@ -143,6 +143,41 @@ Body.
     expect(names).not.toContain("nested-notes");
   });
 
+  it("loads a directory once through aliases across roots and terminates cycles", async () => {
+    await put(
+      "bundle/demo/SKILL.md",
+      "---\nname: demo\ndescription: Linked\n---\nBody.",
+    );
+    const primary = join(root, "primary");
+    await mkdir(primary);
+    await symlink(join(root, "bundle/demo"), join(primary, "demo"), "dir");
+    await symlink(primary, join(primary, "loop"), "dir");
+    const loaded = await loadSkills([primary, join(root, "bundle")]);
+    expect(loaded.skills.map((skill) => skill.filePath)).toEqual([
+      join(primary, "demo/SKILL.md"),
+    ]);
+  });
+
+  it("does not let an ignored alias hide a later root's skill", async () => {
+    await put("filtered/.gitignore", "demo/SKILL.md\n");
+    await put(
+      "fallback/demo/SKILL.md",
+      "---\nname: demo\ndescription: Visible\n---\nBody.",
+    );
+    await symlink(
+      join(root, "fallback/demo"),
+      join(root, "filtered/demo"),
+      "dir",
+    );
+    const loaded = await loadSkills([
+      join(root, "filtered"),
+      join(root, "fallback"),
+    ]);
+    expect(loaded.skills.map((s) => s.filePath)).toEqual([
+      join(root, "fallback/demo/SKILL.md"),
+    ]);
+  });
+
   it("loads through a symlinked directory", async () => {
     await put(
       "real/pack/SKILL.md",
