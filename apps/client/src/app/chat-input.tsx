@@ -59,7 +59,7 @@ import {
   waitsForOf,
 } from "../shared/outbox";
 import { EditorSurfaceSkin } from "./editor-skin";
-import { NextLineGhost, nextLineKeys } from "./next-line";
+import { NextLineHint, nextLineKeys, nextLineReserve } from "./next-line";
 
 export { openComposerDraft, retryOutgoing };
 
@@ -582,13 +582,16 @@ export function ChatInputField(props: {
   inputAccessoryViewID?: string;
   style?: ViewStyle;
 }) {
-  const pad = props.padding ?? {
+  const base = props.padding ?? {
     top: space[8],
     bottom: space[8],
     left: space[8],
     right: space[8],
   };
   const sentence = () => (props.editable ? props.controller.ghost() : "");
+  // The sentence is the placeholder, on the caret. The chip sits in the spare room at the end.
+  const pad = () =>
+    sentence() === "" ? base : { ...base, right: base.right + nextLineReserve };
   return (
     <EditorSurfaceSkin surface={props.surface}>
       <View style={{ position: "relative", ...props.style }}>
@@ -596,19 +599,18 @@ export function ChatInputField(props: {
           editor={props.controller.editor}
           testID={props.testID}
           label={props.label ?? uiText("message")}
-          placeholder={sentence() ? "" : props.placeholder}
+          placeholder={sentence() || props.placeholder}
           editable={props.editable}
           autoFocus={props.autoFocus}
           maxHeight={props.maxHeight}
           minHeight={props.minHeight}
-          padding={pad}
+          padding={pad()}
           inputAccessoryViewID={props.inputAccessoryViewID}
           style={props.style?.flex === undefined ? undefined : { flex: 1 }}
         />
         <If when={sentence() !== ""}>
-          <NextLineGhost
-            sentence={sentence()}
-            pad={pad}
+          <NextLineHint
+            padTop={pad().top}
             onFill={() => props.controller.acceptNextLine()}
           />
         </If>

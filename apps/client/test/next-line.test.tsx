@@ -14,13 +14,16 @@ const fixture = (
   });
 type App = Awaited<ReturnType<typeof fixture>>;
 const screen = (app: App) => app.texts().join("\n");
+/** The placeholder is the sentence. The empty line also carries a zero-width space, so match by inclusion. */
+const waitLine = (app: App, line: string) =>
+  app.waitUntil(() => app.texts().some((text) => text.includes(line)));
 /** A fixture button takes the focus. Typing nothing puts it back on the field. */
 const focusField = (app: App) => app.type(input, "");
 
 test("an empty draft shows the injected sentence, and Tab fills it without sending", async () => {
   const app = await fixture();
   await app.press("label:Show next line");
-  await app.waitFor(`text:Tab ${sentence}`);
+  await waitLine(app, sentence);
   expect(app.shows(ghost)).toBe(true);
   await focusField(app);
   await app.keyboard.press("tab");
@@ -54,7 +57,7 @@ test("Tab does not fill the sentence into a draft that already has text", async 
 test("Tab does not fill the sentence while an input method is composing", async () => {
   const app = await fixture();
   await app.press("label:Show next line");
-  await app.waitFor(`text:Tab ${sentence}`);
+  await waitLine(app, sentence);
   await app.compose(input, "a");
   expect(app.shows(ghost)).toBe(false);
   await app.keyboard.press("tab");
@@ -81,13 +84,13 @@ test("an open @ menu keeps Tab", async () => {
 test("clearing the draft keeps the sentence, sending hides it until a different one arrives", async () => {
   const app = await fixture();
   await app.press("label:Show next line");
-  await app.waitFor(`text:Tab ${sentence}`);
+  await waitLine(app, sentence);
   await focusField(app);
   await app.keyboard.press("tab");
   expect(app.shows(ghost)).toBe(false);
   await app.keyboard.press("mod+a");
   await app.keyboard.press("backspace");
-  await app.waitFor(`text:Tab ${sentence}`);
+  await waitLine(app, sentence);
 
   await app.keyboard.press("tab");
   await app.keyboard.press("enter");
@@ -98,14 +101,14 @@ test("clearing the draft keeps the sentence, sending hides it until a different 
   await app.press("label:Show next line");
   expect(app.shows(ghost)).toBe(false);
   await app.press("label:Show another line");
-  await app.waitFor("text:Tab Ask about the title.");
+  await waitLine(app, "Ask about the title.");
 });
 
 test("sending other words keeps the sentence, and sending it hides that sentence", async () => {
   const app = await fixture();
   const other = "File the notes tomorrow.";
   await app.press("label:Show next line");
-  await app.waitFor(`text:Tab ${sentence}`);
+  await waitLine(app, sentence);
   await focusField(app);
   await app.type(input, other);
   expect(app.shows(ghost)).toBe(false);
@@ -116,7 +119,7 @@ test("sending other words keeps the sentence, and sending it hides that sentence
   expect(screen(app)).not.toContain(
     `sent ${JSON.stringify(["alpha", sentence, "queue", []])}`,
   );
-  await app.waitFor(`text:Tab ${sentence}`);
+  await waitLine(app, sentence);
 
   await focusField(app);
   await app.keyboard.press("tab");
@@ -128,24 +131,24 @@ test("sending other words keeps the sentence, and sending it hides that sentence
   await app.press("label:Show next line");
   expect(app.shows(ghost)).toBe(false);
   await app.press("label:Show another line");
-  await app.waitFor("text:Tab Ask about the title.");
+  await waitLine(app, "Ask about the title.");
 });
 
 test("switching chats does not carry the sentence", async () => {
   const app = await fixture();
   await app.press("label:Show next line");
-  await app.waitFor(`text:Tab ${sentence}`);
+  await waitLine(app, sentence);
   await app.press("label:Switch");
   expect(app.shows(ghost)).toBe(false);
   expect(screen(app)).not.toContain(sentence);
   await app.press("label:Switch");
-  await app.waitFor(`text:Tab ${sentence}`);
+  await waitLine(app, sentence);
 });
 
 test("a phone fills from the button and does not take Tab", async () => {
   const app = await fixture({ platform: "ios", width: 390 });
   await app.press("label:Show next line");
-  await app.waitFor(`text:${sentence}`);
+  await waitLine(app, sentence);
   expect(screen(app)).not.toContain(`Tab ${sentence}`);
   await app.keyboard.press("tab");
   expect(screen(app)).not.toContain("sent [");

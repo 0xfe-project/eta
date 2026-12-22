@@ -1,20 +1,22 @@
 /**
- * The empty-draft next line: a ghost sentence over the composer, Tab on desktop, a Fill button
- * on a phone. The hint does not take clicks, so a press still focuses the field. Tab is taken
- * only while the sentence is showing, below the @ / # / menu, which keeps Tab for itself.
+ * The empty-draft next line. The sentence is the field's own placeholder, on the caret's line.
+ * Desktop shows a Tab chip at the end of that line and Tab fills the draft. A phone shows Fill
+ * there instead. Tab is taken only while the sentence is showing, below the @ / # / menu.
  */
 import type { EtaEditorHandle } from "../components/eta-editor/editor";
 import type { TextPlugin } from "../components/eta-editor/plugin";
 import { effect, platform, View } from "nsh";
 import { defineExtension, RichEditorPlugin } from "nsh/base";
 import { Label } from "../components/text";
-import { row } from "../components/theme";
-import { space, weight } from "../components/tokens";
+import { space } from "../components/tokens";
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
 
 /** Phones have no Tab key. The button fills the draft; the key is left alone. */
 const nextLineUsesTab = platform.os !== "ios" && platform.os !== "android";
+
+/** Clear space at the end of the first line, so the sentence does not run under Tab or Fill. */
+export const nextLineReserve = nextLineUsesTab ? 44 : 72;
 
 export function useNextLineEnabled() {
   const host = useHost();
@@ -74,45 +76,53 @@ export function nextLineKeys(options: { accept: () => void }): {
   };
 }
 
-/** The ghost over an empty field. The words do not take the click; Fill on a phone does. */
-export function NextLineGhost(props: {
-  sentence: string;
-  pad: { top: number; right: number; bottom: number; left: number };
-  onFill: () => void;
-}) {
+/**
+ * Tab or Fill, at the end of the caret's line. The sentence is the field's placeholder,
+ * so this chip is only the control, not a second copy of the words.
+ */
+export function NextLineHint(props: { padTop: number; onFill: () => void }) {
+  const place = {
+    position: "absolute" as const,
+    top: props.padTop,
+    justifyContent: "center" as const,
+  };
+  if (nextLineUsesTab) {
+    return (
+      <View
+        testID="next-line-ghost"
+        style={{
+          ...place,
+          right: space[8],
+          pointerEvents: "none",
+        }}
+      >
+        <Label tone="faint" variant="small">
+          Tab
+        </Label>
+      </View>
+    );
+  }
   return (
     <View
       testID="next-line-ghost"
       style={{
-        ...row,
-        position: "absolute",
-        top: props.pad.top,
-        left: props.pad.left,
-        right: props.pad.right,
-        // The field under this layer still takes the click. Fill is the only control.
-        pointerEvents: nextLineUsesTab ? "none" : "box-none",
-        gap: space[8],
+        ...place,
+        right: space[4],
+        pointerEvents: "box-none",
       }}
     >
-      <View style={{ flex: 1, pointerEvents: "none" }}>
-        <Label tone="faint" lines={1} weight={weight.regular}>
-          {nextLineUsesTab ? `Tab ${props.sentence}` : props.sentence}
-        </Label>
+      <View
+        testID="next-line-fill"
+        role="button"
+        accessibilityLabel={uiText("nextLineFill")}
+        onPress={props.onFill}
+        style={{
+          paddingHorizontal: space[8],
+          paddingVertical: space[4],
+        }}
+      >
+        <Label tone="faint">{uiText("nextLineFill")}</Label>
       </View>
-      <If when={!nextLineUsesTab}>
-        <View
-          testID="next-line-fill"
-          role="button"
-          accessibilityLabel={uiText("nextLineFill")}
-          onPress={props.onFill}
-          style={{
-            paddingHorizontal: space[8],
-            paddingVertical: space[4],
-          }}
-        >
-          <Label tone="faint">{uiText("nextLineFill")}</Label>
-        </View>
-      </If>
     </View>
   );
 }
