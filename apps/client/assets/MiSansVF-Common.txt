@@ -4,7 +4,7 @@
 # Written by `bun scripts/subset-fonts.ts --misans <MiSansVF.ttf>`, checked by `--check`.
 # Cut with fonttools==4.69.1, brotli==1.2.1: pyftsubset --flavor=woff2 --layout-features=* --name-IDs=* --name-languages=* --name-legacy --notdef-outline --no-recalc-timestamp
 # sha256 upstream/MiSansVF.ttf 0ddef90648998900175cfdca9a6f087a2544c182f130b0ad4f7e94a03a115e79
-# sha256 assets/MiSansVF-Common.woff2 5227230fbf3b092019d88c35d76d1eb6eb9690284bf3b4845f3d6309de4ff53e
+# sha256 assets/MiSansVF-Common.woff2 04f7171c304acef200a0f52af0b5c9b1012ef191299e6b8c426cad2fa30a8ef3
 U+0001
 U+000A
 U+000D
@@ -536,6 +536,7 @@ U+5458
 U+545B-545C
 U+5462
 U+5468
+U+5471
 U+5473
 U+5475
 U+5478
@@ -546,7 +547,7 @@ U+548B-548C
 U+548E-5490
 U+5492
 U+5495-5496
-U+5499
+U+5499-549A
 U+54A8
 U+54AC
 U+54AF
@@ -1262,7 +1263,7 @@ U+6696-6697
 U+66AE
 U+66B4
 U+66D9
-U+66DD
+U+66DC-66DD
 U+66F0
 U+66F2-66F4
 U+66F9
@@ -1389,7 +1390,7 @@ U+6A21
 U+6A2A
 U+6A31
 U+6A47
-U+6A59
+U+6A58-6A59
 U+6A61
 U+6A71
 U+6A80
@@ -2234,6 +2235,7 @@ U+8377
 U+8386
 U+8389
 U+838E
+U+8393
 U+83AB
 U+83B1-83B2
 U+83B7
