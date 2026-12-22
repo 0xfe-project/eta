@@ -154,12 +154,12 @@ test("closing the picker puts the worn face back", async () => {
   expect(sent(app)).toBe("Sent: ");
 });
 
-test("a face can be solid, and the flat one picked before comes back", async () => {
+test("a character stays itself between flat and solid", async () => {
   const app = await editing({ seeds: ["etavatar:v3:bear:sky"] });
   await app.press("id:avatar-look-trigger");
   await app.press("id:avatar-shape:dog");
   await app.press("label:3D solid");
-  expect(shows(app, "etavatar:v2:freddy:sky")).toBe(true);
+  expect(shows(app, "etavatar:v2:dog:sky")).toBe(true);
   await app.press("label:2D flat");
   expect(shows(app, "etavatar:v3:dog:sky")).toBe(true);
   await app.press("label:3D solid");
