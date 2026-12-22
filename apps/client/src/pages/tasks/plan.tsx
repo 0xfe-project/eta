@@ -1,13 +1,11 @@
-import type {
-  BoardTaskDetail,
-  BoardTaskView,
-  TaskResults,
-} from "@eta/client-contracts";
+import type { BoardTaskDetail, BoardTaskView } from "@eta/client-contracts";
 import type { Accessor, JSX } from "nsh";
 import type { TextVariant } from "../../components";
 import type { PlanGraph as Plan } from "../../shared/task-plan";
 import type { StandalonePlanChain } from "./facts";
 import { computed, Image, Scroll, signal, View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { createSubmitLock, useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -471,8 +469,11 @@ function PlanCard(props: {
 
 /** Adding to a plan: a step at its end, a subtask, or a wait between two of its tasks. */
 function createPlanEditing(owner: () => string | undefined) {
-  const host = useHost();
-  const saving = signal(false);
+  const lock = createSubmitLock();
+  const saving = lock.pending;
+  const locked = { errorPolicy: "banner", lock } as const;
+  const addTask = useSubmit(tasksApi.mutations.create, locked);
+  const addWait = useSubmit(tasksApi.mutations.addDependency, locked);
   const adding = signal<
     { parent: string; dependsOn: string[]; title: string } | undefined
   >(undefined);
@@ -484,9 +485,8 @@ function createPlanEditing(owner: () => string | undefined) {
     const target = adding();
     const assignee = owner();
     if (!target || !assignee || !stepTitle().trim() || saving()) return;
-    saving.set(true);
-    const result = await host.action(() =>
-      host.call<TaskResults["create"]>("tasks", "create", {
+    await addTask.run(
+      {
         parent: target.parent,
         tasks: [
           {
@@ -495,19 +495,16 @@ function createPlanEditing(owner: () => string | undefined) {
             dependsOn: target.dependsOn.map((task) => ({ task })),
           },
         ],
-      }),
+      },
+      { onSuccess: () => adding.set(undefined) },
     );
-    saving.set(false);
-    if (result) adding.set(undefined);
   }
   async function connect(from: string, to: string) {
     if (saving() || !from || !to || from === to) return;
-    saving.set(true);
-    const result = await host.action(() =>
-      host.call("tasks", "addDependency", { taskId: to, dependsOn: from }),
+    await addWait.run(
+      { taskId: to, dependsOn: from },
+      { onSuccess: () => connecting.set(undefined) },
     );
-    saving.set(false);
-    if (result) connecting.set(undefined);
   }
   function startAdding(parent: string, dependsOn: string[], title: string) {
     stepTitle.set("");

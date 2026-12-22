@@ -2,6 +2,8 @@ import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import type { taskDropZones } from "./drag";
 import { View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import { colors, Compact, Icon, Label, row } from "../../components";
 import { pickerTarget } from "../../components/element-picker";
 import { dotSize } from "../../components/status-dot";
@@ -89,16 +91,17 @@ export function BoardCard(props: {
       .filter(Boolean)
       .join(" · ");
   };
-  async function startNow() {
+  const unblock = useSubmit(tasksApi.mutations.changeWaits, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+  function startNow() {
     const edges = (props.task.waitingOn ?? []).filter(
       (edge) => edge.state === "cancelled" && edge.via === null,
     );
-    await host.action(async () => {
-      for (const edge of edges)
-        await host.call("tasks", "removeDependency", {
-          taskId: props.task.id,
-          dependsOn: edge.taskId,
-        });
+    void unblock.run({
+      taskId: props.task.id,
+      remove: edges.map((edge) => edge.taskId),
     });
   }
   return (
