@@ -1,5 +1,6 @@
 import type {
   ArtifactView,
+  ConversationWatchView,
   MemberView,
   MessageView,
 } from "@eta/client-contracts";
@@ -34,6 +35,7 @@ import { control, icon, opacity, shadow, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { groupWatchesByTurnMessageId } from "../../shared/active-watches";
 import { routineDraftData } from "../../shared/chat-helpers";
 import { sameFailureAsNext } from "../../shared/chat-message-helpers";
 import {
@@ -51,6 +53,7 @@ import { TaskDraftDetail } from "./task-draft-detail";
 /** How long the message gone to stays lit, then how long it takes to fade. */
 const litFor = 3000;
 const litFade = 900;
+const EMPTY_WATCHES: readonly ConversationWatchView[] = [];
 
 export function ConversationTimeline(props: {
   projectName?: string;
@@ -159,6 +162,12 @@ export function ConversationTimeline(props: {
   const entryMatches = (entry: GroupedTimelineRow, id: string) =>
     entry.primary.id === id || entry.mediaMessages.some((m) => m.id === id);
   const sameFailures = computed(() => sameFailureAsNext(rawRows()));
+  const watchesByTurnId = computed(() => {
+    const active =
+      host.section<readonly ConversationWatchView[]>(props.target, "watches") ??
+      EMPTY_WATCHES;
+    return groupWatchesByTurnMessageId(active);
+  });
   // The owning conversation is keyed by id. Always read the current row. Once it is a task card
   // (confirmed here, whose row update may come before the reply, or in another window) the form
   // has nothing left to confirm and closes; the card itself is the way to the task.
@@ -563,6 +572,9 @@ export function ConversationTimeline(props: {
                       item={message()}
                       mediaMessages={entry().mediaMessages}
                       mediaOnly={entry().mediaOnly}
+                      watches={
+                        watchesByTurnId().get(message().id) ?? EMPTY_WATCHES
+                      }
                       onReadDraft={readDraft}
                       registerAction={registerAction}
                       additions={groupAdditions()}

@@ -2,6 +2,7 @@ import type {
   ArtifactView,
   AttachmentView,
   CaptainOperationView,
+  ConversationWatchView,
   MemberView,
   MessageView,
   RoutineResults,
@@ -96,6 +97,7 @@ import { DeliveryLine } from "./composer-delivery";
 import { activeReply } from "./member-status";
 import { messageTime } from "./message-time";
 import { ProcessStep, ProcessTally, ProcessWindow } from "./process-step";
+import { ReplyWatches } from "./reply-watches";
 import { MemberRun } from "./run/member-run";
 import { RunPanel } from "./run/run-panel";
 import { draftTitle } from "./task-draft-detail";
@@ -116,6 +118,7 @@ const bubbleWidth = {
   desktop: `${bubbleShare.desktop * 100}%`,
 } as const;
 const draftTitleWidth = 200;
+const EMPTY_WATCHES: readonly ConversationWatchView[] = [];
 
 /** How each code the host fails a reply with is said. */
 const failureReasons: Record<string, Parameters<typeof uiText>[0]> = {
@@ -259,6 +262,7 @@ export function Message(props: {
   item: MessageView;
   mediaMessages?: readonly MessageView[];
   mediaOnly?: boolean;
+  watches?: readonly ConversationWatchView[];
   additions: MessageView[];
   canInsert: boolean;
   onInsert: () => void;
@@ -1825,6 +1829,14 @@ export function Message(props: {
           )}
         </Each>
         <If when={question()}>{(entry) => <Question item={entry()} />}</If>
+        <If when={(props.watches?.length ?? 0) > 0}>
+          <ReplyWatches
+            conversationId={item().conversationId}
+            messageId={item().id}
+            phone={props.phone}
+            watches={props.watches ?? EMPTY_WATCHES}
+          />
+        </If>
         <If when={!review() && item().status !== "failed"}>
           <View style={{ ...row, gap: space[8] }}>
             <Label

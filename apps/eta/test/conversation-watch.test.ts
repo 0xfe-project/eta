@@ -1378,4 +1378,135 @@ describe("conversation & captain non-blocking watches", () => {
       cancelled: false,
     });
   });
+
+  it("binds conversation watches to the originating agent reply turnMessageId and updates on dedupe replacement", async () => {
+    let phase: "idle" | "arm-three" | "replace-one" = "idle";
+    let armed = 0;
+    let replacedCount = 0;
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole !== "toolResult") {
+        const trigger = triggerText(request);
+        if (trigger === "arm-three") {
+          phase = "arm-three";
+          armed = 1;
+          return call("wait_external", {
+            summary: "Background trigger 1",
+            dedupeKey: "bg:1",
+            watch: { mode: "timer", delaySeconds: 600 },
+          });
+        }
+        if (trigger === "replace-one") {
+          phase = "replace-one";
+          replacedCount++;
+          return call("wait_external", {
+            summary: `Background trigger 1 replaced #${replacedCount}`,
+            dedupeKey: "bg:1",
+            watch: { mode: "timer", delaySeconds: 900 },
+          });
+        }
+        phase = "idle";
+        return say("ok");
+      }
+      if (phase === "arm-three") {
+        if (armed === 1) {
+          armed = 2;
+          return call("wait_external", {
+            summary: "Background trigger 2",
+            dedupeKey: "bg:2",
+            watch: { mode: "timer", delaySeconds: 1200 },
+          });
+        }
+        if (armed === 2) {
+          armed = 3;
+          return call("wait_external", {
+            summary: "Background trigger 3",
+            dedupeKey: "bg:3",
+            watch: { mode: "timer", delaySeconds: 1800 },
+          });
+        }
+        phase = "idle";
+        return say("Three triggers armed.");
+      }
+      if (phase === "replace-one") {
+        phase = "idle";
+        return say("Replaced trigger 1.");
+      }
+      return say("ok");
+    });
+
+    const w = await world({ models, captain: false, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "g-turn", ada.id);
+    await w.watch(group.id);
+
+    const replies1 = await settledReplies(
+      w,
+      await w.send(group.id, "arm-three", { mentions: [ada.id] }),
+      group.id,
+    );
+    const firstReply = replies1.find((m) => m.agentId === ada.id)!;
+    expect(firstReply).toBeDefined();
+
+    await until(
+      () =>
+        (
+          w.client.section<ConversationWatchView[]>(
+            `conversations.${group.id}`,
+            "watches",
+          ) ?? []
+        ).length === 3,
+    );
+
+    const firstWatches = w.client.section<ConversationWatchView[]>(
+      `conversations.${group.id}`,
+      "watches",
+    )!;
+    expect(firstWatches.map((item) => item.summary)).toEqual([
+      "Background trigger 1",
+      "Background trigger 2",
+      "Background trigger 3",
+    ]);
+    for (const item of firstWatches) {
+      expect(item.turnMessageId).toBe(firstReply.id);
+      expect(w.host.product.watches.store.get(item.id)?.turnMessageId).toBe(
+        firstReply.id,
+      );
+    }
+
+    // Replacing bg:1 in a later turn rebinds the new watch to the second reply's ID
+    // while keeping bg:2 and bg:3 attached to the first reply.
+    const replies2 = await settledReplies(
+      w,
+      await w.send(group.id, "replace-one", { mentions: [ada.id] }),
+      group.id,
+    );
+    const secondReply = replies2.find((m) => m.agentId === ada.id)!;
+    expect(secondReply).toBeDefined();
+    expect(secondReply.id).not.toBe(firstReply.id);
+
+    await until(() =>
+      (
+        w.client.section<ConversationWatchView[]>(
+          `conversations.${group.id}`,
+          "watches",
+        ) ?? []
+      ).some((item) => item.summary === "Background trigger 1 replaced #1"),
+    );
+
+    const updated = w.client.section<ConversationWatchView[]>(
+      `conversations.${group.id}`,
+      "watches",
+    )!;
+    expect(updated).toHaveLength(3);
+    const replaced = updated.find(
+      (item) => item.summary === "Background trigger 1 replaced #1",
+    )!;
+    expect(replaced.turnMessageId).toBe(secondReply.id);
+    const kept = updated.filter((item) => item.id !== replaced.id);
+    expect(kept).toHaveLength(2);
+    for (const item of kept) {
+      expect(item.turnMessageId).toBe(firstReply.id);
+    }
+  });
 });

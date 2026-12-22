@@ -142,6 +142,7 @@ export function watchesOf(
         {
           id: watch.id,
           agentId: watch.agentId,
+          turnMessageId: watch.turnMessageId,
           mode: watch.mode,
           summary: watch.summary,
           phaseLabel: watch.phaseLabel,

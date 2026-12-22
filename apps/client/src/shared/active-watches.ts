@@ -57,3 +57,32 @@ export function watchSummaryHeaderText(
         time: formatted,
       });
 }
+
+/** Compact inline label placed below the originating agent reply (`3 triggers running`). */
+export function replyWatchesTriggerText(count: number): string {
+  return count === 1
+    ? uiText("watchReplyRunningOne")
+    : uiText("watchReplyRunningMany", { count });
+}
+
+/**
+ * Group active conversation watches by the agent reply message that created them.
+ * Entries without `turnMessageId` remain in the composer strip only; items within each
+ * reply are ordered newest-first so the popover lists the most recently added trigger on top.
+ */
+export function groupWatchesByTurnMessageId(
+  watches: readonly ConversationWatchView[],
+): Map<string, ConversationWatchView[]> {
+  const grouped = new Map<string, ConversationWatchView[]>();
+  for (const watch of watches) {
+    const turnId = watch.turnMessageId?.trim();
+    if (!turnId) continue;
+    const list = grouped.get(turnId);
+    if (list) list.push(watch);
+    else grouped.set(turnId, [watch]);
+  }
+  for (const list of grouped.values()) {
+    list.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+  }
+  return grouped;
+}

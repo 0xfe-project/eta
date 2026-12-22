@@ -19,6 +19,7 @@ import type {
   ConversationRecord,
   ConversationStore,
 } from "../conversations/store";
+import type { Timeline } from "../conversations/timeline";
 import type { MachineRecord } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { EventCheck, EventWatchReader } from "./event";
@@ -73,6 +74,7 @@ export interface ConversationWatchDeps {
   probe: WatchSchedulerProbe;
   poke: () => void;
   conversations: ConversationStore;
+  timeline?: Pick<Timeline, "active"> | undefined;
   agents: AgentStore;
   projects: ProjectStore;
   events?: EventWatchReader | undefined;
@@ -191,6 +193,7 @@ export class ConversationWatchService {
     input: {
       conversationId: string;
       agentId: string;
+      turnMessageId?: string | null | undefined;
       summary: string;
       watch: unknown;
       url?: string | undefined;
@@ -227,12 +230,17 @@ export class ConversationWatchService {
         : (this.#deps.machineFor(agent, project.machineId)?.id ?? null));
 
     const limits = this.limitsFor(conversation);
+    const turnMessageId =
+      input.turnMessageId !== undefined
+        ? input.turnMessageId?.trim() || null
+        : (this.#turnMessageIdOf(conversation.id, agent.id) ?? null);
     const now = this.#now;
     let kept: Omit<
       Parameters<WatchStore["createOrReplace"]>[0],
       | "ownerKind"
       | "ownerId"
       | "agentId"
+      | "turnMessageId"
       | "dedupeKey"
       | "notifyOnTimeout"
       | "maxActiveForOwner"
@@ -415,6 +423,7 @@ export class ConversationWatchService {
         ownerKind: "conversation",
         ownerId: conversation.id,
         agentId: agent.id,
+        turnMessageId,
         dedupeKey: input.dedupeKey,
         notifyOnTimeout: input.notifyOnTimeout === true,
         maxActiveForOwner: limits.maxActive,
@@ -681,5 +690,20 @@ export class ConversationWatchService {
     const ended = this.#deps.store.cancelAllForAgent(agentId, reason);
     if (ended.length > 0) this.#deps.poke();
     return ended.length;
+  }
+
+  #turnMessageIdOf(
+    conversationId: string,
+    agentId: string,
+  ): string | undefined {
+    const active = this.#deps.timeline?.active(conversationId);
+    if (active === undefined) return undefined;
+    const running = active.find(
+      (row) =>
+        row.agentId === agentId &&
+        (row.status === "working" || row.status === "waiting_for_input"),
+    );
+    if (running !== undefined) return running.id;
+    return active.find((row) => row.agentId === agentId)?.id;
   }
 }
