@@ -51,6 +51,22 @@ sessionStoreContract("FileSessionStore", async () => {
 });
 
 describe("what only a real directory tree gives", () => {
+  it("shares a journal across concurrent opens and closes every writer", async () => {
+    const root = await tempRoot();
+    const first = fileStore({ root });
+    await first.create({ id: "shared", createdAt: 1, cwd: "/work" });
+    await first.close();
+    const store = fileStore({ root });
+    const sessions = await Promise.all(
+      Array.from({ length: 8 }, () => store.open("shared")),
+    );
+    const journal = sessions[0]!.storage;
+    expect(sessions.every((session) => session?.storage === journal)).toBe(
+      true,
+    );
+    await store.close();
+    await expect(journal.commit([])).rejects.toThrow(/closed/);
+  });
   it("lays a session out as a directory with metadata beside its journal", async () => {
     const root = await tempRoot();
     const store = fileStore({ root });
