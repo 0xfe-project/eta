@@ -64,6 +64,11 @@ export const queryKeys = {
     webhookInfo: (routineId: string) =>
       ["routines", "webhookInfo", routineId] as const,
   },
+  plugins: {
+    all: ["plugins"] as const,
+    marketPreview: (source: string, name: string) =>
+      ["plugins", "marketPreview", source, name] as const,
+  },
   agents: {
     all: ["agents"] as const,
     runtimes: (machineId: string | null | undefined) =>
