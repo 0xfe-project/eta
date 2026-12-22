@@ -1,13 +1,15 @@
 import type { PluginResults } from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import { effect, signal, untracked, View } from "nsh";
+import { pluginsApi } from "../../api/domains/plugins";
+import { useSubmit } from "../../api/use-submit";
 import { Button, colors, Label, row } from "../../components";
 import { hint } from "../../components/controls";
 import { avatar, control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { openExternalLink } from "../../shared/browsers";
-import { ComposioDisconnect, linkAndOpen } from "./composio-actions";
+import { ComposioDisconnect } from "./composio-actions";
 import { ComposioPluginSwitch, useComposioPlugins } from "./composio-plugins";
 import { PluginLogo } from "./plugin-logo";
 import { PluginName } from "./plugin-name";
@@ -55,16 +57,25 @@ export function ComposioConnected(props: {
   });
   const disconnecting = signal<Connected | undefined>(undefined);
   const error = signal("");
+  const connect = useSubmit(pluginsApi.mutations.connectComposio, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const removal = useSubmit(pluginsApi.mutations.composioRemove, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   const plugins = useComposioPlugins();
   const viewOf = (slug: string) =>
     plugins.list().find((one) => one.slug === slug);
-  async function reauth(slug: string) {
+  const failed = (cause: unknown) =>
+    error.set(cause instanceof Error ? cause.message : String(cause));
+  function reauth(slug: string) {
     error.set("");
-    try {
-      await linkAndOpen(host, props.open ?? openExternalLink, slug);
-    } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
-    }
+    void connect.run(
+      { slug, open: props.open ?? openExternalLink },
+      { onError: failed },
+    );
   }
   function disconnected(slug: string) {
     // Gone at once; the host is asked again behind it.
@@ -73,19 +84,18 @@ export function ComposioConnected(props: {
     void read();
     void plugins.read();
   }
-  async function remove(slug: string) {
+  function remove(slug: string) {
     error.set("");
-    try {
-      await host.call<PluginResults["composioRemove"]>(
-        "plugins",
-        "composioRemove",
-        { slug },
-      );
-      shown.update((all) => all.filter((one) => one.slug !== slug));
-      void plugins.read();
-    } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
-    }
+    void removal.run(
+      { slug },
+      {
+        onSuccess: () => {
+          shown.update((all) => all.filter((one) => one.slug !== slug));
+          void plugins.read();
+        },
+        onError: failed,
+      },
+    );
   }
   async function read() {
     const answer = await host
@@ -177,7 +187,7 @@ export function ComposioConnected(props: {
             label={uiText("composioRemove")}
             tone="ghost"
             size={rows() ? control.lg : undefined}
-            onPress={() => void remove(item.slug)}
+            onPress={() => remove(item.slug)}
           />
         </View>
       }
@@ -188,7 +198,7 @@ export function ComposioConnected(props: {
             label={uiText("composioReconnect")}
             tone="ghost"
             size={rows() ? control.lg : undefined}
-            onPress={() => void reauth(item.slug)}
+            onPress={() => reauth(item.slug)}
           />
           <Button
             label={uiText("composioDisconnect")}
