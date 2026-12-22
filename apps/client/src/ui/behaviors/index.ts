@@ -1,3 +1,3 @@
-export { createAdjustable } from "./adjustable";
+export { createAdjustable } from "../adjustable";
 export { createDismissable } from "./dismissable";
-export { createPressable } from "./pressable";
+export { createPressable } from "../pressable";
