@@ -1,6 +1,8 @@
 import type { BoardTaskView } from "@eta/client-contracts";
 import { keymap, signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
@@ -43,8 +45,15 @@ function ReturnModalBody(props: {
   const el = () => nextElevation(c());
 
   const feedback = signal("");
-  const sending = signal(false);
-  const errorMsg = signal("");
+  const sendBack = useSubmit(tasksApi.mutations.sendBack, {
+    errorPolicy: "inline",
+  });
+  const sending = () => sendBack.pending();
+  const errorMsg = () => {
+    const problem = sendBack.error();
+    if (problem === undefined) return "";
+    return problem instanceof Error ? problem.message : String(problem);
+  };
 
   const execId = () => taskExecutorId(props.task);
   const executorName = () => {
@@ -57,26 +66,15 @@ function ReturnModalBody(props: {
   async function submit() {
     const body = feedback().trim();
     if (!body || sending()) return;
-    sending.set(true);
-    errorMsg.set("");
-    try {
-      await host.call("tasks", "comment", {
-        taskId: props.task.id,
-        body,
-        clientId: crypto.randomUUID(),
-      });
-      await host.call("tasks", "update", {
-        taskId: props.task.id,
-        status: "in_progress",
-        start: true,
-      });
-      props.onSubmitted?.();
-      props.onClose();
-    } catch (err) {
-      errorMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      sending.set(false);
-    }
+    await sendBack.run(
+      { taskId: props.task.id, body, clientId: crypto.randomUUID() },
+      {
+        onSuccess: () => {
+          props.onSubmitted?.();
+          props.onClose();
+        },
+      },
+    );
   }
 
   keymap.bind(
