@@ -3,7 +3,7 @@ import type { Layout } from "../../components";
 import type { EstimatedUsageCosts } from "../../shared/usage-model";
 import { signal, View } from "nsh";
 import { Button, colors, focusRing, Label, row } from "../../components";
-import { control, space, weight } from "../../components/tokens";
+import { control, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { formatEstimatedCost } from "../../shared/usage-model";
@@ -676,6 +676,7 @@ function SortHeader(props: {
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.active }}
       focusVisibleStyle={focusRing(c(), "inset")}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       style={{
         width: sortColWidth,

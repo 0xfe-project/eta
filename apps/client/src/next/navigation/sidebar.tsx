@@ -255,6 +255,7 @@ function SidebarIconBtn(props: {
           ? nextHintTooltip(props.label, { placement: "right" })
           : undefined
       }
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
@@ -317,6 +318,7 @@ function SidebarNavItem(props: {
           : undefined
       }
       {...(props.panHandlers ?? {})}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       onPressDown={props.onPressDown}
       onContextMenu={props.onContextMenu}
@@ -610,6 +612,7 @@ function GroupChatRow(props: {
       role="button"
       accessibilityLabel={props.group.name}
       accessibilityState={{ selected: props.active }}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       onContextMenu={props.onContextMenu}
       onMouseEnter={() => hovered.set(true)}
@@ -696,6 +699,7 @@ function CollapsedGroupRow(props: {
       accessibilityLabel={props.group.name}
       accessibilityState={{ selected: props.active }}
       tooltip={nextHintTooltip(tooltipLabel(), { placement: "right" })}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       onContextMenu={props.onContextMenu}
       hoverStyle={
@@ -1240,6 +1244,7 @@ export function NextSidebar(props: SidebarProps) {
                 )
               : undefined
           }
+          activeStyle={{ opacity: opacity.hover }}
           onPress={() => props.onNavigate("captain")}
           onContextMenu={captainMenu}
           hoverStyle={{

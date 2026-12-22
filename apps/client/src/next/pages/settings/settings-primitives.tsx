@@ -188,6 +188,11 @@ export function SetRow(props: {
       role={props.onPress ? "button" : undefined}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={props.accessibilityState}
+      activeStyle={
+        props.onPress && !props.accessibilityState?.disabled
+          ? { opacity: opacity.hover }
+          : undefined
+      }
       onPress={props.onPress}
       hoverStyle={props.onPress ? { backgroundColor: c().selected } : undefined}
       focusVisibleStyle={props.onPress ? focusRing(c()) : undefined}
@@ -365,6 +370,7 @@ export function SetToggle(props: {
       onCheckedChange={(next, details) => {
         if (!fromHeldKey(details)) props.onChange(next);
       }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       focusVisibleStyle={focusRing(c())}
       style={{
         width: toggleWidth,
@@ -531,6 +537,7 @@ export function SetButton(props: {
         disabled: inactive(),
         ...(props.busy ? { busy: true } : {}),
       }}
+      activeStyle={inactive() ? undefined : { opacity: opacity.hover }}
       onPress={() => {
         if (!inactive()) props.onPress();
       }}
@@ -640,6 +647,7 @@ export function SetIconButton(props: {
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: props.disabled }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       onPress={() => {
         if (!props.disabled) props.onPress();
       }}

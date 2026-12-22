@@ -51,6 +51,7 @@ export function TogglePill(props: {
       onCheckedChange={(_, details) => {
         if (!fromHeldKey(details)) props.onToggle();
       }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
@@ -285,6 +286,7 @@ export function AutoButton(props: {
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: props.disabled }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       onPress={() => {
         if (!props.disabled) props.onPress();
       }}
@@ -339,6 +341,7 @@ export function AutoIconButton(props: {
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={() => {
         props.onPress();
       }}

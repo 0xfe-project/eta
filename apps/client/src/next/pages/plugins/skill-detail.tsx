@@ -121,6 +121,7 @@ function ToolbarChip(props: {
       accessibilityState={
         props.expanded !== undefined ? { expanded: props.expanded } : undefined
       }
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       hoverStyle={{ backgroundColor: c().selected }}
       focusVisibleStyle={focusRing(c())}

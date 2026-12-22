@@ -28,7 +28,7 @@ import {
   shownMentions,
 } from "../../components/eta-editor";
 import { StatusDot } from "../../components/status-dot";
-import { control, icon, space, weight } from "../../components/tokens";
+import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useAgentMentions } from "../../services/agent-mentions";
 import { relativeTime, useHost } from "../../services/host";
@@ -1007,6 +1007,7 @@ export function EditDescriptionLink(props: {
     <View
       role="button"
       accessibilityLabel={uiText("editDescription")}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       style={{
         ...row,

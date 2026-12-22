@@ -11,7 +11,7 @@ import {
   Label,
   row,
 } from "../../../components";
-import { control, icon, space } from "../../../components/tokens";
+import { control, icon, opacity, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { clock, useHost } from "../../../services/host";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
@@ -96,6 +96,7 @@ export function ArtifactRow(props: {
       <View
         role="button"
         accessibilityLabel={title()}
+        activeStyle={{ opacity: opacity.hover }}
         onPress={handlePress}
         onContextMenu={handleContextMenu}
         hoverStyle={{ backgroundColor: c().selected }}
@@ -136,6 +137,7 @@ export function ArtifactRow(props: {
         role="button"
         accessibilityLabel={title()}
         accessibilityHint={metadata()}
+        activeStyle={{ backgroundColor: c().selected }}
         onPress={handlePress}
         onContextMenu={handleContextMenu}
         focusVisibleStyle={focusRing(c(), "inset")}

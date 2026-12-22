@@ -110,6 +110,7 @@ export function ToggleSwitch(props: {
         if (!fromHeldKey(details)) props.onChange(checked);
       }}
       disabledStyle={{ opacity: opacity.disabled }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
