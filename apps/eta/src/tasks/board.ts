@@ -31,6 +31,10 @@ import type {
  */
 import type { Database } from "bun:sqlite";
 import type { AgentStore } from "../agents/store";
+import type {
+  BudgetCheckpoint,
+  BudgetScope,
+} from "../captain/budget-checkpoint";
 import type { AttachmentStore } from "../conversations/attachments";
 import type { ConversationStore } from "../conversations/store";
 import type { MachineStore } from "../machines/store";
@@ -41,6 +45,7 @@ import type { TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import { TASK_AGENT_WAKES, TASK_STATUSES } from "@eta/client-contracts";
 import { checkExternalAgentProject } from "../agents/bounds";
+import { buildTaskProgressLog } from "../captain/budget-checkpoint";
 import { viewOf as attachmentView } from "../conversations/attachments";
 import {
   assigneeScopeFor,
@@ -195,6 +200,10 @@ export interface TaskBoardDeps {
   attachments?: AttachmentStore | undefined;
   /** Optional logger for non-fatal listener failures. */
   warn?: ((message: string) => void) | undefined;
+  /** Shared Captain-gated linear wake-budget checkpoint service. */
+  budgetCheckpoint?: BudgetCheckpoint | undefined;
+  /** Returns Captain's agent id when posting Captain stop notices on a task timeline. */
+  captainAgentId?: (() => string | undefined) | undefined;
 }
 
 /** A task as the graph needs it. */
@@ -300,11 +309,24 @@ export class TaskBoard {
   readonly #draftListeners = new Set<(draft: MessageView) => void>();
   readonly #draftStateListeners = new Set<(discardedId?: string) => void>();
   #runs: TaskRuns | undefined;
+  #budgetCheckpoint: BudgetCheckpoint | undefined;
+  #captainAgentId: (() => string | undefined) | undefined;
   /** Settling the graph changes statuses, which asks for settling again: once is enough. */
   #settling = false;
 
   constructor(deps: TaskBoardDeps) {
     this.#deps = deps;
+    this.#budgetCheckpoint = deps.budgetCheckpoint;
+    this.#captainAgentId = deps.captainAgentId;
+  }
+
+  /** Attach the shared Captain-gated linear wake-budget checkpoint service. */
+  setBudgetCheckpoint(
+    budgetCheckpoint: BudgetCheckpoint,
+    captainAgentId?: () => string | undefined,
+  ): void {
+    this.#budgetCheckpoint = budgetCheckpoint;
+    if (captainAgentId !== undefined) this.#captainAgentId = captainAgentId;
   }
 
   /** The runner that answers for the runs of tasks; until it is attached, tasks do not run. */
@@ -1003,17 +1025,59 @@ export class TaskBoard {
    * A mentioned agent is woken whatever the task's status, as it only answers; the executor is
    * woken only on a task it works (`workable`) that has no subtasks.
    */
-  routeComment(
-    id: string,
+  #taskAgentWakeScope(
+    task: Pick<TaskRecord, "id" | "number" | "conversationId">,
+  ): BudgetScope {
+    const { epoch } = this.#agentWakeEpochAndCount(task.id);
+    return {
+      kind: "task_agent_wake",
+      scopeId: task.id,
+      base: TASK_AGENT_WAKES,
+      label: `Task #${task.number} comments`,
+      userEpoch: epoch,
+      conversationId: task.conversationId ?? null,
+      taskId: task.id,
+    };
+  }
+
+  /** Current wake-budget state for a task's agent comment wakes (used in tool feedback). */
+  budgetStatusOf(taskId: string): {
+    limit: number;
+    hardCap: number;
+    checkpointPending: boolean;
+    halted: boolean;
+    stopReason?: string | undefined;
+  } {
+    const task = this.#existing(taskId);
+    const budget = this.#budgetCheckpoint;
+    if (budget === undefined) {
+      return {
+        limit: TASK_AGENT_WAKES,
+        hardCap: TASK_AGENT_WAKES,
+        checkpointPending: false,
+        halted: false,
+      };
+    }
+    const { count } = this.#agentWakeEpochAndCount(taskId);
+    const peek = budget.peek(this.#taskAgentWakeScope(task), count);
+    return {
+      limit: peek.currentLimit,
+      hardCap: peek.hardCap,
+      checkpointPending: peek.checkpointPending,
+      halted: peek.halted,
+      ...(peek.stopReason === undefined ? {} : { stopReason: peek.stopReason }),
+    };
+  }
+
+  #baseCommentRoute(
+    task: TaskRecord,
     actor: TaskActor,
     options: {
       mentions?: readonly string[];
       wake?: boolean;
-      captainReviewId?: string;
       fromTaskId?: string | null;
     } = {},
   ): TaskCommentRoute {
-    const task = this.#existing(id);
     const sameTask =
       options.fromTaskId === undefined || options.fromTaskId === task.id;
     const self = sameTask && actor.kind === "agent" ? actor.agentId : null;
@@ -1037,28 +1101,53 @@ export class TaskBoard {
       if (!worked) return quiet("not_worked");
       recipients = [{ agentId: executor, reason: "executor" }];
     }
-    // An opted-in Captain return is limited to one comment per submission, independently
-    // of the conversation budget. Only the supervisor supplies the review id, never the wire.
-    if (
-      actor.kind === "agent" &&
-      !options.captainReviewId &&
-      this.#agentWakes(id) >= TASK_AGENT_WAKES
-    )
-      return quiet("budget");
     return {
       reason: mentions.length > 0 ? "mention" : "executor",
       recipients,
     };
   }
 
+  routeComment(
+    id: string,
+    actor: TaskActor,
+    options: {
+      mentions?: readonly string[];
+      wake?: boolean;
+      captainReviewId?: string;
+      fromTaskId?: string | null;
+    } = {},
+  ): TaskCommentRoute {
+    const task = this.#existing(id);
+    const baseRoute = this.#baseCommentRoute(task, actor, options);
+    if (baseRoute.recipients.length === 0) return baseRoute;
+    // An opted-in Captain return is limited to one comment per submission, independently
+    // of the conversation budget. Only the supervisor supplies the review id, never the wire.
+    if (actor.kind === "agent" && !options.captainReviewId) {
+      const { count } = this.#agentWakeEpochAndCount(id);
+      const budget = this.#budgetCheckpoint;
+      if (budget !== undefined) {
+        const peek = budget.peek(this.#taskAgentWakeScope(task), count);
+        if (!peek.wouldAllow)
+          return { reason: "none", recipients: [], quiet: "budget" };
+      } else if (count >= TASK_AGENT_WAKES) {
+        return { reason: "none", recipients: [], quiet: "budget" };
+      }
+    }
+    return baseRoute;
+  }
+
   /** How many of the agents' comments woke someone since the user last commented on the task. */
-  #agentWakes(id: string): number {
+  #agentWakeEpochAndCount(id: string): { count: number; epoch: string } {
     let count = 0;
+    let epoch = "0";
     const entries = this.#deps.tasks.activity(id);
     for (let i = entries.length - 1; i >= 0; i--) {
       const entry = entries[i]!;
       if (entry.kind !== "comment") continue;
-      if (entry.actor.kind === "user") break;
+      if (entry.actor.kind === "user") {
+        epoch = `${entry.createdAt}:${entry.id}`;
+        break;
+      }
       if (
         entry.actor.kind === "agent" &&
         !entry.data.captainReviewId &&
@@ -1067,7 +1156,7 @@ export class TaskBoard {
       )
         count++;
     }
-    return count;
+    return { count, epoch };
   }
 
   /**
@@ -1122,17 +1211,76 @@ export class TaskBoard {
         : this.#deps.tasks.commentByClientId(id, clientId);
     if (earlier !== undefined)
       return { task: this.#detailOf(this.#existing(id)), activity: earlier };
-    const route =
+    let activity!: TaskActivityView;
+    const intendedRoute =
       options.deliver === false
         ? undefined
-        : this.routeComment(id, actor, {
+        : this.#baseCommentRoute(task, actor, {
             mentions,
             wake: options.wake,
-            captainReviewId,
             fromTaskId: options.fromTaskId,
           });
+    let route = intendedRoute;
+    const budget = this.#budgetCheckpoint;
+    if (
+      intendedRoute !== undefined &&
+      intendedRoute.recipients.length > 0 &&
+      actor.kind === "agent" &&
+      !captainReviewId
+    ) {
+      const { count } = this.#agentWakeEpochAndCount(id);
+      if (budget === undefined) {
+        if (count >= TASK_AGENT_WAKES) {
+          route = { reason: "none", recipients: [], quiet: "budget" };
+        }
+      } else {
+        const recipientIds = intendedRoute.recipients.map(
+          (recipient) => recipient.agentId,
+        );
+        const scope = this.#taskAgentWakeScope(task);
+        const outcome = budget.gate({
+          scope,
+          spent: count,
+          progressLog: () =>
+            buildTaskProgressLog(
+              this.#deps.tasks.activity(id),
+              (agentId) => this.#deps.agents.get(agentId)?.name,
+            ),
+          wake: {
+            currentSpent: () => this.#agentWakeEpochAndCount(id).count,
+            onResume: () => {
+              this.#deps.tasks.annotate(activity.id, { wakes: recipientIds });
+              const updated = this.#deps.tasks
+                .activity(id)
+                .find((entry) => entry.id === activity.id) ?? {
+                ...activity,
+                data: { ...activity.data, wakes: recipientIds },
+              };
+              this.#announce(id, "changed", []);
+              this.#runs?.deliver(id, updated, intendedRoute, {
+                fromTaskId: options.fromTaskId,
+              });
+            },
+            stopNoticeKey: `task_agent_wake:${id}`,
+            postStopNotice: (reason, limit) => {
+              const captainId = this.#captainAgentId?.();
+              this.comment(
+                id,
+                `Captain stopped automatic comment wake-ups after ${limit} wakes: ${reason}`,
+                captainId === undefined
+                  ? { kind: "system", agentId: null }
+                  : { kind: "agent", agentId: captainId },
+                { deliver: false },
+              );
+            },
+          },
+        });
+        if (outcome.action !== "allow") {
+          route = { reason: "none", recipients: [], quiet: "budget" };
+        }
+      }
+    }
     const wakes = route?.recipients.map((recipient) => recipient.agentId) ?? [];
-    let activity!: TaskActivityView;
     this.#commit(id, "changed", () => {
       const store = this.#deps.attachments;
       if (fileIds.length > 0 && store === undefined)
@@ -1158,6 +1306,9 @@ export class TaskBoard {
           activity.id,
         );
     });
+    if (actor.kind === "user") {
+      this.#budgetCheckpoint?.resetTask(id);
+    }
     if (route !== undefined)
       this.#runs?.deliver(id, activity, route, {
         fromTaskId: options.fromTaskId,

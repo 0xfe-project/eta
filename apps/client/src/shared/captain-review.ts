@@ -29,6 +29,10 @@ const kinds: Record<string, CaptainReviewKindMeta> = {
   task_stalled: { label: "reviewTaskStalled", tone: "attention" },
   task_in_review: { label: "reviewTaskInReview", tone: "neutral" },
   task_blocked: { label: "reviewTaskBlocked", tone: "attention" },
+  wake_budget_checkpoint: {
+    label: "reviewBudgetCheckpoint",
+    tone: "attention",
+  },
   task_failure: { label: "reviewFailure", tone: "danger" },
   task_failure_non_retryable: { label: "reviewFailureFinal", tone: "danger" },
   review_failed: { label: "reviewFailed", tone: "danger" },

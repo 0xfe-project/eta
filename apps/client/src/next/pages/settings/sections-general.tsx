@@ -29,6 +29,7 @@ import type { Flavor, PaletteId } from "../../../shared/palettes";
 import {
   CROSS_GROUP_MODES,
   DEFAULT_TASK_ARCHIVE_DAYS,
+  MAX_AUTO_WAKE_LIMIT,
   TASK_ARCHIVE_DAYS,
   TASK_DRAFT_TIMEOUT_ACTIONS,
   TASK_DRAFT_TIMEOUT_MINUTES,
@@ -550,10 +551,14 @@ export function TasksSection() {
   const saving = signal(false);
   const typedMinutes = signal<string | undefined>(undefined);
   const minutesInvalid = signal(false);
+  const typedWakeLimit = signal<string | undefined>(undefined);
+  const wakeLimitInvalid = signal(false);
 
   const settings = () => host.section<TaskBoardSettings>("tasks", "settings");
   const reacting = () => settings()?.reactToResults === true;
   const autoAnswer = () => settings()?.autoAnswerAsks ?? false;
+  const wakeLimit = () =>
+    settings()?.maxAutoWakeLimit ?? MAX_AUTO_WAKE_LIMIT.default;
   const timeout = (): TaskDraftTimeout =>
     settings()?.draftTimeout ?? {
       enabled: false,
@@ -587,6 +592,30 @@ export function TasksSection() {
     minutesInvalid.set(false);
     if (n !== timeout().minutes) {
       await savePatch({ draftTimeout: { minutes: n } });
+    }
+  }
+
+  async function commitWakeLimit() {
+    const draft = typedWakeLimit();
+    if (draft === undefined) return;
+    const raw = draft.trim();
+    typedWakeLimit.set(undefined);
+    if (!raw) {
+      wakeLimitInvalid.set(false);
+      return;
+    }
+    const n = Number(raw);
+    if (
+      !Number.isInteger(n) ||
+      n < MAX_AUTO_WAKE_LIMIT.min ||
+      n > MAX_AUTO_WAKE_LIMIT.max
+    ) {
+      wakeLimitInvalid.set(true);
+      return;
+    }
+    wakeLimitInvalid.set(false);
+    if (n !== wakeLimit()) {
+      await savePatch({ maxAutoWakeLimit: n });
     }
   }
 
@@ -741,6 +770,42 @@ export function TasksSection() {
                   }
                 }}
               />
+            }
+          />
+        </SetSection>
+
+        <SetSection
+          searchRowId="tasks-wake-budget"
+          title={uiText("autoWakeBudgetSection")}
+        >
+          <SetRow
+            title={uiText("maxAutoWakeLimit")}
+            description={uiText(
+              wakeLimitInvalid()
+                ? "maxAutoWakeLimitInvalid"
+                : "maxAutoWakeLimitHint",
+              {
+                min: MAX_AUTO_WAKE_LIMIT.min,
+                max: MAX_AUTO_WAKE_LIMIT.max,
+              },
+            )}
+            trailing={
+              <View style={{ ...row, gap: space[8] }}>
+                <SetInput
+                  testID="next-tasks-max-auto-wake-input"
+                  label={uiText("maxAutoWakeLimit")}
+                  value={typedWakeLimit() ?? String(wakeLimit())}
+                  mono
+                  invalid={wakeLimitInvalid()}
+                  onChange={typedWakeLimit.set}
+                  onBlur={() => void commitWakeLimit()}
+                  onSubmit={() => void commitWakeLimit()}
+                  style={{ width: minutesInputWidth }}
+                />
+                <NextText variant="small" tone="muted">
+                  {uiText("maxAutoWakeLimitUnit")}
+                </NextText>
+              </View>
             }
           />
         </SetSection>

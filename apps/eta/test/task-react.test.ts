@@ -59,6 +59,7 @@ async function room(
   });
   const w = await world({
     models,
+    captain: false,
     ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }),
   });
   const ada = await w.agent("Ada");

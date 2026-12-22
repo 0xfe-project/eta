@@ -26,6 +26,7 @@ bun run --cwd apps/client test test/desktop-settings-page.test.tsx
 - Export a diagnostics bundle and verify `config.json` values are scrubbed.
 - In Settings → Tasks → Task follow-up, switch from creator review (on by default) to Captain acceptance and back in both shells. Reload and restart the host. Verify `tasks.captainAcceptance` and `tasks.reactToResults` in `setting` are never both true. Both can be off. Older hosts omit the Captain switch.
 - In Settings → Tasks → Task follow-up, verify `Cross-group coordination` (`Steward` default / `Captain`) persists as `tasks.crossGroupMode` in `setting` across both shells without affecting open tickets or session tool pins.
+- In Settings → Tasks → Automatic wake limit (both Minimalist and Colorful UIs), confirm `Maximum automatic wake-ups` defaults to `10`, rejects values outside `10..100`, persists valid upward edits to `tasks.maxAutoWakeLimit` in SQLite `setting` across reload/restart, and syncs with `captain.settings.maxAutoWakeLimit`.
 - Captain acceptance covers approval and automatic rework together. Turning it off during inspection must prevent both actions.
 
 ## Gotchas

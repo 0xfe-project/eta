@@ -11,6 +11,7 @@ const kept: TaskBoardSettings = {
   reactToResults: false,
   captainAcceptance: false,
   draftTimeout: { enabled: false, minutes: 10, action: "discard" },
+  maxAutoWakeLimit: 10,
 };
 
 function Fixture() {

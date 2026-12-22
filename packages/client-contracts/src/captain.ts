@@ -402,6 +402,7 @@ export interface CaptainSettingsView {
   stuckMinutes: number;
   retryLimit: number;
   loopRounds: number;
+  maxAutoWakeLimit: number;
 }
 
 export interface CaptainSections {

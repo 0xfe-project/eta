@@ -14,6 +14,7 @@ import type { TaskBoard } from "./board";
 import {
   CROSS_GROUP_MODES,
   DEFAULT_TASK_ARCHIVE_DAYS,
+  MAX_AUTO_WAKE_LIMIT,
   TASK_ARCHIVE_DAYS,
   TASK_DRAFT_TIMEOUT_ACTIONS,
   TASK_DRAFT_TIMEOUT_MINUTES,
@@ -34,6 +35,8 @@ const CROSS_GROUP_MODE_SETTING = "tasks.crossGroupMode";
 
 const isCrossGroupMode = (value: unknown): value is CrossGroupMode =>
   (CROSS_GROUP_MODES as readonly unknown[]).includes(value);
+/** The setting's key: hard ceiling for Captain-gated automatic wake-budget checkpoints. */
+const MAX_AUTO_WAKE_SETTING = "tasks.maxAutoWakeLimit";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -48,6 +51,12 @@ const isMinutes = (value: unknown): value is number =>
   Number.isInteger(value) &&
   value >= TASK_DRAFT_TIMEOUT_MINUTES.min &&
   value <= TASK_DRAFT_TIMEOUT_MINUTES.max;
+
+const isMaxAutoWakeLimit = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isInteger(value) &&
+  value >= MAX_AUTO_WAKE_LIMIT.min &&
+  value <= MAX_AUTO_WAKE_LIMIT.max;
 
 const isAction = (value: unknown): value is TaskDraftTimeout["action"] =>
   (TASK_DRAFT_TIMEOUT_ACTIONS as readonly unknown[]).includes(value);
@@ -110,6 +119,10 @@ export function boardSettings(
   const crossGroupMode: CrossGroupMode = isCrossGroupMode(storedCrossGroupMode)
     ? storedCrossGroupMode
     : "steward";
+  const storedMaxWake = settings.get(MAX_AUTO_WAKE_SETTING);
+  const maxAutoWakeLimit = isMaxAutoWakeLimit(storedMaxWake)
+    ? storedMaxWake
+    : MAX_AUTO_WAKE_LIMIT.default;
   if (stored === null)
     return {
       archiveAfterDays: null,
@@ -118,6 +131,7 @@ export function boardSettings(
       autoAnswerAsks,
       draftTimeout,
       crossGroupMode,
+      maxAutoWakeLimit,
     };
   return {
     archiveAfterDays: (TASK_ARCHIVE_DAYS as readonly unknown[]).includes(stored)
@@ -128,6 +142,7 @@ export function boardSettings(
     autoAnswerAsks,
     draftTimeout,
     crossGroupMode,
+    maxAutoWakeLimit,
   };
 }
 
@@ -141,9 +156,17 @@ export function saveBoardSettings(
     autoAnswerAsks?: unknown;
     draftTimeout?: unknown;
     crossGroupMode?: unknown;
+    maxAutoWakeLimit?: unknown;
   },
 ): TaskBoardSettings {
   // Everything is checked before anything is kept, so a refused call changes nothing.
+  if (
+    input.maxAutoWakeLimit !== undefined &&
+    !isMaxAutoWakeLimit(input.maxAutoWakeLimit)
+  )
+    throw new Error(
+      `maxAutoWakeLimit is a whole number from ${MAX_AUTO_WAKE_LIMIT.min} to ${MAX_AUTO_WAKE_LIMIT.max}, not ${JSON.stringify(input.maxAutoWakeLimit)}`,
+    );
   const draftTimeout =
     input.draftTimeout === undefined
       ? undefined
@@ -212,6 +235,8 @@ export function saveBoardSettings(
     settings.set(DRAFT_TIMEOUT_SETTING, draftTimeout);
   if (input.crossGroupMode !== undefined)
     settings.set(CROSS_GROUP_MODE_SETTING, input.crossGroupMode);
+  if (input.maxAutoWakeLimit !== undefined)
+    settings.set(MAX_AUTO_WAKE_SETTING, input.maxAutoWakeLimit);
   return boardSettings(settings);
 }
 

@@ -15,6 +15,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
 import type { AgentRecord } from "../agents/store";
+import { MAX_AUTO_WAKE_LIMIT } from "@eta/client-contracts";
 
 export const MAX_CAPTAIN_REVIEW_ATTEMPTS = 6;
 
@@ -271,6 +272,7 @@ const CAPTAIN_SETTING_DEFAULTS: CaptainSettingsView = {
   stuckMinutes: 30,
   retryLimit: 5,
   loopRounds: 5,
+  maxAutoWakeLimit: MAX_AUTO_WAKE_LIMIT.default,
 };
 
 const CAPTAIN_SETTING_KEYS: Readonly<
@@ -282,6 +284,7 @@ const CAPTAIN_SETTING_KEYS: Readonly<
   stuckMinutes: "captain.supervisor.stuckMinutes",
   retryLimit: "captain.supervisor.retryLimit",
   loopRounds: "captain.supervisor.loopRounds",
+  maxAutoWakeLimit: "tasks.maxAutoWakeLimit",
 };
 
 function validSetting<K extends keyof CaptainSettingsView>(
@@ -290,6 +293,14 @@ function validSetting<K extends keyof CaptainSettingsView>(
 ): value is CaptainSettingsView[K] {
   const fallback = CAPTAIN_SETTING_DEFAULTS[key];
   if (typeof fallback === "boolean") return typeof value === "boolean";
+  if (key === "maxAutoWakeLimit") {
+    return (
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= MAX_AUTO_WAKE_LIMIT.min &&
+      value <= MAX_AUTO_WAKE_LIMIT.max
+    );
+  }
   return (
     typeof value === "number" &&
     Number.isInteger(value) &&
@@ -781,6 +792,21 @@ export class CaptainStore {
       )
       .all(MAX_CAPTAIN_REVIEW_ATTEMPTS)
       .map(reviewOf);
+  }
+
+  /**
+   * Mark leftover pre-restart `wake_budget_checkpoint` reviews completed so Captain is never woken
+   * for an expired checkpoint whose in-memory paused-wake callbacks ended with the last process.
+   */
+  closeOrphanedBudgetCheckpoints(): void {
+    this.#db
+      .query(
+        `UPDATE captain_review
+            SET status = 'completed', updated_at = ?
+          WHERE kind = 'wake_budget_checkpoint'
+            AND status IN ('pending', 'failed')`,
+      )
+      .run(Date.now());
   }
 
   reviews(limit = 100): CaptainReviewRecord[] {

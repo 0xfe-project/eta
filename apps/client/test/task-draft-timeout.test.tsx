@@ -94,3 +94,32 @@ test("cross-group coordination defaults to Steward and switches to Captain", asy
   const zh = await openIt("zh-CN", "label:跨群协同模式");
   expect(zh.texts()).toContain("负责人直连");
 });
+
+test("maximum automatic wake-ups defaults to 10, validates 10..100, and sends valid upward changes", async () => {
+  const wakeLimit = "label:Maximum automatic wake-ups";
+  const app = await openIt();
+  expect(app.texts()).toContain("Automatic wake limit");
+  expect(app.value(wakeLimit)).toBe("10");
+
+  for (const bad of ["9", "5", "101", "2.5", "abc"]) {
+    await app.clear(wakeLimit);
+    await app.type(wakeLimit, bad);
+    await app.keyboard.press("enter");
+    await app.waitFor("text:Enter a whole number of wake-ups from 10 to 100.");
+  }
+  expect(app.texts().some((text) => text.includes("maxAutoWakeLimit"))).toBe(
+    false,
+  );
+
+  await app.clear(wakeLimit);
+  await app.type(wakeLimit, "25");
+  await app.keyboard.press("enter");
+  await app.waitFor('text:Sent: tasks.setSettings {"maxAutoWakeLimit":25}');
+  expect(app.value(wakeLimit)).toBe("25");
+});
+
+test("maximum automatic wake-ups renders in Chinese", async () => {
+  const app = await openIt("zh-CN", "label:最大自动唤醒次数");
+  expect(app.texts()).toContain("自动唤醒上限");
+  expect(app.value("label:最大自动唤醒次数")).toBe("10");
+});

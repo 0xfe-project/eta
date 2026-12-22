@@ -191,3 +191,29 @@ test("Cross-group coordination mode switch sends tasks.setSettings", async () =>
   await app.press("label:Captain");
   await app.waitFor('text:tasks.setSettings {"crossGroupMode":"captain"}');
 });
+
+test("maximum automatic wake-ups defaults to 10, validates bounds, and saves upward edits", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    locale: "en-US",
+  });
+  await app.press("id:next-settings-nav-tasks");
+  const input = "id:next-tasks-max-auto-wake-input";
+  await app.waitFor(input);
+  expect(app.value(input)).toBe("10");
+
+  await app.clear(input);
+  await app.type(input, "8");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:Enter a whole number of wake-ups from 10 to 100.");
+  expect(app.texts().some((text) => text.includes("maxAutoWakeLimit"))).toBe(
+    false,
+  );
+
+  await app.clear(input);
+  await app.type(input, "20");
+  await app.keyboard.press("enter");
+  await app.waitFor('text:tasks.setSettings {"maxAutoWakeLimit":20}');
+  expect(app.value(input)).toBe("20");
+});

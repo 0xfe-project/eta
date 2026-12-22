@@ -75,6 +75,7 @@ import type { SshTransport } from "@eta/ssh";
  * a comment continues, `tasks.rerun` forgets.
  */
 import type { AgentStore } from "../agents/store";
+import type { BudgetCheckpoint } from "../captain/budget-checkpoint";
 import type {
   AttachmentRecord,
   AttachmentStore,
@@ -105,6 +106,10 @@ import { LinkError } from "@eta/daemon";
 import { shellQuote } from "@eta/ssh";
 import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError } from "../agents/model";
+import {
+  buildConversationProgressLog,
+  buildTaskProgressLog,
+} from "../captain/budget-checkpoint";
 import { mentionKey, sessionKeyOf, taskKey } from "../session-owner";
 import {
   checkEventWatch,
@@ -134,6 +139,7 @@ import {
   groupMembersNamed,
   groupWakesSpent,
   linkedGroup,
+  taskGroupWakeScope,
 } from "./group-wake";
 import { workable } from "./status";
 import { executorOf } from "./store";
@@ -221,6 +227,13 @@ export interface TaskRunnerDeps {
       data: Record<string, unknown>;
       wokeData?: Record<string, unknown> | undefined;
     }) => { message: MessageView; woke: string[] };
+    /** Queue wakes for an already-posted message once Captain advances a paused wake checkpoint. */
+    wakePostedMessage?: (input: {
+      conversationId: string;
+      messageId: string;
+      wake: readonly string[];
+      wokeData?: Record<string, unknown> | undefined;
+    }) => string[];
     /**
      * Let a session's idle runtime process go, keeping the session (`SessionPlace.release`): what
      * a run that parked on an external wait does once its slot is free. Absent, nothing is let go.
@@ -265,6 +278,10 @@ export interface TaskRunnerDeps {
   reactToResults?: (() => boolean) | undefined;
   /** Captain makes tasks too, and its results are its own: it is never woken here. */
   isCaptain?: ((agentId: string) => boolean) | undefined;
+  /** Shared Captain-gated linear wake-budget checkpoint service. */
+  budgetCheckpoint?: BudgetCheckpoint | undefined;
+  /** Returns Captain's agent id when posting Captain stop notices on a task timeline. */
+  captainAgentId?: (() => string | undefined) | undefined;
   /** External waits (`wait_external`, #1285): where they are kept, how they probe, who checks them. */
   watches?:
     | {
@@ -2291,21 +2308,32 @@ export class TaskRunner implements TaskRuns {
     artifacts?: readonly ArtifactRef[] | undefined;
   }): { createdAt?: number; seq?: number; note: string } {
     const { task, conversationId, executorId, body, event } = input;
-    const { agents, timeline } = this.#deps;
+    const { agents, timeline, conversations, board } = this.#deps;
     const named = [...new Set(input.wake)];
     const names = named.map((id) => agents.get(id)?.name ?? id);
-    const spent =
-      named.length === 0
-        ? 0
-        : groupWakesSpent(
-            { timeline, tasks: this.#deps.tasks },
-            task.id,
-            conversationId,
-          );
-    const over = spent >= GROUP_WAKE_BUDGET;
+    const noun = event === "task_question" ? "question" : "result";
     const artifacts = input.artifacts ?? [];
-    try {
-      const { message, woke } = this.#deps.engine.postFrom({
+    const currentSpent = () =>
+      groupWakesSpent(
+        { timeline, tasks: this.#deps.tasks },
+        task.id,
+        conversationId,
+      );
+    const emitHardStop = (limit: number): void => {
+      const notice = timeline.system(
+        conversationId,
+        `Task #${task.number} has used its ${limit} automatic wake-ups of this group since the user last wrote here or on the task: its ${noun} is posted but woke nobody (${names.join(", ")}). The next message of the user starts a new budget.`,
+        {
+          event: "task_wake_budget",
+          taskId: task.id,
+          taskNumber: task.number,
+          budget: limit,
+        },
+      );
+      this.#deps.changed([notice.conversationId]);
+    };
+    const postRow = (wake: readonly string[]) =>
+      this.#deps.engine.postFrom({
         conversationId,
         agentId: executorId,
         text: [
@@ -2316,7 +2344,7 @@ export class TaskRunner implements TaskRuns {
             : [names.map((name) => `@${name}`).join(" ")]),
         ].join("\n\n"),
         mentions: named,
-        wake: over ? [] : named,
+        wake,
         data: {
           event,
           taskId: task.id,
@@ -2324,33 +2352,139 @@ export class TaskRunner implements TaskRuns {
         },
         wokeData: { taskWake: task.id },
       });
-      if (over) {
-        const noun = event === "task_question" ? "question" : "result";
-        const notice = timeline.system(
-          conversationId,
-          `Task #${task.number} has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of this group since the user last wrote here or on the task: its ${noun} is posted but woke nobody (${names.join(", ")}). The next message of the user starts a new budget.`,
-          {
-            event: "task_wake_budget",
-            taskId: task.id,
-            taskNumber: task.number,
-            budget: GROUP_WAKE_BUDGET,
-          },
-        );
-        this.#deps.changed([notice.conversationId]);
+
+    try {
+      if (named.length === 0) {
+        const { message } = postRow([]);
+        return { createdAt: message.createdAt, seq: message.seq, note: "" };
+      }
+
+      const spent = currentSpent();
+      const budget = this.#deps.budgetCheckpoint;
+      if (budget === undefined) {
+        const over = spent >= GROUP_WAKE_BUDGET;
+        const { message, woke } = postRow(over ? [] : named);
+        if (over) {
+          emitHardStop(GROUP_WAKE_BUDGET);
+          return {
+            createdAt: message.createdAt,
+            seq: message.seq,
+            note: ` It mentions ${names.join(", ")} but woke nobody: the task has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of the group since the user last wrote.`,
+          };
+        }
+        const wokeNames = woke.map((id) => agents.get(id)?.name ?? id);
         return {
           createdAt: message.createdAt,
           seq: message.seq,
-          note: ` It mentions ${names.join(", ")} but woke nobody: the task has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of the group since the user last wrote.`,
+          note:
+            woke.length === 0
+              ? ""
+              : ` It woke ${wokeNames.join(", ")} in the group, who will answer there.`,
         };
       }
-      const wokeNames = woke.map((id) => agents.get(id)?.name ?? id);
+
+      const group = conversations.get(conversationId) ?? {
+        id: conversationId,
+        name: conversationId,
+      };
+      const scope = taskGroupWakeScope(
+        { timeline, tasks: this.#deps.tasks },
+        task,
+        group,
+      );
+      let postedMessageId: string | undefined;
+      const outcome = budget.gate({
+        scope,
+        spent,
+        progressLog: () => [
+          ...buildConversationProgressLog(
+            timeline.window(conversationId, 4).messages,
+            (id) => agents.get(id)?.name,
+            4,
+          ),
+          ...buildTaskProgressLog(
+            board.activity(task.id),
+            (id) => agents.get(id)?.name,
+            4,
+          ),
+        ],
+        wake: {
+          currentSpent,
+          onResume: () => {
+            if (postedMessageId === undefined) return;
+            this.#deps.engine.wakePostedMessage?.({
+              conversationId,
+              messageId: postedMessageId,
+              wake: named,
+              wokeData: { taskWake: task.id },
+            });
+          },
+          stopNoticeKey: `task_group_wake:${task.id}:${conversationId}`,
+          postStopNotice: (reason, limit) => {
+            const notice = timeline.system(
+              conversationId,
+              `Captain stopped automatic group wake-ups for Task #${task.number} after ${limit} wakes: ${reason}`,
+              {
+                event: "captain_wake_stop",
+                scope: "task_group_wake",
+                taskId: task.id,
+                taskNumber: task.number,
+                budget: limit,
+                reason,
+              },
+            );
+            this.#deps.changed([notice.conversationId]);
+            const captainId = this.#deps.captainAgentId?.();
+            board.comment(
+              task.id,
+              `Captain stopped automatic group wake-ups after ${limit} wakes: ${reason}`,
+              captainId === undefined
+                ? { kind: "system", agentId: null }
+                : { kind: "agent", agentId: captainId },
+              { deliver: false },
+            );
+          },
+          onHardStop: (limit) => {
+            emitHardStop(limit);
+          },
+        },
+      });
+
+      if (outcome.action === "allow") {
+        const { message, woke } = postRow(named);
+        postedMessageId = message.id;
+        const wokeNames = woke.map((id) => agents.get(id)?.name ?? id);
+        return {
+          createdAt: message.createdAt,
+          seq: message.seq,
+          note:
+            woke.length === 0
+              ? ""
+              : ` It woke ${wokeNames.join(", ")} in the group, who will answer there.`,
+        };
+      }
+
+      const { message } = postRow([]);
+      postedMessageId = message.id;
+      if (outcome.action === "paused") {
+        return {
+          createdAt: message.createdAt,
+          seq: message.seq,
+          note: ` It mentions ${names.join(", ")}; waking them is paused at wake checkpoint (${outcome.currentLimit}/${outcome.hardCap}) pending Captain review.`,
+        };
+      }
+      if (outcome.reason === "captain_stopped") {
+        return {
+          createdAt: message.createdAt,
+          seq: message.seq,
+          note: ` It mentions ${names.join(", ")} but woke nobody: Captain stopped automatic group wake-ups after ${outcome.currentLimit} wakes${outcome.stopReason ? ` (${outcome.stopReason})` : ""}.`,
+        };
+      }
+      emitHardStop(outcome.currentLimit);
       return {
         createdAt: message.createdAt,
         seq: message.seq,
-        note:
-          woke.length === 0
-            ? ""
-            : ` It woke ${wokeNames.join(", ")} in the group, who will answer there.`,
+        note: ` It mentions ${names.join(", ")} but woke nobody: the task has used its ${outcome.currentLimit} automatic wake-ups of the group since the user last wrote.`,
       };
     } catch (error) {
       if (event === "task_question") throw error;

@@ -16,18 +16,6 @@ export type { Routing } from "@eta/client-contracts/routing";
 // will be held.
 export { routeUserMessage } from "@eta/client-contracts/routing";
 
-/** What an agent's mention may do, given how many mentions its user message has started. */
-export type BudgetVerdict = "wake" | "wake_last" | "capped";
-
-/**
- * `spent` counts the mention being judged. The fifth still wakes, with a reminder alongside it;
- * after that a mention is only context, until the user speaks again and starts a new budget.
- */
-export function judgeMention(spent: number): BudgetVerdict {
-  if (spent > WAKE_BUDGET) return "capped";
-  return spent === WAKE_BUDGET ? "wake_last" : "wake";
-}
-
 /**
  * The members an agent named, by id or by name (any case). Names that are nobody's are returned
  * so the agent can be told; the agent itself is never woken by its own message.

@@ -149,15 +149,28 @@ function routeSaid(
   route: TaskCommentRoute,
   nameOf: (agentId: string) => string,
   executor: string | null,
+  budget?: {
+    limit: number;
+    hardCap: number;
+    checkpointPending: boolean;
+    halted: boolean;
+    stopReason?: string | undefined;
+  },
 ): string {
   if (route.recipients.length === 0) {
+    const budgetText =
+      budget?.checkpointPending === true
+        ? `wake checkpoint reached (${budget.limit}/${budget.hardCap}) and is paused pending Captain review`
+        : budget?.halted === true
+          ? `Captain stopped automatic wake-ups after ${budget.limit} wakes${budget.stopReason ? ` (${budget.stopReason})` : ""}`
+          : `agents' comments have woken agents ${budget?.limit ?? TASK_AGENT_WAKES} times since the user last commented; the user's next comment starts again`;
     const why: Record<NonNullable<TaskCommentRoute["quiet"]>, string> = {
       wake_off: "you passed wake: false",
       own_comment: "you are the only one it would go to",
       no_executor: "no agent executes the task",
       not_worked:
         "the task is not being worked on (backlog, done, cancelled, or it has subtasks)",
-      budget: `agents' comments have woken agents ${TASK_AGENT_WAKES} times since the user last commented; the user's next comment starts again`,
+      budget: budgetText,
     };
     return ` It wakes nobody: ${why[route.quiet ?? "wake_off"]}.`;
   }
@@ -974,7 +987,7 @@ function conversationTools(
           fromTaskId: null,
         });
         return text(
-          `Commented on #${task.number}.${routeSaid(route!, nameOf, executorOf(task))}${archived?.after() ?? ""}`,
+          `Commented on #${task.number}.${routeSaid(route!, nameOf, executorOf(task), route?.quiet === "budget" ? board.budgetStatusOf(task.id) : undefined)}${archived?.after() ?? ""}`,
           { id: task.id },
         );
       } catch (error) {
@@ -1109,7 +1122,7 @@ function mentionedTools(
         });
         const task = deps.board.find(who.taskId);
         return text(
-          `Your answer is in the thread of #${task?.number ?? who.taskId}.${routeSaid(route, nameOf, task === undefined ? null : executorOf(task))}${archived?.after() ?? ""}`,
+          `Your answer is in the thread of #${task?.number ?? who.taskId}.${routeSaid(route, nameOf, task === undefined ? null : executorOf(task), route.quiet === "budget" ? deps.board.budgetStatusOf(who.taskId) : undefined)}${archived?.after() ?? ""}`,
           { id: who.taskId },
         );
       } catch (error) {
@@ -1332,7 +1345,7 @@ function runTools(
           fromTaskId: who.taskId,
         });
         return text(
-          `Commented on #${taskOf(who.taskId).number}.${mentions.length === 0 && args.wake !== false ? "" : routeSaid(route!, nameOf, who.agentId)}${archived?.after() ?? ""}`,
+          `Commented on #${taskOf(who.taskId).number}.${mentions.length === 0 && args.wake !== false ? "" : routeSaid(route!, nameOf, who.agentId, route?.quiet === "budget" ? board.budgetStatusOf(who.taskId) : undefined)}${archived?.after() ?? ""}`,
           { id: who.taskId },
         );
       } catch (error) {
@@ -1357,7 +1370,7 @@ function runTools(
       "is posted there; notify @-mentions members of that group in it (including your group " +
       "session when named), who wake in the group with its whole history to look at the result " +
       "(conversation_info lists them). A task " +
-      `wakes its group at most ${GROUP_WAKE_BUDGET} times until the user writes again; past that ` +
+      `wakes its group at most ${GROUP_WAKE_BUDGET} times initially before pausing at a Captain checkpoint (linear +${GROUP_WAKE_BUDGET} step up to the configured cap, default 10) until the user writes again; past that ` +
       "the result is posted but wakes nobody.",
     parameters: Type.Object({
       summary: Type.String({
@@ -1456,7 +1469,7 @@ function runTools(
       "quoting this task's number, @-mentions only current members of that group (including your " +
       "group session when named), and wakes them there (conversation_info lists them). Refused when " +
       "the task has no linked group. " +
-      `A task wakes its group at most ${GROUP_WAKE_BUDGET} times until the user writes again; past ` +
+      `A task wakes its group at most ${GROUP_WAKE_BUDGET} times initially before pausing at a Captain checkpoint (linear +${GROUP_WAKE_BUDGET} step up to the configured cap, default 10) until the user writes again; past ` +
       "that the question is posted but wakes nobody. After asking, you can keep working or call " +
       'wait_external with { mode: "event", condition: { kind: "reply" }, ... } to release your ' +
       "slot and wake when someone replies in the group or comments on the task.",

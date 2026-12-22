@@ -4,6 +4,7 @@ import type {
 } from "@eta/client-contracts";
 import {
   CROSS_GROUP_MODES,
+  MAX_AUTO_WAKE_LIMIT,
   TASK_DRAFT_TIMEOUT_ACTIONS,
   TASK_DRAFT_TIMEOUT_MINUTES,
 } from "@eta/client-contracts";
@@ -109,6 +110,41 @@ export function TaskSettings(props: { phone?: boolean }) {
     }
     minutesInvalid.set(false);
     if (value !== timeout().minutes) await saveTimeout({ minutes: value });
+  }
+  const wakeLimit = () =>
+    host.section<TaskBoardSettings>("tasks", "settings")?.maxAutoWakeLimit ??
+    MAX_AUTO_WAKE_LIMIT.default;
+  const typedWakeLimit = signal<string | undefined>(undefined);
+  const wakeLimitInvalid = signal(false);
+  const wakeRange = {
+    min: MAX_AUTO_WAKE_LIMIT.min,
+    max: MAX_AUTO_WAKE_LIMIT.max,
+  };
+  async function commitWakeLimit() {
+    const draft = typedWakeLimit();
+    if (draft === undefined) return;
+    const text = draft.trim();
+    typedWakeLimit.set(undefined);
+    if (text === "") {
+      wakeLimitInvalid.set(false);
+      return;
+    }
+    const value = Number(text);
+    if (
+      !Number.isInteger(value) ||
+      value < wakeRange.min ||
+      value > wakeRange.max
+    ) {
+      wakeLimitInvalid.set(true);
+      return;
+    }
+    wakeLimitInvalid.set(false);
+    if (value === wakeLimit() || saving()) return;
+    saving.set(true);
+    await host.action(() =>
+      host.call("tasks", "setSettings", { maxAutoWakeLimit: value }),
+    );
+    saving.set(false);
   }
   const actionLabel = (action: TaskDraftTimeout["action"]) =>
     uiText(action === "accept" ? "draftTimeoutAccept" : "draftTimeoutDiscard");
@@ -307,6 +343,35 @@ export function TaskSettings(props: { phone?: boolean }) {
               )}
             </Each>
           </ActionMenu>
+        </View>
+        <SectionHeader
+          title={uiText("autoWakeBudgetSection")}
+          phone={props.phone}
+        />
+        <View style={rowStyle}>
+          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+            <Label>{uiText("maxAutoWakeLimit")}</Label>
+            <Label variant="small" tone={wakeLimitInvalid() ? "red" : "muted"}>
+              {uiText(
+                wakeLimitInvalid()
+                  ? "maxAutoWakeLimitInvalid"
+                  : "maxAutoWakeLimitHint",
+                wakeRange,
+              )}
+            </Label>
+          </View>
+          <Field
+            label={uiText("maxAutoWakeLimit")}
+            value={typedWakeLimit() ?? String(wakeLimit())}
+            maxLength={3}
+            style={{ width: minutesWidth, height: control.md }}
+            onChange={(value) => typedWakeLimit.set(value)}
+            onSubmit={() => void commitWakeLimit()}
+            onBlur={() => void commitWakeLimit()}
+          />
+          <Label variant="small" tone="muted">
+            {uiText("maxAutoWakeLimitUnit")}
+          </Label>
         </View>
       </If>
     </View>

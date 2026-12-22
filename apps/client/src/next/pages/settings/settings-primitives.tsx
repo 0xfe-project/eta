@@ -729,7 +729,9 @@ export function SetInput(props: {
       masked={props.masked}
       multiline={props.multiline}
       readonly={props.readonly}
-      submitBehavior={props.multiline ? "newline" : undefined}
+      submitBehavior={
+        props.multiline ? "newline" : props.onSubmit ? "submit" : undefined
+      }
       onChange={({ value }) => props.onChange(value)}
       onSubmit={props.onSubmit}
       onBlur={props.onBlur}

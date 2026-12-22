@@ -32,6 +32,10 @@ import type { SshTransport } from "@eta/ssh";
  */
 import type { Database } from "bun:sqlite";
 import type { AgentInput, AgentRecord, AgentStore } from "../agents/store";
+import type {
+  BudgetCheckpoint,
+  BudgetScope,
+} from "../captain/budget-checkpoint";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { RoutineCards } from "../routines/cards";
@@ -57,12 +61,13 @@ import { lastSeq, LinkError, listen } from "@eta/daemon";
 import { imageLimitsFor } from "@eta/harness";
 import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError, missingModel } from "../agents/model";
+import { buildConversationProgressLog } from "../captain/budget-checkpoint";
 import { heldIn } from "../session-owner";
 import { viewOf as attachmentView } from "./attachments";
 import { briefing } from "./briefing";
 import { readOutgoing } from "./outgoing";
 import { LocalPlace, messageOf } from "./places";
-import { judgeMention, resolveNamed, WAKE_BUDGET } from "./routing";
+import { resolveNamed, WAKE_BUDGET } from "./routing";
 import { conversationTools } from "./tools";
 
 /** What a reply says when the process died under it. */
@@ -204,6 +209,8 @@ export interface EngineOptions {
   warn: (message: string) => void;
   /** How long a run told to stop has before its reply is stopped without it; 5 seconds. */
   stopGraceMs?: number | undefined;
+  /** Shared Captain-gated linear wake-budget checkpoint service. */
+  budgetCheckpoint?: BudgetCheckpoint | undefined;
 }
 
 /** A reply that is running: which session runs it, to stop it or to join it. */
@@ -285,6 +292,7 @@ export class Engine {
   #watches: ConversationWatchService | undefined;
   #routineCards: RoutineCards | undefined;
   #coordinator: GroupCoordinator | undefined;
+  #budgetCheckpoint: BudgetCheckpoint | undefined;
 
   constructor(options: EngineOptions) {
     this.#db = options.db;
@@ -307,6 +315,7 @@ export class Engine {
     this.#pluginsRead = options.pluginsRead;
     this.#sessionStamp = options.sessionStamp;
     this.#stopGraceMs = options.stopGraceMs ?? STOP_GRACE_MS;
+    this.#budgetCheckpoint = options.budgetCheckpoint;
     options.remote?.onLost?.((machineId, reason) =>
       this.#machineLost(machineId, reason),
     );
@@ -326,6 +335,11 @@ export class Engine {
   /** Attach the host's conversation watch service for non-blocking `wait_external` tools. */
   setWatches(watches: ConversationWatchService): void {
     this.#watches = watches;
+  }
+
+  /** Attach the shared Captain-gated linear wake-budget checkpoint service. */
+  setBudgetCheckpoint(budgetCheckpoint: BudgetCheckpoint): void {
+    this.#budgetCheckpoint = budgetCheckpoint;
   }
 
   /** Whether conversation watches (`wait_external`, `list_watches`, `cancel_watch`) are active. */
@@ -995,6 +1009,9 @@ export class Engine {
       this.#schedule(conversation.id, reply.agentId!, reply.id);
 
     // A held message is told when a lane takes it (`#execute`), not now.
+    if ((input.author ?? "user") === "user") {
+      this.#budgetCheckpoint?.resetConversation(conversation.id);
+    }
     const written = this.#timeline.get(message.id)!;
     if (written.data.held === undefined) this.#tellMessaged(written);
     this.#changed([conversation.id]);
@@ -1232,51 +1249,181 @@ export class Engine {
     }
 
     const root = reply.rootMessageId;
-    let verdict: ReturnType<typeof judgeMention> = "capped";
-    const woken: MessageView[] = [];
-    this.#db.transaction(() => {
-      const message = this.#timeline.append({
-        conversationId: input.conversationId,
-        kind: "mention",
-        author: "agent",
-        agentId: input.agentId,
-        text: input.text,
-        mentions: ids,
-        rootMessageId: root,
-      });
-      verdict = judgeMention(
-        this.#timeline.countMentions(input.conversationId, root),
+    const names = ids.map((id) => nameIn(members, id)).join(", ");
+    const unheard =
+      unknown.length === 0 ? "" : ` (${unknown.join(", ")} is not a member.)`;
+    const conversation = this.#conversations.get(input.conversationId);
+    const userSeq = this.#timeline.lastUserSeq(input.conversationId);
+    const scope: BudgetScope = {
+      kind: "conversation_mention",
+      scopeId: `${input.conversationId}:${root}`,
+      base: WAKE_BUDGET,
+      label: `Conversation "${conversation?.name ?? input.conversationId}" mentions`,
+      userEpoch: userSeq,
+      conversationId: input.conversationId,
+    };
+    const message = this.#timeline.append({
+      conversationId: input.conversationId,
+      kind: "mention",
+      author: "agent",
+      agentId: input.agentId,
+      text: input.text,
+      mentions: ids,
+      rootMessageId: root,
+    });
+    const currentSpent = () =>
+      this.#timeline.countWokenMentions(
+        input.conversationId,
+        root,
+        this.#timeline.lastUserSeq(input.conversationId),
       );
-      if (verdict === "capped") return;
-      for (const id of ids)
-        woken.push(
-          this.#timeline.queueReply(input.conversationId, id, message),
-        );
-      if (verdict === "wake_last") {
-        this.#timeline.system(
-          input.conversationId,
-          `This thread has used its ${WAKE_BUDGET} wake-ups; later mentions stay in the conversation but wake nobody until the user writes again.`,
-          { event: "wake_budget", budget: WAKE_BUDGET },
+    const wakeMention = (): string[] =>
+      this.wakePostedMessage({
+        conversationId: input.conversationId,
+        messageId: message.id,
+        wake: ids,
+      });
+    const postHardStopNotice = (limit: number): void => {
+      if (
+        this.#budgetCheckpoint !== undefined &&
+        !this.#budgetCheckpoint.markNotified(scope, limit)
+      )
+        return;
+      this.#timeline.system(
+        input.conversationId,
+        `This thread has used its ${limit} wake-ups; later mentions stay in the conversation but wake nobody until the user writes again.`,
+        { event: "wake_budget", budget: limit },
+      );
+      this.#changed([input.conversationId]);
+    };
+
+    const spent = currentSpent();
+    const budget = this.#budgetCheckpoint;
+    if (budget === undefined) {
+      if (spent >= WAKE_BUDGET) {
+        this.#changed([input.conversationId]);
+        return {
+          ok: true,
+          text: `Your message is in the conversation, but it woke nobody: this thread has used its ${WAKE_BUDGET} wake-ups.`,
+        };
+      }
+      wakeMention();
+      const wakeLast = spent + 1 === WAKE_BUDGET;
+      if (wakeLast) postHardStopNotice(WAKE_BUDGET);
+      this.#changed([input.conversationId]);
+      return {
+        ok: true,
+        text: `Woke ${names}; they will answer in the conversation.${unheard}${wakeLast ? " That was the last wake-up this thread gets." : ""}`,
+      };
+    }
+
+    const outcome = budget.gate({
+      scope,
+      spent,
+      progressLog: () =>
+        buildConversationProgressLog(
+          this.#timeline.window(input.conversationId, 10).messages,
+          (id) => this.#agents.get(id)?.name,
+        ),
+      wake: {
+        currentSpent,
+        onResume: () => {
+          wakeMention();
+        },
+        stopNoticeKey: `conversation_mention:${input.conversationId}:${root}`,
+        postStopNotice: (reason, limit) => {
+          this.#timeline.system(
+            input.conversationId,
+            `Captain stopped automatic wake-ups after ${limit} wakes: ${reason}`,
+            {
+              event: "captain_wake_stop",
+              scope: "conversation_mention",
+              budget: limit,
+              reason,
+            },
+          );
+          this.#changed([input.conversationId]);
+        },
+        onHardStop: (limit) => {
+          postHardStopNotice(limit);
+        },
+      },
+    });
+
+    if (outcome.action === "allow") {
+      wakeMention();
+      const hardLast =
+        spent + 1 === outcome.currentLimit && !budget.canAdvance(scope);
+      if (hardLast) postHardStopNotice(outcome.currentLimit);
+      this.#changed([input.conversationId]);
+      return {
+        ok: true,
+        text: `Woke ${names}; they will answer in the conversation.${unheard}${hardLast ? " That was the last wake-up this thread gets." : ""}`,
+      };
+    }
+
+    this.#changed([input.conversationId]);
+    if (outcome.action === "paused") {
+      return {
+        ok: true,
+        text: `Your message is in the conversation; waking ${names} is paused at wake checkpoint (${outcome.currentLimit}/${outcome.hardCap}) pending Captain review.${unheard}`,
+      };
+    }
+
+    if (outcome.reason === "captain_stopped") {
+      return {
+        ok: true,
+        text: `Your message is in the conversation, but it woke nobody: Captain stopped automatic wake-ups after ${outcome.currentLimit} wakes${outcome.stopReason ? ` (${outcome.stopReason})` : ""}.`,
+      };
+    }
+    postHardStopNotice(outcome.currentLimit);
+    return {
+      ok: true,
+      text: `Your message is in the conversation, but it woke nobody: this thread has used its ${outcome.currentLimit} wake-ups.`,
+    };
+  }
+
+  /**
+   * Queue and schedule wakes for an already-posted mention or `postFrom` message (used when
+   * Captain approves a paused wake checkpoint via `decide_budget_checkpoint`).
+   */
+  wakePostedMessage(input: {
+    conversationId: string;
+    messageId: string;
+    wake: readonly string[];
+    wokeData?: Record<string, unknown> | undefined;
+  }): string[] {
+    const message = this.#timeline.get(input.messageId);
+    if (message === undefined) return [];
+    const conversation = this.#conversations.get(input.conversationId);
+    if (conversation === undefined || conversation.archived) return [];
+    const members = new Set(
+      this.#conversations
+        .participants(input.conversationId)
+        .map((participant) => participant.agentId),
+    );
+    const woke = [...new Set(input.wake)].filter((id) => members.has(id));
+    if (woke.length === 0) return [];
+    const replies: MessageView[] = [];
+    this.#db.transaction(() => {
+      if (message.kind === "message") {
+        this.#timeline.setData(message.id, {
+          ...message.data,
+          ...(input.wokeData ?? {}),
+          woke,
+        });
+      }
+      for (const agentId of woke) {
+        replies.push(
+          this.#timeline.queueReply(input.conversationId, agentId, message),
         );
       }
     })();
-    for (const reply of woken)
+    for (const reply of replies) {
       this.#schedule(input.conversationId, reply.agentId!, reply.id);
-    this.#changed([input.conversationId]);
-
-    const names = ids.map((id) => nameIn(members, id)).join(", ");
-    if (verdict === "capped") {
-      return {
-        ok: true,
-        text: `Your message is in the conversation, but it woke nobody: this thread has used its ${WAKE_BUDGET} wake-ups.`,
-      };
     }
-    const unheard =
-      unknown.length === 0 ? "" : ` (${unknown.join(", ")} is not a member.)`;
-    return {
-      ok: true,
-      text: `Woke ${names}; they will answer in the conversation.${unheard}${verdict === "wake_last" ? ` That was the last wake-up this thread gets.` : ""}`,
-    };
+    this.#changed([input.conversationId]);
+    return woke;
   }
 
   /**

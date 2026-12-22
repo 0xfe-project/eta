@@ -475,6 +475,7 @@ export const chatMessages = {
   reviewTaskStalled: ["Task stalled", "任务停滞"],
   reviewTaskInReview: ["Ready for review", "任务待验收"],
   reviewTaskBlocked: ["Task blocked", "任务阻塞"],
+  reviewBudgetCheckpoint: ["Wake checkpoint", "唤醒检查点"],
   reviewFailure: ["Task failure", "任务失败"],
   reviewFailureFinal: ["Unrecoverable failure", "不可恢复失败"],
   reviewFailed: ["Review failed", "复核失败"],

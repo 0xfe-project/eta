@@ -35,6 +35,7 @@ async function room(
     /** Optional earlier user message in the group before the task exists. */
     groupContext?: string;
     questions?: number;
+    captain?: boolean;
   } = {},
 ) {
   const { models, requests } = scriptedModels((request) => {
@@ -78,6 +79,7 @@ async function room(
   });
   const w = await world({
     models,
+    captain: options.captain,
     tasks:
       options.askTimeoutMs === undefined
         ? {}
@@ -152,6 +154,7 @@ describe("an executor's question on a task", () => {
         autoAnswerAsks: false,
         draftTimeout: { enabled: false, minutes: 10, action: "discard" },
         crossGroupMode: "steward",
+        maxAutoWakeLimit: 10,
       },
     });
     await until(() => rows(r.w).some((row) => row.status === "pending"));
@@ -244,7 +247,7 @@ describe("an executor's question on a task", () => {
   });
 
   it("sends the fourth consecutive group ask to the user without a consult", async () => {
-    const r = await room("answer", { questions: 4 });
+    const r = await room("answer", { questions: 4, captain: false });
     await until(() =>
       timeline(r.w, r.task.id).some((body) =>
         body.includes("automatic group wake budget"),
