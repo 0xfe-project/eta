@@ -151,6 +151,7 @@ describe("an executor's question on a task", () => {
         captainAcceptance: false,
         autoAnswerAsks: false,
         draftTimeout: { enabled: false, minutes: 10, action: "discard" },
+        crossGroupMode: "steward",
       },
     });
     await until(() => rows(r.w).some((row) => row.status === "pending"));

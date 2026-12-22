@@ -18,19 +18,9 @@ export function waitsForOf(input: {
   members: readonly MemberView[];
   steward: string | null | undefined;
   mentions: readonly string[] | undefined;
-  captainId?: string | null | undefined;
 }): string[] {
-  const memberIds = input.members.map((member) => member.agentId);
-  if (
-    input.kind === "group" &&
-    input.captainId &&
-    (input.mentions ?? []).includes(input.captainId) &&
-    !memberIds.includes(input.captainId)
-  ) {
-    memberIds.push(input.captainId);
-  }
   const routing = routeMessage(input.kind, {
-    members: memberIds,
+    members: input.members.map((member) => member.agentId),
     mentions: input.mentions ?? [],
     steward: input.steward ?? null,
   });

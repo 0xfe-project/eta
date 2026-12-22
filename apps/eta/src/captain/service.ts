@@ -11,7 +11,12 @@ import type {
   CaptainPromptVersionView,
   CaptainSettingsView,
   CaptainSettingView,
+  CoordinationMode,
+  CoordinationRequestStatus,
+  CoordinationRequestView,
+  CrossGroupMode,
   InteractionView,
+  MessageView,
   ModelThinking,
   TaskWorkspaceMode,
   ThinkingLevel,
@@ -44,7 +49,12 @@ import type { CaptainAudit } from "./audit";
 import type { CaptainMemory } from "./memory";
 import type { AgentProposalDeps } from "./propose-agent";
 import type { CaptainReviewRecord, CaptainStore } from "./store";
-import { agentThinking } from "@eta/client-contracts";
+import {
+  agentThinking,
+  captainRequestResolutionOf,
+  groupCoordinationInboundOf,
+  groupCoordinationResolutionOf,
+} from "@eta/client-contracts";
 import { DEFAULT_SYSTEM_PROMPT } from "@eta/harness";
 import { checkExternalPersona } from "../agents/bounds";
 import { createCaptainIdentity } from "../agents/create";
@@ -80,10 +90,13 @@ const REVIEW_BATCH_MAX = 20;
 const REVIEW_PROMPT_CHARS = 12_000;
 const REVIEW_BODY_CHARS = 600;
 const REVIEW_DATA_CHARS = 2_000;
+const MAX_COORDINATION_HOP_DEPTH = 2;
+const MAX_COORDINATION_REQUESTS_PER_ROOT = 3;
 
 const CAPTAIN_INSTRUCTIONS = [
   "You are El Capitan, eta's global operations agent.",
   "You coordinate work across groups in two distinct ways: use `dispatch_task` to directly create and assign tracked board tasks (or staged task trees with `parent` and `dependsOn`) to a non-Captain group member, and use `assign_in_group` to send a visible instruction in group chat when you want members to discuss, investigate, or collaborate in the thread. You coordinate and never execute tasks yourself (`assignee` must be a non-Captain group member).",
+  "You run solely as a single global brain and never join a group as a member or steward. When a group member calls `coordinate_group` in Captain mode, it creates a durable `coordination_request` ticket (`list_group_requests`) and wakes you here. Pass `requestId` to `assign_in_group` or `dispatch_task` when delegating work to another group for that ticket, and close the loop with `resolve_group_request` so your answer posts back to the requesting group without creating a reverse assignment.",
   "When you address or dispatch to a group without naming an agent, it targets the group's steward, or its only member when it has no steward. A group with several members and no steward needs an explicit agent. Nobody is ever added to a group for this.",
   "Use `add_group_members`, `remove_group_member`, and `set_group_steward` to manage membership and steward assignment on existing groups (and `propose_group` only when creating a new group).",
   "When assigned work raises an Inbox question, relay it to the user with relay_inbox_to_user. Never answer that question on the user's behalf.",
@@ -102,6 +115,10 @@ export interface CaptainServiceDeps {
   home: string;
   store: CaptainStore;
   captainAcceptance: () => boolean;
+  /** Whether Captain is enabled on this host (false disables Captain-mode routing). */
+  captainEnabled?: (() => boolean) | undefined;
+  /** Current cross-group coordination routing mode (`"steward"` default, or `"captain"`). */
+  crossGroupMode?: (() => CrossGroupMode) | undefined;
   audit: CaptainAudit;
   agents: AgentStore;
   machines: MachineStore;
@@ -198,6 +215,16 @@ export interface CaptainOperationRequest {
 export interface CaptainReviewSnapshot {
   inbox?: readonly InteractionView[];
   settings?: CaptainSettingsView;
+}
+
+interface OpenGroupRequestSummary {
+  requestId: string;
+  fromConversationId: string;
+  fromConversationName: string;
+  fromAgentId: string;
+  fromAgentName: string;
+  hopDepth: number;
+  requestText: string;
 }
 
 // TODO(captain-refactor): Before adding more Captain responsibilities, split this service by domain:
@@ -587,6 +614,7 @@ export class CaptainService {
     agentIds?: readonly string[];
     mode?: "queue" | "steer";
     rootMessageId?: string | null;
+    requestId?: string | null | undefined;
   }): Promise<{
     assignment: CaptainAssignmentView;
     messageId: string;
@@ -599,6 +627,7 @@ export class CaptainService {
       throw new Error("Captain assigns work in group conversations");
     const text = input.text.trim();
     if (text === "") throw new Error("a Captain instruction needs text");
+    const linkedRequest = this.#resolveOptionalRequest(input.requestId);
     let targets = [...new Set(input.agentIds ?? [])].filter(
       (agentId) => agentId !== captain.agentId,
     );
@@ -631,8 +660,6 @@ export class CaptainService {
       if (!members.has(agentId))
         throw new Error(`agent ${agentId} is not a member of this group`);
     }
-    if (!members.has(captain.agentId))
-      this.#deps.conversations.addParticipant(conversation.id, captain.agentId);
     const round = this.#deps.store.assignmentRound(input.rootMessageId ?? null);
     let assignment: CaptainAssignmentView | undefined;
     const sent = await this.#deps.engine.send({
@@ -650,6 +677,7 @@ export class CaptainService {
           conversationId: conversation.id,
           messageId: message.id,
           rootMessageId: message.rootMessageId,
+          requestId: linkedRequest?.id ?? null,
           captainAgentId: captain.agentId,
           round,
           targets: targets.map((agentId) => ({
@@ -666,6 +694,7 @@ export class CaptainService {
       conversationId: conversation.id,
       messageId: sent.message.id,
       rootMessageId: sent.message.rootMessageId,
+      requestId: linkedRequest?.id ?? null,
       captainAgentId: captain.agentId,
       round,
       targets: targets.map((agentId) => ({
@@ -678,6 +707,9 @@ export class CaptainService {
       ...sent.message.data,
       captainAssignmentId: assignment.id,
       captainRound: assignment.round,
+      ...(linkedRequest === undefined
+        ? {}
+        : { coordinationRequestId: linkedRequest.id }),
     });
     await this.#deps.audit.record({
       action: "captain.assign",
@@ -686,6 +718,7 @@ export class CaptainService {
         assignmentId: assignment.id,
         conversationId: conversation.id,
         messageId: sent.message.id,
+        ...(linkedRequest === undefined ? {} : { requestId: linkedRequest.id }),
         targets,
         defaultedToSteward,
         round,
@@ -702,8 +735,8 @@ export class CaptainService {
   /**
    * A plain Captain message in a group: said, and nobody woken. It is what `assign` is without the
    * work: no agent is named, the steward is not defaulted to, no reply is queued, and no assignment
-   * is recorded. Only a group: Captain's own conversation is the user's with Captain. Captain joins
-   * a group it is not in, as `assign` does, so the members see who spoke.
+   * is recorded. Only a group: Captain's own conversation is the user's with Captain. Captain never
+   * joins a group as a participant; its message is authored directly as `captain`.
    *
    * With `channelId` or `senderId` the words also go to one account's direct chat. `channelId` is a
    * channel's id or its name, and `senderId` an account's id or its name (case and outer space
@@ -748,12 +781,6 @@ export class CaptainService {
     if (conversation.archived) throw new Error("that group is archived");
     const text = input.text.trim();
     if (text === "") throw new Error("a message needs text");
-    if (
-      !this.#deps.conversations
-        .participants(conversation.id)
-        .some((member) => member.agentId === captain.agentId)
-    )
-      this.#deps.conversations.addParticipant(conversation.id, captain.agentId);
     const id = crypto.randomUUID();
     this.#deps.timeline.append({
       id,
@@ -998,6 +1025,7 @@ export class CaptainService {
     agentIds?: readonly string[];
     mode?: "queue" | "steer";
     rootMessageId?: string | null;
+    requestId?: string | null | undefined;
   }) {
     return await this.assign(input);
   }
@@ -1019,6 +1047,7 @@ export class CaptainService {
     parent?: string | undefined;
     dependsOn?: readonly DependencyInput[] | undefined;
     message?: string | undefined;
+    requestId?: string | null | undefined;
   }): Promise<{
     task: BoardTaskDetail;
     assignment: CaptainAssignmentView;
@@ -1030,6 +1059,7 @@ export class CaptainService {
     if (conversation.kind !== "group")
       throw new Error("Captain dispatches tasks in group conversations");
     if (conversation.archived) throw new Error("that group is archived");
+    const linkedRequest = this.#resolveOptionalRequest(input.requestId);
     const title = input.title.trim();
     if (title === "") throw new Error("a task needs a title");
     const status = input.status ?? "todo";
@@ -1088,11 +1118,6 @@ export class CaptainService {
         dependsOn: input.dependsOn,
         parent: input.parent,
         beforeCreate: () => {
-          if (!members.has(captain.agentId))
-            this.#deps.conversations.addParticipant(
-              conversation.id,
-              captain.agentId,
-            );
           messageId = crypto.randomUUID();
           this.#deps.timeline.append({
             id: messageId,
@@ -1110,6 +1135,7 @@ export class CaptainService {
             conversationId: conversation.id,
             messageId,
             rootMessageId: messageId,
+            requestId: linkedRequest?.id ?? null,
             captainAgentId: captain.agentId,
             round: 1,
             status: "working",
@@ -1132,6 +1158,9 @@ export class CaptainService {
             ...taskCardData(made, "", [], {
               captainAssignmentId: assignment!.id,
               captainRound: assignment!.round,
+              ...(linkedRequest === undefined
+                ? {}
+                : { coordinationRequestId: linkedRequest.id }),
               ...(customText ? { captainNote: customText } : {}),
               taskNumber: made.number,
             }),
@@ -1151,6 +1180,7 @@ export class CaptainService {
         taskId: task.id,
         taskNumber: task.number,
         assigneeAgentId: assigneeId,
+        ...(linkedRequest === undefined ? {} : { requestId: linkedRequest.id }),
       },
     });
     this.#deps.changed([conversation.id]);
@@ -1158,6 +1188,914 @@ export class CaptainService {
       task,
       assignment: this.#deps.store.assignment(assignment!.id) ?? assignment!,
       messageId,
+    };
+  }
+
+  #resolveOptionalRequest(
+    requestId: string | null | undefined,
+  ): CoordinationRequestView | undefined {
+    const trimmed = requestId?.trim() ?? "";
+    if (trimmed === "") return undefined;
+    const found = this.#deps.store.request(trimmed);
+    if (found === undefined)
+      throw new Error(`no such group request: ${trimmed}`);
+    if (found.mode !== "captain")
+      throw new Error(
+        `group request ${found.id} is steward-direct and cannot be attached to a Captain assignment`,
+      );
+    return found;
+  }
+
+  #requestSummary(request: CoordinationRequestView): OpenGroupRequestSummary {
+    return {
+      requestId: request.id,
+      fromConversationId: request.fromConversationId,
+      fromConversationName:
+        this.#deps.conversations.get(request.fromConversationId)?.name ??
+        request.fromConversationId,
+      fromAgentId: request.fromAgentId,
+      fromAgentName:
+        this.#deps.agents.get(request.fromAgentId)?.name ?? request.fromAgentId,
+      hopDepth: request.hopDepth,
+      requestText: request.requestText.slice(0, 240),
+    };
+  }
+
+  #openGroupRequestsForAssignments(
+    assignments: readonly CaptainAssignmentView[],
+  ): OpenGroupRequestSummary[] {
+    const seen = new Set<string>();
+    const results: OpenGroupRequestSummary[] = [];
+    for (const assignment of assignments) {
+      if (!assignment.requestId || seen.has(assignment.requestId)) continue;
+      seen.add(assignment.requestId);
+      const req = this.#deps.store.request(assignment.requestId);
+      if (req?.status === "open" && req.mode === "captain")
+        results.push(this.#requestSummary(req));
+    }
+    return results;
+  }
+
+  openGroupRequestForTask(taskId: string) {
+    const task = this.#deps.tasks.get(taskId);
+    if (!task?.captainAssignmentId) return undefined;
+    const assignment = this.#deps.store.assignment(task.captainAssignmentId);
+    if (!assignment?.requestId) return undefined;
+    const req = this.#deps.store.request(assignment.requestId);
+    return req?.status === "open" && req.mode === "captain"
+      ? this.#requestSummary(req)
+      : undefined;
+  }
+
+  #causalOriginForMessage(
+    message: MessageView | undefined,
+  ): { rootMessageId: string | null; hopDepth: number } | undefined {
+    if (message === undefined) return undefined;
+    const assignmentId =
+      typeof message.data.captainAssignmentId === "string"
+        ? message.data.captainAssignmentId
+        : undefined;
+    const assignment =
+      assignmentId !== undefined
+        ? this.#deps.store.assignment(assignmentId)
+        : this.#deps.store.assignmentByMessageId(message.id);
+    if (assignment?.requestId) {
+      const parentReq = this.#deps.store.request(assignment.requestId);
+      if (parentReq !== undefined) {
+        return {
+          rootMessageId: parentReq.rootMessageId,
+          hopDepth: parentReq.hopDepth + 1,
+        };
+      }
+    }
+    const inbound = groupCoordinationInboundOf(message);
+    if (inbound !== undefined) {
+      const parentReq = this.#deps.store.request(inbound.requestId);
+      if (parentReq !== undefined) {
+        return {
+          rootMessageId: parentReq.rootMessageId,
+          hopDepth: parentReq.hopDepth + 1,
+        };
+      }
+    }
+    const stewardResolution = groupCoordinationResolutionOf(message);
+    if (stewardResolution !== undefined) {
+      const resolvedReq = this.#deps.store.request(stewardResolution.requestId);
+      if (resolvedReq !== undefined) {
+        return {
+          rootMessageId: resolvedReq.rootMessageId,
+          hopDepth: resolvedReq.hopDepth + 1,
+        };
+      }
+    }
+    const captainResolution = captainRequestResolutionOf(message);
+    if (captainResolution !== undefined) {
+      const resolvedReq = this.#deps.store.request(captainResolution.requestId);
+      if (resolvedReq !== undefined) {
+        return {
+          rootMessageId: resolvedReq.rootMessageId,
+          hopDepth: resolvedReq.hopDepth + 1,
+        };
+      }
+    }
+    return undefined;
+  }
+
+  #causalOriginForReply(reply: MessageView): {
+    rootMessageId: string | null;
+    hopDepth: number;
+  } {
+    const directAssignment = this.#deps.store.assignmentByReplyId(reply.id);
+    if (directAssignment?.requestId) {
+      const parentReq = this.#deps.store.request(directAssignment.requestId);
+      if (parentReq !== undefined) {
+        return {
+          rootMessageId: parentReq.rootMessageId,
+          hopDepth: parentReq.hopDepth + 1,
+        };
+      }
+    }
+    const seen = new Set<string>();
+    let cursorId: string | null = reply.replyToId;
+    for (let step = 0; step < 16 && cursorId !== null; step++) {
+      if (seen.has(cursorId)) break;
+      seen.add(cursorId);
+      const cursor = this.#deps.timeline.get(cursorId);
+      if (cursor === undefined) break;
+      const origin = this.#causalOriginForMessage(cursor);
+      if (origin !== undefined) return origin;
+      if (cursor.author === "user" || cursor.data.channel !== undefined) break;
+      cursorId = cursor.replyToId;
+    }
+    if (reply.rootMessageId !== null) {
+      const rootOrigin = this.#causalOriginForMessage(
+        this.#deps.timeline.get(reply.rootMessageId),
+      );
+      if (rootOrigin !== undefined) return rootOrigin;
+    }
+    return {
+      rootMessageId: reply.rootMessageId ?? reply.id,
+      hopDepth: 1,
+    };
+  }
+
+  #formatSiblingGroups(excludeId: string): string {
+    const siblings = this.#deps.conversations
+      .ofKind("group")
+      .filter((c) => !c.archived && c.id !== excludeId);
+    if (siblings.length === 0) return "(none)";
+    return siblings
+      .map((other) => {
+        const projectName =
+          this.#deps.projects.get(other.projectId)?.name ?? "(gone)";
+        const members = this.#deps.conversations
+          .participants(other.id)
+          .filter(
+            (p) => this.#deps.agents.get(p.agentId)?.systemRole !== "captain",
+          );
+        const stewardLabel =
+          other.stewardId !== null &&
+          members.some((p) => p.agentId === other.stewardId)
+            ? (this.#deps.agents.get(other.stewardId)?.name ?? "(deleted)")
+            : members.length === 1
+              ? `${this.#deps.agents.get(members[0]!.agentId)?.name ?? "(deleted)"} (sole member)`
+              : "none";
+        return `- ${other.name} (id: ${other.id}, project: ${projectName}, steward: ${stewardLabel})`;
+      })
+      .join("\n");
+  }
+
+  /** Compact briefing reminder for open inbound steward-mode tickets awaiting reply in this group. */
+  openInboundCoordinationHint(conversationId: string): string | undefined {
+    const open = this.#deps.store.requests({
+      status: "open",
+      mode: "steward",
+      toConversationId: conversationId,
+      limit: 10,
+    });
+    if (open.length === 0) return undefined;
+    const items = open.map((req) => {
+      const fromGroup =
+        this.#deps.conversations.get(req.fromConversationId)?.name ??
+        req.fromConversationId;
+      const fromAgent =
+        this.#deps.agents.get(req.fromAgentId)?.name ?? req.fromAgentId;
+      const snippet = req.requestText.replace(/\s+/g, " ").trim().slice(0, 80);
+      return `${req.id} (from ${fromAgent} in "${fromGroup}": "${snippet}")`;
+    });
+    return `[open cross-group requests (${open.length}): ${items.join(", ")} — reply with coordinate_group({ replyTo, message })]`;
+  }
+
+  /** Lines appended to `conversation_info` summarizing open inbound & outbound tickets for a group. */
+  describeConversationRequests(conversationId: string): string[] {
+    const inbound = this.#deps.store.requests({
+      status: "open",
+      mode: "steward",
+      toConversationId: conversationId,
+      limit: 10,
+    });
+    const outbound = this.#deps.store.requests({
+      status: "open",
+      fromConversationId: conversationId,
+      limit: 10,
+    });
+    const lines: string[] = [];
+    if (inbound.length > 0) {
+      lines.push("Open inbound cross-group requests:");
+      for (const req of inbound) {
+        const fromGroup =
+          this.#deps.conversations.get(req.fromConversationId)?.name ??
+          req.fromConversationId;
+        const fromAgent =
+          this.#deps.agents.get(req.fromAgentId)?.name ?? req.fromAgentId;
+        lines.push(
+          `- ${req.id} from ${fromAgent} in "${fromGroup}" (hop ${req.hopDepth}): ${req.requestText.replace(/\s+/g, " ").trim().slice(0, 120)}`,
+        );
+      }
+    }
+    if (outbound.length > 0) {
+      lines.push("Open outbound cross-group requests:");
+      for (const req of outbound) {
+        const target =
+          req.mode === "captain"
+            ? "Captain"
+            : (this.#deps.conversations.get(req.toConversationId ?? "")?.name ??
+              req.targetHint ??
+              "unknown group");
+        lines.push(
+          `- ${req.id} -> ${target} [${req.mode}] (hop ${req.hopDepth}): ${req.requestText.replace(/\s+/g, " ").trim().slice(0, 120)}`,
+        );
+      }
+    }
+    return lines;
+  }
+
+  /** Dual-mode `coordinate_group` handler (steward-direct & captain-mediated, plus steward reply). */
+  async coordinateFromGroup(input: {
+    conversationId: string;
+    agentId: string;
+    reply: MessageView;
+    group?: string | undefined;
+    agent?: string | undefined;
+    request?: string | undefined;
+    context?: string | undefined;
+    replyTo?: string | undefined;
+    message?: string | undefined;
+    status?: "resolved" | "declined" | undefined;
+    wakeRequester?: boolean | undefined;
+  }): Promise<{ ok: boolean; text: string }> {
+    const conversation = this.#deps.conversations.get(input.conversationId);
+    const agent = this.#deps.agents.get(input.agentId);
+    if (conversation === undefined || conversation.kind !== "group")
+      return {
+        ok: false,
+        text: "coordinate_group is only available inside group conversations.",
+      };
+    if (conversation.archived)
+      return {
+        ok: false,
+        text: "This group is archived and cannot coordinate with other groups.",
+      };
+    if (agent === undefined || agent.systemRole === "captain")
+      return {
+        ok: false,
+        text: "Only non-Captain group members can call coordinate_group.",
+      };
+
+    const replyTo = input.replyTo?.trim() ?? "";
+    if (replyTo !== "") {
+      if ((input.group?.trim() ?? "") !== "") {
+        return {
+          ok: false,
+          text: "Do not pass `group` when settling an inbound request with `replyTo`.",
+        };
+      }
+      const body = (input.message ?? input.request ?? "").trim();
+      if (body === "") {
+        return {
+          ok: false,
+          text: "Replying with `replyTo` needs a non-empty `message`.",
+        };
+      }
+      const req = this.#deps.store.request(replyTo);
+      if (req === undefined)
+        return {
+          ok: false,
+          text: `No such coordination request: ${replyTo}.`,
+        };
+      if (req.status !== "open")
+        return {
+          ok: false,
+          text: `Coordination request ${req.id} is already ${req.status}.`,
+        };
+      if (req.mode !== "steward")
+        return {
+          ok: false,
+          text: `Request ${req.id} is routed through Captain and can only be resolved via resolve_group_request.`,
+        };
+      if (req.toConversationId !== conversation.id)
+        return {
+          ok: false,
+          text: `Request ${req.id} targets another group and can only be settled there.`,
+        };
+      const sourceGroup = this.#deps.conversations.get(req.fromConversationId);
+      if (sourceGroup === undefined || sourceGroup.kind !== "group")
+        return { ok: false, text: "The requesting group no longer exists." };
+      if (sourceGroup.archived)
+        return { ok: false, text: "The requesting group is archived." };
+
+      const nextStatus = input.status ?? "resolved";
+      const sourceMembers = this.#deps.conversations.participants(
+        sourceGroup.id,
+      );
+      const wakeTargetId =
+        input.wakeRequester === false
+          ? null
+          : sourceMembers.some((p) => p.agentId === req.fromAgentId)
+            ? req.fromAgentId
+            : sourceGroup.stewardId !== null &&
+                sourceMembers.some((p) => p.agentId === sourceGroup.stewardId)
+              ? sourceGroup.stewardId
+              : null;
+      const requesterName =
+        this.#deps.agents.get(req.fromAgentId)?.name ?? req.fromAgentId;
+      const resolutionData = {
+        groupCoordinationResolution: {
+          requestId: req.id,
+          mode: "steward" as const,
+          status: nextStatus,
+          fromConversationId: conversation.id,
+          fromConversationName: conversation.name,
+          fromAgentId: agent.id,
+          fromAgentName: agent.name,
+          toAgentId: req.fromAgentId,
+          toAgentName: requesterName,
+        },
+      };
+
+      let resolutionMessageId: string;
+      if (wakeTargetId !== null) {
+        // Author as "system" with agentId null so briefing.ts never skips same-agentId stewards as `mine`.
+        const sent = await this.#deps.engine.send({
+          conversationId: sourceGroup.id,
+          author: "system",
+          text: body,
+          mentions: [wakeTargetId],
+          mode: "queue",
+          data: resolutionData,
+        });
+        resolutionMessageId = sent.message.id;
+      } else {
+        const id = crypto.randomUUID();
+        this.#deps.timeline.append({
+          id,
+          conversationId: sourceGroup.id,
+          kind: "message",
+          author: "system",
+          text: body,
+          mentions: [],
+          rootMessageId: id,
+          data: { woke: [], joined: [], ...resolutionData },
+        });
+        resolutionMessageId = id;
+        await this.#deps
+          .channels?.()
+          ?.mirrorText(
+            { kind: "group", id: sourceGroup.id },
+            `${id}:text`,
+            body,
+            `${agent.name} (${conversation.name})`,
+          );
+      }
+
+      this.#deps.store.resolveRequest(req.id, {
+        status: nextStatus,
+        resolvedByAgentId: agent.id,
+        resolutionMessageId,
+      });
+      await this.#deps.audit.record({
+        action: "coordination.request.resolved",
+        actorAgentId: agent.id,
+        data: {
+          requestId: req.id,
+          mode: "steward",
+          status: nextStatus,
+          fromConversationId: sourceGroup.id,
+          toConversationId: conversation.id,
+          resolutionMessageId,
+          wokeAgentId: wakeTargetId,
+        },
+      });
+      this.#deps.changed([conversation.id, sourceGroup.id]);
+      const wokeNote =
+        wakeTargetId === null
+          ? "nobody woken"
+          : `woke ${this.#deps.agents.get(wakeTargetId)?.name ?? wakeTargetId}`;
+      return {
+        ok: true,
+        text: `Coordination request ${req.id} marked ${nextStatus}; posted reply to “${sourceGroup.name}” (${wokeNote}).`,
+      };
+    }
+
+    const requestText = (input.request ?? "").trim();
+    if (requestText === "")
+      return {
+        ok: false,
+        text: "Pass either `request` (and `group`) to open a new cross-group request, or `replyTo` and `message` to reply to an open inbound request.",
+      };
+    const contextText = input.context?.trim() || null;
+    const mode = this.#deps.crossGroupMode?.() ?? "steward";
+
+    const { rootMessageId, hopDepth } = this.#causalOriginForReply(input.reply);
+    if (hopDepth > MAX_COORDINATION_HOP_DEPTH) {
+      return {
+        ok: false,
+        text: `Cross-group coordination hop limit exceeded (hopDepth ${hopDepth} > ${MAX_COORDINATION_HOP_DEPTH}). Do not loop further across groups; report the blocker in this group or escalate to the user via ask_user.`,
+      };
+    }
+    if (
+      rootMessageId !== null &&
+      this.#deps.store.countRequestsForRoot(rootMessageId) >=
+        MAX_COORDINATION_REQUESTS_PER_ROOT
+    ) {
+      return {
+        ok: false,
+        text: `Maximum coordinate_group requests (${MAX_COORDINATION_REQUESTS_PER_ROOT}) reached for this user turn. Escalate directly to the user in this group or via ask_user instead of opening another request.`,
+      };
+    }
+
+    if (mode === "steward") {
+      const wantedGroup = (input.group ?? "").trim();
+      if (wantedGroup === "") {
+        return {
+          ok: false,
+          text: `Steward-direct mode requires \`group\`. Available other groups:\n${this.#formatSiblingGroups(conversation.id)}`,
+        };
+      }
+      const lower = wantedGroup.toLowerCase();
+      const allGroups = this.#deps.conversations
+        .ofKind("group")
+        .filter((c) => !c.archived);
+      const siblings = allGroups.filter((c) => c.id !== conversation.id);
+      const selfMatched =
+        conversation.id === wantedGroup ||
+        conversation.name.toLowerCase() === lower;
+      const byId = siblings.filter((c) => c.id === wantedGroup);
+      const byName = siblings.filter((c) => c.name.toLowerCase() === lower);
+      const byProject = siblings.filter(
+        (c) =>
+          (this.#deps.projects.get(c.projectId)?.name.toLowerCase() ?? "") ===
+          lower,
+      );
+      const matches =
+        byId.length > 0 ? byId : byName.length > 0 ? byName : byProject;
+      if (matches.length === 0) {
+        if (selfMatched) {
+          return {
+            ok: false,
+            text: `“${conversation.name}” is this group. Use \`mention\` to reach teammates here, or pick another group:\n${this.#formatSiblingGroups(conversation.id)}`,
+          };
+        }
+        return {
+          ok: false,
+          text: `No active group matched “${wantedGroup}”. Available other groups:\n${this.#formatSiblingGroups(conversation.id)}`,
+        };
+      }
+      if (matches.length > 1) {
+        const choices = matches
+          .map(
+            (g) =>
+              `- ${g.name} (id: ${g.id}, project: ${this.#deps.projects.get(g.projectId)?.name ?? "(gone)"})`,
+          )
+          .join("\n");
+        return {
+          ok: false,
+          text: `“${wantedGroup}” is ambiguous. Pass the exact group name or id:\n${choices}`,
+        };
+      }
+      const targetGroup = matches[0]!;
+      const targetMembers = this.#deps.conversations
+        .participants(targetGroup.id)
+        .flatMap((p) => {
+          const found = this.#deps.agents.get(p.agentId);
+          return found === undefined || found.systemRole === "captain"
+            ? []
+            : [found];
+        });
+      if (targetMembers.length === 0) {
+        return {
+          ok: false,
+          text: `Group “${targetGroup.name}” has no non-Captain members to receive this request.`,
+        };
+      }
+      const wantedAgent = (input.agent ?? "").trim().replace(/^@/, "");
+      let targetAgent: AgentRecord | undefined;
+      if (wantedAgent !== "") {
+        const byAgentId = targetMembers.filter((m) => m.id === wantedAgent);
+        const byAgentName = targetMembers.filter(
+          (m) => m.name.toLowerCase() === wantedAgent.toLowerCase(),
+        );
+        const agentMatches = byAgentId.length > 0 ? byAgentId : byAgentName;
+        if (agentMatches.length === 0) {
+          return {
+            ok: false,
+            text: `“${wantedAgent}” is not a member of “${targetGroup.name}”. Members: ${targetMembers.map((m) => m.name).join(", ")}.`,
+          };
+        }
+        if (agentMatches.length > 1) {
+          return {
+            ok: false,
+            text: `“${wantedAgent}” is ambiguous in “${targetGroup.name}”. Pass the exact agent id: ${agentMatches.map((m) => `${m.name} (${m.id})`).join(", ")}.`,
+          };
+        }
+        targetAgent = agentMatches[0]!;
+      } else {
+        targetAgent =
+          targetGroup.stewardId !== null
+            ? targetMembers.find((m) => m.id === targetGroup.stewardId)
+            : targetMembers.length === 1
+              ? targetMembers[0]
+              : undefined;
+        if (targetAgent === undefined) {
+          return {
+            ok: false,
+            text: `Group “${targetGroup.name}” has ${targetMembers.length} members and no steward. Pass \`agent\` explicitly: ${targetMembers.map((m) => m.name).join(", ")}.`,
+          };
+        }
+      }
+
+      const requestId = crypto.randomUUID();
+      const fromMessageId = crypto.randomUUID();
+      const targetHint = `${targetGroup.name}${wantedAgent === "" ? "" : ` @${targetAgent.name}`}`;
+      this.#deps.store.createRequest({
+        id: requestId,
+        mode: "steward",
+        fromConversationId: conversation.id,
+        fromAgentId: agent.id,
+        fromMessageId: null,
+        toConversationId: targetGroup.id,
+        toAgentId: targetAgent.id,
+        targetHint,
+        rootMessageId,
+        hopDepth,
+        requestText,
+        contextText,
+      });
+
+      const groupText = [
+        requestText,
+        ...(contextText === null ? [] : [contextText]),
+      ].join("\n\n");
+      this.#deps.timeline.append({
+        id: fromMessageId,
+        conversationId: conversation.id,
+        kind: "message",
+        author: "agent",
+        agentId: agent.id,
+        text: groupText,
+        mentions: [],
+        rootMessageId: input.reply.rootMessageId,
+        data: {
+          woke: [],
+          joined: [],
+          groupCoordinationOutbound: {
+            requestId,
+            mode: "steward",
+            toConversationId: targetGroup.id,
+            toConversationName: targetGroup.name,
+            toAgentId: targetAgent.id,
+            toAgentName: targetAgent.name,
+            targetHint,
+            hopDepth,
+          },
+        },
+      });
+      this.#deps.store.setRequestFromMessage(requestId, fromMessageId);
+
+      const stewardPrompt = [
+        `Cross-group request from ${agent.name} in “${conversation.name}” (requestId: ${requestId}, hopDepth: ${hopDepth}):`,
+        "",
+        requestText,
+        ...(contextText === null ? [] : ["", `Context: ${contextText}`]),
+        "",
+        `Handle or delegate locally in “${targetGroup.name}”, then answer asynchronously with coordinate_group({ replyTo: "${requestId}", message: "..." }). Do not forward blindly or open a reverse request back to “${conversation.name}”.`,
+      ].join("\n");
+      await this.#deps.engine.send({
+        conversationId: targetGroup.id,
+        author: "system",
+        text: stewardPrompt,
+        mentions: [targetAgent.id],
+        mode: "queue",
+        data: {
+          groupCoordinationInbound: {
+            requestId,
+            mode: "steward",
+            fromConversationId: conversation.id,
+            fromConversationName: conversation.name,
+            fromAgentId: agent.id,
+            fromAgentName: agent.name,
+            toConversationId: targetGroup.id,
+            toAgentId: targetAgent.id,
+            hopDepth,
+            requestText,
+            ...(contextText === null ? {} : { contextText }),
+          },
+        },
+      });
+
+      await this.#deps.audit.record({
+        action: "coordination.request.created",
+        actorAgentId: agent.id,
+        data: {
+          requestId,
+          mode: "steward",
+          fromConversationId: conversation.id,
+          toConversationId: targetGroup.id,
+          toAgentId: targetAgent.id,
+          fromMessageId,
+          rootMessageId,
+          hopDepth,
+        },
+      });
+      this.#deps.changed([conversation.id, targetGroup.id]);
+      return {
+        ok: true,
+        text: `Sent request ${requestId} directly to ${targetAgent.name} in “${targetGroup.name}” (hop ${hopDepth}/${MAX_COORDINATION_HOP_DEPTH}). They will reply asynchronously to this group; end your turn or continue local work without polling.`,
+      };
+    }
+
+    // Captain-mediated mode.
+    const captain = this.identity();
+    const captainAgent =
+      captain === undefined
+        ? undefined
+        : this.#deps.agents.get(captain.agentId);
+    if (
+      this.#deps.captainEnabled?.() === false ||
+      captain === undefined ||
+      captainAgent === undefined ||
+      captainAgent.model === null ||
+      captainAgent.model.trim() === ""
+    ) {
+      return {
+        ok: false,
+        text: "Captain is off or has no model configured. Escalate directly to the user in this group or via ask_user.",
+      };
+    }
+    const targetHint =
+      [
+        input.group?.trim(),
+        input.agent?.trim()
+          ? `@${input.agent.trim().replace(/^@/, "")}`
+          : undefined,
+      ]
+        .filter((part): part is string => Boolean(part))
+        .join(" ") || null;
+
+    const requestId = crypto.randomUUID();
+    const fromMessageId = crypto.randomUUID();
+    this.#deps.store.createRequest({
+      id: requestId,
+      mode: "captain",
+      fromConversationId: conversation.id,
+      fromAgentId: agent.id,
+      fromMessageId: null,
+      toConversationId: null,
+      toAgentId: captain.agentId,
+      targetHint,
+      rootMessageId,
+      hopDepth,
+      requestText,
+      contextText,
+    });
+
+    const groupText = [
+      requestText,
+      ...(targetHint === null ? [] : [`Target: ${targetHint}`]),
+      ...(contextText === null ? [] : [contextText]),
+    ].join("\n\n");
+    this.#deps.timeline.append({
+      id: fromMessageId,
+      conversationId: conversation.id,
+      kind: "message",
+      author: "agent",
+      agentId: agent.id,
+      text: groupText,
+      mentions: [],
+      rootMessageId: input.reply.rootMessageId,
+      data: {
+        woke: [],
+        joined: [],
+        groupCoordinationOutbound: {
+          requestId,
+          mode: "captain",
+          ...(targetHint === null ? {} : { targetHint }),
+          hopDepth,
+        },
+      },
+    });
+    this.#deps.store.setRequestFromMessage(requestId, fromMessageId);
+
+    const director = await this.conversation();
+    const captainPrompt = [
+      `Group request from ${agent.name} in “${conversation.name}” (conversationId: ${conversation.id}, agentId: ${agent.id}, requestId: ${requestId}, hopDepth: ${hopDepth}):`,
+      "",
+      requestText,
+      ...(targetHint === null ? [] : ["", `Target hint: ${targetHint}`]),
+      ...(contextText === null ? [] : ["", `Context: ${contextText}`]),
+      "",
+      `Coordinate using assign_in_group or dispatch_task with requestId="${requestId}" if another group should act, or respond directly with resolve_group_request({ requestId: "${requestId}", message: "..." }). Do not join the requesting group as a participant.`,
+    ].join("\n");
+    await this.#deps.engine.send({
+      conversationId: director.conversationId,
+      author: "system",
+      text: captainPrompt,
+      mentions: [],
+      mode: "queue",
+      data: {
+        groupCoordinationInbound: {
+          requestId,
+          mode: "captain",
+          fromConversationId: conversation.id,
+          fromConversationName: conversation.name,
+          fromAgentId: agent.id,
+          fromAgentName: agent.name,
+          toConversationId: director.conversationId,
+          toAgentId: captain.agentId,
+          hopDepth,
+          requestText,
+          ...(targetHint === null ? {} : { targetHint }),
+          ...(contextText === null ? {} : { contextText }),
+        },
+      },
+    });
+
+    await this.#deps.audit.record({
+      action: "coordination.request.created",
+      actorAgentId: agent.id,
+      data: {
+        requestId,
+        mode: "captain",
+        fromConversationId: conversation.id,
+        fromMessageId,
+        rootMessageId,
+        hopDepth,
+        ...(targetHint === null ? {} : { targetHint }),
+      },
+    });
+    this.#deps.changed([conversation.id, director.conversationId]);
+    return {
+      ok: true,
+      text: `Sent request ${requestId} to Captain (hop ${hopDepth}/${MAX_COORDINATION_HOP_DEPTH}). Captain runs asynchronously in its global session and will post its resolution back to this group when ready; end your turn or continue local work without polling.`,
+    };
+  }
+
+  /** List durable cross-group `coordination_request` tickets with origin names and linked assignment ids. */
+  listGroupRequests(input?: {
+    status?: CoordinationRequestStatus | "all" | undefined;
+    mode?: CoordinationMode | "all" | undefined;
+    limit?: number | undefined;
+  }) {
+    const rows = this.#deps.store.requests({
+      status: input?.status ?? "open",
+      mode: input?.mode ?? "all",
+      limit: input?.limit ?? 50,
+    });
+    return rows.map((row) => ({
+      ...row,
+      fromConversationName:
+        this.#deps.conversations.get(row.fromConversationId)?.name ??
+        row.fromConversationId,
+      fromAgentName:
+        this.#deps.agents.get(row.fromAgentId)?.name ?? row.fromAgentId,
+      toConversationName:
+        row.toConversationId === null
+          ? null
+          : (this.#deps.conversations.get(row.toConversationId)?.name ??
+            row.toConversationId),
+      assignmentIds: this.#deps.store
+        .assignmentsForRequest(row.id)
+        .map((assignment) => assignment.id),
+    }));
+  }
+
+  /**
+   * Resolve or decline an open captain-mode `coordination_request`: posts Captain's answer directly
+   * in the requesting group and wakes `fromAgentId` (when requested and still a member) without
+   * creating a reverse `captain_assignment`.
+   */
+  async resolveGroupRequest(input: {
+    requestId: string;
+    message: string;
+    status?: "resolved" | "declined" | undefined;
+    wakeRequester?: boolean | undefined;
+  }): Promise<{
+    request: CoordinationRequestView;
+    messageId: string;
+    wokeAgentId: string | null;
+    replyIds: string[];
+  }> {
+    const captain = (await this.ensure()).identity;
+    const requestId = input.requestId.trim();
+    const req = this.#deps.store.request(requestId);
+    if (req === undefined)
+      throw new Error(`no such group request: ${requestId}`);
+    if (req.status !== "open")
+      throw new Error(`group request ${req.id} is already ${req.status}`);
+    if (req.mode !== "captain")
+      throw new Error(
+        `group request ${req.id} is steward-direct and must be settled via coordinate_group({ replyTo }) in its target group`,
+      );
+    const conversation = this.#deps.conversations.get(req.fromConversationId);
+    if (conversation === undefined || conversation.kind !== "group")
+      throw new Error("the requesting group no longer exists");
+    if (conversation.archived)
+      throw new Error("the requesting group is archived");
+    const text = input.message.trim();
+    if (text === "") throw new Error("resolve_group_request needs a message");
+
+    const nextStatus = input.status ?? "resolved";
+    const requesterIsMember = this.#deps.conversations
+      .participants(conversation.id)
+      .some((member) => member.agentId === req.fromAgentId);
+    const shouldWake = input.wakeRequester !== false && requesterIsMember;
+    const requesterName =
+      this.#deps.agents.get(req.fromAgentId)?.name ?? req.fromAgentId;
+    const resolutionData = {
+      captainRequestResolution: {
+        requestId: req.id,
+        status: nextStatus,
+        toAgentId: req.fromAgentId,
+        toAgentName: requesterName,
+      },
+    };
+
+    let resolutionMessageId: string;
+    let replyIds: string[];
+    if (shouldWake) {
+      const sent = await this.#deps.engine.send({
+        conversationId: conversation.id,
+        author: "captain",
+        agentId: captain.agentId,
+        text,
+        mentions: [req.fromAgentId],
+        mode: "queue",
+        ...(req.rootMessageId === null
+          ? {}
+          : { rootMessageId: req.rootMessageId }),
+        data: resolutionData,
+      });
+      resolutionMessageId = sent.message.id;
+      replyIds = sent.replies.map((reply) => reply.id);
+    } else {
+      // Never call engine.send with mentions: [] here, because routeUserMessage would wake the steward.
+      const id = crypto.randomUUID();
+      this.#deps.timeline.append({
+        id,
+        conversationId: conversation.id,
+        kind: "message",
+        author: "captain",
+        agentId: captain.agentId,
+        text,
+        mentions: [],
+        rootMessageId: req.rootMessageId ?? id,
+        data: { woke: [], joined: [], ...resolutionData },
+      });
+      resolutionMessageId = id;
+      replyIds = [];
+      await this.#deps
+        .channels?.()
+        ?.mirrorText(
+          { kind: "group", id: conversation.id },
+          `${id}:text`,
+          text,
+          this.#deps.agents.get(captain.agentId)?.name.trim() || undefined,
+        );
+    }
+
+    const updated = this.#deps.store.resolveRequest(req.id, {
+      status: nextStatus,
+      resolvedByAgentId: captain.agentId,
+      resolutionMessageId,
+    })!;
+    await this.#deps.audit.record({
+      action: "captain.request.resolved",
+      actorAgentId: captain.agentId,
+      data: {
+        requestId: req.id,
+        mode: "captain",
+        status: nextStatus,
+        fromConversationId: conversation.id,
+        resolutionMessageId,
+        wokeAgentId: shouldWake ? req.fromAgentId : null,
+      },
+    });
+    this.#deps.changed([conversation.id]);
+    return {
+      request: updated,
+      messageId: resolutionMessageId,
+      wokeAgentId: shouldWake ? req.fromAgentId : null,
+      replyIds,
     };
   }
 
@@ -1649,12 +2587,21 @@ export class CaptainService {
     const assignment = this.assignmentForInbox(source);
     if (assignment === undefined) return;
     const userDecision = interaction.answer ?? { kind: "none" };
+    const linked = this.#deps.store.assignment(assignment.assignmentId);
+    const openGroupRequests =
+      linked === undefined
+        ? []
+        : this.#openGroupRequestsForAssignments([linked]);
     this.#deps.store.createReview({
       kind: "inbox_decision",
       dedupeKey: `inbox-decision:${interaction.id}:${interaction.revision}`,
       conversationId: source.conversationId,
       assignmentId: assignment.assignmentId,
-      body: `The user ${userDecision.kind === "none" ? "closed" : "answered"} the relayed question from ${this.#deps.agents.get(source.agentId ?? "")?.name ?? "an assigned agent"}: ${source.prompt}`,
+      body: `${`The user ${userDecision.kind === "none" ? "closed" : "answered"} the relayed question from ${this.#deps.agents.get(source.agentId ?? "")?.name ?? "an assigned agent"}: ${source.prompt}`}${
+        openGroupRequests.length === 0
+          ? ""
+          : ` Open group request(s): ${openGroupRequests.map((r) => `${r.requestId} (from ${r.fromAgentName} in “${r.fromConversationName}”)`).join(", ")}. Call resolve_group_request when ready.`
+      }`,
       data: {
         sourceInteractionId: source.id,
         relayInteractionId: interaction.id,
@@ -1667,6 +2614,7 @@ export class CaptainService {
         replyId: source.replyId,
         assignmentId: assignment.assignmentId,
         userDecision,
+        ...(openGroupRequests.length === 0 ? {} : { openGroupRequests }),
       },
     });
     void this.observeReviews().catch((error: unknown) => {
@@ -1788,17 +2736,22 @@ export class CaptainService {
           : "assignment_stalled";
       const anchor =
         kind === "assignment_stalled" ? (last?.updatedAt ?? 0) : throughSeq;
+      const openGroupRequests =
+        this.#openGroupRequestsForAssignments(assignments);
       this.#deps.store.createReview({
         kind,
         dedupeKey: `conversation:${conversation.id}:${kind}:${anchor}`,
         conversationId: conversation.id,
         checkpointSeq: throughSeq,
         body:
-          kind === "assignment_blocked"
+          (kind === "assignment_blocked"
             ? `Captain work in “${conversation.name}” is blocked: an assigned agent is waiting for input.`
             : kind === "assignment_settled"
               ? `Captain work in “${conversation.name}” has new activity and all assigned agents are idle.`
-              : `Captain work in “${conversation.name}” has had no new activity for ${settings.stuckMinutes} minutes and all assigned agents are idle; it may have stopped silently.`,
+              : `Captain work in “${conversation.name}” has had no new activity for ${settings.stuckMinutes} minutes and all assigned agents are idle; it may have stopped silently.`) +
+          (openGroupRequests.length === 0
+            ? ""
+            : ` Open group request(s) awaiting resolution: ${openGroupRequests.map((r) => `${r.requestId} (from ${r.fromAgentName} in “${r.fromConversationName}”)`).join(", ")}. Call resolve_group_request when ready.`),
         data: {
           assignmentIds: newAssignmentIds,
           assignmentCount: allAssignmentIds.length,
@@ -1825,6 +2778,7 @@ export class CaptainService {
                   .trim()
                   .slice(0, 80),
           lastSeqAt: last?.updatedAt ?? null,
+          ...(openGroupRequests.length === 0 ? {} : { openGroupRequests }),
         },
       });
     }
@@ -1835,12 +2789,21 @@ export class CaptainService {
     assignmentId: string,
   ): void {
     const agent = this.#deps.agents.get(interaction.agentId ?? "");
+    const linked = this.#deps.store.assignment(assignmentId);
+    const openGroupRequests =
+      linked === undefined
+        ? []
+        : this.#openGroupRequestsForAssignments([linked]);
     this.#deps.store.createReview({
       kind: "assignment_inbox",
       dedupeKey: `assignment-inbox:${interaction.id}:${interaction.revision}`,
       conversationId: interaction.conversationId,
       assignmentId,
-      body: `${agent?.name ?? "An assigned agent"} is waiting for the user's decision: ${interaction.prompt}`,
+      body: `${agent?.name ?? "An assigned agent"} is waiting for the user's decision: ${interaction.prompt}${
+        openGroupRequests.length === 0
+          ? ""
+          : ` Open group request(s): ${openGroupRequests.map((r) => `${r.requestId} (from ${r.fromAgentName} in “${r.fromConversationName}”)`).join(", ")}.`
+      }`,
       data: {
         interactionId: interaction.id,
         revision: interaction.revision,
@@ -1852,6 +2815,7 @@ export class CaptainService {
         conversationId: interaction.conversationId,
         replyId: interaction.replyId,
         assignmentId,
+        ...(openGroupRequests.length === 0 ? {} : { openGroupRequests }),
       },
     });
   }
@@ -2064,6 +3028,16 @@ function reviewPrompt(
       : []),
     "For assignment_inbox, call relay_inbox_to_user. Do not answer the assigned agent's question directly.",
     "For inbox_decision, use data.userDecision. If the user chose none or canceled, either write none back or relay the question again; otherwise write the decision back with answer_inbox.",
+    ...(reviews.some(
+      (r) =>
+        (Array.isArray(r.data.openGroupRequests) &&
+          r.data.openGroupRequests.length > 0) ||
+        r.data.openGroupRequest !== undefined,
+    )
+      ? [
+          "When a review references openGroupRequests / openGroupRequest, call resolve_group_request with its requestId once you can answer or decline the requesting group (do not leave the ticket open).",
+        ]
+      : []),
     "",
     ...reviews.map((review, index) => `${index + 1}. ${reviewLine(review)}`),
     "</captain-review>",

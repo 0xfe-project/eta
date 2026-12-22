@@ -32,7 +32,11 @@ import { formatLocale, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import { Badge } from "../../ui";
-import { activeReply, memberStatus } from "./member-status";
+import {
+  activeReply,
+  filterRegularMembers,
+  memberStatus,
+} from "./member-status";
 import { MemberStepsLedger, MemberStepsToggle } from "./member-steps";
 import { SocialAccounts } from "./social-accounts";
 
@@ -56,6 +60,11 @@ export function ConversationMembers(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const regularMembers = () =>
+    filterRegularMembers(props.members, {
+      captainAgentId: host.captain()?.id,
+      agents: host.agents(),
+    });
   /** Sessions asked to compact whose host has not said so yet: one press, one compaction. */
   const asked = signal<Record<string, boolean>>({});
   /** Sessions whose external runtime process is being released right now. */
@@ -161,11 +170,11 @@ export function ConversationMembers(props: {
       >
         <Label variant="small" tone="muted">
           {uiText(
-            props.members.length === 1
+            regularMembers().length === 1
               ? "oneConversationMember"
               : "conversationMembers",
             {
-              count: props.members.length,
+              count: regularMembers().length,
             },
           )}
         </Label>
@@ -179,7 +188,7 @@ export function ConversationMembers(props: {
           />
         </If>
       </View>
-      <If when={!props.members.length}>
+      <If when={!regularMembers().length}>
         <EmptyState
           size="row"
           status="empty"
@@ -199,7 +208,7 @@ export function ConversationMembers(props: {
           }}
         />
       </If>
-      <Each of={props.members} key={(entry) => entry.agentId}>
+      <Each of={regularMembers()} key={(entry) => entry.agentId}>
         {(entry) => {
           const compaction = useCompaction(() => entry().sessionId);
           const compacting = () =>

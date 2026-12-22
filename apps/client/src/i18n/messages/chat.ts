@@ -156,6 +156,25 @@ export const chatMessages = {
   answer: ["Answer", "回答"],
   attachFiles: ["Attach files", "添加附件"],
   captainModel: ["Captain model", "Captain 模型"],
+  captainRequestOutboundBadge: ["→ Captain", "→ Captain"],
+  groupCoordOutboundGroupBadge: ["→ {{group}}", "→ {{group}}"],
+  captainResolutionToBadge: ["Replied to {{name}}", "回复 {{name}}"],
+  captainResolutionBadge: ["Reply", "回复"],
+  captainDeclinedToBadge: ["Declined · {{name}}", "已婉拒 · {{name}}"],
+  captainDeclinedBadge: ["Declined", "已婉拒"],
+  groupCoordResolutionFromBadge: [
+    "From {{group}} · Replied",
+    "来自 {{group}} · 已回复",
+  ],
+  groupCoordDeclinedFromBadge: [
+    "From {{group}} · Declined",
+    "来自 {{group}} · 已婉拒",
+  ],
+  captainGroupRequestFrom: [
+    "From {{group}} · {{agent}}",
+    "来自 {{group}} · {{agent}}",
+  ],
+  captainGroupRequestTargetHint: ["Target: {{target}}", "目标：{{target}}"],
   chooseTheModelUsedForCaptains: [
     "Choose the model used for Captain’s own answers.",
     "选择 Captain 自己回答问题所使用的模型。",

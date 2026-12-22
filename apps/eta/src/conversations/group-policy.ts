@@ -36,8 +36,8 @@ function stewardLine(
   agents: AgentStore,
 ): string {
   if (steward !== null)
-    return `Steward: ${agents.get(steward)?.name ?? "(deleted)"} (takes the user's messages that @mention nobody)`;
+    return `Steward: ${agents.get(steward)?.name ?? "(deleted)"} (takes the user's messages that @mention nobody, owns project synthesis and task follow-up in this group, and serves as this group's default external point of contact for cross-group coordinate_group requests — synthesize or delegate locally rather than passively forwarding)`;
   return members === 1
-    ? "Steward: none (the user's messages that @mention nobody go to the only member)"
-    : "Steward: none (a user message that @mentions nobody wakes nobody)";
+    ? "Steward: none (the only member takes the user's messages that @mention nobody and serves as this group's default external point of contact for cross-group coordinate_group requests)"
+    : "Steward: none (a user message that @mentions nobody wakes nobody; cross-group coordinate_group requests to this group must name an explicit agent)";
 }

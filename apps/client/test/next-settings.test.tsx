@@ -176,3 +176,18 @@ test("Captain acceptance is available in task follow-up", async () => {
   await app.press("label:由 Captain 验收任务");
   await app.waitFor('text:tasks.setSettings {"captainAcceptance":true}');
 });
+
+test("Cross-group coordination mode switch sends tasks.setSettings", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    locale: "en-US",
+  });
+  await app.waitFor("id:next-settings-nav-tasks");
+  await app.press("id:next-settings-nav-tasks");
+  await app.waitFor("id:next-tasks-cross-group-mode-select");
+  expect(app.texts()).toContain("Cross-group coordination");
+  await app.press("id:next-tasks-cross-group-mode-select");
+  await app.press("label:Captain");
+  await app.waitFor('text:tasks.setSettings {"crossGroupMode":"captain"}');
+});

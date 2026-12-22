@@ -221,7 +221,6 @@ function makeService(adapter: ReturnType<typeof createChatSdkAdapter>) {
     adapters: [adapter],
     group: () => ({ name: "Ops", usable: true }),
     captain: async () => "conv-captain",
-    makeGroup: async () => "conv-group",
     members: () => [],
     deliver: async (input) => {
       delivered.push({

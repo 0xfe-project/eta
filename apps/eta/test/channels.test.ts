@@ -852,34 +852,21 @@ describe("what the agent reads", () => {
 });
 
 describe("where it goes", () => {
-  it("makes a group with Captain alone in it when the channel is added with no target, and writes there", async () => {
+  it("binds directly to Captain's global conversation when added with no target, without creating a group", async () => {
     const t = await setup();
     const before = t.groups().length;
     const channel = await t.addAuto();
-    const groupId = t.groupOf(channel);
-    expect(channel.target).toEqual({
-      kind: "group",
-      id: groupId,
-      name: "Telegram · My bot",
-    });
-    expect(t.groups().map((group) => group.id)).toContain(groupId);
-    expect(t.groups()).toHaveLength(before + 1);
-    expect(t.membersOf(groupId)).toEqual([t.captainId]);
-    await t.w.watch(groupId);
+    expect(channel.target).toEqual({ kind: "captain" });
+    expect(t.groups()).toHaveLength(before);
     await t.channels.tick();
-    t.bot.updates.push(dm(1, 42, "hello group"));
+    t.bot.updates.push(dm(1, 42, "hello captain"));
     await t.channels.tick();
-    await until(() => t.external(groupId).length === 1);
-    expect(t.external(groupId)[0]!.text).toBe(
-      ['> telegram · account My bot · from "Ann"', "", "hello group"].join(
+    await until(() => t.external().length === 1);
+    expect(t.external()[0]!.text).toBe(
+      ['> telegram · account My bot · from "Ann"', "", "hello captain"].join(
         "\n",
       ),
     );
-    // Captain, the only member and so the steward, answers; Captain's own conversation is untouched.
-    await until(() =>
-      t.w.rows(groupId).some((reply) => reply.author === "agent"),
-    );
-    expect(t.external()).toEqual([]);
   });
 
   it("makes no group when one is named", async () => {
@@ -897,7 +884,7 @@ describe("where it goes", () => {
     expect(t.groups()).toHaveLength(before);
   });
 
-  it("leaves no group behind when the addition is refused", async () => {
+  it("makes no group and refuses invalid additions", async () => {
     const t = await setup();
     const before = t.groups().length;
     await expect(t.addAuto({ allowedSenders: [] })).rejects.toThrow(
@@ -909,16 +896,11 @@ describe("where it goes", () => {
       /Telegram user id/,
     );
     expect(t.groups()).toHaveLength(before);
-    // A name already taken by a group of Captain's project is refused too, with no number added.
     await t.addAuto({ enabled: false });
-    expect(t.groups()).toHaveLength(before + 1);
-    await expect(t.addAuto({ enabled: false })).rejects.toThrow(
-      /a group named "Telegram · My bot" already exists/,
-    );
-    expect(t.groups()).toHaveLength(before + 1);
+    expect(t.groups()).toHaveLength(before);
   });
 
-  it("is unbound, not undone, when the channel is removed: the group and Captain's conversation stay", async () => {
+  it("is unbound, not undone, when the channel is removed: Captain's conversation stays", async () => {
     const t = await setup();
     const auto = await t.addAuto({ name: "Auto" });
     const toCaptain = await t.add({ name: "Direct" });
@@ -926,8 +908,6 @@ describe("where it goes", () => {
     await t.call("remove", { channelId: auto.id });
     await t.call("remove", { channelId: toCaptain.id });
     expect(t.groups()).toEqual(groups);
-    expect(t.groups().every((group) => group.archived === 0)).toBe(true);
-    expect(t.membersOf(t.groupOf(auto))).toEqual([t.captainId]);
     // Captain's conversation is still there and still takes messages.
     await t.w.send(t.conversationId, "still here");
     expect(
@@ -3536,9 +3516,7 @@ describe("the actions", () => {
       platform: "telegram",
       name: "Phone",
       target: {
-        kind: "group",
-        id: expect.any(String),
-        name: "Telegram · Phone",
+        kind: "captain",
       },
       allowedSenders: ["42", "43"],
       enabled: false,

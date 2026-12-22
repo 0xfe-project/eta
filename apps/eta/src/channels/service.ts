@@ -193,8 +193,6 @@ export interface ChannelServiceOptions {
   group: (id: string) => { name: string; usable: boolean } | undefined;
   /** Captain's own conversation, made if it is missing or put back if it is archived; undefined when Captain is off. */
   captain: () => Promise<string | undefined>;
-  /** Make a group with Captain as its only member, and return its id. Throws when it cannot (Captain is off, the name is taken). */
-  makeGroup: (input: { name: string }) => Promise<string>;
   /** The members of a group, in the order they joined; empty when there is no such group. */
   members: (groupId: string) => GroupMember[];
   /** Write one message into a conversation, with its pictures as attachments. The same `clientId` is the same message. */
@@ -475,17 +473,7 @@ export class ChannelService {
       throw new Error(`${adapter.name} account already added`);
     const baseUrl = this.#baseUrl(adapter, input.baseUrl);
     const guilds = this.#guilds(adapter, input.guilds);
-    const given =
-      input.target === undefined
-        ? undefined
-        : await this.#checked(input.target);
-    // Everything that can be refused has been: a group made now is not left without a channel.
-    const target: StoredTarget = given ?? {
-      kind: "group",
-      id: await this.#options.makeGroup({
-        name: `${adapter.name} · ${name}`,
-      }),
-    };
+    const target = await this.#checked(input.target ?? { kind: "captain" });
     const record = this.#store.create({
       platform: adapter.platform,
       accountId,
@@ -2123,10 +2111,11 @@ export class ChannelService {
 
   /** What goes in front of an agent's words: its name, in a group of two or more agents. */
   #lead(target: StoredTarget, speaker: string | undefined): string {
+    if (speaker === undefined || target.kind !== "group") return "";
+    const members = this.#options.members(target.id);
     const named =
-      speaker !== undefined &&
-      target.kind === "group" &&
-      this.#options.members(target.id).length >= 2;
+      members.length >= 2 ||
+      !members.some((member) => member.name.trim() === speaker.trim());
     return named ? `${nameOf(speaker)}：\n` : "";
   }
 

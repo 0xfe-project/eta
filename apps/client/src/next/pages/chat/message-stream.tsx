@@ -26,7 +26,11 @@ import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import type { ShownPicture } from "../../../shared/picture-viewer-state";
 import type { light } from "../../../shared/theme";
 import {
+  captainRequestResolutionOf,
   draftStatus,
+  groupCoordinationInboundOf,
+  groupCoordinationOutboundOf,
+  groupCoordinationResolutionOf,
   isPictureType,
   publishedRefs,
   replyRunBlocks,
@@ -1204,14 +1208,76 @@ function AgentMessageRow(props: {
     previousId = id;
   });
 
-  const agent = () => host.agent(props.message.agentId);
-  const senderName = () =>
-    agent()?.name ??
-    (props.message.author === "captain" ? "Captain" : text("nextAgent"));
-  const avatarSeed = () =>
-    props.message.author === "captain"
+  const outboundRequest = () => groupCoordinationOutboundOf(props.message);
+  const requestResolution = () => captainRequestResolutionOf(props.message);
+  const stewardResolution = () => groupCoordinationResolutionOf(props.message);
+  const groupRequest = () => groupCoordinationInboundOf(props.message);
+  const externalSenderId = () =>
+    groupRequest()?.fromAgentId ?? stewardResolution()?.fromAgentId;
+  const agent = () => host.agent(externalSenderId() ?? props.message.agentId);
+  const senderName = () => {
+    const req = groupRequest();
+    if (req !== undefined) return agent()?.name ?? req.fromAgentName;
+    const res = stewardResolution();
+    if (res !== undefined) return agent()?.name ?? res.fromAgentName;
+    return (
+      agent()?.name ??
+      (props.message.author === "captain"
+        ? (host.captain()?.name ?? "Captain")
+        : text("nextAgent"))
+    );
+  };
+  const avatarSeed = () => {
+    const extId = externalSenderId();
+    if (extId !== undefined) return resolveAgentAvatarSeed(host, extId);
+    return props.message.author === "captain"
       ? resolveCaptainAvatarSeed(host)
       : resolveAgentAvatarSeed(host, props.message.agentId);
+  };
+  const outboundLabel = () => {
+    const out = outboundRequest();
+    if (out === undefined) return undefined;
+    if (out.mode === "steward" && out.toConversationName) {
+      return uiText("groupCoordOutboundGroupBadge", {
+        group: out.toConversationName,
+      });
+    }
+    return uiText("captainRequestOutboundBadge");
+  };
+  const stewardResolutionLabel = () => {
+    const res = stewardResolution();
+    if (res === undefined) return undefined;
+    return uiText(
+      res.status === "declined"
+        ? "groupCoordDeclinedFromBadge"
+        : "groupCoordResolutionFromBadge",
+      { group: res.fromConversationName },
+    );
+  };
+  const resolutionLabel = () => {
+    const res = requestResolution();
+    if (res === undefined) return undefined;
+    const name = host.agent(res.toAgentId)?.name ?? res.toAgentName;
+    if (res.status === "declined") {
+      return name
+        ? uiText("captainDeclinedToBadge", { name })
+        : uiText("captainDeclinedBadge");
+    }
+    return name
+      ? uiText("captainResolutionToBadge", { name })
+      : uiText("captainResolutionBadge");
+  };
+  const displayedText = () => {
+    const req = groupRequest();
+    if (req === undefined) return props.message.text ?? "";
+    return [
+      req.requestText,
+      ...(req.targetHint
+        ? [uiText("captainGroupRequestTargetHint", { target: req.targetHint })]
+        : []),
+      ...(req.contextText ? [req.contextText] : []),
+    ].join("\n\n");
+  };
 
   // A Captain dispatch: Captain's own row that carried a task into the world, whose note
   // rides along as `captainNote` and whose assignee names the member it went to.
@@ -1229,6 +1295,15 @@ function AgentMessageRow(props: {
       ? host.tasks().find((t) => t.id === (props.message.data?.taskId ?? ""))
       : undefined;
   const dispatchedAssigneeName = () => {
+    if (requestResolution() !== undefined) return undefined;
+    if (
+      !isCaptainDispatch() &&
+      !(
+        props.message.author === "captain" &&
+        typeof props.message.data?.captainAssignmentId === "string"
+      )
+    )
+      return undefined;
     const id =
       dispatchTask()?.assigneeAgentId ?? props.message.mentions?.[0] ?? null;
     return id ? (host.agent(id)?.name ?? undefined) : undefined;
@@ -1353,6 +1428,7 @@ function AgentMessageRow(props: {
           </NextText>
           <If when={props.message.author === "captain"}>
             <View
+              testID={`next-captain-badge-${props.message.id}`}
               style={{
                 paddingVertical: space[1],
                 paddingHorizontal: space[4],
@@ -1365,6 +1441,81 @@ function AgentMessageRow(props: {
                 Captain
               </NextText>
             </View>
+          </If>
+          <If when={outboundLabel()}>
+            {(badge) => (
+              <View
+                testID={`next-coord-outbound-badge-${props.message.id}`}
+                style={{
+                  paddingVertical: space[1],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().selected,
+                  flexShrink: 0,
+                }}
+              >
+                <NextText variant="caption" tone="mutedInk" lines={1}>
+                  {badge()}
+                </NextText>
+              </View>
+            )}
+          </If>
+          <If when={stewardResolutionLabel()}>
+            {(badge) => (
+              <View
+                testID={`next-coord-resolution-badge-${props.message.id}`}
+                style={{
+                  paddingVertical: space[1],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().selected,
+                  flexShrink: 0,
+                }}
+              >
+                <NextText variant="caption" tone="mutedInk" lines={1}>
+                  {badge()}
+                </NextText>
+              </View>
+            )}
+          </If>
+          <If when={resolutionLabel()}>
+            {(badge) => (
+              <View
+                testID={`next-captain-resolution-badge-${props.message.id}`}
+                style={{
+                  paddingVertical: space[1],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().selected,
+                  flexShrink: 0,
+                }}
+              >
+                <NextText variant="caption" tone="mutedInk">
+                  {badge()}
+                </NextText>
+              </View>
+            )}
+          </If>
+          <If when={groupRequest()}>
+            {(req) => (
+              <View
+                testID={`next-group-request-badge-${props.message.id}`}
+                style={{
+                  paddingVertical: space[1],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().selected,
+                  flexShrink: 0,
+                }}
+              >
+                <NextText variant="caption" tone="mutedInk" lines={1}>
+                  {uiText("captainGroupRequestFrom", {
+                    group: req().fromConversationName,
+                    agent: agent()?.name ?? req().fromAgentName,
+                  })}
+                </NextText>
+              </View>
+            )}
           </If>
           <If when={dispatchedAssigneeName()}>
             {(name) => (
@@ -1752,11 +1903,8 @@ function AgentMessageRow(props: {
         >
           <NextMarkdown
             text={{
-              text: props.message.text ?? "",
-              blocks: pasteBlocksOf(
-                props.message.data ?? {},
-                props.message.text ?? "",
-              ),
+              text: displayedText(),
+              blocks: pasteBlocksOf(props.message.data ?? {}, displayedText()),
               mentions: props.mentionRefs,
               files: attachedFilesOf(props.message),
             }}
@@ -2362,10 +2510,6 @@ export function NextMessageStream(props: {
       id: m.agentId,
       name: host.agent(m.agentId)?.name ?? m.agentId,
     }));
-    const captain = host.captain();
-    if (captain && !named.some((m) => m.id === captain.id)) {
-      named.push({ id: captain.id, name: captain.name });
-    }
     return named.map((m) => ({
       id: m.id,
       label: mentionLabel(m, named),

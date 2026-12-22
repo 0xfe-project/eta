@@ -3,6 +3,7 @@ import type {
   TaskDraftTimeout,
 } from "@eta/client-contracts";
 import {
+  CROSS_GROUP_MODES,
   TASK_DRAFT_TIMEOUT_ACTIONS,
   TASK_DRAFT_TIMEOUT_MINUTES,
 } from "@eta/client-contracts";
@@ -58,6 +59,21 @@ export function TaskSettings(props: { phone?: boolean }) {
     );
     saving.set(false);
   }
+  const crossGroupMode = () =>
+    host.section<TaskBoardSettings>("tasks", "settings")?.crossGroupMode ??
+    "steward";
+  async function setCrossGroupMode(mode: (typeof CROSS_GROUP_MODES)[number]) {
+    if (saving() || mode === crossGroupMode()) return;
+    saving.set(true);
+    await host.action(() =>
+      host.call("tasks", "setSettings", { crossGroupMode: mode }),
+    );
+    saving.set(false);
+  }
+  const crossGroupModeLabel = (mode: (typeof CROSS_GROUP_MODES)[number]) =>
+    uiText(
+      mode === "captain" ? "crossGroupModeCaptain" : "crossGroupModeSteward",
+    );
   const timeout = (): TaskDraftTimeout =>
     host.section<TaskBoardSettings>("tasks", "settings")?.draftTimeout ?? {
       enabled: false,
@@ -192,6 +208,34 @@ export function TaskSettings(props: { phone?: boolean }) {
             disabled={saving()}
             onChange={(value) => void setAutoAnswer(value)}
           />
+        </View>
+        <View style={rowStyle}>
+          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+            <Label>{uiText("crossGroupMode")}</Label>
+            <Label variant="small" tone="muted">
+              {uiText("crossGroupModeHint")}
+            </Label>
+          </View>
+          <ActionMenu
+            label={uiText("crossGroupMode")}
+            value={crossGroupModeLabel(crossGroupMode())}
+            triggerStyle={{
+              width: actionWidth,
+              height: space[24],
+              paddingLeft: space[12],
+              paddingRight: space[8],
+            }}
+          >
+            <Each of={[...CROSS_GROUP_MODES]}>
+              {(choice) => (
+                <ActionItem
+                  label={crossGroupModeLabel(choice())}
+                  checked={choice() === crossGroupMode()}
+                  onSelect={() => void setCrossGroupMode(choice())}
+                />
+              )}
+            </Each>
+          </ActionMenu>
         </View>
         <SectionHeader title={uiText("taskDraftTimeout")} phone={props.phone} />
         <View style={rowStyle}>

@@ -262,7 +262,6 @@ export function Conversation(props: {
                   members: memberViews,
                   steward: stewardId(),
                   mentions: item.mentions,
-                  captainId: host.captain()?.id,
                 }),
               }),
         ),

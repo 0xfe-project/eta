@@ -4,10 +4,18 @@ import type {
   MessageView,
 } from "@eta/client-contracts";
 import {
+  captainRequestResolutionOf,
+  groupCoordinationInboundOf,
+  groupCoordinationOutboundOf,
+  groupCoordinationResolutionOf,
+  isAgentNotice,
+} from "@eta/client-contracts";
+import {
   composerTarget,
   mentionedMembers,
 } from "@eta/client-contracts/composer-target";
 import { expect, test } from "nsh/test";
+import { isHiddenTimelineMessage } from "../src/shared/chat-timeline";
 import {
   applyCompletionItem,
   detectCompletionTrigger,
@@ -287,55 +295,18 @@ test("shownMessageIds includes absorbed mergedIds so deliveries settles coalesce
   expect(pending.map((entry) => entry.message.id)).toEqual(["m4"]);
 });
 
-test("composerTarget and mentionedMembers resolve non-member @Captain without pulling Captain into @everyone or steward routing", () => {
+test("composerTarget, mentionedMembers, and waitsForOf exclude non-member Captain", () => {
   const members = [
     { id: "neon", name: "Neon" },
     { id: "gold", name: "Gold" },
   ];
-  const captain = { id: "captain", name: "Captain" };
 
-  // Explicit @Captain / @captain resolves to Captain even when Captain is not in members.
+  // @Captain does not resolve when Captain is not a group member.
+  expect(mentionedMembers("@Captain please review", members)).toEqual([]);
   expect(
     composerTarget({
       text: "@Captain please review",
       members,
-      extra: [captain],
-      steward: members[0],
-      sticky: undefined,
-    }),
-  ).toEqual({
-    kind: "members",
-    ids: ["captain"],
-    mentions: ["captain"],
-    sticky: ["captain"],
-  });
-  expect(
-    composerTarget({
-      text: "check with @captain",
-      members,
-      extra: [captain],
-      steward: members[0],
-      sticky: undefined,
-    }),
-  ).toEqual({
-    kind: "members",
-    ids: ["captain"],
-    mentions: ["captain"],
-    sticky: ["captain"],
-  });
-
-  // Written order preserved when mixing members and extra Captain.
-  expect(mentionedMembers("@Neon and @Captain", members, [captain])).toEqual([
-    "neon",
-    "captain",
-  ]);
-
-  // Plain text without @Captain keeps steward routing.
-  expect(
-    composerTarget({
-      text: "hello team",
-      members,
-      extra: [captain],
       steward: members[0],
       sticky: undefined,
     }),
@@ -346,86 +317,13 @@ test("composerTarget and mentionedMembers resolve non-member @Captain without pu
     sticky: undefined,
   });
 
-  // @everyone / @所有人 and sticky "everyone" exclude non-member Captain.
-  expect(
-    composerTarget({
-      text: "@everyone standup",
-      members,
-      extra: [captain],
-      steward: members[0],
-      sticky: undefined,
-    }),
-  ).toEqual({
-    kind: "everyone",
-    ids: ["neon", "gold"],
-    mentions: ["neon", "gold"],
-    sticky: "everyone",
-  });
-  expect(
-    composerTarget({
-      text: "@所有人 同步进度",
-      members,
-      extra: [captain],
-      steward: members[0],
-      sticky: undefined,
-    }),
-  ).toEqual({
-    kind: "everyone",
-    ids: ["neon", "gold"],
-    mentions: ["neon", "gold"],
-    sticky: "everyone",
-  });
-  expect(
-    composerTarget({
-      text: "follow up",
-      members,
-      extra: [captain],
-      steward: members[0],
-      sticky: "everyone",
-    }),
-  ).toEqual({
-    kind: "everyone",
-    ids: ["neon", "gold"],
-    mentions: ["neon", "gold"],
-    sticky: "everyone",
-  });
+  // Written order preserved among regular members.
+  expect(mentionedMembers("@Gold and @Neon", members)).toEqual([
+    "gold",
+    "neon",
+  ]);
 
-  // Combining @everyone and explicit @Captain includes both members and Captain.
-  expect(
-    composerTarget({
-      text: "@everyone and @Captain",
-      members,
-      extra: [captain],
-      steward: members[0],
-      sticky: undefined,
-    }),
-  ).toEqual({
-    kind: "everyone",
-    ids: ["neon", "gold", "captain"],
-    mentions: ["neon", "gold", "captain"],
-    sticky: "everyone",
-  });
-
-  // Deduplicates when Captain is already a member.
-  expect(
-    mentionedMembers("@Captain check", [...members, captain], [captain]),
-  ).toEqual(["captain"]);
-  expect(
-    composerTarget({
-      text: "@everyone check",
-      members: [...members, captain],
-      extra: [captain],
-      steward: members[0],
-      sticky: undefined,
-    }),
-  ).toEqual({
-    kind: "everyone",
-    ids: ["neon", "gold", "captain"],
-    mentions: ["neon", "gold", "captain"],
-    sticky: "everyone",
-  });
-
-  // waitsForOf does not hold an explicit @Captain message behind a busy steward.
+  // waitsForOf keeps normal steward/member routing with no Captain exception.
   const busyMembers: MemberView[] = [
     { agentId: "neon", sessionId: "s1", status: "working", lastSeq: 1 },
     { agentId: "gold", sessionId: "s2", status: "idle", lastSeq: 1 },
@@ -436,16 +334,134 @@ test("composerTarget and mentionedMembers resolve non-member @Captain without pu
       members: busyMembers,
       steward: "neon",
       mentions: ["captain"],
-      captainId: "captain",
     }),
-  ).toEqual([]);
+  ).toEqual(["neon"]);
   expect(
     waitsForOf({
       kind: "group",
       members: busyMembers,
       steward: "neon",
       mentions: [],
-      captainId: "captain",
     }),
   ).toEqual(["neon"]);
+});
+
+test("dual-mode cross-group coordination metadata readers and queue/timeline visibility", () => {
+  const outboundSteward = {
+    id: "m-out-s",
+    author: "agent" as const,
+    kind: "message" as const,
+    text: "Need Beta",
+    data: {
+      groupCoordinationOutbound: {
+        requestId: "req-s1",
+        mode: "steward",
+        toConversationId: "conv-b",
+        toConversationName: "Beta",
+        toAgentId: "gold",
+        toAgentName: "Gold",
+        hopDepth: 1,
+      },
+    },
+  };
+  expect(groupCoordinationOutboundOf(outboundSteward)).toEqual({
+    requestId: "req-s1",
+    mode: "steward",
+    toConversationId: "conv-b",
+    toConversationName: "Beta",
+    toAgentId: "gold",
+    toAgentName: "Gold",
+    hopDepth: 1,
+  });
+
+  const outboundCaptain = {
+    id: "m-out-c",
+    author: "agent" as const,
+    kind: "message" as const,
+    text: "Need Captain",
+    data: {
+      groupCoordinationOutbound: {
+        requestId: "req-c1",
+        mode: "captain",
+        targetHint: "Group B",
+        hopDepth: 1,
+      },
+    },
+  };
+  expect(groupCoordinationOutboundOf(outboundCaptain)).toEqual({
+    requestId: "req-c1",
+    mode: "captain",
+    targetHint: "Group B",
+    hopDepth: 1,
+  });
+
+  const captainResolution = {
+    id: "m-res-c",
+    author: "captain" as const,
+    kind: "message" as const,
+    text: "Done",
+    data: {
+      captainRequestResolution: {
+        requestId: "req-c1",
+        status: "resolved",
+        toAgentId: "neon",
+        toAgentName: "Neon",
+      },
+    },
+  };
+  expect(captainRequestResolutionOf(captainResolution)).toEqual({
+    requestId: "req-c1",
+    status: "resolved",
+    toAgentId: "neon",
+    toAgentName: "Neon",
+  });
+
+  const stewardResolution = {
+    id: "m-res-s",
+    author: "system" as const,
+    kind: "message" as const,
+    text: "Beta flags green",
+    data: {
+      groupCoordinationResolution: {
+        requestId: "req-s1",
+        mode: "steward",
+        status: "resolved",
+        fromConversationId: "conv-b",
+        fromConversationName: "Beta",
+        fromAgentId: "gold",
+        fromAgentName: "Gold",
+        toAgentId: "neon",
+        toAgentName: "Neon",
+      },
+    },
+  };
+  expect(
+    groupCoordinationResolutionOf(stewardResolution)?.fromConversationName,
+  ).toBe("Beta");
+  expect(isAgentNotice(stewardResolution)).toBe(true);
+  expect(isHiddenTimelineMessage(stewardResolution)).toBe(false);
+
+  const inbound = {
+    id: "m-in",
+    author: "system" as const,
+    kind: "message" as const,
+    text: "raw prompt",
+    data: {
+      groupCoordinationInbound: {
+        requestId: "req-s1",
+        mode: "steward",
+        fromConversationId: "conv-a",
+        fromConversationName: "Alpha",
+        fromAgentId: "neon",
+        fromAgentName: "Neon",
+        hopDepth: 1,
+        requestText: "Need Group B",
+      },
+    },
+  };
+  expect(groupCoordinationInboundOf(inbound)?.fromConversationName).toBe(
+    "Alpha",
+  );
+  expect(isAgentNotice(inbound)).toBe(true);
+  expect(isHiddenTimelineMessage(inbound)).toBe(false);
 });

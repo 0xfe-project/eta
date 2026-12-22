@@ -119,10 +119,11 @@ export function groupProposals(
       if (memberIds.length === 0)
         throw new Error("a group needs at least one member");
       for (const agentId of memberIds) {
-        if (agentId === captainId)
-          throw new Error("Captain cannot be a member of a group it proposes");
-        if (deps.agents.get(agentId) === undefined)
+        const found = deps.agents.get(agentId);
+        if (found === undefined)
           throw new Error(`member ${agentId} does not exist`);
+        if (agentId === captainId || found.systemRole === "captain")
+          throw new Error("Captain cannot be a member of a group it proposes");
       }
       const stewardId =
         input.stewardId === undefined ? memberIds[0]! : input.stewardId;

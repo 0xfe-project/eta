@@ -355,9 +355,8 @@ export type ChannelAction = (typeof CHANNEL_ACTIONS)[number];
 export interface ChannelArgs {
   /**
    * Off unless `enabled` is true, which needs a non-empty `allowedSenders`. A group `target` must
-   * be a group that exists and is not archived. With no `target`, a group is made for the channel
-   * (Captain is its only member, named "<platform> · <channel name>") and the channel is bound to
-   * it; `{ kind: "captain" }` is only ever what the client asks for.
+   * be a group that exists and is not archived. With no `target`, the channel binds directly to
+   * Captain's global conversation (`{ kind: "captain" }`).
    */
   add: {
     platform: ChannelPlatform;

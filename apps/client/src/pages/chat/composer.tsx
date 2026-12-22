@@ -15,6 +15,7 @@ import { canHover } from "../../components/menu";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { filterRegularMembers } from "../../shared/member-status";
 import { ActiveWatchesStrip } from "./active-watches-strip";
 import { openComposerDraft, retryOutgoing } from "./composer-draft";
 import { ComposerRecipients } from "./composer-recipients";
@@ -106,11 +107,18 @@ function ComposerBody(
   const { store, origin } = props;
   const conversationId = props.id;
   const offline = () => props.phone && host.disconnected();
+  const regularMembers = () =>
+    props.group
+      ? filterRegularMembers(props.members, {
+          captainAgentId: host.captain()?.id,
+          agents: host.agents(),
+        })
+      : props.members;
   const input = createChatInput({
     conversationId,
     origin,
     store,
-    members: () => props.members,
+    members: regularMembers,
     steward: () => props.steward,
     group: () => props.group,
     kind: () => props.kind ?? "group",
@@ -182,12 +190,12 @@ function ComposerBody(
         <ComposerRecipients
           conversationId={props.id}
           phone={props.phone}
-          members={props.members}
+          members={regularMembers()}
           steward={props.steward}
           tablet={props.tablet}
           mentions={
             input.target().kind === "everyone"
-              ? props.members.map((member) => member.agentId)
+              ? regularMembers().map((member) => member.agentId)
               : null
           }
           recipients={input.target().ids}

@@ -106,10 +106,8 @@ export function ChannelForm(props: {
   const reauth = () => live()?.status === "needs_reauth";
   const guildsLabel = () =>
     uiText(platform() === "discord" ? "channelGuilds" : "channelGuildsPlugin");
-  const kinds = (): Kind[] =>
-    channel ? ["group", "captain"] : ["new", "group", "captain"];
+  const kinds = (): Kind[] => ["captain", "group"];
   const kindLabel = {
-    new: "channelTargetNew",
     group: "channelTargetGroup",
     captain: "channelTargetCaptainOption",
   } as const satisfies Record<Kind, Parameters<typeof uiText>[0]>;
@@ -543,14 +541,6 @@ export function ChannelForm(props: {
                 )}
               </Each>
             </ActionMenu>
-            <If when={target().kind === "new"}>
-              <Label variant="small" tone="muted">
-                {uiText("channelTargetNewHint", {
-                  platform: descriptor()?.label ?? platform(),
-                  name: name().trim() || "…",
-                })}
-              </Label>
-            </If>
             <If when={target().kind === "group"}>
               <If
                 when={groups().length}
