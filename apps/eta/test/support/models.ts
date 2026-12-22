@@ -5,8 +5,9 @@
  * that is a list cannot say who gets which answer. This one is a function of the request: which
  * agent is asking (read from the system prompt), what the conversation looks like, and how many
  * requests there have been. An answer is a settled assistant message; a promise holds the
- * request until the test lets it go (a turn that is in flight while the test talks to it), and
- * `HANG` is a provider that says nothing until the run is aborted.
+ * request until the test lets it go (a turn that is in flight while the test talks to it),
+ * `HANG` is a provider that says nothing until the run is aborted, and `halfway` is one that
+ * streams part of a message first.
  */
 import type { AssistantMessage, KernelModels } from "@eta/core";
 import { createAssistantMessageEventStream } from "@eta/core";
@@ -31,7 +32,18 @@ export interface Request {
   images: number;
 }
 
+export interface Halfway {
+  halfway: AssistantMessage;
+  /** The run has taken in everything the provider had to say so far. */
+  reached: () => void;
+}
+
 export type Answer = AssistantMessage | typeof HANG;
+
+export const halfway = (
+  message: AssistantMessage,
+  reached: () => void = () => undefined,
+): Halfway => ({ halfway: message, reached });
 
 export const say = (text: string, thinking?: string): AssistantMessage =>
   assistantMessage({
@@ -83,8 +95,50 @@ function waiting(signal: AbortSignal | undefined): unknown {
   };
 }
 
+/**
+ * A stream that says `message` and then stays open until `signal` fires, when it ends as a
+ * provider's cancelled stream does: an `error` event carrying what had been written.
+ */
+function writing(
+  { halfway: message, reached }: Halfway,
+  signal: AbortSignal | undefined,
+): unknown {
+  const cut: AssistantMessage = {
+    ...message,
+    stopReason: "aborted",
+    errorMessage: "aborted",
+  };
+  const stopped = new Promise<void>((resolve) => {
+    if (signal?.aborted === true) resolve();
+    else signal?.addEventListener("abort", () => resolve(), { once: true });
+  });
+  async function* events() {
+    yield { type: "start", partial: { ...message, content: [] } };
+    for (const [contentIndex, block] of message.content.entries()) {
+      yield {
+        type:
+          block.type === "toolCall" ? "toolcall_delta" : `${block.type}_delta`,
+        contentIndex,
+        delta: "",
+        partial: message,
+      };
+    }
+    reached();
+    await stopped;
+    yield { type: "error", reason: "aborted", error: cut };
+  }
+  return {
+    [Symbol.asyncIterator]: events,
+    result: async () => {
+      await stopped;
+      return cut;
+    },
+  };
+}
+
 export function scriptedModels(
-  respond: (request: Request) => Answer | Promise<Answer>,
+  // A `halfway` answer streams as soon as it is asked for, so it cannot be given through a promise.
+  respond: (request: Request) => Answer | Halfway | Promise<Answer>,
   options: { vision?: boolean } = {},
 ): { models: KernelModels; requests: Request[] } {
   const requests: Request[] = [];
@@ -129,6 +183,7 @@ export function scriptedModels(
       requests.push(request);
       const answer = respond(request);
       if (answer === HANG) return waiting(options?.signal) as never;
+      if ("halfway" in answer) return writing(answer, options?.signal) as never;
       const out = createAssistantMessageEventStream();
       void (async () => {
         const settled = await answer;
@@ -154,7 +209,7 @@ export function scriptedModels(
         tools: [],
         images: 0,
       });
-      if (settled === HANG) throw new Error("hang");
+      if (settled === HANG || "halfway" in settled) throw new Error("hang");
       return fakeModels([settled]).completeSimple(model, context, options);
     },
   };

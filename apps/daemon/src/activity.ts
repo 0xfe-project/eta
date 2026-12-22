@@ -67,6 +67,15 @@ const partsOf = (message: AgentMessage): Part[] => {
   return Array.isArray(content) ? (content as Part[]) : [];
 };
 
+/** The step a thought or a passage of words makes; undefined for any other part, or an empty one. */
+function saidStep(part: Part): ProcessStep | undefined {
+  if (part.type === "thinking" && part.thinking?.trim())
+    return { type: "thinking", text: cut(part.thinking, MAX_STEP_TEXT) };
+  if (part.type === "text" && part.text?.trim())
+    return { type: "text", text: cut(part.text, MAX_STEP_TEXT) };
+  return undefined;
+}
+
 /** Reads the run's messages as they end and keeps its tool calls and the order of its steps. */
 export class ActivityRecorder {
   readonly #calls = new Map<string, ToolActivity>();
@@ -89,13 +98,8 @@ export class ActivityRecorder {
       this.#briefed = true;
     } else if (message.role === "assistant") {
       for (const part of partsOf(message)) {
-        if (part.type === "thinking" && part.thinking?.trim())
-          this.#step({
-            type: "thinking",
-            text: cut(part.thinking, MAX_STEP_TEXT),
-          });
-        else if (part.type === "text" && part.text?.trim())
-          this.#step({ type: "text", text: cut(part.text, MAX_STEP_TEXT) });
+        const step = saidStep(part);
+        if (step !== undefined) this.#step(step);
         if (
           part.type !== "toolCall" ||
           part.id === undefined ||
@@ -131,8 +135,15 @@ export class ActivityRecorder {
     return [...this.#calls.values()];
   }
 
-  /** The run's thoughts, words and calls in the order they were made. */
-  steps(): ProcessStep[] {
-    return [...this.#steps];
+  /**
+   * The run's thoughts, words and calls in the order they were made. `unfinished` is a message a
+   * stop cut off: what it thought and said are steps too; a call it was still writing is not one.
+   */
+  steps(unfinished?: AgentMessage): ProcessStep[] {
+    const tail = unfinished === undefined ? [] : partsOf(unfinished);
+    return [
+      ...this.#steps,
+      ...tail.flatMap((part) => saidStep(part) ?? []),
+    ].slice(0, MAX_STEPS);
   }
 }

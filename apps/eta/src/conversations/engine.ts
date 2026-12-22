@@ -636,7 +636,7 @@ export class Engine {
         clearTimeout(mine.deadline);
         this.#running.delete(key);
       }
-      const said = heard.said();
+      const said = heard.said(status);
       const ended = {
         ...row.data,
         ...(said.activity.length === 0 ? {} : { activity: said.activity }),
@@ -2339,7 +2339,8 @@ export class Engine {
       if (this.#closing && result.status === "aborted") {
         this.#timeline.finish(replyId, {
           status: "failed",
-          text: result.text || RESTART_TEXT,
+          // Words the run had written must not read as a whole answer: the reason follows them.
+          text: [result.text, RESTART_TEXT].filter(Boolean).join("\n\n"),
           thinking: result.thinking,
           data: { ...reply.data, ...activity, code: "restart" },
         });

@@ -263,7 +263,8 @@ export function buildConversationProgressLog(
     const extra: string[] = [];
     if (typeof row.data.event === "string")
       extra.push(`event:${row.data.event}`);
-    if (row.status === "failed") extra.push("status:failed");
+    if (row.status === "failed" || row.status === "stopped")
+      extra.push(`status:${row.status}`);
     if (Array.isArray(row.data.artifacts)) {
       for (const art of row.data.artifacts.slice(0, 3)) {
         if (typeof art === "object" && art !== null && "title" in art) {
@@ -284,7 +285,11 @@ export function buildConversationProgressLog(
       actor,
       kind: row.kind,
       summary: collapseLine(baseText, MAX_PROGRESS_ENTRY_CHARS),
-      signals: extractProgressSignals(baseText, extra),
+      // Half a sentence is no evidence of progress.
+      signals: extractProgressSignals(
+        row.status === "stopped" ? "" : baseText,
+        extra,
+      ),
     };
   });
 }
