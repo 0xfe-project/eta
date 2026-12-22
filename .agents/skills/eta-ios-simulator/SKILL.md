@@ -12,14 +12,11 @@ Use this skill whenever a change touches native iOS / UIKit behavior that headle
 - Native `<Sheet>` detents, grabber behavior, scroll handoff, and keyboard auto-expansion (`apps/client/src/next/ui/bottom-sheet.tsx`)
 - Safe-area insets, SF Symbols, or system dark/light appearance transitions on iOS
 
-**Do not keep a permanent iOS Simulator workflow in `.github/workflows/`.** Keep the reusable template at [`references/ios-simulator-workflow.yml`](references/ios-simulator-workflow.yml), drop it into `.github/workflows/` only while capturing screenshots on a PR branch, and remove it before merging.
+**Do not keep a permanent iOS Simulator workflow in `.github/workflows/` or permanent screenshot-only test/fixture files in `apps/client/test/`.** Keep the reusable template at [`references/ios-simulator-workflow.yml`](references/ios-simulator-workflow.yml), drop it into `.github/workflows/` only while capturing screenshots on a PR branch, and remove it (plus any temporary screenshot-only test/fixture files) before merging so `main` never accumulates brittle showcase fixtures in 3-platform CI.
 
 ## 1. Writing Dual-Mode `nsh/test` Screenshot Tests
 
-Reference implementation:
-
-- Test: [`apps/client/test/ios-simulator-screenshots.test.tsx`](../../../apps/client/test/ios-simulator-screenshots.test.tsx)
-- Fixture: [`apps/client/test/fixtures/ios-simulator-showcase.tsx`](../../../apps/client/test/fixtures/ios-simulator-showcase.tsx)
+Temporarily instrument the target feature's `nsh/test` file (or add a temporary `test/<feature>-ios-screenshots.test.tsx` and remove it before merge) using an existing shared fixture such as [`apps/client/test/fixtures/next-workspace.tsx`](../../../apps/client/test/fixtures/next-workspace.tsx).
 
 Rules so the same test passes in headless Linux/Windows/macOS CI **and** captures PNGs on a real iOS Simulator:
 
@@ -44,7 +41,7 @@ Rules so the same test passes in headless Linux/Windows/macOS CI **and** capture
 
 4. **Give the test a `120_000` ms timeout**: `test("...", async () => { ... }, 120_000)` leaves headroom for Simulator launch, UIKit animations, and `app.setColorScheme("dark")`.
 5. **Pop with the app's custom back button when `headerVisible={false}`**: because UIKit's navigation bar back button is hidden, press the visible custom back button (for example `id:next-chat-back-btn`).
-6. **Seed realistic fixture data** matching contract types (for example valid `MessageView` fields) so the screen looks like a real session without running a live host.
+6. **Reuse shared fixtures or seed contract-valid data**: prefer existing shared fixtures (such as `apps/client/test/fixtures/next-workspace.tsx`) or construct complete objects matching contract types instead of partial `as InteractionView` / `as MessageView` type assertions so the screen renders realistically without breaking CI.
 
 ## 2. Mode A — Local macOS Simulator Verification
 
@@ -95,7 +92,7 @@ xcrun simctl status_bar "$SIM_UDID" override \
 rm -rf apps/client/.nsh/ios-screenshots
 mkdir -p apps/client/.nsh/ios-screenshots
 bun scripts/nsh-client.ts test -v --target ios --device "$SIM_UDID" \
-  test/ios-simulator-screenshots.test.tsx
+  test/<your-ios-test>.test.tsx
 ls -lh apps/client/.nsh/ios-screenshots
 ```
 
@@ -116,7 +113,7 @@ git push
 ```
 
 - Because `.github/workflows/ios-simulator-screenshots.yml` is listed in `pull_request.paths`, pushing to an open PR triggers the `macos-26` run automatically — it does **not** need to exist on `main`.
-- To run a different test file, edit the default `test_path` input (and `pull_request.paths` if needed) before pushing.
+- To run your screenshot test, set `test_path` / `TEST_PATH` in the copied `.github/workflows/ios-simulator-screenshots.yml` (and `pull_request.paths` if needed) to the target `nsh/test` file that writes PNGs into `.nsh/ios-screenshots/` before pushing.
 - Expected duration: **~35–38 min cold** (`timeout-minutes: 60`) while building the iOS Simulator dev host, and **~7–8 min warm** once `actions/cache@v4` populates `~/.nsh`, `~/.cargo/registry`, `~/.cargo/git`, and `apps/client/.nsh`.
 
 ### Step 2: Wait Non-Blockingly for the Run
@@ -149,10 +146,12 @@ ls -lh /tmp/eta-shots/ios-sim
 
 ### Step 4: Mandatory Cleanup Before Merging
 
-Delete the temporary workflow from your PR branch **before** merging so `main` never accumulates a permanent iOS Simulator Action:
+Delete the temporary workflow (and any temporary screenshot-only test or fixture files) from your PR branch **before** merging so `main` never accumulates a permanent iOS Simulator Action or brittle showcase fixtures:
 
 ```bash
 git rm .github/workflows/ios-simulator-screenshots.yml
+# Also remove any temporary screenshot-only test/fixture files added for the capture:
+# git rm apps/client/test/<feature>-ios-screenshots.test.tsx
 git commit -m "chore(ci): remove temporary iOS Simulator screenshot workflow"
 git push
 ```

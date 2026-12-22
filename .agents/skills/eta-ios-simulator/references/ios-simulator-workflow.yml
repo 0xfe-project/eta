@@ -11,16 +11,15 @@ on:
           - macos-26
           - macos-latest
       test_path:
-        description: Client nsh test file to execute on iOS Simulator
+        description: Client nsh test file to execute on iOS Simulator (override or edit to your PR's screenshot test file)
         type: string
-        default: test/ios-simulator-screenshots.test.tsx
+        default: test/next-workspace.test.tsx
   pull_request:
     paths:
       - .github/workflows/ios-simulator-screenshots.yml
       - apps/client/src/next/navigation/phone-tab-bar.tsx
       - apps/client/src/next/ui/push-stack.tsx
-      - apps/client/test/ios-simulator-screenshots.test.tsx
-      - apps/client/test/fixtures/ios-simulator-showcase.tsx
+      - apps/client/src/next/ui/bottom-sheet.tsx
 
 permissions:
   contents: read
@@ -102,7 +101,8 @@ jobs:
 
       - name: Capture iOS Simulator screenshots via nsh test --target ios
         env:
-          TEST_PATH: ${{ inputs.test_path || 'test/ios-simulator-screenshots.test.tsx' }}
+          # Replace fallback path with your PR's screenshot nsh/test file
+          TEST_PATH: ${{ inputs.test_path || 'test/next-workspace.test.tsx' }}
         run: |
           set -euo pipefail
           rm -rf apps/client/.nsh/ios-screenshots
