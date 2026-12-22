@@ -1,4 +1,4 @@
-import type { FaceName, LifecycleStateId } from "../shared/etavatar";
+import type { LifecycleStateId } from "../shared/etavatar";
 import { NativeAvatar } from "etavatar";
 import { reduceMotion, View } from "nsh";
 import { decodeAvatarSeed } from "../shared/etavatar";
@@ -20,7 +20,6 @@ export interface EtavatarFaceProps {
   followPointer?: boolean;
   handover?: boolean;
   state?: LifecycleStateId;
-  face?: FaceName | "";
   clip?: boolean;
   borderRadius?: number;
   testID?: string;
@@ -41,12 +40,13 @@ export function EtavatarFace(props: EtavatarFaceProps) {
 
   const renderNative = (frozen: boolean) => (
     <NativeAvatar
-      mode="2d"
-      preset={decoded().shape}
+      mode={decoded().mode}
+      preset={decoded().preset}
       color={decoded().color}
       state={props.state ?? "idle"}
       stateSeq={0}
-      face={props.face ?? ""}
+      progress={0}
+      face=""
       gesture=""
       gestureSeq={0}
       size={canvasSize()}

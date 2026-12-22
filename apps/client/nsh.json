@@ -113,8 +113,8 @@
       "version": "^0.3.0"
     },
     "etavatar": {
-      "github": "0xfe-project/etavatar",
-      "tag": "v0.2.0"
+      "github": "Fldicoahkiin/etavatar",
+      "rev": "6f644cad381e65aaa3a230f08f74ed6def862cc9"
     },
     "nsh-ui-sdk": {
       "github": "realmorrisliu/nsh-ui-sdk",

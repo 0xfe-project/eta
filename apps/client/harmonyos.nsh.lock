@@ -4,9 +4,9 @@
     {
       "name": "etavatar",
       "version": "0.2.0",
-      "source": "git+https://github.com/0xfe-project/etavatar?tag=v0.2.0",
-      "commit": "5cb9f9329b71f7da053bedb8946d91a0186833a2",
-      "dir": "github.com/0xfe-project/etavatar/0.2.0",
+      "source": "git+https://github.com/Fldicoahkiin/etavatar?rev=6f644cad381e65aaa3a230f08f74ed6def862cc9",
+      "commit": "6f644cad381e65aaa3a230f08f74ed6def862cc9",
+      "dir": "github.com/Fldicoahkiin/etavatar/6f644cad381e",
       "module": "etavatar"
     },
     {
