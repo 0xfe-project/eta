@@ -91,6 +91,7 @@ test("decodeAvatarSeed handles empty, v3, v1, v2, and invalid seeds", () => {
     ["freddy", "bear"],
     ["kirby", "pebble"],
     ["onee", "onigiri"],
+    ["dog", "dog"],
   ] as const;
   for (const [preset, shape] of v2Expected) {
     expect(decodeAvatarSeed(`etavatar:v2:${preset}:sky`)).toMatchObject({

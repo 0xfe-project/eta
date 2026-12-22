@@ -65,6 +65,10 @@ const PRESET_NAMES: Record<string, readonly [en: string, zh: string]> = {
   flower: ["Flower", "花朵"],
   diamond: ["Diamond", "菱形"],
   leaf: ["Leaf", "叶子"],
+  chicken: ["Hen", "叮咚鸡"],
+  dog: ["Dog", "大狗"],
+  lemon: ["Lemon", "柠檬"],
+  frog: ["Frog", "奶呱"],
 };
 
 const COLOR_NAMES: Record<string, readonly [en: string, zh: string]> = {
