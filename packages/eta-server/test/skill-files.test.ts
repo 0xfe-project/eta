@@ -239,8 +239,10 @@ describe("skill file management in isolated homes", () => {
     const root = join(home, ".agents/skills");
     await mkdir(root, { recursive: true });
     await writeFile(join(home, "other"), raw);
-    await symlink(join(home, "other"), join(home, "SKILL.md"), "file");
-    await symlink(home, join(root, "demo"), "dir");
+    const bundle = join(home, "bundle");
+    await mkdir(bundle);
+    await symlink(join(home, "other"), join(bundle, "SKILL.md"), "file");
+    await symlink(bundle, join(root, "demo"), "dir");
     expect((await call("list", {})).entries[0]?.kind).toBe("blocked");
     await expect(call("open", { skill: "demo" })).rejects.toThrow(
       "link_refused",

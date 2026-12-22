@@ -178,6 +178,26 @@ Body.
     ]);
   });
 
+  it("keeps sibling aliases visible when an earlier path ignores the manifest or subtree", async () => {
+    const dir = join(root, "siblings");
+    await put("siblings/.gitignore", "a/SKILL.md\nc/sub/\n");
+    await put(
+      "siblings/b/SKILL.md",
+      "---\nname: b\ndescription: Visible\n---\nBody.",
+    );
+    await put(
+      "siblings/d/sub/SKILL.md",
+      "---\nname: sub\ndescription: Nested\n---\nBody.",
+    );
+    await symlink(join(dir, "b"), join(dir, "a"), "dir");
+    await symlink(join(dir, "d"), join(dir, "c"), "dir");
+    const loaded = await loadSkills(dir);
+    expect(loaded.skills.map((s) => s.filePath)).toEqual([
+      join(dir, "b/SKILL.md"),
+      join(dir, "d/sub/SKILL.md"),
+    ]);
+  });
+
   it("loads through a symlinked directory", async () => {
     await put(
       "real/pack/SKILL.md",

@@ -60,6 +60,26 @@ it("deduplicates installer aliases across pages and keeps editable originals", a
     entries.filter((item) => !item.writable).map((item) => item.path),
   ).toEqual([expect.stringMatching(/^installed-/)]);
 });
+it.skipIf(process.platform === "win32")(
+  "does not count blocked names as previous aliases",
+  async () => {
+    const root = join(home, ".agents/skills");
+    const external = join(home, "external");
+    await mkdir(root, { recursive: true });
+    await mkdir(external);
+    await writeFile(join(external, "SKILL.md"), text);
+    for (let i = 0; i < SMALL.batch; i++)
+      await symlink(external, join(root, `blocked:${i}`), "dir");
+    await symlink(external, join(root, "valid"), "dir");
+    const first = await call("list", {});
+    const second = await call("list", { offset: first.next! });
+    expect(
+      [...first.entries, ...second.entries].filter(
+        (e) => e.kind === "directory",
+      ),
+    ).toMatchObject([{ path: "valid", description: "fixture" }]);
+  },
+);
 async function setup() {
   await call("create", { skill: "demo", text });
   return call("open", { skill: "demo" });

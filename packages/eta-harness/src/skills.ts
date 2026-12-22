@@ -196,14 +196,14 @@ async function loadSkillsFromDirInternal(
   includeRootFiles: boolean,
   ignoreMatcher: IgnoreMatcher,
   rootDir: string,
-  visited: Set<string>,
+  ancestors: Set<string>,
   manifests: Set<string>,
 ): Promise<{ skills: Skill[]; diagnostics: SkillDiagnostic[] }> {
   const skills: Skill[] = [];
   const diagnostics: SkillDiagnostic[] = [];
 
-  // Preserve the first visible path in root precedence order, but never
-  // descend through an alias back into a directory already being scanned.
+  // Ignore rules are path-specific. Only an active ancestor is a cycle;
+  // a sibling alias may expose a manifest hidden on the first path.
   let target: string;
   try {
     target = await realpath(dir);
@@ -219,8 +219,7 @@ async function loadSkillsFromDirInternal(
     }
     return { skills, diagnostics };
   }
-  if (visited.has(target)) return { skills, diagnostics };
-  visited.add(target);
+  if (ancestors.has(target)) return { skills, diagnostics };
 
   await addIgnoreRules(ignoreMatcher, dir, rootDir, diagnostics);
 
@@ -251,6 +250,7 @@ async function loadSkillsFromDirInternal(
     return { skills, diagnostics };
   }
 
+  ancestors.add(target);
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
     const fullPath = entry.path;
@@ -267,7 +267,7 @@ async function loadSkillsFromDirInternal(
         false,
         ignoreMatcher,
         rootDir,
-        visited,
+        ancestors,
         manifests,
       );
       skills.push(...result.skills);
@@ -281,6 +281,7 @@ async function loadSkillsFromDirInternal(
     if (result.skill) skills.push(result.skill);
     diagnostics.push(...result.diagnostics);
   }
+  ancestors.delete(target);
 
   return { skills, diagnostics };
 }

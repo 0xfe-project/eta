@@ -430,10 +430,11 @@ export class SkillFiles {
       if (index++ < offset) {
         // Offsets refer to raw entries, including aliases omitted on an earlier page.
         if (priorLinks && entry.isSymbolicLink()) {
-          const target = await realpath(join(path, entry.name)).catch(
-            () => undefined,
-          );
-          if (target) priorLinks.add(target);
+          try {
+            priorLinks.add(await realpath(join(path, childName(entry.name))));
+          } catch {
+            // A blocked name or dangling link cannot claim a later alias.
+          }
         }
         continue;
       }
