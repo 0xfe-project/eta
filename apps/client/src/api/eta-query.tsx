@@ -36,14 +36,16 @@ import {
   probeTrpcCapabilityForHost,
 } from "./trpc";
 
-export type ErrorPolicy = "global" | "inline" | "silent";
+export type ErrorPolicy = "global" | "banner" | "inline" | "silent";
 
 interface EtaQueryMeta extends Record<string, unknown> {
   errorPolicy?: ErrorPolicy;
 }
 
-interface EtaMutationMeta extends Record<string, unknown> {
+export interface EtaMutationMeta {
   errorPolicy?: ErrorPolicy;
+  /** A dropped connection is only noted if the socket the mutation started on is still current. */
+  wireBound?: boolean;
 }
 
 export interface OriginClientLifecycle {
@@ -115,19 +117,20 @@ function routeError(
   host: HostInstance,
   error: unknown,
   policy: ErrorPolicy,
+  sameWire = true,
 ): void {
-  if (policy !== "silent" && isConnectionWireError(error)) {
+  if (policy !== "silent" && sameWire && isConnectionWireError(error)) {
     host.noteBlocked();
   }
   if (policy !== "silent") {
     logProblem(error);
   }
-  if (policy === "global") {
+  if (policy === "global" || policy === "banner") {
     const title = problemText(error);
     const detail = problemHasDetail(error) ? problemDetail(error) : "";
     host.error.set(title);
     host.errorDetail.set(detail);
-    if (title && !isConnectionWireError(error)) {
+    if (policy === "global" && title && !isConnectionWireError(error)) {
       showToast({
         title,
         ...(detail ? { body: detail } : {}),
@@ -197,6 +200,7 @@ export function bindHostToQueryRuntime(host: RuntimeHost): () => void {
 
 /** Creates one `QueryClient` configured for an Eta host connection. */
 function createEtaQueryClient(host: HostInstance): QueryClient {
+  const startedOn = new WeakMap<object, unknown>();
   return new QueryClient({
     queryCache: new QueryCache({
       onError(error, query) {
@@ -207,19 +211,25 @@ function createEtaQueryClient(host: HostInstance): QueryClient {
     }),
     mutationCache: new MutationCache({
       onMutate(_variables, mutation) {
-        const policy =
-          (mutation.meta as EtaMutationMeta | undefined)?.errorPolicy ??
-          "global";
-        if (policy === "global") {
+        const meta = mutation.meta as EtaMutationMeta | undefined;
+        if (meta?.wireBound) {
+          startedOn.set(mutation, untracked(host.subscriptionWire));
+        }
+        const policy = meta?.errorPolicy ?? "global";
+        if (policy === "global" || policy === "banner") {
           host.error.set("");
           host.errorDetail.set("");
         }
       },
       onError(error, _variables, _onMutateResult, mutation) {
-        const policy =
-          (mutation.meta as EtaMutationMeta | undefined)?.errorPolicy ??
-          "global";
-        routeError(host, error, policy);
+        const meta = mutation.meta as EtaMutationMeta | undefined;
+        routeError(
+          host,
+          error,
+          meta?.errorPolicy ?? "global",
+          !meta?.wireBound ||
+            startedOn.get(mutation) === untracked(host.subscriptionWire),
+        );
       },
     }),
     defaultOptions: {
