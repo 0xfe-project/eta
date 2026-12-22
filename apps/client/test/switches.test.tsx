@@ -52,3 +52,35 @@ for (const [kind, name] of kinds) {
     expect(app.accessibility("label:Target")?.checked).toBe("false");
   });
 }
+
+function launchRow(mode = "live") {
+  return open("./fixtures/skill-switch-row.tsx", {
+    width: 480,
+    height: 320,
+    platform: "linux",
+    storage: { mode },
+  });
+}
+
+test("skill switch row: Space and Enter each toggle exactly once", async () => {
+  const app = await launchRow();
+  expect(app.accessibility("label:Target")?.role).toBe("switch");
+  expect(app.accessibility("label:Target")?.checked).toBe("false");
+
+  await app.keyboard.press("tab");
+  await app.keyboard.press("space");
+  expect(app.texts()).toContain("changes:true");
+  expect(app.accessibility("label:Target")?.checked).toBe("true");
+
+  await app.keyboard.press("enter");
+  expect(app.texts()).toContain("changes:true,false");
+  expect(app.accessibility("label:Target")?.checked).toBe("false");
+});
+
+test("skill switch row: a parent that keeps checked keeps the screen", async () => {
+  const app = await launchRow("frozen");
+  await app.press("label:Target");
+  await app.press("label:Target");
+  expect(app.texts()).toContain("changes:true,true");
+  expect(app.accessibility("label:Target")?.checked).toBe("false");
+});
