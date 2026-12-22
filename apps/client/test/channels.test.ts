@@ -179,6 +179,10 @@ test("a host's refusal is shown as it wrote it", () => {
   expect(channelProblem(new WireError("timeout", "no reply"))).not.toBe(
     "no reply",
   );
+  const coded = new WireError("server", "gateway answered HTTP 403");
+  expect(channelProblem(new Error(coded.message, { cause: coded }))).toBe(
+    "gateway answered HTTP 403",
+  );
 });
 
 test("a status's dot says whether it is reading, waiting for the user, or off", () => {
