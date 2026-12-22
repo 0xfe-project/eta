@@ -1,8 +1,6 @@
 import type {
   EtaModelConfig,
   ProviderCheck,
-  ProviderCheckResult,
-  ProviderRefreshResult,
   ProvidersView,
 } from "@eta/client-contracts";
 import type { TextStyle } from "nsh";
@@ -10,6 +8,11 @@ import type { ProviderSavePatch } from "../../../shared/settings-builders";
 import type { HeaderDraft, HeaderValidationError } from "./provider-connection";
 import { providerLabel } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import {
+  providersApi,
+  reloadIfConfigChanged,
+} from "../../../api/domains/providers";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import {
   Button,
   colors,
@@ -79,11 +82,30 @@ export function ProviderDetail(props: {
     config()?.providers.find((item) => item.id === props.id);
   const catalog = signal<EtaModelConfig[]>(provider()?.models ?? []);
   const name = signal(provider()?.name ?? "");
-  const busy = signal("");
+  const lock = createSubmitLock();
+  const save = (errorPolicy: "banner" | "inline") =>
+    useSubmit(providersApi.mutations.save, { errorPolicy, lock });
+  const saveEntry = save("banner");
+  const saveKey = save("inline");
+  const clearKey = save("inline");
+  const saveBaseUrl = save("inline");
+  const saveCustomHeaders = save("inline");
+  const refresh = useSubmit(providersApi.mutations.refresh, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const checkSource = useSubmit(providersApi.mutations.check, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const removeSource = useSubmit(providersApi.mutations.remove, {
+    errorPolicy: "banner",
+    lock,
+  });
   registerBackHandler({
     priority: "overlay",
     onBack: () => {
-      if (!busy()) props.onClose();
+      if (!lock.pending()) props.onClose();
       return true;
     },
   });
@@ -124,167 +146,138 @@ export function ProviderDetail(props: {
   const configured = (id: string) =>
     provider()?.models.some((model) => model.id === id) ?? false;
 
-  async function refresh() {
-    if (busy()) return;
-    busy.set("refresh");
-    const result = await host.action(() =>
-      host.call<ProviderRefreshResult>("providers", "refresh", {
-        id: props.id,
-      }),
+  function refreshCatalog() {
+    void refresh.run(
+      { id: props.id },
+      { onSuccess: (result) => catalog.set(result.models) },
     );
-    if (result) catalog.set(result.models);
-    busy.set("");
   }
 
-  async function test() {
-    if (busy()) return;
-    busy.set("check");
-    const result = await host.action(() =>
-      host.call<ProviderCheckResult>("providers", "check", { id: props.id }),
+  function test() {
+    void checkSource.run(
+      { id: props.id },
+      { onSuccess: (result) => check.set(result.checks[props.id]) },
     );
-    if (result) check.set(result.checks[props.id]);
-    busy.set("");
   }
 
-  async function toggle(model: EtaModelConfig, enabled: boolean) {
+  function toggle(model: EtaModelConfig, enabled: boolean) {
     const current = provider();
     const state = config();
-    if (busy() || !current || !state) return;
-    if (enabled === configured(model.id)) return;
-    busy.set("toggle");
-    await host.action(() =>
-      host.call("providers", "save", {
-        revision: state.revision,
-        provider: buildSavePayload(current, {
-          models: enabled
-            ? [...current.models, model]
-            : current.models.filter((entry) => entry.id !== model.id),
-        }),
+    if (!current || !state || enabled === configured(model.id)) return;
+    void saveEntry.run({
+      revision: state.revision,
+      provider: buildSavePayload(current, {
+        models: enabled
+          ? [...current.models, model]
+          : current.models.filter((entry) => entry.id !== model.id),
       }),
-    );
-    busy.set("");
+    });
   }
 
-  async function remove() {
+  function remove() {
     const state = config();
-    if (!state || busy()) return;
-    busy.set("remove");
-    const result = await host.action(() =>
-      host.call("providers", "delete", {
-        revision: state.revision,
-        id: props.id,
-      }),
+    if (!state) return;
+    void removeSource.run(
+      { revision: state.revision, id: props.id },
+      { onSuccess: () => props.onClose() },
     );
-    busy.set("");
-    if (result) props.onClose();
   }
 
-  async function rename() {
+  function rename() {
     const current = provider();
     const state = config();
     const next = name().trim();
-    if (busy() || !current || !state || !next || next === current.name) return;
-    busy.set("rename");
-    await host.action(() =>
-      host.call("providers", "save", {
-        revision: state.revision,
-        provider: buildSavePayload(current, { name: next }),
-      }),
-    );
-    busy.set("");
+    if (!current || !state || !next || next === current.name) return;
+    void saveEntry.run({
+      revision: state.revision,
+      provider: buildSavePayload(current, { name: next }),
+    });
   }
 
-  async function saveInline(
-    busyKey: string,
+  /** A connection setting saved beside its field: the last check no longer stands. */
+  function saveInline(
+    submit: typeof saveKey,
     patch: ProviderSavePatch,
-    options?: { resetCheck?: boolean },
-  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    on: { saved: () => void; failed: (text: string) => void },
+  ) {
     const current = provider();
     const state = config();
-    if (busy() || !current || !state) return { ok: false, error: "" };
-    busy.set(busyKey);
-    try {
-      await host.call("providers", "save", {
+    if (!current || !state) return;
+    void submit.run(
+      {
         revision: state.revision,
         provider: buildSavePayload(current, patch),
-      });
-      if (options?.resetCheck) check.set(undefined);
-      return { ok: true };
-    } catch (cause) {
-      if (cause instanceof Error && cause.message === "config_changed")
-        void host
-          .call("providers", "reload", undefined, { silent: true })
-          .catch(() => undefined);
-      return { ok: false, error: saveErrorText(cause) };
-    } finally {
-      busy.set("");
-    }
+      },
+      {
+        onSuccess: () => {
+          check.set(undefined);
+          on.saved();
+        },
+        onError: (cause) => {
+          reloadIfConfigChanged(host, cause);
+          on.failed(saveErrorText(cause));
+        },
+      },
+    );
   }
 
   function openApiKey() {
-    if (busy()) return;
+    if (lock.pending()) return;
     keyDraft.set("");
     keyError.set("");
     editingKey.set(true);
   }
 
   function cancelApiKey() {
-    if (busy()) return;
+    if (lock.pending()) return;
     keyDraft.set("");
     keyError.set("");
     editingKey.set(false);
   }
 
-  async function saveApiKey() {
-    const next = keyDraft().trim();
-    if (!next || busy()) return;
-    keyError.set("");
-    const result = await saveInline(
-      "apiKey",
-      { apiKey: next },
-      { resetCheck: true },
-    );
-    if (result.ok) {
-      keyDraft.set("");
-      editingKey.set(false);
-    } else if (result.error) {
-      keyError.set(result.error);
-    }
+  function closeApiKey() {
+    keyDraft.set("");
+    editingKey.set(false);
   }
 
-  async function clearApiKey() {
-    if (busy()) return;
+  function saveApiKey() {
+    const next = keyDraft().trim();
+    if (!next || lock.pending()) return;
     keyError.set("");
-    const result = await saveInline(
-      "clearKey",
-      { apiKey: null },
-      { resetCheck: true },
+    saveInline(
+      saveKey,
+      { apiKey: next },
+      { saved: closeApiKey, failed: keyError.set },
     );
-    if (result.ok) {
-      keyDraft.set("");
-      editingKey.set(false);
-    } else if (result.error) {
-      keyError.set(result.error);
-    }
+  }
+
+  function clearApiKey() {
+    if (lock.pending()) return;
+    keyError.set("");
+    saveInline(
+      clearKey,
+      { apiKey: null },
+      { saved: closeApiKey, failed: keyError.set },
+    );
   }
 
   function openUrl() {
-    if (busy()) return;
+    if (lock.pending()) return;
     urlDraft.set(provider()?.baseUrl ?? "");
     urlError.set("");
     editingUrl.set(true);
   }
 
   function cancelUrl() {
-    if (busy()) return;
+    if (lock.pending()) return;
     urlDraft.set("");
     urlError.set("");
     editingUrl.set(false);
   }
 
-  async function saveUrl() {
+  function saveUrl() {
     const current = provider();
-    if (!current || busy()) return;
+    if (!current || lock.pending()) return;
     const checked = validateProviderUrl(urlDraft());
     if (!checked.ok) {
       urlError.set(
@@ -300,16 +293,11 @@ export function ProviderDetail(props: {
       return;
     }
     urlError.set("");
-    const result = await saveInline(
-      "url",
+    saveInline(
+      saveBaseUrl,
       { baseUrl: checked.url },
-      { resetCheck: true },
+      { saved: () => editingUrl.set(false), failed: urlError.set },
     );
-    if (result.ok) {
-      editingUrl.set(false);
-    } else if (result.error) {
-      urlError.set(result.error);
-    }
   }
 
   function clearHeaderValidation() {
@@ -318,14 +306,14 @@ export function ProviderDetail(props: {
   }
 
   function openHeaders() {
-    if (busy()) return;
+    if (lock.pending()) return;
     headerDrafts.set(draftsFromHeaders(provider()?.headers, allocHeaderId));
     clearHeaderValidation();
     editingHeaders.set(true);
   }
 
   function cancelHeaders() {
-    if (busy()) return;
+    if (lock.pending()) return;
     headerDrafts.set([]);
     clearHeaderValidation();
     editingHeaders.set(false);
@@ -339,7 +327,7 @@ export function ProviderDetail(props: {
   }
 
   function addHeaderRow() {
-    if (busy() || headerDrafts().length >= MAX_PROVIDER_HEADERS) return;
+    if (lock.pending() || headerDrafts().length >= MAX_PROVIDER_HEADERS) return;
     clearHeaderValidation();
     headerDrafts.update((rows) => [
       ...rows,
@@ -348,13 +336,13 @@ export function ProviderDetail(props: {
   }
 
   function removeHeaderRow(id: number) {
-    if (busy()) return;
+    if (lock.pending()) return;
     clearHeaderValidation();
     headerDrafts.update((rows) => rows.filter((entry) => entry.id !== id));
   }
 
   function clearAllHeaders() {
-    if (busy()) return;
+    if (lock.pending()) return;
     clearHeaderValidation();
     headerDrafts.set([]);
   }
@@ -396,9 +384,9 @@ export function ProviderDetail(props: {
     }
   }
 
-  async function saveHeaders() {
+  function saveHeaders() {
     const current = provider();
-    if (!current || busy()) return;
+    if (!current || lock.pending()) return;
     const built = buildProviderHeaders(headerDrafts());
     if (!built.ok) {
       const details = headerErrorDetails(built.error);
@@ -412,16 +400,11 @@ export function ProviderDetail(props: {
       return;
     }
     clearHeaderValidation();
-    const result = await saveInline(
-      "headers",
+    saveInline(
+      saveCustomHeaders,
       { headers: built.headers },
-      { resetCheck: true },
+      { saved: () => editingHeaders.set(false), failed: headersError.set },
     );
-    if (result.ok) {
-      editingHeaders.set(false);
-    } else if (result.error) {
-      headersError.set(result.error);
-    }
   }
 
   const modelMeta = (model: EtaModelConfig) =>
@@ -488,7 +471,7 @@ export function ProviderDetail(props: {
           headersErrorTarget()?.field === "value"
         }
         onChange={(value) => patchHeader(draft().id, { value })}
-        onSubmit={() => void saveHeaders()}
+        onSubmit={saveHeaders}
         style={{
           ...style,
           fontFamily: monoFontFamily(fonts()),
@@ -504,7 +487,7 @@ export function ProviderDetail(props: {
         iconOnly
         tone="ghost"
         size={control.md}
-        disabled={!!busy()}
+        disabled={lock.pending()}
         onPress={() => removeHeaderRow(draft().id)}
       />
     );
@@ -560,7 +543,7 @@ export function ProviderDetail(props: {
             label={uiText("removeThisSource")}
             icon="trash"
             tone="danger"
-            disabled={!!busy()}
+            disabled={lock.pending()}
             style={{ gap: space[4], paddingHorizontal: space[12] }}
             onPress={() => removing.set(true)}
           />
@@ -582,7 +565,7 @@ export function ProviderDetail(props: {
           icon="trash"
           tone="danger"
           size={control.lg}
-          disabled={!!busy()}
+          disabled={lock.pending()}
           style={{
             width: "100%",
             justifyContent: "center",
@@ -629,10 +612,10 @@ export function ProviderDetail(props: {
         </If>
         <Button
           label={uiText("check")}
-          disabled={!!busy() && busy() !== "check"}
-          busy={busy() === "check"}
+          disabled={lock.pending() && !checkSource.pending()}
+          busy={checkSource.pending()}
           style={{ paddingHorizontal: space[12] }}
-          onPress={() => void test()}
+          onPress={test}
         />
       </SectionHeader>
       <Tabs
@@ -676,8 +659,8 @@ export function ProviderDetail(props: {
                   label={uiText("name")}
                   value={name()}
                   onChange={name.set}
-                  onSubmit={() => void rename()}
-                  onBlur={() => void rename()}
+                  onSubmit={rename}
+                  onBlur={rename}
                   style={{
                     width: props.phone ? phoneNameWidth : nameWidth,
                     height: space[24],
@@ -703,7 +686,7 @@ export function ProviderDetail(props: {
                     <Button
                       label={uiText("settingsChange")}
                       accessibilityLabel={uiText("sourceApiKeyChange")}
-                      disabled={!!busy()}
+                      disabled={lock.pending()}
                       style={{ paddingHorizontal: space[12] }}
                       onPress={openApiKey}
                     />
@@ -737,7 +720,7 @@ export function ProviderDetail(props: {
                       keyDraft.set(value);
                       keyError.set("");
                     }}
-                    onSubmit={() => void saveApiKey()}
+                    onSubmit={saveApiKey}
                     style={{ fontFamily: monoFontFamily(fonts()) }}
                   />
                   <If when={keyError()}>
@@ -757,17 +740,17 @@ export function ProviderDetail(props: {
                       <Button
                         label={uiText("sourceApiKeyClear")}
                         tone="danger"
-                        disabled={!!busy()}
-                        busy={busy() === "clearKey"}
+                        disabled={lock.pending()}
+                        busy={clearKey.pending()}
                         style={{ paddingHorizontal: space[12] }}
-                        onPress={() => void clearApiKey()}
+                        onPress={clearApiKey}
                       />
                       <View style={{ flex: 1 }} />
                     </If>
                     <Button
                       label={uiText("cancel")}
                       accessibilityLabel={uiText("sourceApiKeyCancel")}
-                      disabled={!!busy()}
+                      disabled={lock.pending()}
                       style={{ paddingHorizontal: space[12] }}
                       onPress={cancelApiKey}
                     />
@@ -775,10 +758,10 @@ export function ProviderDetail(props: {
                       label={uiText("save")}
                       accessibilityLabel={uiText("sourceApiKeySave")}
                       tone="primary"
-                      disabled={!!busy() || !keyDraft().trim()}
-                      busy={busy() === "apiKey"}
+                      disabled={lock.pending() || !keyDraft().trim()}
+                      busy={saveKey.pending()}
                       style={{ paddingHorizontal: space[12] }}
-                      onPress={() => void saveApiKey()}
+                      onPress={saveApiKey}
                     />
                   </View>
                 </View>
@@ -822,7 +805,7 @@ export function ProviderDetail(props: {
                       <Button
                         label={uiText("settingsChange")}
                         accessibilityLabel={uiText("sourceUrlChange")}
-                        disabled={!!busy()}
+                        disabled={lock.pending()}
                         style={{ paddingHorizontal: space[12] }}
                         onPress={openUrl}
                       />
@@ -842,7 +825,7 @@ export function ProviderDetail(props: {
                         urlDraft.set(value);
                         urlError.set("");
                       }}
-                      onSubmit={() => void saveUrl()}
+                      onSubmit={saveUrl}
                       style={{ fontFamily: monoFontFamily(fonts()) }}
                     />
                     <If when={urlError()}>
@@ -860,7 +843,7 @@ export function ProviderDetail(props: {
                       <Button
                         label={uiText("cancel")}
                         accessibilityLabel={uiText("sourceUrlCancel")}
-                        disabled={!!busy()}
+                        disabled={lock.pending()}
                         style={{ paddingHorizontal: space[12] }}
                         onPress={cancelUrl}
                       />
@@ -868,10 +851,10 @@ export function ProviderDetail(props: {
                         label={uiText("save")}
                         accessibilityLabel={uiText("sourceUrlSave")}
                         tone="primary"
-                        disabled={!!busy() || !urlDraft().trim()}
-                        busy={busy() === "url"}
+                        disabled={lock.pending() || !urlDraft().trim()}
+                        busy={saveBaseUrl.pending()}
                         style={{ paddingHorizontal: space[12] }}
-                        onPress={() => void saveUrl()}
+                        onPress={saveUrl}
                       />
                     </View>
                   </View>
@@ -897,7 +880,7 @@ export function ProviderDetail(props: {
                       <Button
                         label={uiText("settingsChange")}
                         accessibilityLabel={uiText("sourceHeadersChange")}
-                        disabled={!!busy()}
+                        disabled={lock.pending()}
                         style={{ paddingHorizontal: space[12] }}
                         onPress={openHeaders}
                       />
@@ -944,7 +927,7 @@ export function ProviderDetail(props: {
                           label={uiText("sourceHeaderAdd")}
                           icon="plus"
                           disabled={
-                            !!busy() ||
+                            lock.pending() ||
                             headerDrafts().length >= MAX_PROVIDER_HEADERS
                           }
                           style={{ paddingHorizontal: space[12] }}
@@ -954,7 +937,7 @@ export function ProviderDetail(props: {
                           <Button
                             label={uiText("sourceHeadersClearAll")}
                             tone="ghost"
-                            disabled={!!busy()}
+                            disabled={lock.pending()}
                             onPress={clearAllHeaders}
                           />
                         </If>
@@ -963,7 +946,7 @@ export function ProviderDetail(props: {
                         <Button
                           label={uiText("cancel")}
                           accessibilityLabel={uiText("sourceHeadersCancel")}
-                          disabled={!!busy()}
+                          disabled={lock.pending()}
                           style={{ paddingHorizontal: space[12] }}
                           onPress={cancelHeaders}
                         />
@@ -971,10 +954,10 @@ export function ProviderDetail(props: {
                           label={uiText("save")}
                           accessibilityLabel={uiText("sourceHeadersSave")}
                           tone="primary"
-                          disabled={!!busy()}
-                          busy={busy() === "headers"}
+                          disabled={lock.pending()}
+                          busy={saveCustomHeaders.pending()}
                           style={{ paddingHorizontal: space[12] }}
-                          onPress={() => void saveHeaders()}
+                          onPress={saveHeaders}
                         />
                       </View>
                     </View>
@@ -1034,10 +1017,10 @@ export function ProviderDetail(props: {
             label={uiText("refreshList")}
             icon="refresh"
             spinIcon
-            disabled={!!busy() && busy() !== "refresh"}
-            busy={busy() === "refresh"}
+            disabled={lock.pending() && !refresh.pending()}
+            busy={refresh.pending()}
             style={{ gap: space[4], paddingHorizontal: space[12] }}
-            onPress={() => void refresh()}
+            onPress={refreshCatalog}
           />
         </View>
         <SmoothScroll style={grow} scrollbar={false}>
@@ -1074,8 +1057,8 @@ export function ProviderDetail(props: {
                 <ToggleSwitch
                   label={model().name ?? model().id}
                   checked={configured(model().id)}
-                  disabled={!!busy()}
-                  onChange={(checked) => void toggle(model(), checked)}
+                  disabled={lock.pending()}
+                  onChange={(checked) => toggle(model(), checked)}
                 />
               </View>
             )}
@@ -1097,9 +1080,9 @@ export function ProviderDetail(props: {
           width={props.phone ? undefined : dialogWidth.md}
           modalFocus
           overPhoneNavigation
-          dismissible={busy() !== "remove"}
+          dismissible={!removeSource.pending()}
           onClose={() => {
-            if (busy() !== "remove") removing.set(false);
+            if (!removeSource.pending()) removing.set(false);
           }}
         >
           <View style={{ padding: space[16], gap: space[12] }}>
@@ -1107,15 +1090,15 @@ export function ProviderDetail(props: {
             <View style={{ ...row, gap: space[8], justifyContent: "flex-end" }}>
               <Button
                 label={uiText("cancel")}
-                disabled={!!busy()}
+                disabled={lock.pending()}
                 onPress={() => removing.set(false)}
               />
               <Button
                 label={uiText("removeSource")}
                 tone="danger"
-                busy={busy() === "remove"}
-                disabled={!!busy()}
-                onPress={() => void remove()}
+                busy={removeSource.pending()}
+                disabled={lock.pending()}
+                onPress={remove}
               />
             </View>
           </View>
