@@ -3,6 +3,7 @@ import { reduceMotion } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 import { colors } from "../components/theme";
 import { shadow, space } from "../components/tokens";
+import { originToward } from "../shared/motion";
 import { Label } from "./text";
 
 // design-value: snappy 250ms hover delay + 100ms ease-out tooltip entrance
@@ -16,10 +17,14 @@ const tooltipHiddenStyle: ViewStyle = {
   transform: [{ scale: tooltipHiddenScale }],
 };
 
-function tooltipMotionStyle(): ViewStyle {
+function tooltipMotionStyle(
+  placement: "top" | "bottom" | "left" | "right",
+  align: "start" | "center" | "end",
+): ViewStyle {
   return reduceMotion()
     ? {}
     : {
+        transformOrigin: originToward(placement, align),
         transitionProperty: "opacity, transform",
         transitionDuration: tooltipTransitionMs,
         transitionTimingFunction: tooltipEase,
@@ -42,7 +47,7 @@ export function hint(text: string | undefined, c: ReturnType<typeof colors>) {
         paddingVertical: space[4],
         backgroundColor: c().ink,
         pointerEvents: "none",
-        ...tooltipMotionStyle(),
+        ...tooltipMotionStyle("top", "center"),
       }}
     >
       <Label variant="small" tone="canvas">
@@ -85,7 +90,10 @@ export function Tooltip(props: {
         borderColor: c().strong,
         backgroundColor: c().canvas,
         boxShadow: [shadow.popover],
-        ...tooltipMotionStyle(),
+        ...tooltipMotionStyle(
+          props.placement ?? "top",
+          props.align ?? "center",
+        ),
         ...props.style,
       }}
     >

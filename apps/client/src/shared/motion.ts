@@ -79,6 +79,22 @@ function scrimOut(duration: number, shown: number): MotionSpec {
   };
 }
 
+export function originToward(
+  placement: "top" | "bottom" | "left" | "right",
+  align: "start" | "center" | "end",
+): ViewStyle["transformOrigin"] {
+  if (placement === "left" || placement === "right") {
+    const vertical =
+      align === "end" ? "bottom" : align === "center" ? "center" : "top";
+    const horizontal = placement === "left" ? "right" : "left";
+    return `${vertical} ${horizontal}`;
+  }
+  const vertical = placement === "top" ? "bottom" : "top";
+  const horizontal =
+    align === "end" ? "right" : align === "center" ? "center" : "left";
+  return `${vertical} ${horizontal}`;
+}
+
 export function menuMotion(
   align: "start" | "center" | "end",
   reduced: boolean,
@@ -89,21 +105,9 @@ export function menuMotion(
     opacity: 0,
     transform: [{ scale: motion.menuScale }],
   };
-  let transformOrigin: ViewStyle["transformOrigin"];
-  if (placement === "left" || placement === "right") {
-    const vertical =
-      align === "end" ? "bottom" : align === "center" ? "center" : "top";
-    const horizontal = placement === "left" ? "right" : "left";
-    transformOrigin = `${vertical} ${horizontal}`;
-  } else {
-    const vertical = placement === "top" ? "bottom" : "top";
-    const horizontal =
-      align === "end" ? "right" : align === "center" ? "center" : "left";
-    transformOrigin = `${vertical} ${horizontal}`;
-  }
   return {
     style: {
-      transformOrigin,
+      transformOrigin: originToward(placement, align),
       transitionProperty: "opacity, transform",
       transitionDuration: motion.menuIn,
       transitionTimingFunction: curve(motion.close),
