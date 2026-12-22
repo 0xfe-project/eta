@@ -4,7 +4,6 @@ import {
   createAdjustable,
   createDismissable,
   createPressable,
-  createRovingFocus,
   createTypeahead,
 } from "../../src/ui/behaviors";
 import { layerStack } from "../../src/shared/dismissable";
@@ -52,17 +51,14 @@ function App() {
     { id: "gamma", label: "Gamma" },
     { id: "delta", label: "Delta" },
   ] as const;
-  const roving = createRovingFocus({
-    orientation: "horizontal",
-    items: () => items,
-  });
+  const active = signal<(typeof items)[number]["id"]>("alpha");
   const matched = signal("");
   const typeahead = createTypeahead({
     items: () => items,
-    activeId: roving.activeId,
+    activeId: active,
     onMatch: (id) => {
       matched.set(id);
-      roving.focusId(id as (typeof items)[number]["id"]);
+      active.set(id as (typeof items)[number]["id"]);
     },
   });
   const width = signal(300);
@@ -105,16 +101,13 @@ function App() {
       <Text>{`first on top: ${first.isTop()}`}</Text>
       <Text testID="dismiss-state">{`stack:${layerStack.size()} log:${dismissLog().join(",")}`}</Text>
 
-      <View onPress={() => roving.onKeyDown(keyEvent("ArrowRight"))}>
-        <Text>Rove right</Text>
-      </View>
-      <View onPress={() => roving.onKeyDown(keyEvent("End"))}>
-        <Text>Rove end</Text>
+      <View onPress={() => typeahead.onKeyDown(keyEvent("b"))}>
+        <Text>Type b</Text>
       </View>
       <View onPress={() => typeahead.onKeyDown(keyEvent("d"))}>
         <Text>Type d</Text>
       </View>
-      <Text testID="roving-state">{`active:${roving.activeId()} match:${matched()}`}</Text>
+      <Text testID="typeahead-state">{`active:${active()} match:${matched()}`}</Text>
 
       <View onPress={() => adjustable.onKeyDown(keyEvent("ArrowRight"))}>
         <Text>Step up</Text>
