@@ -201,6 +201,33 @@ export function McpServersSection() {
     }
   }
 
+  function closeLogin() {
+    oauthTarget.set(undefined);
+    oauthPending.set(undefined);
+    oauthCallback.set("");
+  }
+
+  function loginSucceeded(target: McpServerView) {
+    closeLogin();
+    actionBanner.set({
+      tone: "green",
+      text: `${target.server} · ${uiText("mcpSignedIn")}`,
+    });
+  }
+
+  // The browser callback can consume the pending login without a manual submission.
+  effect(() => {
+    const target = oauthTarget();
+    if (!target || !oauthPending()) return;
+    const key = mcpServerKey(target);
+    if (
+      liveServers().some(
+        (s) => s.auth === "signed_in" && mcpServerKey(s) === key,
+      )
+    )
+      loginSucceeded(target);
+  });
+
   async function finishLogin() {
     const target = oauthTarget();
     const pending = oauthPending();
@@ -215,15 +242,10 @@ export function McpServersSection() {
         pendingId: pending.pendingId,
         callbackUrl,
       });
-      oauthTarget.set(undefined);
-      oauthPending.set(undefined);
-      oauthCallback.set("");
-      actionBanner.set({
-        tone: "green",
-        text: `${target.server} · ${uiText("mcpSignedIn")}`,
-      });
+      if (oauthPending() === pending) loginSucceeded(target);
     } catch (cause) {
-      actionBanner.set({ tone: "red", text: problemText(cause) });
+      if (oauthPending() === pending)
+        actionBanner.set({ tone: "red", text: problemText(cause) });
     } finally {
       busyKind.set("");
       busyServerKey.set(undefined);
@@ -992,19 +1014,13 @@ export function McpServersSection() {
             subtitle={uiText("mcpSignInHint")}
             width={oauthModalWidth}
             dismissible={!busyKind()}
-            onClose={() => {
-              oauthTarget.set(undefined);
-              oauthPending.set(undefined);
-            }}
+            onClose={closeLogin}
             footer={
               <>
                 <SetButton
                   label={uiText("cancel")}
                   disabled={Boolean(busyKind())}
-                  onPress={() => {
-                    oauthTarget.set(undefined);
-                    oauthPending.set(undefined);
-                  }}
+                  onPress={closeLogin}
                 />
                 <SetButton
                   testID="next-mcp-complete-login-btn"
