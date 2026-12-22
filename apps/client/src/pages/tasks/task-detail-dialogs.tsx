@@ -3,6 +3,8 @@ import type { Layout } from "../../components";
 import type { TaskDetailState } from "./task-detail-state";
 import { TASK_STATUSES } from "@eta/client-contracts";
 import { untracked, View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   colors,
@@ -18,10 +20,10 @@ import {
 import { EmptyState } from "../../components/empty-state";
 import { sendShortcut } from "../../components/eta-editor";
 import { CloseButton } from "../../components/navigation-buttons";
-import { showToast } from "../../components/toast";
 import { control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { useArchiveAhead } from "../../shared/task-archive";
 import { createDescription, DescriptionBox } from "./description-box";
 import { TaskReviewDialog } from "./review-dialog";
 import { TaskRunLog } from "./run-log";
@@ -50,8 +52,8 @@ export function TaskDetailDialogs(props: {
     editing,
     executor,
     feedback,
+    lock,
     log,
-    mutate,
     panel,
     phone,
     replacing,
@@ -66,6 +68,11 @@ export function TaskDetailDialogs(props: {
     task,
     updateFeedback,
   } = props.state;
+  const archiveStopping = useSubmit(tasksApi.mutations.archiveAfterAnswer, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const archiveAhead = useArchiveAhead();
   /** The tasks the blocked one may wait on instead, matching the search. */
   const waitable = () =>
     host
@@ -103,13 +110,13 @@ export function TaskDetailDialogs(props: {
     const stopRuns = activeArchiveTargets().length > 0;
     // Stopping runs cannot be taken back quietly: that archive waits for the host.
     if (stopRuns) {
-      void mutate(async () => {
-        await host.call("tasks", "archive", { taskId: props.id, stopRuns });
-        props.onClose();
-      });
+      void archiveStopping.run(
+        { taskId: props.id, stopRuns },
+        { onSuccess: () => props.onClose() },
+      );
       return;
     }
-    archiveAhead(host, props.id);
+    archiveAhead(props.id);
     archive.set(false);
     props.onClose();
   }
@@ -550,8 +557,11 @@ function EditTask(props: {
   phone: boolean;
   onClose: () => void;
 }) {
-  const host = useHost();
-  const { editDescription, editTitle, mutate, submitting } = props.state;
+  const { editDescription, editTitle, lock, submitting } = props.state;
+  const update = useSubmit(tasksApi.mutations.updateAfterAnswer, {
+    errorPolicy: "banner",
+    lock,
+  });
   const description = createDescription({
     text: untracked(() => editDescription()),
     onSubmit: () => save(),
@@ -559,14 +569,14 @@ function EditTask(props: {
   const canSave = () => !!editTitle().trim() && !description.tooLong();
   function save() {
     if (!canSave() || submitting()) return;
-    void mutate(async () => {
-      await host.call("tasks", "update", {
+    void update.run(
+      {
         taskId: props.id,
         title: editTitle().trim(),
         description: description.read(),
-      });
-      props.onClose();
-    });
+      },
+      { onSuccess: () => props.onClose() },
+    );
   }
   return (
     <View style={{ padding: space[16], gap: space[8] }}>
@@ -593,40 +603,4 @@ function EditTask(props: {
       </View>
     </View>
   );
-}
-
-/**
- * Archives a task ahead of the host (#380): it leaves every list at once and a toast offers to
- * take it back. A refused archive brings it back and says why in a toast, the dialog that asked
- * being gone by then.
- */
-function archiveAhead(host: ReturnType<typeof useHost>, taskId: string) {
-  const archived = host.optimistic(taskId, { archivedAt: Date.now() }, () =>
-    host.call("tasks", "archive", { taskId, stopRuns: false }),
-  );
-  archived.catch((problem: unknown) =>
-    showToast({
-      title: uiText("taskArchiveFailed"),
-      body: problem instanceof Error ? problem.message : String(problem),
-      tone: "red",
-      action: {
-        label: uiText("retry"),
-        onPress: () => archiveAhead(host, taskId),
-      },
-    }),
-  );
-  showToast({
-    title: uiText("taskArchivedToast"),
-    action: {
-      label: uiText("undo"),
-      onPress: () =>
-        void archived
-          .then(() =>
-            host.optimistic(taskId, { archivedAt: null }, () =>
-              host.call("tasks", "unarchive", { taskId }),
-            ),
-          )
-          .catch(() => {}),
-    },
-  });
 }
