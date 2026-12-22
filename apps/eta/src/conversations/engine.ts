@@ -103,9 +103,13 @@ export interface RunHooks {
   beforeRun?: (
     run: RunInfo,
   ) => string | undefined | Promise<string | undefined>;
-  /** The reply ended `done`, `failed` or `stopped` with this text. Not waited for. */
+  /**
+   * The reply ended `done`, `failed` or `stopped` with this text. Not waited for.
+   * `model` is the session's model (`provider:modelId`) when the session can say; a feature that
+   * only listens does not need it.
+   */
   afterRun?: (
-    run: RunInfo & { status: MessageStatus; said: string },
+    run: RunInfo & { status: MessageStatus; said: string; model?: string },
   ) => void | Promise<void>;
 }
 
@@ -2063,7 +2067,7 @@ export class Engine {
       clearTimeout(running.deadline);
       if (this.#running.get(key) === running) this.#running.delete(key);
       this.#changed([conversationId]);
-      this.#afterRun(info);
+      this.#afterRun(info, await this.#modelOf(handle));
     }
   }
 
@@ -2108,13 +2112,25 @@ export class Engine {
       );
   }
 
+  /** The session's model; a session that cannot say does not stop the hook. */
+  async #modelOf(handle: SessionHandle): Promise<string | undefined> {
+    try {
+      return await handle.model();
+    } catch (error) {
+      this.#warn(`[eta] no model for ${handle.id}: ${messageOf(error)}`);
+      return undefined;
+    }
+  }
+
   /** Tell the hook how the reply ended, without waiting for it or letting it fail the reply. */
-  #afterRun(info: RunInfo): void {
+  #afterRun(info: RunInfo, model: string | undefined): void {
     const ended = this.#timeline.get(info.replyId);
     if (ended === undefined || this.#hooks.afterRun === undefined) return;
     const hook = this.#hooks.afterRun;
     void Promise.resolve()
-      .then(() => hook({ ...info, status: ended.status, said: ended.text }))
+      .then(() =>
+        hook({ ...info, status: ended.status, said: ended.text, model }),
+      )
       .catch((error: unknown) =>
         this.#warn(`[eta] afterRun failed: ${messageOf(error)}`),
       );

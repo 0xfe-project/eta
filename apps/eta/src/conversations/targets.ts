@@ -16,11 +16,18 @@ const TIMELINE_WINDOW = 50;
 
 export class ConversationTargets {
   readonly #deps: ViewDeps;
+  readonly #nextLine: (id: string) => { text: string } | null;
   readonly #offs = new Map<string, () => void>();
   #wire: WireService | undefined;
 
-  constructor(deps: ViewDeps) {
+  constructor(
+    deps: ViewDeps & {
+      /** The sentence an empty draft may show. Absent is none. Not a timeline row. */
+      nextLine?: (id: string) => { text: string } | null;
+    },
+  ) {
     this.#deps = deps;
+    this.#nextLine = deps.nextLine ?? (() => null);
   }
 
   /** Start publishing: every conversation there is, and (via `add`) every one made later. */
@@ -45,6 +52,7 @@ export class ConversationTargets {
         info: () => infoOf(this.#deps, conversation()),
         members: () => membersOf(this.#deps, id),
         timeline: () => timeline.window(id, TIMELINE_WINDOW),
+        nextLine: () => this.#nextLine(id),
       }),
     );
   }

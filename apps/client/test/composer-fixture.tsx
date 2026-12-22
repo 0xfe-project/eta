@@ -120,6 +120,30 @@ function Fixture() {
   const uploadNames = new Map<string, string>();
   const resultFiles = signal("");
   const quote = signal<{ conversationId: string; text: string }>();
+  function putLine(text: string | null) {
+    const id = group();
+    host.state.update((state) => {
+      const key = `conversations.${id}`;
+      const current = state.targets[key] ?? {
+        sections: {},
+        revisions: {},
+        version: 1,
+      };
+      return {
+        ...state,
+        targets: {
+          ...state.targets,
+          [key]: {
+            ...current,
+            sections: {
+              ...current.sections,
+              nextLine: text === null ? null : { text },
+            },
+          },
+        },
+      };
+    });
+  }
   Object.assign(host, {
     agent: (id: string) => ({ id, name: id }),
     tasks: () => [
@@ -182,6 +206,12 @@ function Fixture() {
         held.set([]);
         return { recalled: !handedOn };
       }
+      if (action === "consumeNextLine") {
+        putLine(null);
+        return {};
+      }
+      if (action === "invalidateNextLine" || action === "setNextLine")
+        return {};
       if (action === "stop")
         result.set(
           args.messageId
@@ -206,6 +236,14 @@ function Fixture() {
   return (
     <Host.Provider value={host}>
       <View style={{ flex: 1, justifyContent: "center" }}>
+        <Button
+          label="Show next line"
+          onPress={() => putLine("Ship the notes tonight.")}
+        />
+        <Button
+          label="Show another line"
+          onPress={() => putLine("Ask about the title.")}
+        />
         <Button
           label="Switch"
           onPress={() => group.set(group() === "alpha" ? "beta" : "alpha")}

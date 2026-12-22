@@ -704,4 +704,10 @@ export const chatMessages = {
     "它等待的前置任务被取消了：决定它是否还要继续。",
   ],
   pendingRoutineReports: ["Latest runs", "最近的运行"],
+  nextLine: ["Suggest the next line", "预测下一句"],
+  nextLineHint: [
+    "After a reply, show a sentence on the empty draft. Tab or Fill writes it in and does not send.",
+    "回复结束后，在空草稿上显示下一句。Tab 或「填入」只写入草稿，不发送。",
+  ],
+  nextLineFill: ["Fill", "填入"],
 } as const;

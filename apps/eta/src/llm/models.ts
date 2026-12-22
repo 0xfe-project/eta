@@ -49,6 +49,14 @@ export class GatewayModels {
     this.#endpoint = endpoint;
   }
 
+  /**
+   * The loopback `/v1` CPA is serving, for a completion that is not a session turn.
+   * Undefined until CPA is up. The key stays in this process.
+   */
+  chatEndpoint(): { baseUrl: string; key: string } | undefined {
+    return this.#endpoint;
+  }
+
   /** Rebuild the `llm` provider from the catalog. Every model is listed, usable or not. */
   async update(catalog: readonly CatalogModel[]): Promise<void> {
     if (this.#endpoint === undefined) return;

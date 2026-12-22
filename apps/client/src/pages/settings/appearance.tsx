@@ -14,6 +14,7 @@ import {
   signal,
   View,
 } from "nsh";
+import { useNextLineEnabled } from "../../app/next-line";
 import {
   ActionItem,
   ActionMenu,
@@ -554,6 +555,7 @@ export function Appearance(
   props: AppearanceProps & { phone: boolean; showUiVersion?: boolean },
 ) {
   const text = useText();
+  const nextLine = useNextLineEnabled();
   const language = LanguageSettings();
   const pictures = PictureModes();
   const process = ProcessDetails();
@@ -721,6 +723,13 @@ export function Appearance(
           set={props.onUiVersion!}
         />
       </If>
+      <ToggleRow
+        title={uiText("nextLine")}
+        hint={uiText("nextLineHint")}
+        checked={nextLine.enabled()}
+        phone={props.phone}
+        set={nextLine.setEnabled}
+      />
     </SmoothScroll>
   );
 }

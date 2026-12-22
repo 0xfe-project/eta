@@ -55,6 +55,7 @@ import { assembleServer, composeRuntimes } from "@eta/server";
 import { createAccess } from "./access";
 import { stageAvatarPins } from "./agents/avatar-pin";
 import { backupBeforeMigrating, listBackups, migrationsToRun } from "./backups";
+import { completeNextLine } from "./conversations/next-line";
 import { acquireDataDirLock } from "./data-lock";
 import {
   checkDatabaseIfDue,
@@ -561,6 +562,10 @@ export async function startHost(options: HostOptions): Promise<Host> {
         ? {}
         : { fileWatch: options.fileWatch }),
       ...(options.watch === undefined ? {} : { watch: options.watch }),
+      nextLine: {
+        complete: (input) =>
+          completeNextLine(gatewayModels.chatEndpoint(), input),
+      },
     });
     const web = createWebRoutes(options.webDir);
     server = await assembleServer({
