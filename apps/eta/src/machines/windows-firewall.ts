@@ -26,7 +26,7 @@ const CHECK_TIMEOUT_MS = 10_000;
 const ASK_TIMEOUT_MS = 150_000;
 
 /** An enabled inbound rule for this program. */
-export interface FirewallRule {
+interface FirewallRule {
   action: number;
   /** Bits of the profiles it applies to. */
   profiles: number;
