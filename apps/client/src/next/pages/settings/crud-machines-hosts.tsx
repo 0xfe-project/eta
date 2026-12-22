@@ -156,7 +156,11 @@ function LanAccessSection(props: {
               </If>
             }
           >
-            <NextText variant="small" tone="warningInk">
+            <NextText
+              variant="small"
+              tone="warningInk"
+              style={{ flex: 1, minWidth: 0 }}
+            >
               {notice().text}
             </NextText>
           </SetRow>

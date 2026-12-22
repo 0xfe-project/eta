@@ -90,10 +90,14 @@ $rules = @($firewall.Rules | Where-Object {
 
 /**
  * Windows writes rules that block a program when its own firewall prompt is dismissed, and those
- * win, so they go first. The new rule leaves public networks closed.
+ * win, so they go first. The new rule leaves public networks closed. This runs elevated, so the
+ * firewall's module comes from the system directory only: PowerShell looks in the user's own
+ * modules first, where any program of theirs can put one of the same name.
  */
 const allowScript = (program: string): string => `
 $ErrorActionPreference = 'Stop'
+$env:PSModulePath = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\\v1.0\\Modules')
+Import-Module ([IO.Path]::Combine($env:PSModulePath, 'NetSecurity\\NetSecurity.psd1'))
 $program = ${literal(program)}
 Get-NetFirewallApplicationFilter -Program $program -ErrorAction SilentlyContinue |
   Get-NetFirewallRule |
@@ -111,7 +115,7 @@ const powershell = (): string =>
 /** Start the script elevated and wait for it; Windows shows the UAC prompt. */
 const askScript = (script: string): string => `
 $ErrorActionPreference = 'Stop'
-Start-Process -FilePath ${literal(powershell())} -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', '${encoded(script)}'
+Start-Process -FilePath ([IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\\v1.0\\powershell.exe')) -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', '${encoded(script)}'
 `;
 
 type RunScript = (script: string, timeoutMs: number) => Promise<string>;

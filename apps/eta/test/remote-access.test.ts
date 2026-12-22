@@ -1274,7 +1274,9 @@ describe("advertising LAN access", () => {
 });
 
 describe("the Windows firewall in front of LAN access", () => {
-  const behind = (answers: LanFirewallState[]) => {
+  const behind = (answers: LanFirewallState[], held = false) => {
+    const answered = Promise.withResolvers<void>();
+    if (!held) answered.resolve();
     const calls: string[] = [];
     let current = answers[0]!;
     const db = openDatabase(":memory:");
@@ -1292,13 +1294,14 @@ describe("the Windows firewall in front of LAN access", () => {
         state: async () => current,
         allow: async () => {
           calls.push("ask");
+          await answered.promise;
           return (current = answers[1]!);
         },
       },
       changed: () => {},
       warn: () => {},
     });
-    return { access, calls };
+    return { access, calls, answer: answered.resolve };
   };
 
   it("asks before the port opens, and opens it after a yes", async () => {
@@ -1313,6 +1316,16 @@ describe("the Windows firewall in front of LAN access", () => {
     const { lan } = await access.setLanAccess({ enabled: true });
     expect(calls).toEqual(["ask"]);
     expect(lan).toMatchObject({ enabled: false, firewall: "blocked" });
+  });
+
+  it("stays off when it was turned off while Windows was asking", async () => {
+    const { access, calls, answer } = behind(["blocked", "open"], true);
+    const on = access.setLanAccess({ enabled: true });
+    await expect.poll(() => calls).toEqual(["ask"]);
+    await access.setLanAccess({ enabled: false });
+    answer();
+    expect((await on).lan).toMatchObject({ enabled: false });
+    expect(calls).toEqual(["ask"]);
   });
 
   it("turns on without asking where it cannot ask, and says why nothing gets in", async () => {

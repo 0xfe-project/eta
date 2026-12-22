@@ -295,6 +295,8 @@ export class RemoteAccess {
   #advertisement: Advertisement | undefined;
   #lanError: string | undefined;
   #firewallState: LanFirewallState | undefined;
+  /** Counts the turns of the LAN switch, so one that waited for an answer knows of a later one. */
+  #lanTurns = 0;
 
   #enabled: boolean;
   #servePort: number;
@@ -436,12 +438,16 @@ export class RemoteAccess {
         `this host listens on ${this.#hostname}, set where it was started`,
       );
     this.#lanError = undefined;
+    this.#lanTurns += 1;
+    const turn = this.#lanTurns;
     if (input.enabled) {
       await this.#readFirewall();
       // Before the port opens: Windows shows a prompt of its own for a program that listens
       // without a rule.
       if (this.#firewallState === "blocked")
         await this.#readFirewall((firewall) => firewall.allow());
+      // Turned again while Windows asked: that turn decides, and this one only says how it stands.
+      if (turn !== this.#lanTurns) return await this.#lanResult();
       if (
         this.#lanListener === undefined &&
         !this.#closed &&
@@ -466,6 +472,10 @@ export class RemoteAccess {
     this.#settings.set(LAN_ACCESS_SETTING_KEY, this.#lan);
     this.#syncGate();
     this.#changed();
+    return await this.#lanResult();
+  }
+
+  async #lanResult(): Promise<MachineResults["setLanAccess"]> {
     const status = await this.#tailscale?.status().catch(() => undefined);
     const addr = await this.#buildAddresses(status);
     return {
