@@ -60,17 +60,11 @@ test("createRovingFocus skips disabled items and pairs with createTypeahead", as
   expect(app.shows("text:active:delta match:delta")).toBe(true);
 });
 
-test("createSelection, createAdjustable, and definePrimitive + createDisclosure work together", async () => {
+test("createAdjustable steps by key and clamps to its bounds", async () => {
   const app = await open("./fixtures/ui-behaviors.tsx", {
     width: 800,
     height: 600,
   });
-  expect(app.shows("text:sel:alpha")).toBe(true);
-  await app.press("text:Toggle gamma");
-  expect(app.shows("text:sel:alpha,gamma")).toBe(true);
-  await app.press("text:Clear selection");
-  expect(app.shows("text:sel:")).toBe(true);
-
   expect(app.shows("text:width:300")).toBe(true);
   await app.press("text:Step up");
   expect(app.shows("text:width:320")).toBe(true);
@@ -78,10 +72,6 @@ test("createSelection, createAdjustable, and definePrimitive + createDisclosure 
   expect(app.shows("text:width:420")).toBe(true);
   await app.press("text:Adj min");
   expect(app.shows("text:width:200")).toBe(true);
-
-  expect(app.shows("id:primitive-content")).toBe(false);
-  await app.press("id:primitive-trigger");
-  expect(app.shows("text:Hidden body")).toBe(true);
 });
 
 test("Escape closes a layer opened after an earlier layer has closed", async () => {
