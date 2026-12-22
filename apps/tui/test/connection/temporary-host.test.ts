@@ -197,3 +197,20 @@ setInterval(() => undefined, 1_000);
     );
   });
 });
+
+describe("what a failing host printed", () => {
+  it("reads as a terminal shows it, with no control sequence left", async () => {
+    const program = await script(`
+console.log("10%\\r100%");
+console.error("\\u001B[31mfailed\\u001B]52;c;eA==\\u0007!\\u202E");
+process.exit(1);
+`);
+    const result = await launch(program);
+    if (result.ok) throw new Error("it started");
+    expect(result.output).toContain("100%");
+    expect(result.output).toContain("failed!\uFFFD");
+    expect(result.output).not.toContain("10%");
+    for (const control of ["\u001B", "\u0007", "\u202E", "\r"])
+      expect(result.output).not.toContain(control);
+  });
+});

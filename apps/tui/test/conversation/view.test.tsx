@@ -268,6 +268,27 @@ describe("messages waiting their turn", () => {
     expect(raw[second]).toContain("\u001B[90m");
   });
 
+  it("names a waiting channel message's sender rather than the host's header", async () => {
+    const { r } = await show({
+      held: [
+        row(2, {
+          author: "system",
+          text: `> telegram · account My bot · from "Ann"\n\nhi there`,
+          data: {
+            held: true,
+            channel: {
+              channelId: "c",
+              platform: "telegram",
+              senderId: "42",
+              senderName: "Ann",
+            },
+          },
+        }),
+      ],
+    });
+    expect(frameLines(r)).toContain("⧗ ‹ Ann · Telegram: hi there");
+  });
+
   it("cuts a held message to the width", async () => {
     const long = "word ".repeat(40).trim();
     const { r } = await show({ held: [row(2, { text: long })] });

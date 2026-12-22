@@ -21,6 +21,7 @@ import { showDraft } from "./composer/state";
 import { namedMembers, replyingNames } from "./facts";
 import { feedFor, feedItems } from "./feed/store";
 import { conversationMessages } from "./messages";
+import { queuedLine } from "./model/voices";
 import { projectFiles } from "./project-files";
 import { renderItem } from "./render";
 import { markRead, sendMessage, stopReplies } from "./send";
@@ -200,7 +201,7 @@ function LoadedConversation({ feed, active }: { feed: Feed; active: boolean }) {
       {below.held.map((message) => (
         <Box key={message.id} flexShrink={0}>
           <Text color={muted} wrap="truncate-end">
-            {HELD_MARK + (message.text.split("\n")[0] ?? "")}
+            {HELD_MARK + queuedLine(message, agents, locale)}
           </Text>
         </Box>
       ))}

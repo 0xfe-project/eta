@@ -646,3 +646,92 @@ describe("terminal codes in what is drawn", () => {
     }
   });
 });
+
+const voice = (
+  fields: Partial<Extract<TranscriptItem, { kind: "voice" }>> = {},
+): TranscriptItem => ({
+  kind: "voice",
+  key: "v",
+  name: "Ann Lee",
+  source: "Telegram",
+  text: "hello\n**not bold**",
+  markdown: false,
+  attachments: [],
+  ...fields,
+});
+
+describe("someone else's words", () => {
+  it("names them over the words, which keep their line breaks and marks", () => {
+    const drawn = draw(voice());
+    expect(drawn.plain).toEqual([
+      "‹ Ann Lee · Telegram",
+      "  hello",
+      "  **not bold**",
+    ]);
+    expect(drawn.lines[0]).toContain(`${BOLD}Ann Lee`);
+    expect(drawn.lines[0]).toContain(GRAY);
+    expect(drawn.source).toBe("hello\n**not bold**");
+  });
+
+  it("leaves out the source when there is none", () => {
+    expect(draw(voice({ source: undefined, text: "x" })).plain).toEqual([
+      "‹ Ann Lee",
+      "  x",
+    ]);
+  });
+
+  it("draws markdown when asked, and copies the markdown", () => {
+    const drawn = draw(voice({ markdown: true, text: "**bold** word" }));
+    expect(drawn.plain).toEqual(["‹ Ann Lee · Telegram", "  bold word"]);
+    expect(drawn.source).toBe("**bold** word");
+  });
+
+  it("lists the files after the words, or alone", () => {
+    const attachments = [
+      { id: "a", name: "p.jpg", contentType: "image/jpeg", size: 2048 },
+    ];
+    expect(draw(voice({ text: "x", attachments })).plain).toEqual([
+      "‹ Ann Lee · Telegram",
+      "  x",
+      "  [file] p.jpg · 2 KB",
+    ]);
+    expect(draw(voice({ text: "", attachments })).plain).toEqual([
+      "‹ Ann Lee · Telegram",
+      "  [file] p.jpg · 2 KB",
+    ]);
+  });
+
+  it("wraps a long line under its indent within a narrow width", () => {
+    const drawn = draw(voice({ text: "alpha beta gamma delta" }), {
+      width: 12,
+    });
+    expect(drawn.plain.slice(-2).every((l) => l.startsWith("  "))).toBe(true);
+    expect(drawn.plain.join(" ").replace(/\s+/g, " ")).toContain(
+      "alpha beta gamma delta",
+    );
+  });
+});
+
+describe("an agent's files", () => {
+  const item: TranscriptItem = {
+    kind: "files",
+    key: "m:files",
+    attachments: [
+      { id: "a", name: "chart.png", contentType: "image/png", size: 1536 },
+      { id: "b", name: "notes.txt", contentType: "text/plain", size: 1024 },
+    ],
+  };
+
+  it("are listed like the user's attachments, muted, and copy as their names", () => {
+    const drawn = draw(item);
+    expect(drawn.plain).toEqual([
+      "[file] chart.png · 1.5 KB",
+      "[file] notes.txt · 1 KB",
+    ]);
+    expect(drawn.lines[0]).toContain(GRAY);
+    expect(drawn.source).toBe("chart.png\nnotes.txt");
+    expect(draw(item, { locale: "zh" }).plain[0]).toBe(
+      "[文件] chart.png · 1.5 KB",
+    );
+  });
+});

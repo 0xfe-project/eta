@@ -9,12 +9,14 @@ import type { DrawContext, DrawnItem } from "./context";
 import { createElement } from "react";
 import { MarkdownDisplay } from "../../../ui/gemini/markdown-display";
 import { contextFor } from "./context";
+import { drawFiles } from "./files";
 import { drawSummary, drawThinking } from "./folded-text";
 import { drawAuthor, drawNotice, drawOutcome } from "./labels";
 import { draw, trimBlank } from "./lines";
 import { drawSteps } from "./steps";
 import { drawTool } from "./tool";
 import { drawUser } from "./user";
+import { drawVoice } from "./voice";
 
 /**
  * Draws one transcript item into lines no wider than `options.width`, without blank lines at
@@ -58,6 +60,10 @@ function drawItem(
   switch (item.kind) {
     case "user":
       return drawUser(item, context);
+    case "voice":
+      return drawVoice(item, context);
+    case "files":
+      return drawFiles(item, context);
     case "thinking":
       return drawThinking(item, context);
     case "text":

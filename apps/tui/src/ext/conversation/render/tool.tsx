@@ -17,6 +17,7 @@ import {
 } from "@eta/client-contracts/tool-shape";
 import { Box, Text } from "ink";
 import stringWidth from "string-width";
+import { terminalOutput } from "../../../connection/clean";
 import {
   colorizeCode,
   languageForPath,
@@ -32,7 +33,7 @@ import {
   trimBlank,
 } from "./lines";
 import { Prefixed } from "./prefixed";
-import { countLines, imageLabel, linesLabel, terminalText } from "./text";
+import { countLines, expandTabs, imageLabel, linesLabel } from "./text";
 
 /**
  * What a program printed, not drawn yet: its lines without the blank ones at either end, and how
@@ -147,15 +148,17 @@ function sourceOf(shape: ToolShape, item: ToolItem): string {
     case "plan":
       return shape.items.map((step) => step.content).join("\n");
     case "other":
-      return `${tool.name}\n${JSON.stringify(tool.input ?? null, null, 2)}\n${terminalText(tool.output ?? "")}`;
+      return `${tool.name}\n${JSON.stringify(tool.input ?? null, null, 2)}\n${expandTabs(terminalOutput(tool.output ?? ""))}`;
   }
 }
 
 /** What a command printed: so far while it runs, all of it once it ended. */
 function commandOutput(item: ToolItem): string {
   const { tool } = item;
-  return terminalText(
-    tool.status === "running" ? (item.progress ?? "") : (tool.output ?? ""),
+  return expandTabs(
+    terminalOutput(
+      tool.status === "running" ? (item.progress ?? "") : (tool.output ?? ""),
+    ),
   );
 }
 
@@ -245,7 +248,7 @@ function drawPatch(
       diff(file),
     ]),
   );
-  const output = terminalText(tool.output ?? "");
+  const output = expandTabs(terminalOutput(tool.output ?? ""));
   const failure =
     tool.status === "failed" && output.trim() !== ""
       ? outputLines(output, context.colors.error, width)
@@ -323,7 +326,7 @@ function drawOther(
   context: DrawContext,
   width: number,
 ): ToolDrawing {
-  const output = terminalText(tool.output ?? "");
+  const output = expandTabs(terminalOutput(tool.output ?? ""));
   return {
     title: (
       <Text wrap="wrap" color={context.colors.text}>

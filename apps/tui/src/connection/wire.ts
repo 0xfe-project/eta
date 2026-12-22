@@ -13,6 +13,7 @@ import {
   Wire as SharedWire,
 } from "@eta/client-contracts/wire";
 import { createStore } from "zustand/vanilla";
+import { cleanFrame } from "./clean";
 
 export { WireError } from "@eta/client-contracts/wire";
 export type { WireObserver } from "@eta/client-contracts/wire";
@@ -55,7 +56,11 @@ export class Wire extends SharedWire<StoreApi<WireState>> {
       ...rest,
       maxRetryMs,
       store: createStore<WireState>(initialWireState),
-      open: (events) => fromWebSocket(createSocket(url, token), events),
+      open: (events) =>
+        fromWebSocket(createSocket(url, token), {
+          ...events,
+          message: (text) => events.message(cleanFrame(text)),
+        }),
     });
   }
 

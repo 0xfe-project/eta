@@ -1,4 +1,5 @@
 import { Text, useInput, usePaste } from "ink";
+import { cleanText } from "../../connection/clean";
 import { useInputActive } from "../../extensions/react";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -55,9 +56,10 @@ export function LineInput({
     },
     { isActive },
   );
-  usePaste((text) => onChange(value + text.replace(/\r?\n|\r/g, " ")), {
-    isActive,
-  });
+  usePaste(
+    (text) => onChange(value + cleanText(text.replace(/\r\n?|\n/g, " "))),
+    { isActive },
+  );
   const shown = masked
     ? "*".repeat([...graphemes.segment(value)].length)
     : value;

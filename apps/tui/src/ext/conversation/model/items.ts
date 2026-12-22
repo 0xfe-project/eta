@@ -1,7 +1,6 @@
 import type {
   AgentMessage,
   AgentView,
-  AttachmentView,
   ConversationKind,
   LogBlock,
   MemberView,
@@ -25,9 +24,11 @@ import {
 } from "@eta/client-contracts";
 import { translatorFor } from "../../../i18n/messages";
 import { feedMessages } from "../feed/messages";
+import { attachmentsOf } from "./attachments";
 import { pasteBlocksOf } from "./paste-blocks";
 import { foldSteps } from "./steps";
 import { RUNNING_STATUSES } from "./timeline";
+import { voiceOf } from "./voices";
 
 /** What the TUI holds of one member session's run in flight. */
 export interface SessionLive {
@@ -199,7 +200,18 @@ function isLegacyCaptainDispatch(row: MessageView): boolean {
   );
 }
 
+function isHidden(row: MessageView): boolean {
+  return (
+    isCaptainOutcome(row) ||
+    isWatchWake(row) ||
+    isCaptainReview(row) ||
+    row.data.event === "task_draft_decided" ||
+    row.data.event === "routine_draft_decided"
+  );
+}
+
 function rowItems(context: Context, row: MessageView): TranscriptItem[] {
+  if (isHidden(row)) return [];
   switch (row.kind) {
     case "system":
       return [notice(row.id, systemText(context, row))];
@@ -207,35 +219,29 @@ function rowItems(context: Context, row: MessageView): TranscriptItem[] {
       return [notice(row.id, taskDraftText(context, row))];
     case "task_card":
       return [notice(row.id, taskCardText(context, row))];
-    case "routine_draft": {
-      const name = typeof row.data.name === "string" ? row.data.name : "";
-      const when =
-        typeof row.data.scheduleText === "string" && row.data.scheduleText
-          ? ` (${row.data.scheduleText})`
-          : "";
-      const state = row.data.discarded === true ? " [discarded]" : "";
-      return [notice(row.id, `Automation draft: ${name}${when}${state}`)];
-    }
-    case "routine_card": {
-      const name = typeof row.data.name === "string" ? row.data.name : "";
-      const state =
-        row.data.deleted === true
-          ? " [deleted]"
-          : row.data.enabled === false
-            ? " [paused]"
-            : "";
-      return [notice(row.id, `Automation: ${name}${state}`)];
-    }
+    case "routine_draft":
+      return [notice(row.id, routineDraftText(context, row))];
+    case "routine_card":
+      return [notice(row.id, routineCardText(context, row))];
     case "message":
     case "mention":
       if (row.author === "user") return userItems(context, row);
       if (row.author === "agent") return replyItems(context, row);
       if (isLegacyCaptainDispatch(row))
         return [notice(row.id, taskCardText(context, row))];
-      // A message the host or Captain wrote into the conversation, among them what Captain is told
-      // about its proposals and its review prompt: Captain's context, not drawn here.
-      return [];
+      return otherItems(context, row);
   }
+}
+
+function otherItems(context: Context, row: MessageView): TranscriptItem[] {
+  if (
+    row.author === "captain" &&
+    (row.status !== "done" || savedSteps(row).length > 0)
+  )
+    return replyItems(context, row);
+  const voice = voiceOf(row, context.input.agents, context.t);
+  if (voice !== undefined) return [voice];
+  return row.text === "" ? [] : [notice(row.id, row.text)];
 }
 
 function notice(
@@ -272,15 +278,6 @@ function userItems(context: Context, row: MessageView): TranscriptItem[] {
     items.push(notice(`${row.id}:joined`, t("joined", { names })));
   }
   return items;
-}
-
-/** The files a message came with; an entry without an id and a name is not one. */
-function attachmentsOf(data: Record<string, unknown>): AttachmentView[] {
-  if (!Array.isArray(data.attachments)) return [];
-  return (data.attachments as (Partial<AttachmentView> | null)[]).filter(
-    (file): file is AttachmentView =>
-      typeof file?.id === "string" && typeof file.name === "string",
-  );
 }
 
 function replyItems(context: Context, row: MessageView): TranscriptItem[] {
@@ -381,6 +378,9 @@ function finishedItems(row: MessageView): TranscriptItem[] {
       text: row.text,
       streaming: false,
     });
+  const attachments = attachmentsOf(row.data);
+  if (attachments.length > 0)
+    items.push({ kind: "files", key: `${row.id}:files`, attachments });
   if (row.status === "stopped")
     items.push({
       kind: "outcome",
@@ -509,9 +509,42 @@ function taskDraftText(context: Context, row: MessageView): string {
   );
 }
 
+function routineName(context: Context, row: MessageView): string {
+  const name = typeof row.data.name === "string" ? row.data.name : "";
+  const schedule = row.data.scheduleText;
+  return typeof schedule === "string" && schedule !== ""
+    ? context.t("routineNamed", { name, schedule })
+    : name;
+}
+
+function routineDraftText(context: Context, row: MessageView): string {
+  return context.t(
+    row.data.discarded === true ? "routineDraftDiscarded" : "routineDraft",
+    { name: routineName(context, row) },
+  );
+}
+
+function routineCardText(context: Context, row: MessageView): string {
+  const name = typeof row.data.name === "string" ? row.data.name : "";
+  const state =
+    row.data.deleted === true
+      ? "routineCardDeleted"
+      : row.data.enabled === false
+        ? "routineCardPaused"
+        : "routineCard";
+  return context.t(state, { name });
+}
+
 const LEGACY_DISPATCH_TEXT = /^Dispatched task "(.+)" to .+\.$/;
 
 function taskCardText(context: Context, row: MessageView): string {
+  const card = liveTaskCardText(context, row);
+  return row.data.deleted === true
+    ? context.t("taskCardDeleted", { card })
+    : card;
+}
+
+function liveTaskCardText(context: Context, row: MessageView): string {
   const number =
     typeof row.data.number === "number"
       ? row.data.number

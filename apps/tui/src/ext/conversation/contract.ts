@@ -72,6 +72,21 @@ export type TranscriptItem =
       agentId: string;
       members: readonly string[];
     }
+  /**
+   * What someone other than the user or a member's reply wrote: a chat platform's sender, another
+   * group, Captain. `source` is where it came from; `markdown` when the text is drawn as markdown.
+   */
+  | {
+      kind: "voice";
+      key: string;
+      name: string;
+      source: string | undefined;
+      text: string;
+      markdown: boolean;
+      attachments: AttachmentView[];
+    }
+  /** The files a row of an agent's or Captain's carries, after its words. */
+  | { kind: "files"; key: string; attachments: AttachmentView[] }
   | ThinkingItem
   | TextItem
   | ToolItem

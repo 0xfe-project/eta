@@ -1008,7 +1008,7 @@ describe("a task row", () => {
     });
   });
 
-  it("renders Captain task_card and legacy dispatch rows cleanly and ignores non-dispatch Captain messages", () => {
+  it("renders Captain task_card and legacy dispatch rows cleanly and draws what else Captain says", () => {
     const captainCard = row({
       kind: "task_card",
       author: "captain",
@@ -1100,6 +1100,15 @@ describe("a task row", () => {
         key: legacyBare.id,
         tone: "muted",
         text: "Task #14",
+      },
+      {
+        kind: "voice",
+        key: nonDispatch.id,
+        name: "Captain",
+        source: undefined,
+        text: "Please discuss the release.",
+        markdown: true,
+        attachments: [],
       },
     ]);
     expect(
@@ -1215,5 +1224,133 @@ describe("keys", () => {
     const blocks = out.filter((item) => item.kind === "text");
     expect(blocks).toHaveLength(2);
     expect(blocks[0]!.key).not.toBe(blocks[1]!.key);
+  });
+});
+
+const file = (id: string, name: string, size = 1024) => ({
+  id,
+  name,
+  contentType: "text/plain",
+  size,
+});
+
+const sent = (text: string, attachments: unknown[]) =>
+  reply({ text, data: { attachments } });
+
+describe("files an agent sends", () => {
+  it("follow the words, in order", () => {
+    const r = sent("the chart", [file("a", "chart.png"), file("b", "n.txt")]);
+    expect(items({ rows: [r] })).toEqual([
+      {
+        kind: "text",
+        key: `${r.id}:text`,
+        text: "the chart",
+        streaming: false,
+      },
+      {
+        kind: "files",
+        key: `${r.id}:files`,
+        attachments: [file("a", "chart.png"), file("b", "n.txt")],
+      },
+    ]);
+  });
+
+  it("are listed when there is no caption", () => {
+    const r = sent("", [file("a", "chart.png")]);
+    expect(items({ rows: [r] })).toMatchObject([{ kind: "files" }]);
+  });
+
+  it("skip entries without an id or a name, and draw nothing for only such ones", () => {
+    const r = sent("x", [
+      { name: "no-id" },
+      null,
+      { id: "z" },
+      file("a", "ok"),
+    ]);
+    expect(items({ rows: [r] })[1]).toMatchObject({
+      attachments: [{ name: "ok" }],
+    });
+    expect(items({ rows: [sent("", [{ name: "no-id" }])] })).toEqual([]);
+  });
+
+  it("are not listed while the reply is still running", () => {
+    const r = reply({
+      status: "working",
+      data: { attachments: [file("a", "chart.png")] },
+    });
+    expect(items({ rows: [r] }).map((item) => item.kind)).toEqual(["notice"]);
+  });
+
+  it("sit in the author's frame in a group", () => {
+    const r = sent("", [file("a", "chart.png")]);
+    expect(
+      items({
+        rows: [r],
+        members: [
+          { agentId: ADA.id, sessionId: null, lastSeq: 0, status: "idle" },
+          { agentId: BEN.id, sessionId: null, lastSeq: 0, status: "idle" },
+        ],
+      }).map((item) => item.key),
+    ).toEqual([`${r.id}:author`, `${r.id}:files`]);
+  });
+});
+
+const routine = (kind: "routine_draft" | "routine_card", data: object) =>
+  reply({ kind, data: data as Record<string, unknown> });
+
+describe("automation and task rows", () => {
+  const cases = [
+    [
+      "routine_draft",
+      { name: "Daily" },
+      "Automation draft: Daily",
+      "定时任务草稿：Daily",
+    ],
+    [
+      "routine_draft",
+      { name: "Daily", scheduleText: "9am" },
+      "Automation draft: Daily (9am)",
+      "定时任务草稿：Daily（9am）",
+    ],
+    [
+      "routine_draft",
+      { name: "Daily", scheduleText: "9am", discarded: true },
+      "Automation draft: Daily (9am) (discarded)",
+      "定时任务草稿：Daily（9am）（已丢弃）",
+    ],
+    ["routine_card", { name: "Daily" }, "Automation: Daily", "定时任务：Daily"],
+    [
+      "routine_card",
+      { name: "Daily", deleted: true, enabled: false },
+      "Automation: Daily (deleted)",
+      "定时任务：Daily（已删除）",
+    ],
+    [
+      "routine_card",
+      { name: "Daily", enabled: false },
+      "Automation: Daily (paused)",
+      "定时任务：Daily（已暂停）",
+    ],
+  ] as const;
+  it.each(cases)("%s %j", (kind, data, en, zh) => {
+    expect(items({ rows: [routine(kind, data)] })).toMatchObject([
+      { text: en },
+    ]);
+    expect(items({ rows: [routine(kind, data)], locale: "zh" })).toMatchObject([
+      { text: zh },
+    ]);
+  });
+
+  it("says a deleted task's card is deleted", () => {
+    const card = reply({
+      kind: "task_card",
+      data: { number: 3, title: "Ship", deleted: true },
+    });
+    expect(items({ rows: [card] })).toMatchObject([
+      { text: "Task #3: Ship (deleted)" },
+    ]);
+    expect(items({ rows: [card], locale: "zh" })).toMatchObject([
+      { text: "任务 #3：Ship（已删除）" },
+    ]);
   });
 });

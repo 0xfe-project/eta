@@ -8,7 +8,6 @@ import type {
   RenderOptions,
   TranscriptItem,
 } from "../../src/ext/conversation/contract";
-import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
 import stringWidth from "string-width";
 import { describe, expect, it, vi } from "vitest";
@@ -141,16 +140,6 @@ describe("command", () => {
     );
     expect(drawn.plain).toEqual(["… $ build", "  compiling", "  linking"]);
     expect(drawn.source).toBe("build\ncompiling\nlinking");
-  });
-
-  it("strips terminal colours from the output", () => {
-    const drawn = draw(
-      toolItem(
-        block({ command: "x" }, { output: "\u001B[31mred\u001B[0m plain" }),
-      ),
-    );
-    expect(drawn.plain).toEqual(["✓ $ x", "  red plain"]);
-    expect(drawn.source).toBe("x\nred plain");
   });
 
   it("folds a long finished output to its first previewLines lines and counts the rest", () => {
@@ -550,92 +539,5 @@ describe("long outputs, folded", () => {
       "  line 3",
       "  … 2 more lines",
     ]);
-  });
-});
-
-describe("what a program printed, as text", () => {
-  const ESC_ = "\u001B";
-  const BEL = "\u0007";
-  const ST = `${ESC_}\\`;
-
-  it("drops a sequence ended by ST without the words after it", () => {
-    const output = `A${ESC_}]52;c;Zm9v${ST}B${ESC_}cC middle E${ESC_}]52;c;YmFy${BEL}F`;
-    const drawn = draw(toolItem(block({ command: "x" }, { output })));
-    expect(drawn.plain).toEqual(["✓ $ x", "  ABC middle EF"]);
-    expect(drawn.source).toBe("x\nABC middle EF");
-  });
-
-  it("keeps a link's words and drops the link codes around them", () => {
-    const output = `see ${ESC_}]8;;https://x.dev${ST}the docs${ESC_}]8;;${ST} now`;
-    const drawn = draw(toolItem(block({ command: "x" }, { output })));
-    expect(drawn.plain).toEqual(["✓ $ x", "  see the docs now"]);
-  });
-
-  it("drops C1 controls and the sequences they start, keeping the words", () => {
-    const output = `F\u009B31mG\u009D0;title\u009CH\u0085I`;
-    const drawn = draw(toolItem(block({ command: "x" }, { output })));
-    expect(drawn.plain).toEqual(["✓ $ x", "  FGHI"]);
-    expect(drawn.lines.join("")).not.toContain("\u001B[31m");
-  });
-
-  it("drops a sequence that is never ended, keeping the words after its opening", () => {
-    const output = `ok ${ESC_}]0;half`;
-    const drawn = draw(toolItem(block({ command: "x" }, { output })));
-    expect(drawn.plain).toEqual(["✓ $ x", "  ok 0;half"]);
-  });
-
-  it("keeps the lines after a sequence that is never ended, past colour codes, up to a later BEL", () => {
-    const output = `A${ESC_}]8;;http://x${ESC_}[31m red ${ESC_}[0m\nline2 important\nline3${BEL}B`;
-    const drawn = draw(toolItem(block({ command: "x" }, { output })));
-    expect(drawn.plain).toEqual([
-      "✓ $ x",
-      "  A8;;http://x red",
-      "  line2 important",
-      "  line3B",
-    ]);
-    expect(drawn.source).toBe("x\nA8;;http://x red \nline2 important\nline3B");
-  });
-
-  it("keeps the lines after a sequence that is never ended on its line, up to a later BEL", () => {
-    const output = `A${ESC_}]8;;http://x\nline2\nline3${BEL}B`;
-    const drawn = draw(toolItem(block({ command: "x" }, { output })));
-    expect(drawn.plain).toEqual([
-      "✓ $ x",
-      "  A8;;http://x",
-      "  line2",
-      "  line3B",
-    ]);
-  });
-
-  it("drops lone control characters from the lines and from what is copied", () => {
-    const output = `a${BEL}b\u0008c\u0085d\u007Fe\u000Bf\u000Cg\u0000h`;
-    const drawn = draw(toolItem(block({ command: "x" }, { output })));
-    expect(drawn.plain).toEqual(["✓ $ x", "  abcdefgh"]);
-    expect(drawn.source).toBe("x\nabcdefgh");
-  });
-
-  describe("built to be slow", () => {
-    // 160 KB on one line. Linear work draws it in a few hundred milliseconds; work that grows with
-    // the square of the length takes seconds already at 40 KB. CPU time rather than the clock, so
-    // test files running alongside slow the count down little.
-    const BOUND_MS = 1000;
-    const n = 80_000;
-    const timed = (output: string) => {
-      draw(toolItem(block({ command: "x" }, { output: output.slice(0, 100) })));
-      const before = process.cpuUsage();
-      const drawn = draw(toolItem(block({ command: "x" }, { output })));
-      const spent = process.cpuUsage(before);
-      return { drawn, ms: (spent.user + spent.system) / 1000 };
-    };
-
-    it.each([
-      ["DCS openers that never end", "\u0090a"],
-      ["OSC openers that never end", "\u009Da"],
-      ["ESC ] openers that never end", `${ESC_}]a`],
-    ])("draws %s within the bound, keeping the words", (_name, unit) => {
-      const { drawn, ms } = timed(unit.repeat(n));
-      expect(ms).toBeLessThan(BOUND_MS);
-      expect(drawn.source).toBe(`x\n${"a".repeat(n)}`);
-    });
   });
 });

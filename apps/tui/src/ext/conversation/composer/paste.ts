@@ -1,6 +1,7 @@
 /** Pasting into the composer: folding long pastes, and expanding them again for sending. */
 import type { PasteRange } from "../contract";
 import type { ComposerState, Draft } from "./state";
+import { cleanText } from "../../../connection/clean";
 import { insertText } from "./editing";
 import { replaceRange } from "./state";
 
@@ -8,7 +9,7 @@ import { replaceRange } from "./state";
 export const LONG_PASTE = { lines: 5, chars: 800 };
 
 export function normalizePaste(text: string): string {
-  return text.replace(/\r\n?/g, "\n");
+  return cleanText(text.replace(/\r\n?/g, "\n"));
 }
 
 function lineCount(text: string): number {

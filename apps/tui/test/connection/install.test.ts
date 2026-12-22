@@ -47,3 +47,23 @@ describe("installService", () => {
     expect(result.ok).toBe(true);
   }, 60_000);
 });
+
+describe("what install-service printed", () => {
+  it("reads as a terminal shows it, with no control sequence left", async () => {
+    const program = await fakeInstaller();
+    const result = await installService({
+      program,
+      env: env({
+        FAKE_OUT: "10%\r\u001B[32m100%\u001B[0m\u001B]52;c;eA==\u0007!\u202E",
+        FAKE_EXIT: "1",
+      }),
+      localUrl: `http://127.0.0.1:${await closedPort()}`,
+      runMs: 30_000,
+      upMs: 1_000,
+      probeTimeoutMs: 500,
+    });
+    expect(result.output).toContain("\n100%!\uFFFD");
+    for (const control of ["\u001B", "\u0007", "\u202E"])
+      expect(result.output).not.toContain(control);
+  });
+});

@@ -356,3 +356,27 @@ describe("readTokenFile", () => {
     expect(await readTokenFile(dir)).toBeUndefined();
   });
 });
+
+describe("what the host's answer carries to the screen", () => {
+  it("has no control sequence in the token file it names, or in a detail", () => {
+    const answer = parseRunning(
+      JSON.stringify({
+        address: "http://127.0.0.1:1",
+        tokenFile: "/t/\u001B]52;c;eA==\u0007f\u202E",
+      }),
+    );
+    expect(answer.result === "found" && answer.host.tokenFile).toBe(
+      "/t/␛]52;c;eA==␇f�",
+    );
+    for (const stdout of [
+      "not json \u001B]0;x\u0007",
+      "[1,\u202E2]",
+      '{"address":7,"x":"\u007F"}',
+    ]) {
+      const unknown = parseRunning(stdout);
+      expect(unknown.result === "unknown" && unknown.detail).not.toMatch(
+        /[\p{Cc}\u202A-\u202E]/u,
+      );
+    }
+  });
+});

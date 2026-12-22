@@ -73,7 +73,10 @@ function stretchesOf(text: string, pastes: readonly PasteRange[]): Stretch[] {
   return stretches;
 }
 
-function attachmentLine(file: AttachmentView, context: DrawContext): ReactNode {
+export function attachmentLine(
+  file: AttachmentView,
+  context: DrawContext,
+): ReactNode {
   return (
     <Text key={`file-${file.id}`} wrap="wrap" color={context.colors.muted}>
       {`${context.t("file")} ${file.name} · ${formatSize(file.size)}`}
