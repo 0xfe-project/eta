@@ -15,12 +15,17 @@ import type { ViewStyle } from "nsh";
 import type { Outgoing } from "../shared/composer-draft";
 import type { EditorStyle } from "../shared/editor-skin-types";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
-import { DOC_NODES, isBlankDoc } from "@eta/client-contracts/composer-doc";
+import {
+  DOC_NODES,
+  docText,
+  isBlankDoc,
+} from "@eta/client-contracts/composer-doc";
 import {
   composerTarget,
   mentionLabel,
 } from "@eta/client-contracts/composer-target";
-import { computed, effect, Keyboard, signal, untracked } from "nsh";
+import { computed, effect, Keyboard, signal, untracked, View } from "nsh";
+import { focus } from "nsh/base";
 import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
 import { conversationsApi } from "../api/domains/conversations";
 import { projectsApi } from "../api/domains/projects";
@@ -36,6 +41,7 @@ import {
   serialize,
   submitKeys,
 } from "../components/eta-editor";
+import { space } from "../components/tokens";
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
 import {
@@ -53,6 +59,7 @@ import {
   waitsForOf,
 } from "../shared/outbox";
 import { EditorSurfaceSkin } from "./editor-skin";
+import { NextLineHint, nextLineKeys, nextLineReserve } from "./next-line";
 
 export { openComposerDraft, retryOutgoing };
 
@@ -200,6 +207,7 @@ export function createChatInput(options: ChatInputOptions) {
     );
   }
 
+  const lineKeys = nextLineKeys({ accept: () => acceptNextLine() });
   const editor = chatText.createEditor({
     doc: untracked(() => store.doc()),
     plugins: [
@@ -208,6 +216,7 @@ export function createChatInput(options: ChatInputOptions) {
         escape: () =>
           options.writing() && out.state().blank ? stopConversation : undefined,
       }),
+      lineKeys.plugin,
       mention({
         members: options.group()
           ? () =>
@@ -239,6 +248,61 @@ export function createChatInput(options: ChatInputOptions) {
   const text = computed(() => {
     editor.revision();
     return out.text();
+  });
+
+  /** The sentence last sent, so the same hint stays hidden until a different one arrives. */
+  const hiddenLine = signal("");
+  const offered = () => {
+    const raw = host.section<{ text?: unknown }>(
+      `conversations.${conversationId}`,
+      "nextLine",
+    );
+    const sentence = typeof raw?.text === "string" ? raw.text.trim() : "";
+    if (!sentence || sentence === hiddenLine()) return "";
+    const enabled = host.section<{ enabled?: boolean }>(
+      "conversations",
+      "nextLine",
+    );
+    if (enabled?.enabled === false) return "";
+    return sentence;
+  };
+  /** Ghost text: a strictly empty draft, not composing, and the field can be typed in. */
+  const ghost = computed(() => {
+    editor.revision();
+    if (editor.composing() || options.blocked() || options.offline()) return "";
+    if (docText(editor.doc()) !== "") return "";
+    return offered();
+  });
+  function acceptNextLine() {
+    const sentence = ghost();
+    if (!sentence) return;
+    const nodes =
+      chatText.read({ text: sentence, mentions: mentionRefs() }).content ?? [];
+    editor.insert(nodes);
+    editor.session.run(focus("end"));
+    editor.focus();
+  }
+  lineKeys.follow(ghost);
+  let drafted = false;
+  effect(() => {
+    editor.revision();
+    const empty = docText(editor.doc()) === "";
+    if (empty) {
+      drafted = false;
+      return;
+    }
+    if (drafted) return;
+    drafted = true;
+    void host
+      .call(
+        "conversations",
+        "invalidateNextLine",
+        { conversationId },
+        {
+          silent: true,
+        },
+      )
+      .catch(() => undefined);
   });
 
   const target = computed(
@@ -413,8 +477,24 @@ export function createChatInput(options: ChatInputOptions) {
         }),
       ],
     });
+    const offeredLine = offered();
+    // Hide this sentence only when it is what was sent. Other words leave it for the empty draft.
+    const sentTheLine = offeredLine !== "" && sent.text.trim() === offeredLine;
+    if (sentTheLine) hiddenLine.set(offeredLine);
     editor.clear();
     drafts.flush();
+    if (sentTheLine) {
+      void host
+        .call(
+          "conversations",
+          "consumeNextLine",
+          { conversationId },
+          {
+            silent: true,
+          },
+        )
+        .catch(() => undefined);
+    }
     flush();
     editor.focus();
   }
@@ -480,6 +560,8 @@ export function createChatInput(options: ChatInputOptions) {
     removeOutgoing,
     toggleRecipient,
     setStickyEveryone,
+    ghost,
+    acceptNextLine,
   };
 }
 
@@ -500,21 +582,39 @@ export function ChatInputField(props: {
   inputAccessoryViewID?: string;
   style?: ViewStyle;
 }) {
+  const base = props.padding ?? {
+    top: space[8],
+    bottom: space[8],
+    left: space[8],
+    right: space[8],
+  };
+  const sentence = () => (props.editable ? props.controller.ghost() : "");
+  // The sentence is the placeholder, on the caret. The chip sits in the spare room at the end.
+  const pad = () =>
+    sentence() === "" ? base : { ...base, right: base.right + nextLineReserve };
   return (
     <EditorSurfaceSkin surface={props.surface}>
-      <chatText.Editor
-        editor={props.controller.editor}
-        testID={props.testID}
-        label={props.label ?? uiText("message")}
-        placeholder={props.placeholder}
-        editable={props.editable}
-        autoFocus={props.autoFocus}
-        maxHeight={props.maxHeight}
-        minHeight={props.minHeight}
-        padding={props.padding}
-        inputAccessoryViewID={props.inputAccessoryViewID}
-        style={props.style}
-      />
+      <View style={{ position: "relative", ...props.style }}>
+        <chatText.Editor
+          editor={props.controller.editor}
+          testID={props.testID}
+          label={props.label ?? uiText("message")}
+          placeholder={sentence() || props.placeholder}
+          editable={props.editable}
+          autoFocus={props.autoFocus}
+          maxHeight={props.maxHeight}
+          minHeight={props.minHeight}
+          padding={pad()}
+          inputAccessoryViewID={props.inputAccessoryViewID}
+          style={props.style?.flex === undefined ? undefined : { flex: 1 }}
+        />
+        <If when={sentence() !== ""}>
+          <NextLineHint
+            padTop={pad().top}
+            onFill={() => props.controller.acceptNextLine()}
+          />
+        </If>
+      </View>
     </EditorSurfaceSkin>
   );
 }

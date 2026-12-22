@@ -769,4 +769,10 @@ export const chatMessages = {
   watchStopLabel: ["Stop trigger: {{summary}}", "停止触发器：{{summary}}"],
   watchExpand: ["Expand", "展开"],
   watchCollapse: ["Collapse", "收起"],
+  nextLine: ["Suggest the next line", "预测下一句"],
+  nextLineHint: [
+    "After a reply, show a sentence on the empty draft. Tab or Fill writes it in and does not send.",
+    "回复结束后，在空草稿上显示下一句。Tab 或「填入」只写入草稿，不发送。",
+  ],
+  nextLineFill: ["Fill", "填入"],
 } as const;
