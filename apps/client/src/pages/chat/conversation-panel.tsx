@@ -10,6 +10,7 @@ import type { Signal } from "nsh";
 import type { Layout } from "../../components";
 import type { ArtifactFilters } from "./artifacts/filter";
 import { effect, View } from "nsh";
+import { CaptainAvatarControls } from "../../app/captain-avatar";
 import { CaptainModelControls } from "../../app/captain-model";
 import {
   Caption,
@@ -289,6 +290,9 @@ export function ConversationPanel(props: {
                       else={
                         <SmoothScroll style={grow} scrollbar={false}>
                           <If when={props.captain && panel() === "Context"}>
+                            <CaptainAvatarControls
+                              phone={props.layout === "phone"}
+                            />
                             <CaptainModelControls />
                             <View
                               style={{
