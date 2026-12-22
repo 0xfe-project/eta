@@ -5,7 +5,7 @@ Chat header, message stream, decision cards, jump bar, and live/historical execu
 ## Sub-features
 
 - `chat-header`: title, shortened project path chip (`next-chat-header-path`), zero-idle-footprint group routines pill (`next-chat-routines-pill` / `legacy-chat-routines-pill`, returning `null` / `0px` when `groupRoutines.length === 0` or in Captain DM, opening Toggle / Run now / Open in Automations popover), and right-sidebar toggle (`next-chat-rail-toggle`). No new right-sidebar tab and no watch-to-routine conversion UI.
-- `message-stream`: virtualized `NextMessageStream`, older-history paging, and hover-revealed Copy/Share/Retry bottom bars (native `Share` on messages and code blocks with `anchor` popover when `Share.available()` is true).
+- `message-stream`: virtualized `NextMessageStream`, older-history paging, reply-attached live watch trigger (`NextReplyWatches` / `ReplyWatches`, bound via `task_watch.turn_message_id` / `ConversationWatchView.turnMessageId`, `0px` when idle, opening an upward `Background Triggers` popover with per-item hover Stop via `conversations.cancelWatch` while keeping the composer watch strip), and hover-revealed Copy/Share/Retry bottom bars (native `Share` on messages and code blocks with `anchor` popover when `Share.available()` is true).
 - `decision-cards`: inline `ask_user`, Captain proposals (keeping `captain_proposal` `create_routine` read-compat), `task_draft` confirm/discard, `routine_draft` / `routine_card` with compact Dry-Run `<PipelineSpine />` and Edit (`RuleConfigView` / `RoutineEditor` `draftConfirm`) / Confirm / Discard, and `NextPendingJumpBar` (`rd:<id>`).
 - `rich-cards`: inline artifact cards/trays, grouped `send_file` image media galleries/lightboxes, native Markdown UI blocks (`plot`, `diff`, `metrics`/`cards` with `onDraft`, `:::tabs` / `:::tab[Label]`), `show_html` WebView escape hatch (with historical `show_widget` compatibility), clickable `routine_report` delivery rows (`next-routine-report-row` / `legacy-routine-report-row` deep-linking `/automations/<routineId>?run=<runId>`), and centered system notices.
 - `process-modal`: live process window plus `NextProcessModal` (`next-process-timing` bar, continuous trajectory steps, tool outputs).
@@ -18,6 +18,7 @@ Select any conversation or Captain chat. Send a prompt, hover a completed messag
 
 ```sh
 bun run --cwd apps/client test test/next-chat-stack3.test.tsx
+bun run --cwd apps/client test test/active-watches.test.ts test/next-reply-watches.test.tsx test/legacy-reply-watches.test.tsx
 bun run --cwd apps/client test test/next-chat-automations-presence.test.tsx test/legacy-chat-automations-presence.test.tsx test/system-notices.test.tsx
 bun run --cwd apps/client test test/next-process.test.tsx
 bun run --cwd apps/client test test/next-media-gallery.test.tsx

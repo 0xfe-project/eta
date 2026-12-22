@@ -1749,6 +1749,7 @@ export function createProduct(options: {
     probe: watchProbe,
     poke: () => later.watchScheduler?.poke(),
     conversations,
+    timeline,
     agents,
     projects,
     events: watchEvents,

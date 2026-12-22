@@ -5,6 +5,7 @@ import type {
   CaptainOperationView,
   ChannelMessageMark,
   ChannelView,
+  ConversationWatchView,
   InteractionView,
   MemberView,
   MessageView,
@@ -66,6 +67,7 @@ import {
   useAttachmentPictures,
 } from "../../../services/pictures";
 import { ProcessDetails } from "../../../services/process-detail";
+import { groupWatchesByTurnMessageId } from "../../../shared/active-watches";
 import { chatMaxWidth } from "../../../shared/appearance-types";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { reviewItemsOf } from "../../../shared/captain-review";
@@ -166,6 +168,7 @@ import {
   NextProcessWindow,
   NextSpinner,
 } from "./process-step";
+import { NextReplyWatches } from "./reply-watches";
 import { NextWidgetCard } from "./widget-card";
 
 // design-value: concept v73 .att-tile fixed height is 102px for equal-height horizontal cards
@@ -181,6 +184,7 @@ const userBubbleMaxWidth = "80%";
 // Height (px) of the live process scroll window, matching legacy ProcessWindow.
 const EMPTY_RECIPIENTS: string[] = [];
 const EMPTY_ADDITIONS: MessageView[] = [];
+const EMPTY_WATCHES: readonly ConversationWatchView[] = [];
 const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
 const noticeMaxWidth = 560;
@@ -1156,6 +1160,7 @@ function AgentMessageRow(props: {
   attachments: ResolvedAttachment[];
   mediaMessages?: readonly MessageView[];
   routineMessages?: readonly MessageView[];
+  watches?: readonly ConversationWatchView[];
   questions: InteractionView[];
   isCardHighlighted?: (cardKey: string) => boolean;
   highlightedMessage?: boolean;
@@ -2126,6 +2131,14 @@ function AgentMessageRow(props: {
         </View>
       </If>
 
+      <If when={(props.watches?.length ?? 0) > 0}>
+        <NextReplyWatches
+          conversationId={props.message.conversationId}
+          messageId={props.message.id}
+          watches={props.watches ?? EMPTY_WATCHES}
+        />
+      </If>
+
       <If when={showBottomActions()}>
         <View
           testID={`next-agent-actions-${props.message.id}`}
@@ -2133,7 +2146,9 @@ function AgentMessageRow(props: {
             ...messageActionBarStyle(actionsRevealed()),
             justifyContent: "flex-start",
             marginTop:
-              props.attachments.length > 0 || mediaPictures().length > 0
+              props.attachments.length > 0 ||
+              mediaPictures().length > 0 ||
+              (props.watches?.length ?? 0) > 0
                 ? 0
                 : -space[4],
           }}
@@ -2592,6 +2607,17 @@ export function NextMessageStream(props: {
       );
     }
     return grouped;
+  });
+
+  const watchesByTurnId = computed(() => {
+    const convId = props.conversationId;
+    if (!convId) return new Map<string, ConversationWatchView[]>();
+    const active =
+      host.section<readonly ConversationWatchView[]>(
+        `conversations.${convId}`,
+        "watches",
+      ) ?? EMPTY_WATCHES;
+    return groupWatchesByTurnMessageId(active);
   });
 
   const streamModel = computed(() => {
@@ -3301,6 +3327,10 @@ export function NextMessageStream(props: {
                                             m.kind === "routine_draft" ||
                                             m.kind === "routine_card",
                                         )}
+                                        watches={
+                                          watchesByTurnId().get(msg().id) ??
+                                          EMPTY_WATCHES
+                                        }
                                         questions={
                                           questionsByReplyId().get(msg().id) ??
                                           []

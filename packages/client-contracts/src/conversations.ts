@@ -8,6 +8,8 @@ export type ConversationWatchMode = "timer" | "declarative" | "esm" | "event";
 export interface ConversationWatchView {
   id: string;
   agentId: string;
+  /** The agent reply message in this conversation that created the watch, if known. */
+  turnMessageId: string | null;
   mode: ConversationWatchMode;
   summary: string;
   phaseLabel: string | null;

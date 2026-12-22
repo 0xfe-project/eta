@@ -2,6 +2,8 @@ import type { ConversationWatchView } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
 import {
   formatWatchDuration,
+  groupWatchesByTurnMessageId,
+  replyWatchesTriggerText,
   watchRowCountdownText,
   watchSummaryHeaderText,
 } from "../src/shared/active-watches";
@@ -9,6 +11,7 @@ import {
 const baseWatch: ConversationWatchView = {
   id: "w-1",
   agentId: "a-1",
+  turnMessageId: null,
   mode: "timer",
   summary: "Check staging",
   phaseLabel: "wake at 12:00",
@@ -78,4 +81,26 @@ test("computes collapsed summary header from soonest watch", () => {
       1_000_000,
     ),
   ).toBe("2 active waits · due now");
+});
+
+test("formats reply trigger labels and groups watches by turnMessageId newest-first", () => {
+  expect(replyWatchesTriggerText(1)).toBe("1 trigger running");
+  expect(replyWatchesTriggerText(3)).toBe("3 triggers running");
+
+  const watches: ConversationWatchView[] = [
+    { ...baseWatch, id: "w-unattached", turnMessageId: null, createdAt: 500 },
+    { ...baseWatch, id: "w-1", turnMessageId: "reply-1", createdAt: 1000 },
+    { ...baseWatch, id: "w-2", turnMessageId: "reply-1", createdAt: 2000 },
+    { ...baseWatch, id: "w-3", turnMessageId: "reply-1", createdAt: 3000 },
+    { ...baseWatch, id: "w-other", turnMessageId: "reply-2", createdAt: 1500 },
+  ];
+
+  const grouped = groupWatchesByTurnMessageId(watches);
+  expect([...grouped.keys()]).toEqual(["reply-1", "reply-2"]);
+  expect(grouped.get("reply-1")?.map((w) => w.id)).toEqual([
+    "w-3",
+    "w-2",
+    "w-1",
+  ]);
+  expect(grouped.get("reply-2")?.map((w) => w.id)).toEqual(["w-other"]);
 });

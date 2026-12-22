@@ -22,6 +22,7 @@ function makeWatch(
   return {
     id: `w-${index}`,
     agentId: index % 2 === 0 ? "fable" : "neon",
+    turnMessageId: null,
     mode,
     summary:
       index === 1

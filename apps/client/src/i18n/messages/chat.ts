@@ -760,6 +760,13 @@ export const chatMessages = {
   ],
   watchCancel: ["Cancel", "取消"],
   watchCancelLabel: ["Cancel wait: {{summary}}", "取消监听：{{summary}}"],
+  watchReplyRunningOne: ["1 trigger running", "1 个触发器运行中"],
+  watchReplyRunningMany: [
+    "{{count}} triggers running",
+    "{{count}} 个触发器运行中",
+  ],
+  watchReplyPopoverTitle: ["Background Triggers", "后台触发器"],
+  watchStopLabel: ["Stop trigger: {{summary}}", "停止触发器：{{summary}}"],
   watchExpand: ["Expand", "展开"],
   watchCollapse: ["Collapse", "收起"],
 } as const;

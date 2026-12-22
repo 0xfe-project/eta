@@ -50,6 +50,8 @@ export interface WatchRecord {
   ownerId: string;
   taskId: string | null;
   agentId: string | null;
+  /** The agent reply message in a conversation that created this watch, when applicable. */
+  turnMessageId: string | null;
   dedupeKey: string | null;
   notifyOnTimeout: boolean;
   /** The run that parked the task, when one did. */
@@ -90,6 +92,8 @@ export interface NewWatch {
   ownerId?: string | undefined;
   taskId?: string | undefined;
   agentId?: string | null | undefined;
+  /** The agent reply message in a conversation that created this watch, when applicable. */
+  turnMessageId?: string | null | undefined;
   dedupeKey?: string | null | undefined;
   notifyOnTimeout?: boolean | undefined;
   /** Active watch cap enforced atomically during creation (after dedupe replacement). */
@@ -152,6 +156,7 @@ interface Row {
   owner_id: string;
   task_id: string | null;
   agent_id: string | null;
+  turn_message_id: string | null;
   dedupe_key: string | null;
   notify_on_timeout: number;
   run_id: string | null;
@@ -184,6 +189,7 @@ const recordOf = (row: Row): WatchRecord => ({
   ownerId: row.owner_id,
   taskId: row.task_id,
   agentId: row.agent_id,
+  turnMessageId: row.turn_message_id,
   dedupeKey: row.dedupe_key,
   notifyOnTimeout: row.notify_on_timeout === 1,
   runId: row.run_id,
@@ -349,6 +355,7 @@ export class WatchStore {
       );
     const taskId = ownerKind === "task" ? ownerId : null;
     const agentId = input.agentId?.trim() || null;
+    const turnMessageId = input.turnMessageId?.trim() || null;
     if (ownerKind === "conversation" && agentId === null)
       throw new WatchError(
         "invalid",
@@ -441,11 +448,11 @@ export class WatchStore {
         this.#db
           .query(
             `INSERT INTO task_watch
-               (id, owner_kind, owner_id, task_id, agent_id, dedupe_key, notify_on_timeout,
+               (id, owner_kind, owner_id, task_id, agent_id, turn_message_id, dedupe_key, notify_on_timeout,
                 run_id, machine_id, mode, summary, handoff, spec_json, current_state,
                 phase_label, vars_json, history_json, last_effects_json, last_result_json,
                 consecutive_timeouts, head_commit, next_check_at, expires_at, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             id,
@@ -453,6 +460,7 @@ export class WatchStore {
             ownerId,
             taskId,
             agentId,
+            turnMessageId,
             dedupeKey,
             notifyOnTimeout ? 1 : 0,
             input.runId ?? null,
