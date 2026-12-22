@@ -50,6 +50,7 @@ import {
   openLinkOrPickBrowser,
 } from "../../../shared/browsers";
 import {
+  canShareArtifact,
   hostArtifactUrl,
   validateArtifactShareUrl,
 } from "../../../shared/preview-url";
@@ -110,6 +111,9 @@ export function ArtifactPreview(props: {
   const busy = signal(false);
   const copied = signal(false);
   const confirmingShare = signal(false);
+  const publicShare = computed(() =>
+    canShareArtifact(host.address()?.origin, item()?.shareUrl),
+  );
   const files = createArtifactFileSaver();
   const saveArtifactFile = files.save;
   const downloading = signal(false);
@@ -224,7 +228,7 @@ export function ArtifactPreview(props: {
   });
   async function share() {
     const number = version();
-    if (number === undefined || busy()) return;
+    if (number === undefined || busy() || !publicShare()) return;
     busy.set(true);
     const result = await host.action(() =>
       host.call<ArtifactResults["share"]>("artifacts", "share", {
@@ -502,6 +506,7 @@ export function ArtifactPreview(props: {
         hasViewer={item()?.viewer === "iframe"}
         previewReady={Boolean(url())}
         shared={Boolean(item()?.shareUrl)}
+        canShare={publicShare()}
         sharing={busy()}
         exportDisabled={
           !url() ||
@@ -546,7 +551,7 @@ export function ArtifactPreview(props: {
           />
         </View>
       </If>
-      <If when={item()?.shareUrl}>
+      <If when={publicShare() ? item()?.shareUrl : undefined}>
         {(shareUrl) => (
           <View
             style={{
@@ -721,7 +726,7 @@ export function ArtifactPreview(props: {
           empty={{ title: uiText("previewUnavailable") }}
         />
       </If>
-      <If when={confirmingShare()}>
+      <If when={publicShare() && confirmingShare()}>
         <Modal
           title={uiText("shareThisVersionPublicly")}
           phone={phone()}

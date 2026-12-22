@@ -38,6 +38,7 @@ import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
 import { settled } from "../../shared/pending";
 import { canHover } from "../../shared/pointer";
 import {
+  canShareArtifact,
   hostArtifactUrl,
   validateArtifactShareUrl,
 } from "../../shared/preview-url";
@@ -256,6 +257,9 @@ export function ArtifactPreviewModal(props: {
   const latestNumber = computed(() => state().latestNumber);
   const version = computed(() => state().version);
   const item = computed(() => state().entry);
+  const publicShare = computed(() =>
+    canShareArtifact(host.address()?.origin, item()?.shareUrl),
+  );
   const hasViewer = computed(() => state().hasViewer);
   const isDownloadOnly = computed(() => state().isDownloadOnly);
   const hasNoVersion = computed(() => state().hasNoVersion);
@@ -385,7 +389,7 @@ export function ArtifactPreviewModal(props: {
 
   async function share() {
     const number = version();
-    if (number === undefined || busy()) return;
+    if (number === undefined || busy() || !publicShare()) return;
     busy.set(true);
     const result = await host.action(() =>
       host.call<ArtifactResults["share"]>("artifacts", "share", {
@@ -697,7 +701,7 @@ export function ArtifactPreviewModal(props: {
         </View>
       </If>
 
-      <If when={item()?.shareUrl}>
+      <If when={publicShare() ? item()?.shareUrl : undefined}>
         {(shareUrl) => (
           <View
             testID="next-artifact-share-banner"
@@ -945,7 +949,7 @@ export function ArtifactPreviewModal(props: {
         </If>
       </View>
 
-      <If when={confirmingShare()}>
+      <If when={publicShare() && confirmingShare()}>
         <Modal
           testID="next-artifact-share-confirm"
           title={uiText("shareThisVersionPublicly")}
@@ -1085,23 +1089,25 @@ export function ArtifactPreviewModal(props: {
                   flexShrink: 0,
                 }}
               >
-                <ToolbarButton
-                  grouped
-                  testID="next-artifact-share-btn"
-                  label={
-                    item()?.shareUrl
-                      ? uiText("unshare")
-                      : uiText("sharePublicly")
-                  }
-                  icon="globe"
-                  active={Boolean(item()?.shareUrl)}
-                  disabled={busy() || !item()}
-                  onPress={() =>
-                    item()?.shareUrl
-                      ? void unshare()
-                      : confirmingShare.set(true)
-                  }
-                />
+                <If when={publicShare() || item()?.shareUrl}>
+                  <ToolbarButton
+                    grouped
+                    testID="next-artifact-share-btn"
+                    label={
+                      item()?.shareUrl
+                        ? uiText("unshare")
+                        : uiText("sharePublicly")
+                    }
+                    icon="globe"
+                    active={Boolean(item()?.shareUrl)}
+                    disabled={busy() || !item()}
+                    onPress={() =>
+                      item()?.shareUrl
+                        ? void unshare()
+                        : confirmingShare.set(true)
+                    }
+                  />
+                </If>
 
                 <If when={hasViewer()}>
                   <ToolbarButton
@@ -1233,22 +1239,24 @@ export function ArtifactPreviewModal(props: {
               }
             >
               <View testID="next-artifact-phone-menu" style={{ gap: space[2] }}>
-                <PhoneMenuItem
-                  testID="next-artifact-share-btn"
-                  label={
-                    item()?.shareUrl
-                      ? uiText("unshare")
-                      : uiText("sharePublicly")
-                  }
-                  icon="globe"
-                  active={Boolean(item()?.shareUrl)}
-                  disabled={busy() || !item()}
-                  onPress={() => {
-                    phoneMenuOpen.set(false);
-                    if (item()?.shareUrl) void unshare();
-                    else confirmingShare.set(true);
-                  }}
-                />
+                <If when={publicShare() || item()?.shareUrl}>
+                  <PhoneMenuItem
+                    testID="next-artifact-share-btn"
+                    label={
+                      item()?.shareUrl
+                        ? uiText("unshare")
+                        : uiText("sharePublicly")
+                    }
+                    icon="globe"
+                    active={Boolean(item()?.shareUrl)}
+                    disabled={busy() || !item()}
+                    onPress={() => {
+                      phoneMenuOpen.set(false);
+                      if (item()?.shareUrl) void unshare();
+                      else confirmingShare.set(true);
+                    }}
+                  />
+                </If>
                 <If when={hasViewer()}>
                   <PhoneMenuItem
                     testID="next-artifact-export-pdf-btn"

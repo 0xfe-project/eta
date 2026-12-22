@@ -65,8 +65,8 @@ const sampleArtifact: ArtifactView = {
       createdAt: at,
       viewer: "iframe",
       archiveUrl: "/artifacts/art-resp-1/1/archive.zip",
-      shareUrl: null,
-      sharedAt: null,
+      shareUrl: "/share/existing/",
+      sharedAt: at,
     },
   ],
 };
@@ -148,7 +148,7 @@ function Fixture() {
     },
   }));
 
-  host.address.set({ origin: "http://127.0.0.1:8787" });
+  host.address.set({ origin: "http://192.168.1.23:8787" });
   host.call = async <T,>(domain: string, method: string, args?: unknown) => {
     if (domain === "artifacts" && method === "preview") {
       const version = (args as { version?: number } | undefined)?.version ?? 2;

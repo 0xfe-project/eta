@@ -29,6 +29,7 @@ export function ArtifactToolbar(props: {
   hasViewer: boolean;
   previewReady: boolean;
   shared: boolean;
+  canShare: boolean;
   sharing: boolean;
   exportDisabled: boolean;
   downloading: boolean;
@@ -78,17 +79,19 @@ export function ArtifactToolbar(props: {
 
   function shareButton() {
     return (
-      <Button
-        label={props.shared ? uiText("unshare") : uiText("sharePublicly")}
-        icon={phone() ? undefined : "globe"}
-        iconSize={icon.sm}
-        tone={phone() ? "plain" : "ghost"}
-        size={phone() ? control.md : control.sm}
-        labelVariant="caption"
-        style={{ minWidth: phone() ? phoneButtonWidth.share : undefined }}
-        disabled={props.sharing || !props.item}
-        onPress={props.onShare}
-      />
+      <If when={props.canShare || props.shared}>
+        <Button
+          label={props.shared ? uiText("unshare") : uiText("sharePublicly")}
+          icon={phone() ? undefined : "globe"}
+          iconSize={icon.sm}
+          tone={phone() ? "plain" : "ghost"}
+          size={phone() ? control.md : control.sm}
+          labelVariant="caption"
+          style={{ minWidth: phone() ? phoneButtonWidth.share : undefined }}
+          disabled={props.sharing || !props.item}
+          onPress={props.onShare}
+        />
+      </If>
     );
   }
 

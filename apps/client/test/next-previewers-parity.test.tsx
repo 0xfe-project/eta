@@ -35,7 +35,7 @@ test("ArtifactPreviewModal provides full-bleed geometry, live version switcher, 
     locale: "en-US",
     platform: "macos",
     network: {
-      "GET http://127.0.0.1:8787/artifacts/art-1/3/archive.zip": {
+      "GET https://eta.example.com/artifacts/art-1/3/archive.zip": {
         headers: { "content-type": "application/zip" },
         body: "PK\x03\x04demo",
       },
@@ -96,7 +96,7 @@ test("ArtifactPreviewModal provides full-bleed geometry, live version switcher, 
 
   await app.press("id:next-artifact-copy-share-btn");
   await app.waitUntil(
-    () => app.clipboard() === "http://127.0.0.1:8787/share/tok-v3/",
+    () => app.clipboard() === "https://eta.example.com/share/tok-v3/",
   );
 
   await app.press("id:next-artifact-share-btn");
