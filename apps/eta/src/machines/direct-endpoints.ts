@@ -186,11 +186,13 @@ export function isVirtualInterface(
 }
 
 // Credentials travel over HTTP; public IPs leak them and hostnames can resolve
-// differently per client.
+// differently per client. `198.18.0.0/15` is the adapter of a fake-IP proxy
+// (Clash, mihomo), which no other device reaches.
 function isAdvertisableAddress(address: string): boolean {
   return (
     net.isIPv4(address) &&
     !address.startsWith("127.") &&
+    !/^198\.1[89]\./.test(address) &&
     isPrivateNetworkAddress(address)
   );
 }
