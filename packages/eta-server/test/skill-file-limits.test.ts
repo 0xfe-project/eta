@@ -6,6 +6,7 @@ import {
   mkdtemp,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,6 +41,45 @@ async function call<A extends keyof SkillFileArgs>(
     location: { home, scope: "personal" },
   } as Parameters<SkillFiles["execute"]>[0])) as SkillFileResults[A];
 }
+it("deduplicates installer aliases across pages and keeps editable originals", async () => {
+  await call("create", { skill: "demo", text });
+  const root = join(home, ".agents/skills");
+  const external = join(home, "external");
+  await mkdir(external);
+  await writeFile(join(external, "SKILL.md"), text);
+  await symlink(join(root, "demo"), join(root, "alias"), "dir");
+  for (let i = 0; i <= SMALL.batch; i++)
+    await symlink(external, join(root, `installed-${i}`), "dir");
+  const first = await call("list", {});
+  const second = await call("list", { offset: first.next! });
+  const entries = [...first.entries, ...second.entries];
+  expect(
+    entries.filter((item) => item.writable).map((item) => item.path),
+  ).toEqual(["demo"]);
+  expect(
+    entries.filter((item) => !item.writable).map((item) => item.path),
+  ).toEqual([expect.stringMatching(/^installed-/)]);
+});
+it.skipIf(process.platform === "win32")(
+  "does not count blocked names as previous aliases",
+  async () => {
+    const root = join(home, ".agents/skills");
+    const external = join(home, "external");
+    await mkdir(root, { recursive: true });
+    await mkdir(external);
+    await writeFile(join(external, "SKILL.md"), text);
+    for (let i = 0; i < SMALL.batch; i++)
+      await symlink(external, join(root, `blocked:${i}`), "dir");
+    await symlink(external, join(root, "valid"), "dir");
+    const first = await call("list", {});
+    const second = await call("list", { offset: first.next! });
+    expect(
+      [...first.entries, ...second.entries].filter(
+        (e) => e.kind === "directory",
+      ),
+    ).toMatchObject([{ path: "valid", description: "fixture" }]);
+  },
+);
 async function setup() {
   await call("create", { skill: "demo", text });
   return call("open", { skill: "demo" });
@@ -162,6 +202,9 @@ it("paginates by the page cap, enforces the cumulative entry cap and complete de
     SMALL.entries,
   );
   await writeFile(join(skill, "one-more"), "");
+  await expect(
+    call("directory", { detail, path: "", offset: SMALL.batch * 2 }),
+  ).rejects.toThrow("entry_limit");
   await expect(call("planDelete", { skill: "demo" })).rejects.toThrow(
     "delete_budget",
   );

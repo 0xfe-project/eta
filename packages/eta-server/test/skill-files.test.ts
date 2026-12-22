@@ -4,6 +4,7 @@ import type {
   SkillFileResults,
 } from "@eta/client-contracts";
 import {
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -122,6 +123,130 @@ describe("skill file management in isolated homes", () => {
     expect(broken.preview).toBeUndefined();
     expect(broken.text).toBe("---\n[bad yaml\n---\n");
     await call("save", { skill: "other", text: raw, version: broken.version });
+  });
+  it("browses a personal installer link read-only without following nested links", async () => {
+    const root = join(home, ".agents/skills");
+    const bundle = await mkdtemp(join(tmpdir(), "eta-app-bundle-"));
+    try {
+      await mkdir(root, { recursive: true });
+      await writeFile(join(bundle, "SKILL.md"), raw);
+      await mkdir(join(bundle, "references"));
+      await writeFile(join(bundle, "references", "usage.md"), "usage");
+      await writeFile(join(home, "private.txt"), "private");
+      await symlink(home, join(bundle, "escape"), "dir");
+      await symlink(bundle, join(bundle, "cycle"), "dir");
+      await symlink(
+        join(home, "private.txt"),
+        join(bundle, "file-link"),
+        "file",
+      );
+      await link(join(home, "private.txt"), join(bundle, "hard-link"));
+      const pointer = join(home, "installer");
+      await symlink(bundle, pointer, "dir");
+      await symlink(pointer, join(root, "demo"), "dir");
+      expect((await call("list", {})).entries).toMatchObject([
+        {
+          path: "demo",
+          kind: "directory",
+          description: "works",
+          writable: false,
+          diagnostics: [],
+        },
+      ]);
+      const opened = await call("open", { skill: "demo" });
+      expect(opened.writable).toBe(false);
+      const { detail } = opened;
+      const page = await call("directory", { detail, path: "" });
+      await expect(
+        call("read", { detail, path: "references" }),
+      ).rejects.toThrow("not_regular_file");
+      expect(
+        Object.fromEntries(page.entries.map((e) => [e.path, e.kind])),
+      ).toEqual({
+        "SKILL.md": "file",
+        references: "directory",
+        escape: "blocked",
+        cycle: "blocked",
+        "file-link": "blocked",
+        "hard-link": "blocked",
+      });
+      expect(
+        (await call("directory", { detail, path: "references" })).entries,
+      ).toMatchObject([{ path: "usage.md", kind: "file" }]);
+      expect(
+        await call("read", { detail, path: "references/usage.md" }),
+      ).toMatchObject({ kind: "text", text: "usage" });
+      for (const path of [
+        "escape/private.txt",
+        "cycle/SKILL.md",
+        "file-link",
+        "hard-link",
+      ])
+        await expect(call("read", { detail, path })).rejects.toThrow(
+          "link_refused",
+        );
+      const content = await call("read", { detail, path: "SKILL.md" });
+      if (content.kind !== "text") throw new Error("expected manifest");
+      expect(content.text).toBe(raw);
+      for (const path of ["../private.txt", "references/../../SKILL.md"])
+        await expect(call("read", { detail, path })).rejects.toThrow(
+          "outside_skill",
+        );
+      const args = { skill: "demo", version: content.version };
+      await expect(call("save", { ...args, text: raw })).rejects.toThrow(
+        "link_refused",
+      );
+      await expect(call("planDelete", { skill: "demo" })).rejects.toThrow(
+        "link_refused",
+      );
+      await expect(call("delete", args)).rejects.toThrow("link_refused");
+      expect(await readFile(join(bundle, "SKILL.md"), "utf8")).toBe(raw);
+      location = { home, scope: "project", projectPath: home };
+      await expect(call("open", { skill: "demo" })).rejects.toThrow(
+        "link_refused",
+      );
+      expect((await call("list", {})).entries[0]?.kind).toBe("blocked");
+      location = { home, scope: "personal" };
+      await rm(pointer);
+      await expect(call("directory", { detail, path: "" })).rejects.toThrow(
+        "skill_files:changed",
+      );
+      await expect(call("open", { skill: "demo" })).rejects.toThrow(
+        "skill_files:link_refused",
+      );
+      await symlink(home, pointer, "dir");
+      await expect(call("read", { detail, path: "SKILL.md" })).rejects.toThrow(
+        "changed",
+      );
+    } finally {
+      await rm(bundle, { recursive: true, force: true });
+    }
+  });
+  it("keeps missing entries and missing linked manifests scoped to the displayed path", async () => {
+    const root = join(home, ".agents/skills");
+    await mkdir(root, { recursive: true });
+    await expect(call("open", { skill: "demo" })).rejects.toThrow(
+      "skill_files:missing_skill",
+    );
+    const bundle = join(home, "private-bundle");
+    await mkdir(bundle);
+    await symlink(bundle, join(root, "demo"), "dir");
+    await expect(call("open", { skill: "demo" })).rejects.toThrow(
+      new Error(`skill_files:link_refused: ${join(root, "demo")}`),
+    );
+  });
+  it("does not follow a linked manifest inside a linked directory", async () => {
+    const root = join(home, ".agents/skills");
+    await mkdir(root, { recursive: true });
+    await writeFile(join(home, "other"), raw);
+    const bundle = join(home, "bundle");
+    await mkdir(bundle);
+    await symlink(join(home, "other"), join(bundle, "SKILL.md"), "file");
+    await symlink(bundle, join(root, "demo"), "dir");
+    expect((await call("list", {})).entries[0]?.kind).toBe("blocked");
+    await expect(call("open", { skill: "demo" })).rejects.toThrow(
+      "link_refused",
+    );
   });
   it("rejects traversal, root/internal/outbound/dangling links without affecting unrelated skills", async () => {
     const { detail } = await setup();

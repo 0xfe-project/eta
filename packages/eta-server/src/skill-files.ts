@@ -190,10 +190,38 @@ function validate(text: string, path: string) {
     fail("invalid_skill", parsed.diagnostics.join("; ") || path);
   return parsed;
 }
+/** Only the personal installation entry may be a link. Its canonical directory
+ * becomes the read boundary; never follow another link beneath it. */
+async function linkedRoot(skill: string) {
+  try {
+    const target = await realpath(skill);
+    if (inside(target, skill)) fail("link_refused", skill);
+    const info = await lstat(join(target, "SKILL.md"));
+    if (!info.isFile() || info.nlink !== 1) fail("link_refused", skill);
+    return { target, stamp: JSON.stringify(stamp(info)) };
+  } catch {
+    // Filesystem errors can disclose the installer's external path.
+    fail("link_refused", skill);
+  }
+}
+
+async function linkedManifest(skill: string) {
+  const root = await linkedRoot(skill);
+  const { data } = await bytes(
+    join(root.target, "SKILL.md"),
+    LIMIT.textBytes,
+  ).catch(() => fail("link_refused", skill));
+  const text = textOf(data);
+  if (text.includes("\0")) fail("invalid_skill", skill);
+  const parsed = metadata(text, join(skill, "SKILL.md"));
+  if (!parsed.valid || !parsed.preview) fail("invalid_skill", skill);
+  return { root, parsed };
+}
 interface Detail {
   root: string;
   skill: string;
   identity: string;
+  linked?: { target: string; stamp: string };
   entries: Set<string>;
   images: Map<string, number>;
   touched: number;
@@ -238,7 +266,13 @@ export class SkillFiles {
       action === "list" || action === "create",
     );
     if (action === "list")
-      return this.#list(base, root, exists, args.offset ?? 0);
+      return this.#list(
+        base,
+        root,
+        exists,
+        args.offset ?? 0,
+        location.scope === "personal",
+      );
     if (action === "create")
       return this.#create(base, root, args.skill, args.text);
     if (!exists) fail("missing_root", root);
@@ -248,13 +282,22 @@ export class SkillFiles {
     }
     if (action === "open") {
       const skill = join(root, childName(args.skill));
-      await this.#skill(base, skill);
-      // Entries without SKILL.md are containers/legacy sources, not deletable skills.
-      const info = await this.#summary(base, root, {
-        path: args.skill,
-        kind: "directory",
-        size: 0,
+      const entry = await lstat(skill).catch((error: unknown) => {
+        if (codeOf(error) === "ENOENT") fail("missing_skill", skill);
+        throw error;
       });
+      const linked =
+        location.scope === "personal" && entry.isSymbolicLink()
+          ? await linkedManifest(skill)
+          : undefined;
+      if (!linked) await this.#skill(base, skill);
+      const info = linked
+        ? { writable: false, diagnostics: linked.parsed.diagnostics }
+        : await this.#summary(base, root, {
+            path: args.skill,
+            kind: "directory",
+            size: 0,
+          });
       const now = Date.now();
       for (const [key, value] of this.#details)
         if (now - value.touched > 30 * 60_000) this.#details.delete(key);
@@ -263,7 +306,8 @@ export class SkillFiles {
       this.#details.set(detail, {
         root,
         skill,
-        identity: JSON.stringify(identity(await lstat(skill))),
+        identity: JSON.stringify(identity(entry)),
+        ...(linked ? { linked: linked.root } : {}),
         entries: new Set(),
         images: new Map(),
         touched: now,
@@ -283,31 +327,56 @@ export class SkillFiles {
         Date.now() - detail.touched > 30 * 60_000
       )
         fail("detail_expired", args.detail);
-      await this.#skill(base, detail.skill);
-      if (
-        JSON.stringify(identity(await lstat(detail.skill))) !== detail.identity
-      )
+      const linked = detail.linked;
+      if (linked) {
+        if (location.scope !== "personal") fail("changed", detail.skill);
+        const now = await linkedRoot(detail.skill).catch(() =>
+          fail("changed", detail.skill),
+        );
+        if (now.target !== linked.target || now.stamp !== linked.stamp)
+          fail("changed", detail.skill);
+      } else await this.#skill(base, detail.skill);
+      const current = await lstat(detail.skill).catch(() =>
+        fail("changed", detail.skill),
+      );
+      if (JSON.stringify(identity(current)) !== detail.identity)
         fail("changed", detail.skill);
       detail.touched = Date.now();
-      const path = filePath(detail.skill, args.path);
-      await checked(base, path);
-      if (action === "directory") {
-        if (
-          relative(detail.skill, path).split(sep).filter(Boolean).length >=
-          LIMIT.depth
-        )
-          fail("depth_limit", path);
-        const page = await this.#directory(path, args.offset ?? 0);
-        const keys = page.entries.map((e) =>
-          relative(detail.skill, join(path, e.path)).split(sep).join("/"),
+      const boundary = linked?.target ?? detail.skill;
+      const path = filePath(boundary, args.path);
+      try {
+        await checked(linked ? boundary : base, path);
+        if (action === "directory") {
+          if (
+            relative(boundary, path).split(sep).filter(Boolean).length >=
+            LIMIT.depth
+          )
+            fail("depth_limit", path);
+          const page = await this.#directory(path, args.offset ?? 0, !!linked);
+          const keys = page.entries.map((e) =>
+            relative(boundary, join(path, e.path)).split(sep).join("/"),
+          );
+          const additional = keys.filter((k) => !detail.entries.has(k));
+          if (detail.entries.size + additional.length > LIMIT.entries)
+            fail("entry_limit", path);
+          for (const key of keys) detail.entries.add(key);
+          return page;
+        }
+        if (linked) {
+          const info = await lstat(path);
+          if (!info.isFile()) fail("not_regular_file", path);
+          if (info.nlink !== 1) fail("link_refused", path);
+        }
+        return await this.#read(path, detail);
+      } catch (error) {
+        if (!linked) throw error;
+        const code =
+          error instanceof Error && /^skill_files:(\w+):/.exec(error.message);
+        fail(
+          code ? code[1]! : "unavailable",
+          join(detail.skill, relative(boundary, path)),
         );
-        const additional = keys.filter((k) => !detail.entries.has(k));
-        if (detail.entries.size + additional.length > LIMIT.entries)
-          fail("entry_limit", path);
-        for (const key of keys) detail.entries.add(key);
-        return page;
       }
-      return this.#read(path, detail);
     }
     const skill = join(root, childName(args.skill));
     await this.#skill(base, skill);
@@ -347,18 +416,36 @@ export class SkillFiles {
     await checked(base, skill);
     if (!(await lstat(skill)).isDirectory()) fail("not_directory", skill);
   }
-  async #directory(path: string, offset: number): Promise<SkillDirectory> {
+  async #directory(
+    path: string,
+    offset: number,
+    linked = false,
+    priorLinks?: Set<string>,
+  ): Promise<SkillDirectory> {
     if (!Number.isInteger(offset) || offset < 0 || offset >= LIMIT.entries)
       fail("entry_limit", path);
     const entries: SkillFileEntry[] = [];
     let index = 0;
     for await (const entry of await opendir(path)) {
-      if (index++ < offset) continue;
-      if (entries.length === Math.min(LIMIT.batch, LIMIT.entries - offset))
+      if (index++ < offset) {
+        // Offsets refer to raw entries, including aliases omitted on an earlier page.
+        if (priorLinks && entry.isSymbolicLink()) {
+          try {
+            priorLinks.add(await realpath(join(path, childName(entry.name))));
+          } catch {
+            // A blocked name or dangling link cannot claim a later alias.
+          }
+        }
+        continue;
+      }
+      if (offset + entries.length >= LIMIT.entries) fail("entry_limit", path);
+      if (entries.length === LIMIT.batch)
         return { entries, next: offset + entries.length };
       const info = await lstat(join(path, entry.name));
       const kind =
-        info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())
+        info.isSymbolicLink() ||
+        (linked && info.isFile() && info.nlink !== 1) ||
+        (!info.isDirectory() && !info.isFile())
           ? "blocked"
           : info.isDirectory()
             ? "directory"
@@ -408,12 +495,46 @@ export class SkillFiles {
     root: string,
     exists: boolean,
     offset: number,
+    personal: boolean,
   ): Promise<SkillList> {
     if (!exists) return { root, exists: false, entries: [], next: null };
-    const page = await this.#directory(root, offset);
+    const seen = new Set<string>();
+    const page = await this.#directory(
+      root,
+      offset,
+      false,
+      personal ? seen : undefined,
+    );
     const entries = [];
-    for (const entry of page.entries)
+    for (const entry of page.entries) {
+      if (personal && entry.kind === "blocked") {
+        try {
+          const skill = join(root, childName(entry.path));
+          if (!(await lstat(skill)).isSymbolicLink())
+            fail("link_refused", skill);
+          const {
+            parsed,
+            root: { target },
+          } = await linkedManifest(skill);
+          // Prefer a real, editable entry even if its alias was enumerated first.
+          if (dirname(target) === root || seen.has(target)) continue;
+          seen.add(target);
+          entries.push({
+            path: entry.path,
+            kind: "directory" as const,
+            size: entry.size,
+            name: parsed.name.slice(0, 64),
+            description: parsed.description.slice(0, 1024),
+            diagnostics: parsed.diagnostics.map((d) => d.slice(0, 2048)),
+            writable: false,
+          });
+          continue;
+        } catch {
+          // Broken links and invalid manifests stay blocked without hiding other entries.
+        }
+      }
       entries.push(await this.#summary(base, root, entry));
+    }
     return { root, exists: true, entries, next: page.next };
   }
   async #read(path: string, detail: Detail): Promise<SkillFileContent> {
@@ -468,7 +589,14 @@ export class SkillFiles {
     if (text.includes("\0"))
       return { kind: "unsupported", size: data.length, reason: "binary" };
     const parsed =
-      basename(path) === "SKILL.md" ? metadata(text, path) : undefined;
+      basename(path) === "SKILL.md"
+        ? metadata(
+            text,
+            detail.linked
+              ? join(detail.skill, relative(detail.linked.target, path))
+              : path,
+          )
+        : undefined;
     return {
       kind: "text",
       text,
