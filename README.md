@@ -47,6 +47,9 @@ Bring different coding agents into the **same group chat** so they can plan, cod
 
 ## Install
 
+> [!IMPORTANT]
+> **Use the RC channel for now.** Eta is currently in a period of rapid, fast-moving development, so we temporarily recommend running **RC releases** (`v*-rc.*` for Host and `desktop-v*-rc.*` for Desktop/Mobile, and switching **Settings → Update** to the **RC** channel). Don't worry about stability — **RC is rock-solid because the author runs always-on RC as their daily driver**, and every RC gets the latest features and fixes first.
+
 Start by handing our agent runbook to your AI coding assistant, open a native desktop or mobile app, or deploy `eta-host` on an always-on machine so your agent fleet keeps shipping while your laptop is closed.
 
 ### Option 1 — Let Your AI Agent Install Eta (Fastest)
@@ -74,12 +77,13 @@ Prefer a browser or terminal? Every host serves the full **Web UI** on port `:87
 
 ### Option 3 — Always-On Host (24/7 fleets & multi-device access)
 
-`eta-host` is a single self-contained binary on [Latest Releases](https://github.com/0xfe-project/eta/releases/latest) that serves the Web UI, runs agent sessions, and stores everything in `~/.eta`.
+`eta-host` is a single self-contained binary on [GitHub Releases](https://github.com/0xfe-project/eta/releases) that serves the Web UI, runs agent sessions, and stores everything in `~/.eta`. During our rapid iteration phase, grab the newest **`v*-rc.*`** host release (stable releases remain at [Latest Releases](https://github.com/0xfe-project/eta/releases/latest) if you specifically want stable):
 
 **Linux (systemd user service over Tailscale):**
 
 ```sh
-curl -LO https://github.com/0xfe-project/eta/releases/latest/download/eta-host-linux-x64
+HOST_TAG=$(curl -fsSL "https://api.github.com/repos/0xfe-project/eta/releases?per_page=30" | jq -r '[.[] | select((.draft | not) and (.tag_name | test("^v[0-9]")))] | .[0].tag_name')
+curl -LO "https://github.com/0xfe-project/eta/releases/download/$HOST_TAG/eta-host-linux-x64"
 chmod +x eta-host-linux-x64
 mkdir -p ~/.local/share/eta/host
 mv eta-host-linux-x64 ~/.local/share/eta/host/eta-host
@@ -94,7 +98,8 @@ mv eta-host-linux-x64 ~/.local/share/eta/host/eta-host
 
 ```sh
 # macOS (Apple Silicon) — clear quarantine flag on unsigned binary
-curl -LO https://github.com/0xfe-project/eta/releases/latest/download/eta-host-darwin-arm64
+HOST_TAG=$(curl -fsSL "https://api.github.com/repos/0xfe-project/eta/releases?per_page=30" | jq -r '[.[] | select((.draft | not) and (.tag_name | test("^v[0-9]")))] | .[0].tag_name')
+curl -LO "https://github.com/0xfe-project/eta/releases/download/$HOST_TAG/eta-host-darwin-arm64"
 chmod +x eta-host-darwin-arm64
 xattr -d com.apple.quarantine eta-host-darwin-arm64
 ./eta-host-darwin-arm64 install-service --host tailscale

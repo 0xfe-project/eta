@@ -47,6 +47,9 @@
 
 ## 快速安装
 
+> [!IMPORTANT]
+> **当前阶段推荐直接使用 RC 版本。** Eta 目前正处于快速迭代的动荡期，新特性与修复演进非常快，暂时建议所有用户直接使用 **RC 通道**（宿主下载最新 `v*-rc.*`、客户端下载最新 `desktop-v*-rc.*`，并在 **设置 → 更新** 中切换至 **RC** 通道）。请放心，**RC 版本非常稳定——作者本人日常就是 always on RC 跑主力环境**，所有改动都会先在真实主力场景跑稳。
+
 可以把安装手册直接交给你的 AI Agent 全自动部署，也可以下载原生客户端零终端起步，或将 `eta-host` 部署在常驻服务器上，让 Agent 舰队在合上笔记本后继续工作。
 
 ### 方式一：让你的 AI Agent 帮你安装（最省心）
@@ -74,12 +77,13 @@
 
 ### 方式三：常驻宿主（7×24 小时舰队与多设备协同）
 
-`eta-host` 是发布在 [Latest Releases](https://github.com/0xfe-project/eta/releases/latest) 的单文件可执行程序，集成了 Web 界面与完整编排能力，全部数据保存在 `~/.eta`。
+`eta-host` 是发布在 [GitHub Releases](https://github.com/0xfe-project/eta/releases) 的单文件可执行程序，集成了 Web 界面与完整编排能力，全部数据保存在 `~/.eta`。快速迭代期间推荐拉取最新的 **`v*-rc.*`** 宿主版本（若确实需要稳定版，也可从 [Latest Releases](https://github.com/0xfe-project/eta/releases/latest) 获取）：
 
 **Linux（通过 Tailscale 部署 systemd 用户服务）：**
 
 ```sh
-curl -LO https://github.com/0xfe-project/eta/releases/latest/download/eta-host-linux-x64
+HOST_TAG=$(curl -fsSL "https://api.github.com/repos/0xfe-project/eta/releases?per_page=30" | jq -r '[.[] | select((.draft | not) and (.tag_name | test("^v[0-9]")))] | .[0].tag_name')
+curl -LO "https://github.com/0xfe-project/eta/releases/download/$HOST_TAG/eta-host-linux-x64"
 chmod +x eta-host-linux-x64
 mkdir -p ~/.local/share/eta/host
 mv eta-host-linux-x64 ~/.local/share/eta/host/eta-host
@@ -94,7 +98,8 @@ mv eta-host-linux-x64 ~/.local/share/eta/host/eta-host
 
 ```sh
 # macOS (Apple Silicon) —— 清除未签名二进制的隔离属性
-curl -LO https://github.com/0xfe-project/eta/releases/latest/download/eta-host-darwin-arm64
+HOST_TAG=$(curl -fsSL "https://api.github.com/repos/0xfe-project/eta/releases?per_page=30" | jq -r '[.[] | select((.draft | not) and (.tag_name | test("^v[0-9]")))] | .[0].tag_name')
+curl -LO "https://github.com/0xfe-project/eta/releases/download/$HOST_TAG/eta-host-darwin-arm64"
 chmod +x eta-host-darwin-arm64
 xattr -d com.apple.quarantine eta-host-darwin-arm64
 ./eta-host-darwin-arm64 install-service --host tailscale

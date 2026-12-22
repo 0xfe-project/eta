@@ -5,9 +5,10 @@
 > 1. **Inspect before acting or asking.** Run Step 1 on the user's machine first.
 > 2. **Reply in the user's language.** Never dump this document verbatim; summarize your findings and plan concisely.
 > 3. **Ask at most 1–2 concise questions** only when genuinely ambiguous (e.g., Desktop App vs. Always-On Host + Web UI; local-only `127.0.0.1` vs. Tailscale/remote access).
-> 4. **Execute end-to-end.** Resolve live release URLs (Step 3), download, verify `SHA256SUMS`, clear OS quarantine / Mark-of-the-Web flags, install/register the service if chosen, launch, and verify health (`/up` returns HTTP 200 `ok`).
-> 5. **Ask before privilege elevation.** Obtain explicit user confirmation before running `sudo`, installing OS packages, or opening an Administrator terminal on Windows.
-> 6. **Protect access tokens.** Never paste `~/.eta/access-token` (or `/data/.eta/access-token`) into public places, git commits, logs, or shared channels. Share the one-time sign-in URL only privately with the user.
+> 4. **Default to RC releases during this rapid-iteration phase.** Eta is moving fast right now, so install the latest **RC** release for both Host (`^v[0-9]`, e.g. `v0.6.0-rc.*`) and Client (`^desktop-v[0-9]`, e.g. `desktop-v0.2.0-rc.*`) unless the user explicitly asks for `stable` — RC is rock-solid because the author runs always-on RC as their daily driver. Remind the user to switch **Settings → Update** to the **RC** channel so updates stay on RC.
+> 5. **Execute end-to-end.** Resolve live release URLs (Step 3), download, verify `SHA256SUMS`, clear OS quarantine / Mark-of-the-Web flags, install/register the service if chosen, launch, and verify health (`/up` returns HTTP 200 `ok`).
+> 6. **Ask before privilege elevation.** Obtain explicit user confirmation before running `sudo`, installing OS packages, or opening an Administrator terminal on Windows.
+> 7. **Protect access tokens.** Never paste `~/.eta/access-token` (or `/data/.eta/access-token`) into public places, git commits, logs, or shared channels. Share the one-time sign-in URL only privately with the user.
 
 ---
 
@@ -91,7 +92,7 @@ Pick the simplest path that matches the detected machine and the user's goal:
 
 ### Path Definitions
 
-- **Path A — Desktop App (All-in-One):** Install the native desktop app and choose **Run on this computer** on first launch. The desktop launcher automatically downloads the compatible stable host release, verifies `SHA256SUMS`, and manages it in `~/.eta/desktop/host/`.
+- **Path A — Desktop App (All-in-One):** Install the native desktop app (`desktop-v*-rc.*`) and choose **Run on this computer** on first launch. The desktop launcher automatically downloads the compatible host release, verifies `SHA256SUMS`, and manages it in `~/.eta/desktop/host/`. Switch **Settings → Update** to the **RC** channel so both client and host stay on the latest RC.
 - **Path B — Always-On Host + Web UI (`:8787`):** Install `eta-host` as a user/system service (or Docker Compose). Open the full Web UI in any browser on port `:8787`, or pair desktop/mobile clients later.
 - **Path C — Host on OS + Native Client Connected to It:** Install `eta-host` on the OS (locally or on a server) and select **Connect to an existing host** in the native client. **Required when using Linux Flatpak with a local host**, because the Flatpak sandbox cannot spawn host workspaces, CLIs, or systemd user services.
 - **Path D — Mobile Companion:** Install Android APK, iOS IPA (or Safari **Add to Home Screen**), or HarmonyOS HAP, then pair with a host from Path A/B/C via URL or QR code in Settings.
@@ -100,18 +101,17 @@ Pick the simplest path that matches the detected machine and the user's goal:
 
 ## Step 3 — Resolve Latest Release URLs Dynamically
 
-**CRITICAL: Eta publishes two completely independent release streams on `0xfe-project/eta`:**
+**CRITICAL: Eta publishes two completely independent release streams on `0xfe-project/eta` — and during our current rapid iteration phase, default to the latest RC release on both streams (RC is rock-solid; the author runs always-on RC daily):**
 
 1. **Host releases (`v*` tags)** — `eta-host-linux-x64`, `eta-host-darwin-arm64`, `eta-host-windows-x64.exe`, `eta-host.json`, `SHA256SUMS`.
-   - GitHub's `/releases/latest` **always** points to the newest **stable** `v*` host release (desktop releases pass `--latest=false`).
-   - Always use `https://github.com/0xfe-project/eta/releases/latest/download/<asset>` for stable host installs. Do **not** scan only page 1 of `/releases?per_page=30` for stable host tags, because >30 pre-releases can push the latest stable `v*` off the first page.
-   - Only look up pre-release `v*` tags (`^v[0-9]`) if the user explicitly asks for a host pre-release.
+   - **Recommended (default): latest RC** — resolve the newest non-draft `^v[0-9]` tag from `/releases?per_page=30` (e.g. `v0.6.0-rc.*`) and download from `https://github.com/0xfe-project/eta/releases/download/$HOST_TAG/<asset>`.
+   - **Stable (only if user explicitly asks):** GitHub's `/releases/latest` always points to the newest stable `v*` host release (`https://github.com/0xfe-project/eta/releases/latest/download/<asset>`).
 
 2. **Client releases (`desktop-v*` tags)** — desktop installers (`.dmg`, `.zip`, `.tar.gz`, `.flatpak`) and mobile packages (`.apk`, `.ipa`, `.hap`), plus `SHA256SUMS`.
-   - Desktop/mobile releases use `desktop-v*` tags (currently pre-releases such as `desktop-v0.1.0-rc.*`). They are **never** at `/releases/latest`.
+   - Desktop/mobile releases use `desktop-v*` tags (e.g. `desktop-v0.2.0-rc.*`). They are **never** at `/releases/latest`.
    - When querying the GitHub Releases API, filter out drafts (`draft == false`) and updater manifest releases (`desktop-channel-stable`, `desktop-channel-rc`) by matching `^desktop-v[0-9]`.
 
-### Resolve `CLIENT_TAG` and Verify Asset Availability
+### Resolve `HOST_TAG` & `CLIENT_TAG` and Verify Asset Availability
 
 #### Linux & macOS (bash / zsh)
 
@@ -122,10 +122,19 @@ RELEASES_JSON=$(curl -fsSL "https://api.github.com/repos/0xfe-project/eta/releas
   || gh api "repos/0xfe-project/eta/releases?per_page=30")
 
 if command -v jq >/dev/null 2>&1; then
+  HOST_TAG=$(printf '%s' "$RELEASES_JSON" | jq -r '
+    [.[] | select((.draft | not) and (.tag_name | test("^v[0-9]")))] | .[0].tag_name // empty
+  ')
   CLIENT_TAG=$(printf '%s' "$RELEASES_JSON" | jq -r '
     [.[] | select((.draft | not) and (.tag_name | test("^desktop-v[0-9]")))] | .[0].tag_name // empty
   ')
 elif command -v python3 >/dev/null 2>&1; then
+  HOST_TAG=$(printf '%s' "$RELEASES_JSON" | python3 -c '
+import json, re, sys
+rels = json.load(sys.stdin)
+tags = [r["tag_name"] for r in rels if not r.get("draft") and re.match(r"^v\d", r["tag_name"])]
+print(tags[0] if tags else "")
+')
   CLIENT_TAG=$(printf '%s' "$RELEASES_JSON" | python3 -c '
 import json, re, sys
 rels = json.load(sys.stdin)
@@ -133,6 +142,12 @@ tags = [r["tag_name"] for r in rels if not r.get("draft") and re.match(r"^deskto
 print(tags[0] if tags else "")
 ')
 else
+  HOST_TAG=$(printf '%s' "$RELEASES_JSON" | node -e '
+const fs = require("fs");
+const rels = JSON.parse(fs.readFileSync(0, "utf8"));
+const hit = rels.find((r) => !r.draft && /^v\d/.test(r.tag_name));
+console.log(hit ? hit.tag_name : "");
+')
   CLIENT_TAG=$(printf '%s' "$RELEASES_JSON" | node -e '
 const fs = require("fs");
 const rels = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -141,14 +156,15 @@ console.log(hit ? hit.tag_name : "");
 ')
 fi
 
+test -n "$HOST_TAG" || { echo "Failed to resolve v* host release tag" >&2; exit 1; }
 test -n "$CLIENT_TAG" || { echo "Failed to resolve desktop-v* release tag" >&2; exit 1; }
-echo "Resolved CLIENT_TAG=$CLIENT_TAG"
+echo "Resolved HOST_TAG=$HOST_TAG CLIENT_TAG=$CLIENT_TAG"
 ```
 
 Check which assets exist on `$CLIENT_TAG` (for example, `eta-desktop-linux-x64.flatpak` was added after `desktop-v0.1.0-rc.20`):
 
 ```sh
-HOST_BASE="https://github.com/0xfe-project/eta/releases/latest/download"
+HOST_BASE="https://github.com/0xfe-project/eta/releases/download/$HOST_TAG"
 CLIENT_BASE="https://github.com/0xfe-project/eta/releases/download/$CLIENT_TAG"
 curl -fsSL "$CLIENT_BASE/SHA256SUMS"
 ```
@@ -157,11 +173,13 @@ curl -fsSL "$CLIENT_BASE/SHA256SUMS"
 
 ```powershell
 $releases = Invoke-RestMethod "https://api.github.com/repos/0xfe-project/eta/releases?per_page=30"
+$HostTag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match '^v\d' } | Select-Object -First 1).tag_name
 $ClientTag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match '^desktop-v\d' } | Select-Object -First 1).tag_name
+if (-not $HostTag) { throw "Failed to resolve v* host release tag" }
 if (-not $ClientTag) { throw "Failed to resolve desktop-v* release tag" }
-$HostBase = "https://github.com/0xfe-project/eta/releases/latest/download"
+$HostBase = "https://github.com/0xfe-project/eta/releases/download/$HostTag"
 $ClientBase = "https://github.com/0xfe-project/eta/releases/download/$ClientTag"
-Write-Output "Resolved ClientTag=$ClientTag"
+Write-Output "Resolved HostTag=$HostTag ClientTag=$ClientTag"
 ```
 
 ### SHA-256 Verification Helpers (Fail-Closed)
@@ -228,8 +246,8 @@ if ($actual -ne $expected.ToLowerInvariant()) { throw "SHA-256 mismatch for $Ass
 WORK=$(mktemp -d /tmp/eta-host.XXXXXX)
 cd "$WORK"
 ASSET="eta-host-darwin-arm64"
-curl -fsSLO "https://github.com/0xfe-project/eta/releases/latest/download/$ASSET"
-curl -fsSLO "https://github.com/0xfe-project/eta/releases/latest/download/SHA256SUMS"
+curl -fsSLO "$HOST_BASE/$ASSET"
+curl -fsSLO "$HOST_BASE/SHA256SUMS"
 expected=$(awk -v f="$ASSET" '$2 == f { print $1 }' SHA256SUMS)
 test -n "$expected" && printf '%s  %s\n' "$expected" "$ASSET" | shasum -a 256 -c -
 
@@ -295,8 +313,8 @@ $Asset = "eta-host-windows-x64.exe"
 $TempDir = Join-Path $env:TEMP "eta-host-$(Get-Random)"
 New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
 
-Invoke-WebRequest -Uri "https://github.com/0xfe-project/eta/releases/latest/download/$Asset" -OutFile "$TempDir\$Asset"
-Invoke-WebRequest -Uri "https://github.com/0xfe-project/eta/releases/latest/download/SHA256SUMS" -OutFile "$TempDir\SHA256SUMS"
+Invoke-WebRequest -Uri "$HostBase/$Asset" -OutFile "$TempDir\$Asset"
+Invoke-WebRequest -Uri "$HostBase/SHA256SUMS" -OutFile "$TempDir\SHA256SUMS"
 $expected = (Select-String -Path "$TempDir\SHA256SUMS" -Pattern "\s+$([regex]::Escape($Asset))$" | Select-Object -First 1).Line.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)[0]
 if (-not $expected) { throw "Missing checksum entry for $Asset" }
 $actual = (Get-FileHash -Algorithm SHA256 "$TempDir\$Asset").Hash.ToLowerInvariant()
@@ -329,8 +347,8 @@ Best for headless servers, VPSs, older Linux distros, WSL, or pairing with the F
 WORK=$(mktemp -d /tmp/eta-host.XXXXXX)
 cd "$WORK"
 ASSET="eta-host-linux-x64"
-curl -fsSLO "https://github.com/0xfe-project/eta/releases/latest/download/$ASSET"
-curl -fsSLO "https://github.com/0xfe-project/eta/releases/latest/download/SHA256SUMS"
+curl -fsSLO "$HOST_BASE/$ASSET"
+curl -fsSLO "$HOST_BASE/SHA256SUMS"
 expected=$(awk -v f="$ASSET" '$2 == f { print $1 }' SHA256SUMS)
 test -n "$expected" && printf '%s  %s\n' "$expected" "$ASSET" | sha256sum -c -
 
