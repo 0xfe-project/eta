@@ -4,6 +4,9 @@ import type {
   TaskRunView,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal, View } from "nsh";
+import { sessionsApi } from "../../../api/domains/sessions";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import { follow, followSession, useHost } from "../../../services/host";
 import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
@@ -54,7 +57,11 @@ export function NextTaskLiveRunStrip(props: {
   const el = () => nextElevation(c());
   const text = useText();
   const inspecting = signal<TaskRunView | undefined>(undefined);
-  const stopping = signal<Record<string, boolean>>({});
+  const interrupt = useSubmit(tasksApi.mutations.interrupt, {
+    errorPolicy: "banner",
+    lock: "each",
+    key: (vars) => vars.runId ?? "",
+  });
 
   follow(() => `tasks.${props.task.id}`);
 
@@ -74,15 +81,7 @@ export function NextTaskLiveRunStrip(props: {
       : (host.agent(run.agentId)?.name ?? uiText("executor"));
 
   async function stopRun(run: TaskRunView) {
-    if (stopping()[run.id]) return;
-    stopping.update((all) => ({ ...all, [run.id]: true }));
-    await host.action(() =>
-      host.call("tasks", "interrupt", {
-        taskId: props.task.id,
-        runId: run.id,
-      }),
-    );
-    stopping.update((all) => ({ ...all, [run.id]: false }));
+    await interrupt.run({ taskId: props.task.id, runId: run.id });
   }
 
   return (
@@ -173,7 +172,7 @@ export function NextTaskLiveRunStrip(props: {
                   role="button"
                   accessibilityLabel={`${uiText("stop")} · ${runAgentName(line().run)}`}
                   accessibilityState={{
-                    disabled: stopping()[line().run.id] === true,
+                    disabled: interrupt.pending(line().run.id),
                   }}
                   onPress={() => void stopRun(line().run)}
                   hoverStyle={{ backgroundColor: c().redFill }}
@@ -185,8 +184,12 @@ export function NextTaskLiveRunStrip(props: {
                     paddingHorizontal: space[4],
                     borderRadius: radius.sm,
                     flexShrink: 0,
-                    opacity: stopping()[line().run.id] ? opacity.disabled : 1,
-                    cursor: stopping()[line().run.id] ? "default" : "pointer",
+                    opacity: interrupt.pending(line().run.id)
+                      ? opacity.disabled
+                      : 1,
+                    cursor: interrupt.pending(line().run.id)
+                      ? "default"
+                      : "pointer",
                   }}
                 >
                   <KubaiIcon name="stop" sm tone="red" />
@@ -276,18 +279,20 @@ export function NextTaskBackgroundList(props: {
     cleanup(() => clearInterval(timer));
   });
 
+  const stop = useSubmit(sessionsApi.mutations.stopTask, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+
   async function stopBackground(bg: BackgroundTaskView) {
     const sid = bgSessionId();
     if (!sid || stoppingBg()[bg.id]) return;
     stoppingBg.update((all) => ({ ...all, [bg.id]: true }));
-    const res = await host.action(() =>
-      host.call("sessions", "stopTask", {
-        session: sid,
-        taskId: bg.id,
-      }),
+    let stopped = false;
+    await stop.run(
+      { session: sid, taskId: bg.id },
+      { onSuccess: (result) => (stopped = result.stopped) },
     );
-    const stopped =
-      (res as { stopped?: boolean } | undefined)?.stopped === true;
     if (!stopped) {
       stoppingBg.update((all) => ({ ...all, [bg.id]: false }));
     }
