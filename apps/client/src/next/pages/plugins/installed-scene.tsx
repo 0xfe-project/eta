@@ -12,6 +12,7 @@ import type {
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
 import type { InstalledComposioItem } from "../../../shared/plugins-logic";
+import type { ProgressHandle } from "../../../shared/progress-store";
 import type { NextStatusBannerTone } from "../../ui";
 import {
   Clipboard,
@@ -23,6 +24,8 @@ import {
   windowSize,
 } from "nsh";
 import { Input } from "nsh/base";
+import { pluginsApi } from "../../../api/domains/plugins";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -34,7 +37,6 @@ import {
   groupInstalledPlugins,
   hasPendingConfigChanges,
   installedPluginStateMeta,
-  linkAndOpenComposio,
   messageOfError,
   missingPluginEnvs,
   pluginAgentAccessInfo,
@@ -144,7 +146,24 @@ export function InstalledScene(props: {
   const composioManage = signal(false);
   const composioPlugins = signal<ComposioPluginView[]>([]);
   const composioError = signal("");
-  const composioBusy = signal(false);
+  // One sign-in, disconnect or removal of a toolkit at a time
+  const composioChange = createSubmitLock();
+  const composioChanges = {
+    errorPolicy: "inline",
+    lock: composioChange,
+  } as const;
+  const reconnect = useSubmit(
+    pluginsApi.mutations.connectComposio,
+    composioChanges,
+  );
+  const disconnect = useSubmit(
+    pluginsApi.mutations.composioDisconnect,
+    composioChanges,
+  );
+  const removeAdded = useSubmit(
+    pluginsApi.mutations.composioRemove,
+    composioChanges,
+  );
   const disconnectingComposio = signal<InstalledComposioItem | undefined>(
     undefined,
   );
@@ -313,14 +332,33 @@ export function InstalledScene(props: {
   const revealedFields = signal<Record<string, boolean>>({});
   const openAccessField = signal("");
   const fieldIssues = signal<FieldIssue[]>([]);
-  const configSaving = signal(false);
-  const accessBusy = signal(false);
+  // A field's value and its access level are saved one at a time
+  const configChange = createSubmitLock();
+  const configure = useSubmit(pluginsApi.mutations.configure, {
+    errorPolicy: "banner",
+    lock: configChange,
+  });
+  const setLevel = useSubmit(pluginsApi.mutations.setLevel, {
+    errorPolicy: "banner",
+    lock: configChange,
+  });
   const configNote = signal("");
   const configError = signal("");
+  const enable = useSubmit(pluginsApi.mutations.setEnabled, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   const togglePending = signal("");
-  const updating = signal("");
-  const updatingAll = signal(false);
-  const removing = signal(false);
+  const update = useSubmit(pluginsApi.mutations.update, {
+    errorPolicy: "inline",
+    key: (vars) => vars.name ?? "",
+  });
+  const updateEvery = useSubmit(pluginsApi.mutations.update, {
+    errorPolicy: "inline",
+  });
+  const remove = useSubmit(pluginsApi.mutations.remove, {
+    errorPolicy: "banner",
+  });
   const removeTarget = signal<string | undefined>(undefined);
   const warningsExpanded = signal(false);
   const copiedSource = signal("");
@@ -362,95 +400,73 @@ export function InstalledScene(props: {
     configError.set("");
   };
 
+  async function flip(plugin: { name: string; enabled: boolean }) {
+    await enable.run({ name: plugin.name, enabled: !plugin.enabled });
+  }
+
   async function toggleEnabled(item: PluginView) {
     if (togglePending() === item.name) return;
     togglePending.set(item.name);
-    try {
-      await host.action(() =>
-        host.call("plugins", "setEnabled", {
-          name: item.name,
-          enabled: !item.enabled,
-        }),
-      );
-    } finally {
-      if (togglePending() === item.name) togglePending.set("");
-    }
+    await flip(item);
+    if (togglePending() === item.name) togglePending.set("");
   }
 
   async function toggleComposioEnabled(view: ComposioPluginView) {
     if (togglePending() === view.name) return;
     togglePending.set(view.name);
     composioError.set("");
-    try {
-      await host.action(() =>
-        host.call("plugins", "setEnabled", {
-          name: view.name,
-          enabled: !view.enabled,
-        }),
-      );
-      await refreshComposioPlugins();
-    } finally {
-      if (togglePending() === view.name) togglePending.set("");
-    }
+    await flip(view);
+    await refreshComposioPlugins();
+    if (togglePending() === view.name) togglePending.set("");
   }
 
+  const failComposio = (failure: unknown) =>
+    composioError.set(messageOfError(failure));
+
   async function reconnectComposio(slug: string) {
-    if (composioBusy()) return;
-    composioBusy.set(true);
+    if (composioChange.pending()) return;
     composioError.set("");
-    try {
-      await linkAndOpenComposio(host, openUrl, slug);
-    } catch (err) {
-      composioError.set(messageOfError(err));
-    } finally {
-      composioBusy.set(false);
-    }
+    await reconnect.run({ slug, open: openUrl }, { onError: failComposio });
   }
 
   async function confirmDisconnectComposio(item: InstalledComposioItem) {
-    if (composioBusy()) return;
-    composioBusy.set(true);
+    if (composioChange.pending()) return;
     composioError.set("");
-    try {
-      const done = await host.call<PluginResults["composioDisconnect"]>(
-        "plugins",
-        "composioDisconnect",
-        { slug: item.slug },
-      );
-      if (done.status === "ready") {
-        composioItems.update((all) => all.filter((o) => o.slug !== item.slug));
-        disconnectingComposio.set(undefined);
-        if (props.selectedName === composioKey(item.slug)) props.onSelect("");
-        void refreshComposioConnected();
-        void refreshComposioPlugins();
-      } else {
-        composioError.set(uiText("composioDisconnectFailed"));
-      }
-    } catch (err) {
-      composioError.set(messageOfError(err));
-    } finally {
-      composioBusy.set(false);
-    }
+    await disconnect.run(
+      { slug: item.slug },
+      {
+        onSuccess: (done) => {
+          if (done.status !== "ready") {
+            composioError.set(uiText("composioDisconnectFailed"));
+            return;
+          }
+          composioItems.update((all) =>
+            all.filter((o) => o.slug !== item.slug),
+          );
+          disconnectingComposio.set(undefined);
+          if (props.selectedName === composioKey(item.slug)) props.onSelect("");
+          void refreshComposioConnected();
+          void refreshComposioPlugins();
+        },
+        onError: failComposio,
+      },
+    );
   }
 
   async function removeAddedComposio(slug: string) {
-    if (composioBusy()) return;
-    composioBusy.set(true);
+    if (composioChange.pending()) return;
     composioError.set("");
-    try {
-      await host.call<PluginResults["composioRemove"]>(
-        "plugins",
-        "composioRemove",
-        { slug },
-      );
-      composioItems.update((all) => all.filter((o) => o.slug !== slug));
-      if (props.selectedName === composioKey(slug)) props.onSelect("");
-      void refreshComposioPlugins();
-    } catch (err) {
-      composioError.set(messageOfError(err));
-    } finally {
-      composioBusy.set(false);
-    }
+    await removeAdded.run(
+      { slug },
+      {
+        onSuccess: () => {
+          composioItems.update((all) => all.filter((o) => o.slug !== slug));
+          if (props.selectedName === composioKey(slug)) props.onSelect("");
+          void refreshComposioPlugins();
+        },
+        onError: failComposio,
+      },
+    );
   }
 
   async function setFieldLevel(
@@ -458,24 +474,13 @@ export function InstalledScene(props: {
     field: PluginFieldView,
     level: PluginAgentLevel,
   ) {
-    if (configSaving() || accessBusy() || !field.levels.includes(level)) return;
-    accessBusy.set(true);
+    if (configChange.pending() || !field.levels.includes(level)) return;
     openAccessField.set("");
-    try {
-      await host.action(() =>
-        host.call("plugins", "setLevel", {
-          name: pluginName,
-          field: field.name,
-          level,
-        }),
-      );
-    } finally {
-      accessBusy.set(false);
-    }
+    await setLevel.run({ name: pluginName, field: field.name, level });
   }
 
   async function saveConfig(item: PluginView) {
-    if (configSaving() || accessBusy()) return;
+    if (configChange.pending()) return;
     const hasNumericIssue = item.fields.some(
       (f) =>
         Object.hasOwn(numberInputs(), f.name) &&
@@ -485,115 +490,97 @@ export function InstalledScene(props: {
     if (!hasPendingConfigChanges(item.fields, fieldDrafts(), numberInputs()))
       return;
 
-    configSaving.set(true);
     configNote.set("");
     configError.set("");
-    try {
-      const payload = buildConfigurePayload(
-        item.fields,
-        fieldDrafts(),
-        numberInputs(),
-      );
-      const result = await host.action(() =>
-        host.call<PluginResults["configure"]>("plugins", "configure", {
-          name: item.name,
-          values: payload,
-        }),
-      );
-      if (result) {
-        fieldIssues.set(result.issues);
-        if (result.issues.length === 0) {
+    const values = buildConfigurePayload(
+      item.fields,
+      fieldDrafts(),
+      numberInputs(),
+    );
+    await configure.run(
+      { name: item.name, values },
+      {
+        onSuccess: (result) => {
+          fieldIssues.set(result.issues);
+          if (result.issues.length > 0) return;
           fieldDrafts.set({});
           numberInputs.set({});
-          if (result.state === "ready") {
-            configNote.set(isZh() ? "已保存" : "Saved");
+          const missingEnvs =
+            result.state === "ready" ? [] : missingPluginEnvs(item);
+          if (missingEnvs.length > 0) {
+            const names = missingEnvs
+              .map((e) =>
+                item.servers.length > 1 ? `${e.server}: ${e.name}` : e.name,
+              )
+              .join(", ");
+            configError.set(uiText("configureMissingEnv", { names }));
           } else {
-            const missingEnvs = missingPluginEnvs(item);
-            if (missingEnvs.length > 0) {
-              const names = missingEnvs
-                .map((e) =>
-                  item.servers.length > 1 ? `${e.server}: ${e.name}` : e.name,
-                )
-                .join(", ");
-              configError.set(uiText("configureMissingEnv", { names }));
-            } else {
-              configNote.set(isZh() ? "已保存" : "Saved");
-            }
+            configNote.set(isZh() ? "已保存" : "Saved");
           }
-        }
-      }
-    } finally {
-      configSaving.set(false);
-    }
+        },
+      },
+    );
   }
 
+  const reporting = (
+    progress: ProgressHandle,
+    titles: { done: string; failed: string },
+    onRetry?: () => void,
+  ) => ({
+    onSuccess: () =>
+      progress.complete({ title: titles.done, detail: uiText("completed") }),
+    onError: (failure: unknown) => {
+      const message = messageOfError(failure);
+      host.error.set(message);
+      progress.fail({ title: titles.failed, detail: message, onRetry });
+    },
+  });
+
   function updateGitPlugin(name: string) {
-    if (updating()) return;
-    updating.set(name);
+    if (update.pending()) return;
     const progress = startProgress({
       id: `plugin-update-${name}`,
       icon: "plugins",
       title: uiText("updating"),
       detail: name,
     });
-    void (async () => {
-      try {
-        await host.call("plugins", "update", { name });
-        progress.complete({ title: name, detail: uiText("completed") });
-      } catch (cause) {
-        const message = messageOfError(cause);
-        host.error.set(message);
-        progress.fail({
-          title: name,
-          detail: message,
-          onRetry: () => updateGitPlugin(name),
-        });
-      } finally {
-        if (updating() === name) updating.set("");
-      }
-    })();
+    void update.run(
+      { name },
+      reporting(progress, { done: name, failed: name }, () =>
+        updateGitPlugin(name),
+      ),
+    );
   }
 
   function updateAllGitPlugins() {
-    if (updatingAll() || gitPlugins().length === 0) return;
-    updatingAll.set(true);
+    if (updateEvery.pending() || gitPlugins().length === 0) return;
     const progress = startProgress({
       id: "plugin-update-all",
       icon: "plugins",
       title: isZh() ? "正在更新全部插件" : "Updating all plugins",
       detail: `${gitPlugins().length}`,
     });
-    void (async () => {
-      try {
-        await host.call("plugins", "update", {});
-        progress.complete({
-          title: isZh() ? "插件已更新" : "Plugins updated",
-          detail: uiText("completed"),
-        });
-      } catch (cause) {
-        const message = messageOfError(cause);
-        host.error.set(message);
-        progress.fail({
-          title: isZh() ? "更新失败" : "Update failed",
-          detail: message,
-        });
-      } finally {
-        updatingAll.set(false);
-      }
-    })();
+    void updateEvery.run(
+      {},
+      reporting(progress, {
+        done: isZh() ? "插件已更新" : "Plugins updated",
+        failed: isZh() ? "更新失败" : "Update failed",
+      }),
+    );
   }
 
   async function confirmRemovePlugin() {
     const name = removeTarget();
-    if (!name || removing()) return;
-    removing.set(true);
-    try {
-      await host.action(() => host.call("plugins", "remove", { name }));
-      removeTarget.set(undefined);
-      if (props.selectedName === name) props.onSelect("");
-    } finally {
-      removing.set(false);
-    }
+    if (!name) return;
+    await remove.run(
+      { name },
+      {
+        onSettled: () => {
+          removeTarget.set(undefined);
+          if (props.selectedName === name) props.onSelect("");
+        },
+      },
+    );
   }
 
   const auditFor = (pluginName: string) =>
@@ -718,12 +705,12 @@ export function InstalledScene(props: {
                 height: control.sm,
                 paddingHorizontal: space[4],
                 borderRadius: radius.md,
-                opacity: updatingAll() ? opacity.disabled : 1,
+                opacity: updateEvery.pending() ? opacity.disabled : 1,
                 cursor: "pointer",
               }}
             >
               <NextText variant="caption" tone="muted" mono tabular>
-                {updatingAll()
+                {updateEvery.pending()
                   ? isZh()
                     ? "更新中…"
                     : "Updating…"
@@ -1462,14 +1449,15 @@ export function InstalledScene(props: {
                         borderRadius: radius.md,
                         backgroundColor: c().canvas,
                         boxShadow: [...shadowSet().btn],
-                        opacity:
-                          updating() === pl().name ? opacity.disabled : 1,
+                        opacity: update.pending(pl().name)
+                          ? opacity.disabled
+                          : 1,
                         justifyContent: "center",
                         cursor: "pointer",
                       }}
                     >
                       <NextText variant="caption" weight={weight.medium}>
-                        {updating() === pl().name
+                        {update.pending(pl().name)
                           ? uiText("updating")
                           : uiText("update")}
                       </NextText>
@@ -2510,16 +2498,16 @@ export function InstalledScene(props: {
                         <View
                           testID={`next-plugin-save-config:${pl().name}`}
                           role="button"
-                          focusable={isDirty() && !configSaving()}
+                          focusable={isDirty() && !configure.pending()}
                           accessibilityLabel={
                             isZh() ? "保存配置" : "Save changes"
                           }
                           accessibilityState={{
-                            disabled: !isDirty() || configSaving(),
+                            disabled: !isDirty() || configure.pending(),
                           }}
                           onPress={() => void saveConfig(pl())}
                           hoverStyle={
-                            isDirty() && !configSaving()
+                            isDirty() && !configure.pending()
                               ? { opacity: opacity.muted }
                               : undefined
                           }
@@ -2530,12 +2518,12 @@ export function InstalledScene(props: {
                             borderRadius: radius.md,
                             backgroundColor: c().button,
                             opacity:
-                              !isDirty() || configSaving()
+                              !isDirty() || configure.pending()
                                 ? opacity.disabled
                                 : 1,
                             justifyContent: "center",
                             cursor:
-                              !isDirty() || configSaving()
+                              !isDirty() || configure.pending()
                                 ? "default"
                                 : "pointer",
                           }}
@@ -2545,7 +2533,7 @@ export function InstalledScene(props: {
                             tone="buttonInk"
                             weight={weight.strong}
                           >
-                            {configSaving()
+                            {configure.pending()
                               ? isZh()
                                 ? "保存中…"
                                 : "Saving…"
@@ -2940,7 +2928,7 @@ export function InstalledScene(props: {
                     paddingHorizontal: space[12],
                     borderRadius: radius.md,
                     backgroundColor: c().red,
-                    opacity: removing() ? opacity.disabled : 1,
+                    opacity: remove.pending() ? opacity.disabled : 1,
                     justifyContent: "center",
                     cursor: "pointer",
                   }}
@@ -3012,7 +3000,7 @@ export function InstalledScene(props: {
                     paddingHorizontal: space[12],
                     borderRadius: radius.md,
                     backgroundColor: c().red,
-                    opacity: composioBusy() ? opacity.disabled : 1,
+                    opacity: composioChange.pending() ? opacity.disabled : 1,
                     justifyContent: "center",
                     cursor: "pointer",
                   }}
