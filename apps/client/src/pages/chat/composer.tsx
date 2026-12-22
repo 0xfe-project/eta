@@ -16,7 +16,6 @@ import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { filterRegularMembers } from "../../shared/member-status";
-import { ActiveWatchesStrip } from "./active-watches-strip";
 import { openComposerDraft, retryOutgoing } from "./composer-draft";
 import { ComposerRecipients } from "./composer-recipients";
 import { HeldMessages } from "./held-messages";
@@ -171,7 +170,6 @@ function ComposerBody(
           />
         </View>
       </If>
-      <ActiveWatchesStrip conversationId={conversationId} phone={props.phone} />
       <HeldMessages
         messages={props.held}
         sending={input.queuing()}

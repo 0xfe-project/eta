@@ -29,7 +29,6 @@ import {
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
-import { NextActiveWatchesStrip } from "./active-watches-strip";
 import { NextHeldMessages } from "./held-messages";
 
 // design-value: concept v73 .recip-chip avatar is 16px
@@ -208,8 +207,6 @@ function NextComposerBody(
             </If>
           </View>
         </If>
-
-        <NextActiveWatchesStrip conversationId={props.conversationId} />
 
         <NextHeldMessages
           messages={props.held ?? []}

@@ -747,19 +747,9 @@ export const chatMessages = {
     "它等待的前置任务被取消了：决定它是否还要继续。",
   ],
   pendingRoutineReports: ["Latest runs", "最近的运行"],
-  watchStripRegion: ["Active waits", "活跃监听"],
   watchCountdownLeft: ["{{time}} left", "剩余 {{time}}"],
   watchDueNowShort: ["due now", "即将到期"],
-  watchSummaryCollapsed: [
-    "{{count}} active waits · next in {{time}}",
-    "{{count}} 个活跃监听 · 最近 {{time}} 后",
-  ],
-  watchSummaryDueNow: [
-    "{{count}} active waits · due now",
-    "{{count}} 个活跃监听 · 即将到期",
-  ],
   watchCancel: ["Cancel", "取消"],
-  watchCancelLabel: ["Cancel wait: {{summary}}", "取消监听：{{summary}}"],
   watchReplyRunningOne: ["1 trigger running", "1 个触发器运行中"],
   watchReplyRunningMany: [
     "{{count}} triggers running",
@@ -767,8 +757,6 @@ export const chatMessages = {
   ],
   watchReplyPopoverTitle: ["Background Triggers", "后台触发器"],
   watchStopLabel: ["Stop trigger: {{summary}}", "停止触发器：{{summary}}"],
-  watchExpand: ["Expand", "展开"],
-  watchCollapse: ["Collapse", "收起"],
   nextLine: ["Suggest the next line", "预测下一句"],
   nextLineHint: [
     "After a reply, show a sentence on the empty draft. Tab or Fill writes it in and does not send.",
