@@ -6,11 +6,11 @@ import type {
 import { effect, signal, untracked, View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { hint } from "../../components/controls";
-import { showToast } from "../../components/toast";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { useEnabledSwitch } from "./use-enabled-switch";
 
 /** The last list of each host, kept for as long as the host lives. */
 const listed = new WeakMap<object, ComposioPluginView[]>();
@@ -69,46 +69,13 @@ export function ComposioPluginSwitch(props: {
   /** Called when the host has taken the switch, to read the list again. */
   onChanged: () => void;
 }) {
-  const host = useHost();
   const c = colors();
-  const pending = signal<boolean | undefined>(undefined);
-  let turn = 0;
-  effect(() => {
-    if (pending() !== undefined && props.view.enabled === pending())
-      pending.set(undefined);
-  });
-  const checked = () => pending() ?? props.view.enabled;
+  const { checked, apply } = useEnabledSwitch(
+    () => props.view,
+    () => props.onChanged(),
+  );
   const words = () =>
     checked() ? uiText("pluginSwitch") : uiText("pluginOffForAll");
-  function apply(enabled: boolean) {
-    const currentTurn = ++turn;
-    pending.set(enabled);
-    void host
-      .call("plugins", "setEnabled", {
-        name: props.view.name,
-        enabled,
-      })
-      .then(() => {
-        if (turn !== currentTurn) return;
-        props.onChanged();
-        setTimeout(() => {
-          if (turn === currentTurn) pending.set(undefined);
-        }, 1500);
-      })
-      .catch((problem: unknown) => {
-        if (turn !== currentTurn) return;
-        pending.set(undefined);
-        showToast({
-          title: uiText("saveFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-          action: {
-            label: uiText("retry"),
-            onPress: () => apply(enabled),
-          },
-        });
-      });
-  }
   return (
     <If when={props.view.state === "ready"}>
       <View
