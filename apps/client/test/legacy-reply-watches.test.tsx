@@ -14,13 +14,19 @@ test("Legacy ReplyWatches attaches below the originating reply, opens upward pop
   expect(app.shows("id:legacy-reply-watches-reply-1")).toBe(false);
   expect(app.shows("id:legacy-reply-watches-reply-2")).toBe(false);
   expect(app.shows("id:active-watches-strip")).toBe(false);
+  const idleComposer = await app.layout("id:conversation-composer");
+  expect(idleComposer).not.toBeNull();
 
   // 2. Arm 3 watches bound to reply-1
   await app.press("id:set-watches-3");
   await app.waitFor("id:legacy-reply-watches-trigger-reply-1");
   expect(app.shows("id:legacy-reply-watches-reply-2")).toBe(false);
-  // Existing composer strip stays active
-  expect(app.shows("id:active-watches-strip")).toBe(true);
+  // No duplicate composer-above strip renders when watches are active
+  expect(app.shows("id:active-watches-strip")).toBe(false);
+  const activeComposer = await app.layout("id:conversation-composer");
+  expect(Math.abs(activeComposer!.height - idleComposer!.height)).toBeLessThan(
+    0.5,
+  );
   expect(app.texts().join(" ")).toContain("3 triggers running");
 
   const triggerLayout = await app.layout(

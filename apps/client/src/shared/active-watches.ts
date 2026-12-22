@@ -1,7 +1,7 @@
 import type { ConversationWatchView } from "@eta/client-contracts";
 import { uiText } from "../i18n";
 
-/** Format a remaining duration for the chat active watch strip (`null` when due now). */
+/** Format a remaining duration for an active conversation watch (`null` when due now). */
 export function formatWatchDuration(
   ms: number,
   options?: { showSecondsUnder10m?: boolean },
@@ -37,27 +37,6 @@ export function watchRowCountdownText(
     : uiText("watchCountdownLeft", { time: formatted });
 }
 
-/** Summary bar label when 2–10 watches are active (`2 active waits · next in 4m`). */
-export function watchSummaryHeaderText(
-  watches: readonly ConversationWatchView[],
-  now: number,
-): string {
-  let soonest = Number.POSITIVE_INFINITY;
-  for (const watch of watches) {
-    const due = Math.min(watch.nextCheckAt, watch.deadlineAt);
-    if (due < soonest) soonest = due;
-  }
-  const formatted = Number.isFinite(soonest)
-    ? formatWatchDuration(soonest - now)
-    : null;
-  return formatted === null
-    ? uiText("watchSummaryDueNow", { count: watches.length })
-    : uiText("watchSummaryCollapsed", {
-        count: watches.length,
-        time: formatted,
-      });
-}
-
 /** Compact inline label placed below the originating agent reply (`3 triggers running`). */
 export function replyWatchesTriggerText(count: number): string {
   return count === 1
@@ -67,7 +46,7 @@ export function replyWatchesTriggerText(count: number): string {
 
 /**
  * Group active conversation watches by the agent reply message that created them.
- * Entries without `turnMessageId` remain in the composer strip only; items within each
+ * Entries without a non-empty `turnMessageId` are skipped; items within each
  * reply are ordered newest-first so the popover lists the most recently added trigger on top.
  */
 export function groupWatchesByTurnMessageId(

@@ -5,7 +5,6 @@ import {
   groupWatchesByTurnMessageId,
   replyWatchesTriggerText,
   watchRowCountdownText,
-  watchSummaryHeaderText,
 } from "../src/shared/active-watches";
 
 const baseWatch: ConversationWatchView = {
@@ -59,28 +58,6 @@ test("formats timer vs polling countdown text", () => {
   expect(watchRowCountdownText(baseWatch, 1_000_000 + 6_500_000)).toBe(
     "due now",
   );
-});
-
-test("computes collapsed summary header from soonest watch", () => {
-  const watches: ConversationWatchView[] = [
-    baseWatch,
-    {
-      ...baseWatch,
-      id: "w-2",
-      mode: "declarative",
-      nextCheckAt: 1_000_000 + 240_000,
-      deadlineAt: 1_000_000 + 3_600_000,
-    },
-  ];
-  expect(watchSummaryHeaderText(watches, 1_000_000)).toBe(
-    "2 active waits · next in 4m",
-  );
-  expect(
-    watchSummaryHeaderText(
-      [{ ...baseWatch, nextCheckAt: 1_000_000 - 1_000 }, watches[1]!],
-      1_000_000,
-    ),
-  ).toBe("2 active waits · due now");
 });
 
 test("formats reply trigger labels and groups watches by turnMessageId newest-first", () => {
