@@ -17,6 +17,8 @@ import type { ArtifactFilters } from "./artifacts/filter";
 import type { PanelTab } from "./conversation-panel";
 import type { Focus, HistoryWindow, MessageAnchor } from "./history-window";
 import { cleanup, computed, effect, signal, untracked, View } from "nsh";
+import { conversationsApi } from "../../api/domains/conversations";
+import { useSubmit } from "../../api/use-submit";
 import { desktopPanelOpen, setDesktopPanelOpen } from "../../app/desktop-panel";
 import { paneWidth } from "../../app/pane-width";
 import {
@@ -121,6 +123,10 @@ export function Conversation(props: {
   const panel = signal<PanelTab>("Context");
   const drawer = signal(false);
   const invite = signal(false);
+  const unarchive = useSubmit(conversationsApi.mutations.unarchive, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   const removing = signal<string | undefined>(undefined);
   const member = signal<{ id: string; session: string }>();
   const memberSteps = signal("");
@@ -993,14 +999,7 @@ export function Conversation(props: {
               }
               onResolveBlock={() => {
                 if (info()?.archived ?? summary()?.archived)
-                  void host.action(() =>
-                    host.optimistic(props.id, { archived: false }, () =>
-                      host.call("conversations", "update", {
-                        conversationId: props.id,
-                        archived: false,
-                      }),
-                    ),
-                  );
+                  void unarchive.run({ conversationId: props.id });
                 else invite.set(true);
               }}
               writing={messages().some(
