@@ -2,6 +2,7 @@ import type { FieldIssue, PluginFieldView } from "@eta/client-contracts";
 import { View } from "nsh";
 import {
   colors,
+  focusRing,
   fontFamily,
   Fonts,
   Icon,
@@ -116,6 +117,7 @@ export function PluginSelect(props: {
       }}
       trigger={
         <View
+          focusVisibleStyle={focusRing(c())}
           style={{
             ...row,
             gap: props.compact ? space[4] : space[8],
