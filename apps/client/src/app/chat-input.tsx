@@ -267,12 +267,12 @@ export function createChatInput(options: ChatInputOptions) {
     return sentence;
   };
   /** Ghost text: a strictly empty draft, not composing, and the field can be typed in. */
-  const ghost = () => {
+  const ghost = computed(() => {
     editor.revision();
     if (editor.composing() || options.blocked() || options.offline()) return "";
     if (docText(editor.doc()) !== "") return "";
     return offered();
-  };
+  });
   function acceptNextLine() {
     const sentence = ghost();
     if (!sentence) return;
