@@ -6,6 +6,7 @@ import type {
   TaskRunView,
 } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
+import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
 import { openUrl, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { uiText, useText } from "../../../i18n";
@@ -109,6 +110,7 @@ export function NextTaskDetailModal(props: {
   onSelectTask?: (id: string) => void;
   onCreateSubtask?: (parentId: string) => void;
   onDeleted?: () => void;
+  onOpenArtifact?: (artifact: ArtifactPreviewTarget, version?: number) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -134,6 +136,17 @@ export function NextTaskDetailModal(props: {
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
   >(undefined);
+  const openArtifact = (artifact: {
+    id: string;
+    title: string;
+    version?: number;
+  }) => {
+    if (props.onOpenArtifact) {
+      props.onOpenArtifact(artifact, artifact.version);
+    } else {
+      previewArtifact.set(artifact);
+    }
+  };
 
   const target = () => `tasks.${props.taskId}`;
   follow(target);
@@ -1591,7 +1604,7 @@ export function NextTaskDetailModal(props: {
                                 );
                                 return;
                               }
-                              previewArtifact.set({
+                              openArtifact({
                                 id: art().artifactId,
                                 title: art().title,
                                 version: art().version,

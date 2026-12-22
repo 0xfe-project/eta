@@ -14,6 +14,7 @@ import type {
   PressEvent,
 } from "nsh";
 import type { MenuItem } from "nsh/desktop";
+import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
 import type {
   HorizontalTabDropTarget,
   RightTabId,
@@ -367,7 +368,7 @@ export function NextRightSidebar(props: {
   dockedTaskId: string;
   onSelectTask: (taskId: string) => void;
   onCreateTask: () => void;
-  onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
+  onOpenArtifact: (artifact: ArtifactPreviewTarget, version?: number) => void;
   onOpenCaptain: () => void;
   onMentionFile?: (path: string) => void;
 }) {
@@ -776,6 +777,7 @@ export function NextRightSidebar(props: {
                 dockedTaskId=""
                 onSelectTask={props.onSelectTask}
                 onCreateTask={props.onCreateTask}
+                onOpenArtifact={props.onOpenArtifact}
               />
             </If>
             <If when={props.tab === "artifacts"}>
@@ -826,6 +828,7 @@ export function NextRightSidebar(props: {
                 dockedTaskId={leavingDockedTaskId() ?? ""}
                 onSelectTask={props.onSelectTask}
                 onCreateTask={props.onCreateTask}
+                onOpenArtifact={props.onOpenArtifact}
               />
             </View>
           </If>

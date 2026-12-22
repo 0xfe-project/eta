@@ -187,6 +187,19 @@ function Fixture() {
       data: {},
       createdAt: twoMinsAgo,
     },
+    {
+      id: "ev-artifact-1",
+      kind: "artifact",
+      runId: null,
+      actor: { kind: "agent", agentId: "neon" },
+      body: null,
+      data: {
+        artifactId: "art-1",
+        title: "Swiss Redesign Prototype",
+        version: 73,
+      },
+      createdAt: twoMinsAgo + 1000,
+    },
   ];
 
   const artifacts: ArtifactView[] = [

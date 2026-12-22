@@ -5,6 +5,7 @@ import type {
   ArtifactSort,
   DayGroup,
 } from "../../../shared/artifact-filter";
+import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
 import { platform, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { uiText, useText } from "../../../i18n";
@@ -109,7 +110,7 @@ function PageButton(props: {
 export function NextArtifactsTab(props: {
   artifacts: ArtifactView[];
   tasks: BoardTaskView[];
-  onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
+  onOpenArtifact: (artifact: ArtifactPreviewTarget, version?: number) => void;
   onOpenTask: (taskId: string) => void;
 }) {
   const host = useHost();

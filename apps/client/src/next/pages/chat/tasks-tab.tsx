@@ -5,6 +5,7 @@ import type {
   TaskRunView,
 } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
+import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
 import type { TaskPanelSort } from "../../../shared/panel-sort";
 import type { TreeRow } from "../../../shared/panel-tree";
 import { openUrl, signal, View } from "nsh";
@@ -159,6 +160,7 @@ function DockedTaskDetail(props: {
   taskId: string;
   onBack: () => void;
   onSelectTask: (taskId: string) => void;
+  onOpenArtifact?: (artifact: ArtifactPreviewTarget, version?: number) => void;
 }) {
   const host = useHost();
   const transport = useTransport();
@@ -176,6 +178,17 @@ function DockedTaskDetail(props: {
     { id: string; title: string; version?: number } | undefined
   >(undefined);
   const inspectingRun = signal<TaskRunView | undefined>(undefined);
+  const openArtifact = (artifact: {
+    id: string;
+    title: string;
+    version?: number;
+  }) => {
+    if (props.onOpenArtifact) {
+      props.onOpenArtifact(artifact, artifact.version);
+    } else {
+      previewArtifact.set(artifact);
+    }
+  };
 
   const taskLoad = useSubscription(() =>
     tasksApi.subscriptions.detail(props.taskId),
@@ -964,7 +977,7 @@ function DockedTaskDetail(props: {
                   compact
                   bubbleVariant="card"
                   onSelectTask={props.onSelectTask}
-                  onPreviewArtifact={(art) => previewArtifact.set(art)}
+                  onPreviewArtifact={openArtifact}
                   onInspectRun={(run) => inspectingRun.set(run)}
                 />
               </If>
@@ -1076,6 +1089,7 @@ function DockedTaskDetail(props: {
                   detailModalOpen.set(false);
                   props.onBack();
                 }}
+                onOpenArtifact={props.onOpenArtifact}
               />
             </If>
 
@@ -1339,6 +1353,7 @@ export function NextTasksTab(props: {
   dockedTaskId: string;
   onSelectTask: (taskId: string) => void;
   onCreateTask: () => void;
+  onOpenArtifact?: (artifact: ArtifactPreviewTarget, version?: number) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1702,6 +1717,7 @@ export function NextTasksTab(props: {
             taskId={id()}
             onBack={() => props.onSelectTask("")}
             onSelectTask={props.onSelectTask}
+            onOpenArtifact={props.onOpenArtifact}
           />
         )}
       </If>

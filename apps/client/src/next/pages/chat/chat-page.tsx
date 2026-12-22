@@ -1,5 +1,4 @@
 import type {
-  ArtifactView,
   CaptainOperationView,
   ConversationInfo,
   HistoryResult,
@@ -11,6 +10,7 @@ import type {
 } from "@eta/client-contracts";
 import type { JSX, ViewStyle } from "nsh";
 import type { ChatWidth } from "../../../shared/appearance-types";
+import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
 import type { HistoryWindow } from "../../../shared/history-window";
 import type { SheetDetent } from "../../ui";
@@ -212,7 +212,7 @@ export function NextChatPage(props: {
     rightTab.set(rightTabOrder()[0] ?? "members");
   });
   const previewArtifact = signal<
-    { artifact: ArtifactView; version?: number } | undefined
+    { artifact: ArtifactPreviewTarget; version?: number } | undefined
   >(undefined);
   const creatingTask = signal(false);
   const inviteOpen = signal(false);
@@ -807,9 +807,10 @@ export function NextChatPage(props: {
       dockedTaskId={dockedTaskId()}
       onSelectTask={openDockedTask}
       onCreateTask={() => creatingTask.set(true)}
-      onOpenArtifact={(artifact, version) =>
-        previewArtifact.set({ artifact, version })
-      }
+      onOpenArtifact={(artifact, version) => {
+        previewArtifact.set({ artifact, version });
+        if (responsive().rightSidebarDrawer) narrowRightDrawerOpen.set(false);
+      }}
       onOpenCaptain={props.onNavigateCaptain}
       onMentionFile={(path) =>
         composerDraft.set({

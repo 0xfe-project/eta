@@ -1,4 +1,5 @@
 import type { ArtifactView, BoardTaskView } from "@eta/client-contracts";
+import type { ArtifactPreviewTarget } from "../../src/shared/artifact-preview";
 import { mount, signal, View } from "nsh";
 import { NextArtifactsTab } from "../../src/next/pages/chat/artifacts-tab";
 import { ArtifactPreviewModal } from "../../src/next/ui/artifact-preview-modal";
@@ -33,9 +34,10 @@ const sampleArtifact: ArtifactView = {
 
 function Fixture() {
   const host = createHost();
-  const preview = signal<{ artifact: ArtifactView; version?: number } | null>(
-    null,
-  );
+  const preview = signal<{
+    artifact: ArtifactPreviewTarget;
+    version?: number;
+  } | null>(null);
 
   host.state.update((s) => ({
     ...s,
