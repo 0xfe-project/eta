@@ -57,6 +57,7 @@ import type {
   SessionRuntimeInput,
 } from "@eta/server";
 import type { AcpChoices } from "./models";
+import { askedThinking } from "@eta/core";
 import {
   defaultMcpBridge,
   HOST_MCP_TOKEN_ENV,
@@ -648,38 +649,79 @@ export class AcpDelegate implements RunDelegate {
     this.#options.learn(this.#choices);
   }
 
+  async #setConfigOption(
+    opened: Opened,
+    sessionId: string,
+    configId: string,
+    value: string,
+  ): Promise<void> {
+    try {
+      const answer = await opened.process.agent.request(
+        methods.agent.session.setConfigOption,
+        { sessionId, configId, value },
+      );
+      this.#learn(answer.configOptions);
+    } catch (error) {
+      throw new Error(
+        `${opened.agent.label} did not take ${configId} = ${value}: ${messageOf(error)}`,
+      );
+    }
+  }
+
   /** Set the agent to the session's model and thinking level, where it takes them. */
   async #configure(opened: Opened, context: RunDelegateContext): Promise<void> {
     const sessionId = this.#native;
     if (sessionId === undefined) return;
     const config = context.config();
-    const effort = effortFor(
-      config.thinkingLevel,
-      this.#choices.effort?.values.map((item) => item.value) ?? [],
-    );
-    const wanted: [choice: AcpChoices["model"], value: string | undefined][] = [
-      [
-        this.#choices.model,
-        config.model.provider === this.#options.runtime
-          ? config.model.modelId
-          : undefined,
-      ],
-      [this.#choices.effort, effort],
-    ];
-    for (const [choice, value] of wanted) {
-      if (choice === undefined || value === undefined) continue;
-      if (choice.current === value) continue;
-      try {
-        const answer = await opened.process.agent.request(
-          methods.agent.session.setConfigOption,
-          { sessionId, configId: choice.configId, value },
-        );
-        this.#learn(answer.configOptions);
-      } catch (error) {
-        throw new Error(
-          `${opened.agent.label} did not take ${choice.configId} = ${value}: ${messageOf(error)}`,
-        );
-      }
+    const modelChoice = this.#choices.model;
+    const wantedModel =
+      config.model.provider === this.#options.runtime
+        ? config.model.modelId
+        : undefined;
+    if (
+      modelChoice !== undefined &&
+      wantedModel !== undefined &&
+      modelChoice.current !== wantedModel
+    ) {
+      await this.#setConfigOption(
+        opened,
+        sessionId,
+        modelChoice.configId,
+        wantedModel,
+      );
+    }
+    // Re-read after any model switch: changing the model may add, remove, or replace
+    // `thought_level` options (including its configId and currentValue).
+    const asked = askedThinking(config);
+    const effortChoice = this.#choices.effort;
+    const effort =
+      asked === null || effortChoice === undefined
+        ? undefined
+        : effortFor(
+            asked,
+            effortChoice.values.map((item) => item.value),
+          );
+    // When the user returns to "Model default" (`asked === null`) on an agent that exposes an
+    // explicit `"default"` choice (e.g. OpenCode), reset back to `"default"` instead of keeping
+    // the previous turn's effort sticky.
+    const targetEffort =
+      effort ??
+      (asked === null &&
+      effortChoice !== undefined &&
+      effortChoice.values.some((item) => item.value === "default")
+        ? "default"
+        : undefined);
+    if (
+      effortChoice !== undefined &&
+      targetEffort !== undefined &&
+      effortChoice.current !== targetEffort
+    ) {
+      await this.#setConfigOption(
+        opened,
+        sessionId,
+        effortChoice.configId,
+        targetEffort,
+      );
     }
     // Set only where the agent offers the choice; otherwise nothing was asked of it.
     context.recordThinking(

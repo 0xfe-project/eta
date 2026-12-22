@@ -3,7 +3,10 @@
  *
  * An agent says what it can be set to in the `configOptions` of a session it opened: the option
  * of category `model` is its models, the one of category `thought_level` its reasoning levels.
- * An agent that offers neither has no list, and its sessions run on whatever it defaults to.
+ * Because `thought_level` can vary per model (switching `model` may add, remove, or replace
+ * `thought_level` options), each model keeps its own `efforts` rather than sharing the initial
+ * model's. An agent that offers neither has no list, and its sessions run on whatever it defaults
+ * to.
  *
  * As with any external runtime the provider is the runtime's id (`acp.gemini:<model>`), and
  * nothing here generates: the agent does.
@@ -57,15 +60,90 @@ export function choicesOf(
   return choices;
 }
 
-/** The choices as a runtime's model list: every model takes the agent's reasoning levels. */
-export function modelsOf(choices: AcpChoices): AgentRuntimeModel[] {
-  const efforts = choices.effort?.values.map((item) => item.value) ?? [];
-  return (choices.model?.values ?? []).map((item) => ({
-    id: item.value,
-    name: item.name,
-    default: item.value === choices.model?.current,
-    efforts: [...efforts],
-  }));
+/** The reasoning-level values offered in `choices`, or empty when none are listed. */
+export function effortValuesOf(choices: AcpChoices): string[] {
+  return choices.effort?.values.map((item) => item.value) ?? [];
+}
+
+/**
+ * The choices as a runtime's model list, attaching each model's own observed reasoning levels.
+ *
+ * When `observed` is given (from probing each model), models present in it carry their exact
+ * levels (empty when that model has no `thought_level` option) and models absent from it are
+ * marked `effortsUnknown`. When omitted, only `choices.model.current` has observed levels.
+ */
+export function modelsOf(
+  choices: AcpChoices,
+  observed?: ReadonlyMap<string, readonly string[]>,
+): AgentRuntimeModel[] {
+  const modelChoice = choices.model;
+  if (modelChoice === undefined) return [];
+  const known =
+    observed ??
+    (modelChoice.current === ""
+      ? new Map<string, readonly string[]>()
+      : new Map<string, readonly string[]>([
+          [modelChoice.current, effortValuesOf(choices)],
+        ]));
+  return modelChoice.values.map((item) => {
+    const efforts = known.get(item.value);
+    return {
+      id: item.value,
+      name: item.name,
+      default: item.value === modelChoice.current,
+      efforts: efforts === undefined ? [] : [...efforts],
+      ...(efforts === undefined ? { effortsUnknown: true } : {}),
+    };
+  });
+}
+
+/**
+ * Merge a live session's `choices` into previously cached models without clobbering other models'
+ * probed reasoning levels or flipping the catalog's default model.
+ */
+export function mergeLearnedModels(
+  previous: readonly AgentRuntimeModel[],
+  choices: AcpChoices,
+): AgentRuntimeModel[] {
+  const modelChoice = choices.model;
+  if (modelChoice === undefined) return [...previous];
+  const prevById = new Map(previous.map((model) => [model.id, model]));
+  const currentId = modelChoice.current;
+  const currentEfforts = effortValuesOf(choices);
+  const existingDefault = previous.find(
+    (model) =>
+      model.default &&
+      modelChoice.values.some((item) => item.value === model.id),
+  )?.id;
+  const defaultId = existingDefault ?? currentId;
+  return modelChoice.values.map((item) => {
+    const isDefault = item.value === defaultId;
+    if (item.value === currentId) {
+      return {
+        id: item.value,
+        name: item.name,
+        default: isDefault,
+        efforts: [...currentEfforts],
+      };
+    }
+    const prior = prevById.get(item.value);
+    if (prior !== undefined) {
+      return {
+        id: item.value,
+        name: item.name,
+        default: isDefault,
+        efforts: [...prior.efforts],
+        ...(prior.effortsUnknown === true ? { effortsUnknown: true } : {}),
+      };
+    }
+    return {
+      id: item.value,
+      name: item.name,
+      default: isDefault,
+      efforts: [],
+      effortsUnknown: true,
+    };
+  });
 }
 
 /**
@@ -84,12 +162,24 @@ export function effortFor(
   return undefined;
 }
 
+/**
+ * The levels a listed model takes: undefined when not listed or when the probe could not learn
+ * them, so the model layer does not clamp them away.
+ */
+function listedEfforts(
+  model: AgentRuntimeModel | undefined,
+): readonly string[] | undefined {
+  return model === undefined || model.effortsUnknown === true
+    ? undefined
+    : model.efforts;
+}
+
 function modelOf(
   runtime: string,
   id: string,
   listed: AgentRuntimeModel | undefined,
 ): Model<Api> {
-  const efforts = listed?.efforts;
+  const efforts = listedEfforts(listed);
   return {
     id,
     name: listed?.name ?? id,
@@ -128,14 +218,14 @@ export function acpModels(
     );
   };
   return {
-    getModel: (provider: string, id: string) =>
-      provider === runtime
-        ? modelOf(
-            runtime,
-            id,
-            listed().find((model) => model.id === id),
-          )
-        : undefined,
+    getModel: (provider: string, id: string) => {
+      if (provider !== runtime) return undefined;
+      const models = listed();
+      const match =
+        models.find((model) => model.id === id) ??
+        (id === "default" ? models.find((model) => model.default) : undefined);
+      return modelOf(runtime, id, match);
+    },
     streamSimple: refuse,
     completeSimple: refuse,
   } as unknown as KernelModels;

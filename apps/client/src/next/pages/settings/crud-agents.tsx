@@ -12,6 +12,7 @@ import {
   agentThinking,
   isExternalRuntime,
   keptLevel,
+  levelSupport,
 } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
 import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
@@ -267,6 +268,15 @@ export function AgentsSection(props: {
 
   const thinkingSpec = () =>
     agentThinking(runtime(), model(), { runtimes: installed() });
+  const showThinking = () =>
+    thinkingSpec().basis !== "none" || thinkingLevel() !== null;
+  const thinkingWarning = () => {
+    const level = thinkingLevel();
+    return level !== null &&
+      levelSupport(thinkingSpec(), level) === "unsupported"
+      ? uiText("thinkingUnsupported", { level })
+      : undefined;
+  };
 
   const modelsLoadFailed = () =>
     isExternalRuntime(runtime()) && modelPickerState() === "error";
@@ -864,49 +874,56 @@ export function AgentsSection(props: {
                 />
               </View>
 
-              <View
-                style={{ ...row, gap: space[12], alignItems: "flex-start" }}
-              >
-                <SetFormField
-                  label={uiText("thinkingLevel")}
-                  style={{ flex: 1 }}
+              <If when={showThinking() || !isExternalRuntime(runtime())}>
+                <View
+                  style={{ ...row, gap: space[12], alignItems: "flex-start" }}
                 >
-                  <SetSelect
-                    testID="next-agent-thinking-select"
-                    label={uiText("thinkingLevel")}
-                    value={thinkingLevel() ?? ""}
-                    fullWidth
-                    options={[
-                      { value: "", label: uiText("modelDefault") },
-                      ...thinkingSpec().levels.map((lvl) => ({
-                        value: lvl,
-                        label: lvl,
-                      })),
-                    ]}
-                    onChange={(v) =>
-                      thinkingLevel.set(v ? (v as ThinkingLevel) : null)
-                    }
-                  />
-                </SetFormField>
-                <If
-                  when={!isExternalRuntime(runtime())}
-                  else={<View style={{ flex: 1 }} />}
-                >
-                  <SetFormField
-                    label={lang() === "zh" ? "角色设定（Persona）" : "Persona"}
-                    style={{ flex: 1 }}
+                  <If when={showThinking()}>
+                    <SetFormField
+                      label={uiText("thinkingLevel")}
+                      error={thinkingWarning()}
+                      style={{ flex: 1 }}
+                    >
+                      <SetSelect
+                        testID="next-agent-thinking-select"
+                        label={uiText("thinkingLevel")}
+                        value={thinkingLevel() ?? ""}
+                        fullWidth
+                        options={[
+                          { value: "", label: uiText("modelDefault") },
+                          ...thinkingSpec().levels.map((lvl) => ({
+                            value: lvl,
+                            label: lvl,
+                          })),
+                        ]}
+                        onChange={(v) =>
+                          thinkingLevel.set(v ? (v as ThinkingLevel) : null)
+                        }
+                      />
+                    </SetFormField>
+                  </If>
+                  <If
+                    when={!isExternalRuntime(runtime())}
+                    else={<View style={{ flex: 1 }} />}
                   >
-                    <SetInput
-                      testID="next-agent-persona-input"
-                      label="Persona"
-                      value={persona()}
-                      placeholder={lang() === "zh" ? "可选" : "Optional"}
-                      style={controlLine}
-                      onChange={persona.set}
-                    />
-                  </SetFormField>
-                </If>
-              </View>
+                    <SetFormField
+                      label={
+                        lang() === "zh" ? "角色设定（Persona）" : "Persona"
+                      }
+                      style={{ flex: 1 }}
+                    >
+                      <SetInput
+                        testID="next-agent-persona-input"
+                        label="Persona"
+                        value={persona()}
+                        placeholder={lang() === "zh" ? "可选" : "Optional"}
+                        style={controlLine}
+                        onChange={persona.set}
+                      />
+                    </SetFormField>
+                  </If>
+                </View>
+              </If>
 
               <If when={editingId()}>
                 <SetFormField

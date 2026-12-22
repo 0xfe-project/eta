@@ -6,6 +6,7 @@
  * reasoning levels), and let it go. So an answer is kept five minutes, and dropped when the
  * agent's configuration changes. A session that opens for real tells what it saw too.
  */
+import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import type {
   AcpAgentConfig,
   AcpAgentView,
@@ -22,7 +23,12 @@ import { delimiter, join, resolve } from "node:path";
 import { env } from "node:process";
 import { acpRuntimeId } from "./config";
 import { acpRuntimeCapabilities, isAuthError } from "./delegate";
-import { choicesOf, modelsOf } from "./models";
+import {
+  choicesOf,
+  effortValuesOf,
+  mergeLearnedModels,
+  modelsOf,
+} from "./models";
 import { AcpProcess, AcpStartError, messageOf, methods } from "./process";
 
 /** What an agent's view says before anything answered: its command is there, nothing more. */
@@ -132,7 +138,6 @@ export class AcpCatalog {
   /** A session of this agent opened and said what it can be set to. */
   learn(id: string, choices: AcpChoices): void {
     const entry = this.#entries.get(id);
-    const models = modelsOf(choices);
     if (entry === undefined) {
       let agent: AcpAgentConfig | undefined;
       try {
@@ -143,13 +148,20 @@ export class AcpCatalog {
       if (agent === undefined) return;
       this.#entries.set(id, {
         key: JSON.stringify(agent),
-        probe: { status: "available", models },
+        probe: {
+          status: "available",
+          models: mergeLearnedModels([], choices),
+        },
         // Old already: the next listing asks properly, for the version and the rest.
         at: 0,
       });
       return;
     }
-    entry.probe = { ...entry.probe, status: "available", models };
+    entry.probe = {
+      ...entry.probe,
+      status: "available",
+      models: mergeLearnedModels(entry.probe.models, choices),
+    };
     delete entry.probe.detail;
   }
 
@@ -272,6 +284,8 @@ export class AcpCatalog {
   async #probe(agent: AcpAgentConfig, withSession: boolean): Promise<Probe> {
     const scratch = mkdtempSync(join(tmpdir(), "eta-acp-probe-"));
     let process: AcpProcess | undefined;
+    let probeSessionId: string | undefined;
+    let latestUpdate: readonly SessionConfigOption[] | undefined;
     try {
       process = await AcpProcess.start(
         {
@@ -281,7 +295,15 @@ export class AcpCatalog {
           cwd: scratch,
         },
         {
-          update: () => undefined,
+          update: (notification) => {
+            if (
+              probeSessionId !== undefined &&
+              notification.sessionId === probeSessionId &&
+              notification.update.sessionUpdate === "config_option_update"
+            ) {
+              latestUpdate = notification.update.configOptions;
+            }
+          },
           // Nothing is prompted here, so nothing should ask; if it does, the answer is no.
           permission: async () => ({ outcome: { outcome: "cancelled" } }),
         },
@@ -310,6 +332,18 @@ export class AcpCatalog {
           this.#timeoutMs,
           agent.command,
         );
+        probeSessionId = session.sessionId;
+        const models = await this.#probeModels(
+          process,
+          agent,
+          session.sessionId,
+          session.configOptions,
+          () => {
+            const seen = latestUpdate;
+            latestUpdate = undefined;
+            return seen;
+          },
+        );
         if (init.agentCapabilities?.sessionCapabilities?.close != null)
           await timed(
             process.agent.request(methods.agent.session.close, {
@@ -321,7 +355,7 @@ export class AcpCatalog {
         return {
           status: "available",
           ...base,
-          models: modelsOf(choicesOf(session.configOptions)),
+          models,
         };
       } catch (error) {
         if (isAuthError(error)) {
@@ -362,6 +396,107 @@ export class AcpCatalog {
         );
       }
     }
+  }
+
+  /**
+   * Discover per-model `thought_level` options by switching the scratch session through each
+   * non-current model via `session/set_config_option`. Any model whose switch fails or exceeds the
+   * probe budget stays in the list with `effortsUnknown: true` instead of failing the whole probe.
+   */
+  async #probeModels(
+    process: AcpProcess,
+    agent: AcpAgentConfig,
+    sessionId: string,
+    initialOptions: readonly SessionConfigOption[] | null | undefined,
+    takeConfigUpdate: () => readonly SessionConfigOption[] | undefined,
+  ): Promise<AgentRuntimeModel[]> {
+    const initial = choicesOf(initialOptions);
+    const modelChoice = initial.model;
+    if (modelChoice === undefined || modelChoice.values.length === 0) return [];
+    const observed = new Map<string, readonly string[]>();
+    if (modelChoice.current !== "")
+      observed.set(modelChoice.current, effortValuesOf(initial));
+    const pending = modelChoice.values.filter(
+      (item) => item.value !== modelChoice.current,
+    );
+    if (pending.length === 0) return modelsOf(initial, observed);
+
+    const deadline = Date.now() + this.#timeoutMs;
+    const stepCapMs = Math.min(this.#timeoutMs, 5_000);
+    let configId = modelChoice.configId;
+    let activeModel = modelChoice.current;
+    let stopped = false;
+    for (const item of pending) {
+      if (observed.has(item.value)) continue;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || process.lost) {
+        stopped = true;
+        break;
+      }
+      takeConfigUpdate();
+      try {
+        const answer = await timed(
+          process.agent.request(methods.agent.session.setConfigOption, {
+            sessionId,
+            configId,
+            value: item.value,
+          }),
+          Math.min(remaining, stepCapMs),
+          agent.command,
+        );
+        const options = answer.configOptions ?? takeConfigUpdate();
+        if (options != null) {
+          const updated = choicesOf(options);
+          if (updated.model !== undefined) {
+            configId = updated.model.configId;
+            activeModel = updated.model.current;
+          }
+          if (
+            updated.model === undefined ||
+            updated.model.current === item.value
+          ) {
+            observed.set(item.value, effortValuesOf(updated));
+          }
+        }
+      } catch (error) {
+        const code = (error as { code?: unknown } | null)?.code;
+        const timedOut =
+          error instanceof Error &&
+          error.message.endsWith("did not answer in time");
+        if (code === -32601 || timedOut || process.lost) {
+          this.#warn(
+            `[eta-runtime-acp] ${agent.id}: stopped probing model config options at ${item.value}: ${messageOf(error)}`,
+          );
+          stopped = true;
+          break;
+        }
+        this.#warn(
+          `[eta-runtime-acp] ${agent.id}: could not probe config options for ${item.value}: ${messageOf(error)}`,
+        );
+      }
+    }
+    // Restore the scratch session to its initial model (best-effort) so agents that persist the
+    // last selected model globally keep their original default.
+    if (
+      !stopped &&
+      !process.lost &&
+      modelChoice.current !== "" &&
+      activeModel !== modelChoice.current
+    ) {
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        await timed(
+          process.agent.request(methods.agent.session.setConfigOption, {
+            sessionId,
+            configId,
+            value: modelChoice.current,
+          }),
+          Math.min(remaining, 2_000),
+          agent.command,
+        ).catch(() => undefined);
+      }
+    }
+    return modelsOf(initial, observed);
   }
 }
 

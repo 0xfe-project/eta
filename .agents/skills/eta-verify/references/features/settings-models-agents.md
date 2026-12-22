@@ -52,5 +52,6 @@ bun run --cwd apps/client test test/agent-avatar.test.tsx
 - Model providers live in `$HOME/.eta/config.json`, while agents, channels, and plugins live in `eta.sqlite`; never leak raw keys in evidence.
 - Built-in `eta-platform` is always active for existing and new agents, omitted from user Plugins UI toggles, and rejects disable/delete/mutate calls.
 - Stdio-only / non-`systemPrompt` external ACP peers, restricted runtimes, and **all remote Daemon sessions** (`eta`, OAR, ACP) run in Tier 2 and receive the on-demand `eta_plugin` fallback tool executed centrally on the Primary Host (dynamic compact index refreshed via `list_changed`, zero plugin files or secrets copied to remote Daemons, pathless `etaPlatform` in `<platform>`), while Tier-1 local `eta` and capable local OAR runtimes omit `eta_plugin`.
-- External ACP model lists load asynchronously per runtime and must keep the agent modal's model picker aligned and still.
+- External ACP model lists load asynchronously per runtime and must keep the agent modal's model picker aligned and still; ACP catalog probes switch through each non-default model via `session/set_config_option` to read per-model `thought_level` options without clobbering other models on live `learn` updates, and models without `thought_level` hide the thinking-level picker.
+- In both Minimalist and Colorful External Agents modals, Arguments (`next-acp-args-input`) is multiline (one argument per line, parsed on `\n`).
 - `RuntimesSection` must not re-probe continuously in an effect loop.

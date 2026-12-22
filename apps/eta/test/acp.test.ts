@@ -150,12 +150,82 @@ describe("an ACP agent, from the settings page to a reply", () => {
         (entry) => entry.name,
       ),
     ).toEqual(["read"]);
+    const chatSessionId = fake
+      .log()
+      .find((entry) => entry.method === "session/prompt")?.sessionId;
     expect(
       fake
         .log()
-        .filter((entry) => entry.method === "session/set_config_option")
+        .filter(
+          (entry) =>
+            entry.method === "session/set_config_option" &&
+            entry.sessionId === chatSessionId,
+        )
         .map((entry) => entry.value),
     ).toEqual(["model-b"]);
+  });
+
+  it("discovers per-model ACP thought levels, validates/clears them on agents, and applies them on the first turn", async () => {
+    const w = await host();
+    const trae = fakeAgent("trae", {
+      env: {
+        FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
+          "model-plain": null,
+          "deepseek-flash": {
+            configId: "reasoning_effort",
+            default: "max",
+            values: ["low", "medium", "high", "max"],
+          },
+        }),
+      },
+    });
+    await save(w, trae.config);
+    const { runtimes } = (await w.client.call("agents", "runtimes", {
+      fresh: true,
+    })) as { runtimes: AgentRuntimeInfo[] };
+    const info = runtimes.find((item) => item.id === "acp.trae");
+    expect(info?.models).toEqual([
+      { id: "model-plain", name: "model-plain", default: true, efforts: [] },
+      {
+        id: "deepseek-flash",
+        name: "deepseek-flash",
+        default: false,
+        efforts: ["low", "medium", "high", "max"],
+      },
+    ]);
+
+    // A model without `thought_level` refuses explicit thinking levels.
+    await expect(
+      w.agent("Plain", {
+        runtime: "acp.trae",
+        model: "acp.trae:model-plain",
+        thinkingLevel: "medium",
+      }),
+    ).rejects.toThrow(/takes no thinking level/);
+
+    // A model with `thought_level` accepts its declared levels and applies them on the first turn.
+    const agent = await w.agent("Flash", {
+      runtime: "acp.trae",
+      model: "acp.trae:deepseek-flash",
+      thinkingLevel: "medium",
+    });
+    expect(agent.thinkingLevel).toBe("medium");
+    const chat = await alone(w, agent);
+    const sent = await w.send(chat, "state");
+    const done = await w.settled(chat, sent.replies[0]!.id);
+    expect(done.status).toBe("done");
+    expect(JSON.parse(done.text)).toMatchObject({
+      model: "deepseek-flash",
+      effort: "medium",
+    });
+
+    // Moving to a model without `thought_level` clears the saved thinking level cleanly.
+    const moved = (await w.client.call("agents", "update", {
+      agentId: agent.id,
+      model: "acp.trae:model-plain",
+    })) as { agent: AgentView; thinkingCleared?: string };
+    expect(moved.agent.thinkingLevel).toBeNull();
+    expect(moved.thinkingCleared).toBe("medium");
   });
 
   it("releases only the selected room, rejects built-in agents, and loads with updated config", async () => {

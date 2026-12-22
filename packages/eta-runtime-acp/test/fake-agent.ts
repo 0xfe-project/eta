@@ -10,6 +10,12 @@
  * - `FAKE_ACP_SYSTEM_PROMPT=1`: it takes a system prompt.
  * - `FAKE_ACP_HTTP_MCP=0`: it accepts only stdio MCP servers (no `mcpCapabilities.http`).
  * - `FAKE_ACP_INIT_DELAY_MS`: how long `initialize` waits before it answers (none by default).
+ * - `FAKE_ACP_MODEL_EFFORTS`: JSON map of `modelId -> { configId?, default?, values } | null`
+ *   to simulate per-model dynamic `thought_level` options (first key is the initial model).
+ * - `FAKE_ACP_SET_MODEL_FAIL`: `"unsupported"` (-32601 on `set_config_option`) or comma-separated
+ *   model ids that fail `set_config_option`.
+ * - `FAKE_ACP_SET_MODEL_IGNORE`: comma-separated model ids whose `set_config_option` returns
+ *   success without switching `currentValue`.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { Buffer } from "node:buffer";
@@ -232,30 +238,90 @@ const load = (sessionId: string): Stored => {
 const save = (sessionId: string, stored: Stored): void =>
   writeFileSync(fileOf(sessionId), JSON.stringify(stored));
 
-const configOptions = (stored: Stored): acp.SessionConfigOption[] => [
-  {
-    type: "select",
-    id: "model",
-    name: "Model",
-    category: "model",
-    currentValue: stored.model,
-    options: [
-      { value: "model-a", name: "Model A" },
-      { value: "model-b", name: "Model B" },
-    ],
-  },
-  {
-    type: "select",
-    id: "effort",
-    name: "Effort",
-    category: "thought_level",
-    currentValue: stored.effort,
-    options: [
-      { value: "low", name: "Low" },
-      { value: "high", name: "High" },
-    ],
-  },
-];
+interface DynamicEffortSpec {
+  configId?: string;
+  default?: string;
+  values: string[];
+}
+
+const dynamicModelEfforts:
+  | Record<string, DynamicEffortSpec | null>
+  | undefined =
+  process.env.FAKE_ACP_MODEL_EFFORTS === undefined
+    ? undefined
+    : (JSON.parse(process.env.FAKE_ACP_MODEL_EFFORTS) as Record<
+        string,
+        DynamicEffortSpec | null
+      >);
+
+const setModelFailRaw = process.env.FAKE_ACP_SET_MODEL_FAIL ?? "";
+const setModelUnsupported = setModelFailRaw === "unsupported";
+const setModelFailIds = new Set(
+  setModelUnsupported
+    ? []
+    : setModelFailRaw
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item !== ""),
+);
+const setModelIgnoreIds = new Set(
+  (process.env.FAKE_ACP_SET_MODEL_IGNORE ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== ""),
+);
+
+const defaultDynamicModel =
+  dynamicModelEfforts === undefined
+    ? "model-a"
+    : (Object.keys(dynamicModelEfforts)[0] ?? "model-a");
+
+const effortSpecOf = (model: string): DynamicEffortSpec | null => {
+  if (dynamicModelEfforts === undefined) {
+    return { configId: "effort", default: "low", values: ["low", "high"] };
+  }
+  return dynamicModelEfforts[model] ?? null;
+};
+
+const defaultEffortOf = (model: string): string => {
+  const spec = effortSpecOf(model);
+  return spec === null ? "" : (spec.default ?? spec.values[0] ?? "");
+};
+
+const configOptions = (stored: Stored): acp.SessionConfigOption[] => {
+  const models =
+    dynamicModelEfforts === undefined
+      ? [
+          { value: "model-a", name: "Model A" },
+          { value: "model-b", name: "Model B" },
+        ]
+      : Object.keys(dynamicModelEfforts).map((id) => ({ value: id, name: id }));
+  const options: acp.SessionConfigOption[] = [
+    {
+      type: "select",
+      id: "model",
+      name: "Model",
+      category: "model",
+      currentValue: stored.model,
+      options: models,
+    },
+  ];
+  const spec = effortSpecOf(stored.model);
+  if (spec !== null) {
+    options.push({
+      type: "select",
+      id: spec.configId ?? "effort",
+      name: "Effort",
+      category: "thought_level",
+      currentValue: stored.effort,
+      options: spec.values.map((value) => ({
+        value,
+        name: value.slice(0, 1).toUpperCase() + value.slice(1),
+      })),
+    });
+  }
+  return options;
+};
 
 const systemPromptOf = (prompt: acp.SystemPrompt | null | undefined) =>
   prompt?.content.map((b) => (b.type === "text" ? b.text : "")).join("") ??
@@ -305,8 +371,8 @@ const app = acp
     const sessionId = `fake-${crypto.randomUUID()}`;
     const stored: Stored = {
       prompts: [],
-      model: "model-a",
-      effort: "low",
+      model: defaultDynamicModel,
+      effort: defaultEffortOf(defaultDynamicModel),
       systemPrompt: systemPromptOf(params.systemPrompt),
       openedBy: "new",
     };
@@ -360,11 +426,40 @@ const app = acp
   })
   .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
     const stored = load(params.sessionId);
-    if (params.configId === "model") stored.model = String(params.value);
-    if (params.configId === "effort") stored.effort = String(params.value);
+    if (setModelUnsupported) {
+      throw new acp.RequestError(-32601, "Method not found");
+    }
+    if (params.configId === "model") {
+      const nextModel = String(params.value);
+      if (setModelFailIds.has(nextModel)) {
+        throw new acp.RequestError(-32602, `model ${nextModel} is unavailable`);
+      }
+      if (!setModelIgnoreIds.has(nextModel)) {
+        stored.model = nextModel;
+        stored.effort = defaultEffortOf(nextModel);
+      }
+    } else {
+      const spec = effortSpecOf(stored.model);
+      const expectedConfigId = spec?.configId ?? "effort";
+      if (
+        dynamicModelEfforts !== undefined &&
+        (spec === null ||
+          params.configId !== expectedConfigId ||
+          !spec.values.includes(String(params.value)))
+      ) {
+        throw new acp.RequestError(
+          -32602,
+          `unsupported config option ${params.configId} = ${String(params.value)} for ${stored.model}`,
+        );
+      }
+      if (params.configId === expectedConfigId) {
+        stored.effort = String(params.value);
+      }
+    }
     save(params.sessionId, stored);
     log({
       method: "session/set_config_option",
+      sessionId: params.sessionId,
       configId: params.configId,
       value: params.value,
     });

@@ -1023,4 +1023,287 @@ describe("the catalog", () => {
       }),
     ).toMatchObject({ ok: false, status: "error" });
   });
+
+  it("probes per-model thought_level options via session/set_config_option and restores the default model", async () => {
+    const dynamic = fakeAgent("trae", {
+      env: {
+        FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
+          "model-plain": null,
+          "deepseek-flash": {
+            configId: "reasoning_effort",
+            default: "max",
+            values: ["low", "medium", "high", "max"],
+          },
+          "model-lite": {
+            configId: "effort",
+            default: "low",
+            values: ["none", "low", "high"],
+          },
+        }),
+      },
+    });
+    const runtimes = createAcpRuntimes({
+      configPath: configFile([dynamic.config]),
+    });
+    const [info] = await runtimes.catalog.list();
+    expect(info).toMatchObject({
+      id: "acp.trae",
+      status: "available",
+      models: [
+        { id: "model-plain", name: "model-plain", default: true, efforts: [] },
+        {
+          id: "deepseek-flash",
+          name: "deepseek-flash",
+          default: false,
+          efforts: ["low", "medium", "high", "max"],
+        },
+        {
+          id: "model-lite",
+          name: "model-lite",
+          default: false,
+          efforts: ["none", "low", "high"],
+        },
+      ],
+    });
+    // Non-current models were probed, then the scratch session restored its initial model.
+    expect(
+      dynamic
+        .log()
+        .filter((entry) => entry.method === "session/set_config_option")
+        .map((entry) => `${String(entry.configId)}=${String(entry.value)}`),
+    ).toEqual([
+      "model=deepseek-flash",
+      "model=model-lite",
+      "model=model-plain",
+    ]);
+  });
+
+  it("keeps probing remaining models on per-model errors and marks unprobed models effortsUnknown", async () => {
+    const partialFail = fakeAgent("partial", {
+      env: {
+        FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
+          "model-plain": null,
+          "model-gated": {
+            configId: "reasoning_effort",
+            default: "high",
+            values: ["low", "high"],
+          },
+          "model-ok": {
+            configId: "reasoning_effort",
+            default: "medium",
+            values: ["low", "medium", "high"],
+          },
+        }),
+        FAKE_ACP_SET_MODEL_FAIL: "model-gated",
+      },
+    });
+    const ignored = fakeAgent("ignored", {
+      env: {
+        FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
+          "model-plain": null,
+          "model-sticky": {
+            configId: "reasoning_effort",
+            default: "high",
+            values: ["low", "high"],
+          },
+        }),
+        FAKE_ACP_SET_MODEL_IGNORE: "model-sticky",
+      },
+    });
+    const unsupported = fakeAgent("unsupported", {
+      env: {
+        FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
+          "model-plain": {
+            configId: "effort",
+            default: "low",
+            values: ["low", "high"],
+          },
+          "model-other": null,
+        }),
+        FAKE_ACP_SET_MODEL_FAIL: "unsupported",
+      },
+    });
+    const runtimes = createAcpRuntimes({
+      configPath: configFile([
+        partialFail.config,
+        ignored.config,
+        unsupported.config,
+      ]),
+    });
+    const list = await runtimes.catalog.list();
+    expect(list[0]!.models).toEqual([
+      { id: "model-plain", name: "model-plain", default: true, efforts: [] },
+      {
+        id: "model-gated",
+        name: "model-gated",
+        default: false,
+        efforts: [],
+        effortsUnknown: true,
+      },
+      {
+        id: "model-ok",
+        name: "model-ok",
+        default: false,
+        efforts: ["low", "medium", "high"],
+      },
+    ]);
+    expect(list[1]!.models).toEqual([
+      { id: "model-plain", name: "model-plain", default: true, efforts: [] },
+      {
+        id: "model-sticky",
+        name: "model-sticky",
+        default: false,
+        efforts: [],
+        effortsUnknown: true,
+      },
+    ]);
+    expect(list[2]!.models).toEqual([
+      {
+        id: "model-plain",
+        name: "model-plain",
+        default: true,
+        efforts: ["low", "high"],
+      },
+      {
+        id: "model-other",
+        name: "model-other",
+        default: false,
+        efforts: [],
+        effortsUnknown: true,
+      },
+    ]);
+  });
+});
+
+describe("dynamic per-model thought_level at runtime", () => {
+  const dynamicEnv = {
+    FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
+      "model-plain": null,
+      "deepseek-flash": {
+        configId: "reasoning_effort",
+        default: "max",
+        values: ["low", "medium", "high", "max"],
+      },
+      "model-lite": {
+        configId: "effort",
+        default: "low",
+        values: ["none", "low", "high"],
+      },
+      "model-defaultable": {
+        configId: "effort",
+        default: "default",
+        values: ["low", "high", "default"],
+      },
+    }),
+  };
+
+  it("applies thought_level on the first turn after switching from a model without one, without clobbering catalog", async () => {
+    const { manager, agent, runtimes } = setup({ env: dynamicEnv });
+    // Populate catalog first so we can confirm live session `learn` does not clobber other models.
+    await runtimes.catalog.list();
+    const managed = await manager.create({
+      cwd: CWD,
+      runtime: "acp.fake",
+      model: "acp.fake:deepseek-flash",
+    });
+    // Simulate a cold-start or clamped thinkingLevel where thinkingAsked still holds the request.
+    managed.session.kernel.config.update({
+      thinkingLevel: "off",
+      thinkingAsked: "medium",
+    });
+    await run(managed, "state");
+    expect(stateOf(managed)).toMatchObject({
+      model: "deepseek-flash",
+      effort: "medium",
+    });
+    const nativeId = managed.meta.runtimeSession;
+    expect(
+      agent
+        .log()
+        .filter(
+          (entry) =>
+            entry.method === "session/set_config_option" &&
+            entry.sessionId === nativeId,
+        )
+        .map((entry) => `${String(entry.configId)}=${String(entry.value)}`),
+    ).toEqual(["model=deepseek-flash", "reasoning_effort=medium"]);
+    // Catalog still holds every model's own efforts and original default.
+    expect(runtimes.catalog.models("fake")).toEqual([
+      { id: "model-plain", name: "model-plain", default: true, efforts: [] },
+      {
+        id: "deepseek-flash",
+        name: "deepseek-flash",
+        default: false,
+        efforts: ["low", "medium", "high", "max"],
+      },
+      {
+        id: "model-lite",
+        name: "model-lite",
+        default: false,
+        efforts: ["none", "low", "high"],
+      },
+      {
+        id: "model-defaultable",
+        name: "model-defaultable",
+        default: false,
+        efforts: ["low", "high", "default"],
+      },
+    ]);
+
+    // Switching back to a model without `thought_level` must not send the previous configId.
+    managed.session.kernel.config.update({
+      model: { provider: "acp.fake", modelId: "model-plain" },
+    });
+    expect((await run(managed, "state")).status).toBe("completed");
+    expect(stateOf(managed)).toMatchObject({
+      model: "model-plain",
+      effort: "",
+    });
+
+    // Switching to a model with `none` leaves its default when thinkingAsked is null, and sends
+    // `none` only when `off` was explicitly asked.
+    managed.session.kernel.config.update({
+      model: { provider: "acp.fake", modelId: "model-lite" },
+      thinkingLevel: "off",
+      thinkingAsked: null,
+    });
+    expect((await run(managed, "state")).status).toBe("completed");
+    expect(stateOf(managed)).toMatchObject({
+      model: "model-lite",
+      effort: "low",
+    });
+
+    managed.session.kernel.config.update({
+      thinkingLevel: "off",
+      thinkingAsked: "off",
+    });
+    expect((await run(managed, "state")).status).toBe("completed");
+    expect(stateOf(managed)).toMatchObject({
+      model: "model-lite",
+      effort: "none",
+    });
+
+    // When an agent exposes an explicit `"default"` choice, returning to `thinkingAsked: null`
+    // resets back to `"default"` instead of leaving the previous turn's effort sticky.
+    managed.session.kernel.config.update({
+      model: { provider: "acp.fake", modelId: "model-defaultable" },
+      thinkingLevel: "high",
+      thinkingAsked: "high",
+    });
+    expect((await run(managed, "state")).status).toBe("completed");
+    expect(stateOf(managed)).toMatchObject({
+      model: "model-defaultable",
+      effort: "high",
+    });
+
+    managed.session.kernel.config.update({
+      thinkingLevel: "off",
+      thinkingAsked: null,
+    });
+    expect((await run(managed, "state")).status).toBe("completed");
+    expect(stateOf(managed)).toMatchObject({
+      model: "model-defaultable",
+      effort: "default",
+    });
+  });
 });

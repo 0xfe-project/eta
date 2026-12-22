@@ -56,6 +56,31 @@ const claudeModels: AgentRuntimeInfo[] = [
     status: "available",
     models: [],
   },
+  {
+    id: "acp.traecli",
+    label: "TRAE CLI",
+    status: "available",
+    models: [
+      {
+        id: "plain-default",
+        name: "Plain Default",
+        default: true,
+        efforts: [],
+      },
+      {
+        id: "deepseek-flash",
+        name: "DeepSeek Flash",
+        default: false,
+        efforts: ["low", "medium", "high", "max"],
+      },
+      {
+        id: "kimi-pro",
+        name: "Kimi Pro",
+        default: false,
+        efforts: ["low", "high"],
+      },
+    ],
+  },
 ];
 
 const agents: AgentView[] = [
