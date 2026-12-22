@@ -74,6 +74,10 @@ export const queryKeys = {
     runtimes: (machineId: string | null | undefined) =>
       ["agents", "runtimes", machineId || null] as const,
   },
+  diagnostics: {
+    all: ["diagnostics"] as const,
+    sources: () => ["diagnostics", "sources"] as const,
+  },
   machines: {
     all: ["machines"] as const,
     addresses: () => ["machines", "addresses"] as const,
