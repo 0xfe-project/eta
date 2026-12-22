@@ -74,4 +74,10 @@ export const queryKeys = {
     runtimes: (machineId: string | null | undefined) =>
       ["agents", "runtimes", machineId || null] as const,
   },
+  machines: {
+    all: ["machines"] as const,
+    addresses: () => ["machines", "addresses"] as const,
+    removePreview: (machineId: string) =>
+      ["machines", "removePreview", machineId] as const,
+  },
 };
