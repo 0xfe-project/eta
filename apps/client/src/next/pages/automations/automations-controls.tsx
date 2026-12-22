@@ -282,7 +282,14 @@ export function AutoButton(props: {
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: props.disabled }}
-      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
+      activeStyle={
+        props.disabled
+          ? undefined
+          : {
+              opacity:
+                props.variant === "primary" ? opacity.muted : opacity.hover,
+            }
+      }
       onPress={() => {
         if (!props.disabled) props.onPress();
       }}

@@ -121,7 +121,7 @@ function OverlayButton(props: {
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
-      activeStyle={{ opacity: opacity.hover }}
+      activeStyle={{ opacity: primary() ? opacity.muted : opacity.hover }}
       onPress={props.onPress}
       hoverStyle={
         primary()

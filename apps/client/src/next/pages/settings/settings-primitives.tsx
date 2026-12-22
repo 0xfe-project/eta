@@ -533,7 +533,11 @@ export function SetButton(props: {
         disabled: inactive(),
         ...(props.busy ? { busy: true } : {}),
       }}
-      activeStyle={inactive() ? undefined : { opacity: opacity.hover }}
+      activeStyle={
+        inactive()
+          ? undefined
+          : { opacity: tone() === "primary" ? opacity.muted : opacity.hover }
+      }
       onPress={() => {
         if (!inactive()) props.onPress();
       }}
