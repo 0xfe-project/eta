@@ -288,7 +288,7 @@ describe("parseConfig: theme", () => {
     ]);
   });
 
-  it("refuses colour names that are not Ink's", () => {
+  it("refuses colour names it does not know", () => {
     for (const colour of [
       "Red",
       "greyBright",

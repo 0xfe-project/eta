@@ -18,10 +18,12 @@ export const setupMessages = defineMessages({
     noCards: "This host has no persona cards. Press Enter to finish.",
     built: "already created",
     creating: "Creating {name}…",
+    createFailed: "{name} was not created: {error}",
     agentsUnread:
       "Cannot read the host's agents right now. Press Enter to try again.",
     agentsFooter:
       "Space to tick · Enter to create · ← back to accounts · Esc to leave",
+    creatingFooter: "↑↓ move · Esc to leave",
     done: "Agents created: {count}. Type /new to start your first conversation.",
     left: "Setup left. Type /setup to come back.",
   },
@@ -40,8 +42,10 @@ export const setupMessages = defineMessages({
     noCards: "这台 host 没有 persona 卡。按 Enter 完成。",
     built: "已建",
     creating: "正在建 {name}…",
+    createFailed: "{name} 没有建成：{error}",
     agentsUnread: "现在读不到 host 的智能体列表。按 Enter 再试。",
     agentsFooter: "Space 勾选 · Enter 建立 · ← 回到账号 · Esc 离开",
+    creatingFooter: "↑↓ 移动 · Esc 离开",
     done: "建了 {count} 个智能体。输入 /new 开始第一个对话。",
     left: "已离开首次设置。输入 /setup 回来。",
   },

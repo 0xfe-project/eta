@@ -11,5 +11,6 @@ export default defineConfig({
     // Cleaning up after a host can wait for Windows to let go of the files it held; under the
     // same load the default 10s cuts off an afterEach that is only slow.
     hookTimeout: process.platform === "win32" ? 60_000 : 30_000,
+    env: { SSH_TTY: "vitest", NO_COLOR: "" },
   },
 });

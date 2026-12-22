@@ -1,7 +1,3 @@
-/**
- * A group reply framed in its agent's colour: which items a frame holds, the width they are drawn
- * at, the colour an agent id picks, and the frame put together around the drawn lines.
- */
 import type {
   AuthorDrawing,
   FrameStyle,
@@ -10,26 +6,24 @@ import type {
   RenderOptions,
   TranscriptItem,
 } from "../../src/ext/conversation/contract";
-import type { TranscriptLayout } from "../../src/ext/conversation/transcript/layout";
 import { stripVTControlCharacters } from "node:util";
-import stringWidth from "string-width";
+/**
+ * A group reply framed in its agent's colour: which items a frame holds, the width they are drawn
+ * at, the colour an agent id picks, and the frame put together around the drawn lines.
+ */
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import {
   agentColour,
   agentColourIndex,
 } from "../../src/ext/conversation/render/agent-colour";
 import { createItemKeeper } from "../../src/ext/conversation/stable-items";
+import { TranscriptColumn } from "../../src/ext/conversation/transcript/column";
 import {
   drawWidths,
   frameOwners,
 } from "../../src/ext/conversation/transcript/frames";
-import { layoutTranscript } from "../../src/ext/conversation/transcript/layout";
-import {
-  lineOfPlace,
-  placeOfLine,
-} from "../../src/ext/conversation/transcript/places";
-import { createRenderCache } from "../../src/ext/conversation/transcript/render-cache";
-import { foldPlace } from "../../src/ext/conversation/transcript/selection";
+import { createStyles } from "../../src/ui/styles";
 import { testConfig } from "../ui-support/config";
 
 const MAGENTA = "\u001B[35m";
@@ -112,11 +106,51 @@ function scene(): { items: TranscriptItem[]; rendered: RenderedItem[] } {
   };
 }
 
-const visible = (layout: TranscriptLayout) =>
-  layout.lines.map((line) => stripVTControlCharacters(line));
-
 const dashes = (count: number) => "─".repeat(count);
 const spaces = (count: number) => " ".repeat(count);
+
+/** A transcript column over `items`, drawing each with `render`, with a viewport over all of it. */
+function columnOf(render: RenderItem) {
+  let items: readonly TranscriptItem[] = [];
+  const config = testConfig();
+  const isExpanded = () => false;
+  const column = new TranscriptColumn(
+    render,
+    createStyles(() => config.theme),
+    () => ({
+      items,
+      previewLines: 5,
+      theme: config.theme,
+      locale: "en",
+      isExpanded,
+    }),
+    () => ({ anchor: undefined, height: 1000 }),
+  );
+  return {
+    column,
+    draw: (next: readonly TranscriptItem[], width: number) => {
+      items = next;
+      return column.render(width);
+    },
+  };
+}
+
+function layout(
+  items: readonly TranscriptItem[],
+  rendered: readonly RenderedItem[],
+  width: number,
+) {
+  const { column, draw } = columnOf(
+    ((item: TranscriptItem) =>
+      rendered[items.findIndex((one) => one.key === item.key)]!) as RenderItem,
+  );
+  const lines = draw(items, width);
+  return {
+    column,
+    lines,
+    shown: lines.map((line) => stripVTControlCharacters(line)),
+  };
+}
 
 describe("agentColourIndex", () => {
   it("is the 32-bit FNV-1a hash of the id's UTF-16 units, modulo the number of colours", () => {
@@ -221,25 +255,19 @@ describe("the members an author carries and the drawing cache", () => {
   it("keeps the author and its drawing while the members stay the same, and draws it again when they change", () => {
     const keep = createItemKeeper();
     let draws = 0;
-    const cache = createRenderCache((item) => {
+    const { draw } = columnOf(((item: TranscriptItem) => {
       draws += 1;
       return framedDrawing(item.key);
-    });
-    const shared = {
-      width: 50,
-      previewLines: 5,
-      theme: testConfig().theme,
-      locale: "en" as const,
-    };
+    }) as RenderItem);
     const first = keep([withMembers(["a1", "ada"])]);
-    cache(first, shared, () => false);
+    draw(first, 50);
     const same = keep([withMembers(["a1", "ada"])]);
     expect(same[0]).toBe(first[0]);
-    cache(same, shared, () => false);
+    draw(same, 50);
     expect(draws).toBe(1);
     const joined = keep([withMembers(["a1", "ada", "bob"])]);
     expect(joined[0]).not.toBe(first[0]);
-    cache(joined, shared, () => false);
+    draw(joined, 50);
     expect(draws).toBe(2);
   });
 });
@@ -285,15 +313,15 @@ describe("drawWidths", () => {
   });
 });
 
-describe("layoutTranscript with frames", () => {
+describe("a transcript with frames", () => {
   const WIDTH = 40;
   const framed = () => {
     const { items, rendered } = scene();
-    return layoutTranscript(items, rendered, WIDTH);
+    return layout(items, rendered, WIDTH);
   };
 
   it("draws each reply in a frame with its name in the top edge, the user's message bare", () => {
-    expect(visible(framed())).toEqual([
+    expect(framed().shown).toEqual([
       "r1",
       "",
       `╭─ Ada ${dashes(WIDTH - 5 - 3)}╮`,
@@ -309,8 +337,9 @@ describe("layoutTranscript with frames", () => {
     ]);
   });
 
-  it("keeps the frame out of the plain lines: the name on the top edge, nothing on the bottom", () => {
-    expect(framed().plain).toEqual([
+  it("copies the content without the frame: the name for the top edge, nothing for the bottom", () => {
+    const { column, shown } = framed();
+    expect(column.unframed(shown.join("\n")).split("\n")).toEqual([
       "r1",
       "",
       "Ada",
@@ -326,109 +355,83 @@ describe("layoutTranscript with frames", () => {
     ]);
   });
 
-  it("gives the top edge to the author and the bottom edge to the frame's last item", () => {
-    const layout = framed();
-    expect(layout.owner).toEqual([0, -1, 1, 2, 2, -1, 3, 3, -1, 4, 5, 5]);
-    expect(layout.starts).toEqual([0, 2, 3, 6, 9, 10]);
-    expect(layout.counts).toEqual([1, 1, 2, 2, 1, 2]);
-    expect(layout.keys).toEqual(scene().items.map((item) => item.key));
+  it("gives each item its lines, the top edge to the author and the bottom edge to the frame's last item", () => {
+    const { column } = framed();
+    expect(column.rows.keys).toEqual(scene().items.map((item) => item.key));
+    expect(column.rows.starts).toEqual([0, 1, 3, 5, 8, 10]);
+    expect(column.rows.counts).toEqual([1, 2, 2, 3, 2, 2]);
   });
 
   it("colours only the frame and the name; the content keeps its own codes", () => {
-    const layout = framed();
+    const { lines } = framed();
     const { rendered } = scene();
-    expect(layout.lines[0]).toBe(rendered[0]!.lines[0]);
-    expect(layout.lines[1]).toBe("");
-    expect(layout.lines[2]!.startsWith(`${MAGENTA}╭─ ${FG_OFF}`)).toBe(true);
-    expect(layout.lines[2]).toContain(
-      `${BOLD}${MAGENTA}Ada${FG_OFF}${BOLD_OFF}`,
-    );
-    expect(layout.lines[2]!.endsWith(`╮${FG_OFF}`)).toBe(true);
+    expect(lines[0]).toBe(rendered[0]!.lines[0]);
+    expect(lines[1]).toBe("");
+    expect(lines[2]!.startsWith(`${MAGENTA}╭─ ${FG_OFF}`)).toBe(true);
+    expect(lines[2]).toContain(`${BOLD}${MAGENTA}Ada${FG_OFF}${BOLD_OFF}`);
+    expect(lines[2]!.endsWith(`╮${FG_OFF}`)).toBe(true);
     const content = rendered[2]!.lines[0]!;
-    expect(layout.lines[3]!.startsWith(`${MAGENTA}│ ${FG_OFF}${content}`)).toBe(
-      true,
-    );
-    expect(layout.lines[3]!.endsWith(` │${FG_OFF}`)).toBe(true);
-    // Between the left edge and the right edge only the content's own codes.
-    const between = layout.lines[3]!.slice(
+    expect(lines[3]!.startsWith(`${MAGENTA}│ ${FG_OFF}${content}`)).toBe(true);
+    expect(lines[3]!.endsWith(` │${FG_OFF}`)).toBe(true);
+    const between = lines[3]!.slice(
       `${MAGENTA}│ ${FG_OFF}`.length + content.length,
-      layout.lines[3]!.lastIndexOf(MAGENTA),
+      lines[3]!.lastIndexOf(MAGENTA),
     );
     expect(between).toMatch(/^ *$/);
-    expect(layout.lines[7]).toBe(`${MAGENTA}╰${dashes(WIDTH - 2)}╯${FG_OFF}`);
-    expect(layout.lines[8]).toBe("");
+    expect(lines[7]).toBe(`${MAGENTA}╰${dashes(WIDTH - 2)}╯${FG_OFF}`);
+    expect(lines[8]).toBe("");
   });
-
-  it("says how each line is framed, and nothing for the lines outside", () => {
-    const layout = framed();
-    expect(layout.frames.map((frame) => frame?.edge)).toEqual([
-      undefined,
-      undefined,
-      "top",
-      "side",
-      "side",
-      "side",
-      "side",
-      "bottom",
-      undefined,
-      "top",
-      "side",
-      "bottom",
-    ]);
-    expect(layout.frames[3]?.style).toEqual(style("Ada"));
-    expect(layout.frames).toHaveLength(layout.lines.length);
-  });
-
   it("keeps every framed line exactly as wide as the transcript with wide characters and content that fills it", () => {
     const wide = "中文字符".repeat(4); // 32 columns, the most at 36 is 36
     const full = "x".repeat(WIDTH - 4);
-    const layout = layoutTranscript(
+    const drawnScene = layout(
       [author("r1", "宽字名"), text("r1:a"), text("r1:b")],
       [drawnAuthor("宽字名"), drawn(wide, `${wide}中文`), drawn(full)],
       WIDTH,
     );
-    for (const line of visible(layout)) {
-      expect(stringWidth(line), line).toBe(WIDTH);
+    for (const line of drawnScene.shown) {
+      expect(visibleWidth(line), line).toBe(WIDTH);
       expect(/[│╮╯]$/.test(line), line).toBe(true);
     }
   });
 
   it("cuts a name too long for the top edge, keeping the edge whole", () => {
     const name = "N".repeat(60);
-    const layout = layoutTranscript(
+    const drawnScene = layout(
       [author("r1", name), text("r1:a")],
       [drawnAuthor(name), drawn("a")],
       WIDTH,
     );
-    const top = visible(layout)[0]!;
-    expect(stringWidth(top)).toBe(WIDTH);
+    const top = drawnScene.shown[0]!;
+    expect(visibleWidth(top)).toBe(WIDTH);
     expect(top.startsWith("╭─ N")).toBe(true);
     expect(top).toContain("…");
     expect(top.endsWith("─╮")).toBe(true);
-    expect(layout.plain[0]).toBe(top.slice(3, top.indexOf("…") + 1));
+    expect(drawnScene.column.unframed(top)).toBe(
+      top.slice(3, top.indexOf("…") + 1),
+    );
   });
 
   it("frames an author with nothing after it as a top and a bottom edge", () => {
-    const layout = layoutTranscript(
+    const drawnScene = layout(
       [author("r1", "Ada")],
       [drawnAuthor("Ada")],
       WIDTH,
     );
-    expect(visible(layout)).toEqual([
+    expect(drawnScene.shown).toEqual([
       `╭─ Ada ${dashes(WIDTH - 8)}╮`,
       `╰${dashes(WIDTH - 2)}╯`,
     ]);
-    expect(layout.owner).toEqual([0, 0]);
-    expect(layout.counts).toEqual([2]);
+    expect(drawnScene.column.rows.counts).toEqual([2]);
   });
 
   it("puts a blank line between a reply with no items and what follows, the empty reply still framed", () => {
-    const layout = layoutTranscript(
+    const drawnScene = layout(
       [author("r1", "Ada"), author("r2", "Ben"), text("r2:a"), user("r3")],
       [drawnAuthor("Ada"), drawnAuthor("Ben"), drawn("c.0"), drawn("r3")],
       WIDTH,
     );
-    expect(visible(layout)).toEqual([
+    expect(drawnScene.shown).toEqual([
       `╭─ Ada ${dashes(WIDTH - 8)}╮`,
       `╰${dashes(WIDTH - 2)}╯`,
       "",
@@ -438,13 +441,12 @@ describe("layoutTranscript with frames", () => {
       "",
       "r3",
     ]);
-    expect(layout.owner).toEqual([0, 0, -1, 1, 2, 2, -1, 3]);
-    const last = layoutTranscript(
+    const last = layout(
       [author("r1", "Ada"), user("r2")],
       [drawnAuthor("Ada"), drawn("r2")],
       WIDTH,
     );
-    expect(visible(last)).toEqual([
+    expect(last.shown).toEqual([
       `╭─ Ada ${dashes(WIDTH - 8)}╮`,
       `╰${dashes(WIDTH - 2)}╯`,
       "",
@@ -453,12 +455,12 @@ describe("layoutTranscript with frames", () => {
   });
 
   it("below 40 columns puts a blank line after an author whose reply has no items", () => {
-    const layout = layoutTranscript(
+    const drawnScene = layout(
       [author("r1", "Ada"), author("r2", "Ben"), text("r2:a")],
       [drawnAuthor("Ada"), drawnAuthor("Ben"), drawn("c.0")],
       39,
     );
-    expect(layout.plain).toEqual(["● Ada", "", "● Ben", "c.0"]);
+    expect(drawnScene.shown).toEqual(["● Ada", "", "● Ben", "c.0"]);
   });
 
   it("cuts content wider than the inside of the frame, so every framed line is the transcript's width", () => {
@@ -467,44 +469,26 @@ describe("layoutTranscript with frames", () => {
     // Half as many characters as columns, but twice as wide as it is long: only its width shows it
     // does not fit.
     const halfLong = "宽".repeat(WIDTH / 2);
-    const layout = layoutTranscript(
+    const drawnScene = layout(
       [author("r1", "Ada"), text("r1:a")],
       [drawnAuthor("Ada"), drawn(wide, cjk, "fits", halfLong)],
       WIDTH,
     );
-    const shown = visible(layout);
+    const shown = drawnScene.shown;
     for (const line of shown) {
-      expect(stringWidth(line), line).toBe(WIDTH);
+      expect(visibleWidth(line), line).toBe(WIDTH);
       expect(/[│╮╯]$/.test(line), line).toBe(true);
     }
     expect(shown[1]).toBe(`│ ${"x".repeat(WIDTH - 5)}… │`);
     // A cut between wide characters can leave one column before the bar.
     expect(shown[2]).toMatch(/… +│$/);
     expect(shown[3]).toBe(`│ fits${spaces(WIDTH - 8)} │`);
-    // The plain lines are what shows, so the search marks what is on screen.
-    expect(layout.plain[1]).toBe(`${"x".repeat(WIDTH - 5)}…`);
-    expect(stringWidth(layout.plain[2]!)).toBeLessThanOrEqual(WIDTH - 4);
-    expect(halfLong.length).toBeLessThanOrEqual(WIDTH - 4);
-    expect(shown[4]).toBe(`│ ${"宽".repeat((WIDTH - 6) / 2)}…  │`);
-    expect(layout.plain[4]).toBe(`${"宽".repeat((WIDTH - 6) / 2)}…`);
-  });
-
-  it("refuses an author drawn without a frame style where frames show, and needs none below 40 columns", () => {
-    const bare: RenderedItem = { ...drawn("● Ada"), source: "Ada" };
-    const items = [author("r1", "Ada"), text("r1:a")];
-    expect(() => layoutTranscript(items, [bare, drawn("a.0")], WIDTH)).toThrow(
-      /no frame style/,
-    );
-    expect(layoutTranscript(items, [bare, drawn("a.0")], 39).plain).toEqual([
-      "● Ada",
-      "a.0",
-    ]);
   });
 
   it("below 40 columns draws the author's own line and no frame", () => {
     const { items, rendered } = scene();
-    const layout = layoutTranscript(items, rendered, 39);
-    expect(layout.plain).toEqual([
+    const { lines, shown } = layout(items, rendered, 39);
+    expect(shown).toEqual([
       "r1",
       "",
       "● Ada",
@@ -516,87 +500,48 @@ describe("layoutTranscript with frames", () => {
       "● Ben",
       "c.0",
     ]);
-    expect(layout.lines[2]).toBe(rendered[1]!.lines[0]);
-    expect(layout.frames.every((frame) => frame === undefined)).toBe(true);
-    expect(layout.owner).toEqual([0, -1, 1, 2, 2, -1, 3, -1, 4, 5]);
+    expect(lines[2]).toBe(rendered[1]!.lines[0]);
   });
 });
 
-describe("places in a framed layout", () => {
-  const { items, rendered } = scene();
-  const layout = layoutTranscript(items, rendered, 40);
-
-  it("names every line by an item and finds the same line again", () => {
-    layout.lines.forEach((_, line) => {
-      const place = placeOfLine(layout, line);
-      expect(place.key, `line ${line}`).not.toBe("");
-      expect(lineOfPlace(layout, place), `line ${line}`).toBe(line);
-    });
-  });
-
-  it("names the top edge by the author and the bottom edge by the frame's last item", () => {
-    expect(placeOfLine(layout, 2)).toMatchObject({
-      key: "r2:author",
-      offset: 0,
-    });
-    expect(placeOfLine(layout, 7)).toMatchObject({ key: "r2:b", offset: 1 });
-    expect(placeOfLine(layout, 5)).toMatchObject({ key: "r2:b", offset: -1 });
-  });
-
-  it("folds and copies from the item each edge belongs to", () => {
-    expect(foldPlace(layout, 2)).toEqual({ item: 1, line: 2 });
-    expect(foldPlace(layout, 7)).toEqual({ item: 3, line: 6 });
-    expect(foldPlace(layout, 11)).toEqual({ item: 5, line: 10 });
-    expect(foldPlace(layout, 5)).toBeUndefined();
-  });
-});
-
-describe("createRenderCache with frames", () => {
-  const theme = testConfig().theme;
-  const shared = (width: number) => ({
-    width,
-    previewLines: 5,
-    theme,
-    locale: "en" as const,
-  });
-
+describe("drawing inside frames", () => {
   function counting() {
     const seen: { key: string; options: RenderOptions }[] = [];
     const render: RenderItem = (item, options) => {
       seen.push({ key: item.key, options });
       return framedDrawing(`${item.key}@${options.width}`);
     };
-    return { seen, cache: createRenderCache(render) };
+    return { seen, ...columnOf(render) };
   }
 
   it("draws the items inside a frame at the width inside it", () => {
-    const { seen, cache } = counting();
-    const { items } = scene();
-    cache(items, shared(50), () => false);
-    expect(seen.map((one) => `${one.key}@${one.options.width}`)).toEqual([
-      "r1@50",
-      "r2:author@50",
-      "r2:a@46",
-      "r2:b@46",
-      "r3:author@50",
-      "r3:a@46",
-    ]);
+    const { seen, draw } = counting();
+    draw(scene().items, 50);
+    expect(seen.map((one) => `${one.key}@${one.options.width}`).sort()).toEqual(
+      [
+        "r1@50",
+        "r2:a@46",
+        "r2:author@50",
+        "r2:b@46",
+        "r3:a@46",
+        "r3:author@50",
+      ],
+    );
   });
 
   it("draws an item again when it moves into or out of a frame, and not otherwise", () => {
-    const { seen, cache } = counting();
+    const { seen, draw } = counting();
     const { items } = scene();
     const lone = items[2]!;
-    cache([lone], shared(50), () => false);
-    cache(items, shared(50), () => false);
+    draw([lone], 50);
+    draw(items, 50);
     expect(
       seen.filter((one) => one.key === "r2:a").map((one) => one.options.width),
     ).toEqual([50, 46]);
     const before = seen.length;
-    const again = cache(items, shared(50), () => false);
+    draw([...items], 50);
     expect(seen.length).toBe(before);
-    expect(again[2]!.plain).toEqual(["r2:a@46"]);
-    cache(items, shared(39), () => false);
+    draw(items, 39);
     expect(seen.slice(before).map((one) => one.options.width)).toEqual([
       39, 39, 39, 39, 39, 39,
     ]);

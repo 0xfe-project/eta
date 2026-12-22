@@ -20,6 +20,10 @@ export const shellMessages = defineMessages({
     extensionFailed: "{id} failed: {error}",
     processFailed: "Could not start {command}: {error}",
     actionFailed: "Failed: {error}",
+    tooSmall: "Terminal too small: eta needs {columns}×{rows}",
+    searchPlaceholder: "Find in transcript",
+    noMatches: "No matches",
+    copyFailed: "Could not copy to the clipboard",
   },
   zh: {
     connected: "已连接 {url}",
@@ -39,6 +43,10 @@ export const shellMessages = defineMessages({
     extensionFailed: "{id} 出错：{error}",
     processFailed: "{command} 起不来：{error}",
     actionFailed: "出错：{error}",
+    tooSmall: "终端太小：eta 需要 {columns}×{rows}",
+    searchPlaceholder: "在对话里查找",
+    noMatches: "无匹配",
+    copyFailed: "没能复制到剪贴板",
   },
 });
 

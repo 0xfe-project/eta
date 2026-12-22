@@ -33,7 +33,7 @@ export function parseCommandLine(
  */
 export async function runCommandLine(
   line: string,
-  registry: Registry,
+  registry: Pick<Registry, "command">,
   ctx: ShellContext,
 ): Promise<void> {
   const parsed = parseCommandLine(line);

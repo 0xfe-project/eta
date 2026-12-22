@@ -652,3 +652,60 @@ describe("a resync that failed", () => {
     expect(feed.store.getState().sessions.get("s1")?.unreadable).toBe(false);
   });
 });
+
+describe("a window that does not reach the rows held", () => {
+  const seqs = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => row(from + i));
+  const held = (feed: ReturnType<typeof feedFor>) =>
+    feed.store.getState().rows.map((r) => r.seq);
+
+  function opened() {
+    const wire = scriptedWire();
+    const feed = feedFor(wire, "c1");
+    feed.attach();
+    const show = (messages: MessageView[], hasMore = true) =>
+      wire.setTarget(
+        "conversations.c1",
+        conversation([], messages, [], hasMore),
+      );
+    show(seqs(1, 50), false);
+    return { wire, feed, show };
+  }
+
+  it("takes the new window alone, so that paging up reads the whole gap", async () => {
+    const { wire, feed, show } = opened();
+    show(seqs(201, 250));
+    expect(held(feed)).toEqual(seqs(201, 250).map((r) => r.seq));
+    expect(feed.store.getState()).toMatchObject({
+      hasOlder: true,
+      restarted: 1,
+    });
+    const loading = feed.loadOlder();
+    expect(wire.calls.at(-1)!.args).toMatchObject({ beforeSeq: 201 });
+    wire.settle("conversations.history", {
+      ok: { messages: seqs(151, 200), hasMore: true },
+    });
+    await loading;
+    expect(held(feed)).toEqual(seqs(151, 250).map((r) => r.seq));
+  });
+
+  it("drops a page that was asked for before the gap appeared", async () => {
+    const { wire, feed, show } = opened();
+    show(seqs(51, 100));
+    const loading = feed.loadOlder();
+    show(seqs(301, 350));
+    wire.settle("conversations.history", {
+      ok: { messages: seqs(1, 50), hasMore: false },
+    });
+    await loading;
+    expect(held(feed)).toEqual(seqs(301, 350).map((r) => r.seq));
+    expect(feed.store.getState().hasOlder).toBe(true);
+  });
+
+  it("keeps the older rows while the windows overlap", () => {
+    const { feed, show } = opened();
+    show(seqs(31, 80));
+    expect(held(feed)).toEqual(seqs(1, 80).map((r) => r.seq));
+    expect(feed.store.getState().restarted).toBe(0);
+  });
+});

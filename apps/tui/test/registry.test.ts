@@ -1,7 +1,8 @@
-import type { SlashCommand } from "../src/extensions/types";
+import type { PinnedTab, SlashCommand, TabView } from "../src/extensions/types";
 import { describe, expect, it } from "vitest";
 import { parseCommandLine } from "../src/extensions/command-line";
 import { createRegistry } from "../src/extensions/registry";
+import { constant } from "../src/extensions/source";
 
 function command(
   name: string,
@@ -18,12 +19,18 @@ function command(
   };
 }
 
-function view(kind: string) {
-  return { kind, Component: () => null, useTitle: () => kind };
+function view(kind: string): TabView {
+  return {
+    kind,
+    create: () => {
+      throw new Error("a registry never draws a view");
+    },
+    title: () => constant(kind),
+  };
 }
 
-function pinned(id: string) {
-  return { id, useLabel: () => "", onSelect: () => {} };
+function pinned(id: string): PinnedTab {
+  return { id, label: () => constant(""), onSelect: () => {} };
 }
 
 describe("createRegistry", () => {

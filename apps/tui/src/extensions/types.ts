@@ -3,8 +3,9 @@
  * is an `Extension`; the build collects every module there, so adding a feature adds a file and
  * edits none.
  */
-import type { ComponentType, ReactNode } from "react";
+import type { Component, TUI } from "@earendil-works/pi-tui";
 import type {
+  ActionName,
   ConfigProblem,
   Locale,
   SaveProblem,
@@ -13,6 +14,9 @@ import type {
   TuiPaths,
 } from "../config/types";
 import type { ConnectionController, WireClient } from "../connection/types";
+import type { Translate } from "../i18n/messages";
+import type { Styles } from "../ui/styles";
+import type { Source } from "./source";
 
 /** A text in both interface languages. */
 export interface Localized {
@@ -57,29 +61,27 @@ export interface SlashCommand {
 
 export type TabStatus = "running" | "waiting" | "done" | "failed";
 
-/** Draws the tabs of one kind in the main area, and names them in the tab bar. */
-export interface TabView {
-  kind: string;
-  Component: ComponentType<{ tab: TabRef; active: boolean }>;
-  /** A hook: the tab's name in the tab bar. */
-  useTitle: (tab: TabRef) => string;
-  /** A hook: the tab's status mark; undefined draws none. */
-  useStatus?: (tab: TabRef) => TabStatus | undefined;
-  /**
-   * A hook: what tells this tab apart from another whose shown name is the same, the strongest
-   * first. The tab bar adds them after the name one at a time, only while the shown names stay
-   * alike, as `name (first · second)`; each is drawn whole. Without it the name always shows alone.
-   */
-  useQualifiers?: (tab: TabRef) => readonly string[];
+export interface View extends Component {
+  focused?: boolean;
+  setVisible?: (visible: boolean) => void;
+  takesKey?: (data: string) => boolean;
+  copyText?: (selected: string) => string;
+  copiedNotice?: () => string;
+  dispose: () => void;
 }
 
-/** A fixed entry at the right end of the tab bar, after the open tabs. */
+export interface TabView {
+  kind: string;
+  create: (tab: TabRef, ctx: ShellContext) => View;
+  title: (tab: TabRef, ctx: ShellContext) => Source<string>;
+  status?: (tab: TabRef, ctx: ShellContext) => Source<TabStatus | undefined>;
+  qualifiers?: (tab: TabRef, ctx: ShellContext) => Source<readonly string[]>;
+}
+
 export interface PinnedTab {
   id: string;
-  /** A hook: the entry's text. */
-  useLabel: () => string;
-  /** A hook: true draws the entry in the warning colour, for something that waits on the user. */
-  useAttention?: () => boolean;
+  label: (ctx: ShellContext) => Source<string>;
+  attention?: (ctx: ShellContext) => Source<boolean>;
   onSelect: (ctx: ShellContext) => void;
 }
 
@@ -92,12 +94,7 @@ export interface Extension {
   pinnedTabs?: PinnedTab[];
   /** After every hello; `first` on the first one of this run. */
   onConnected?: (ctx: ShellContext, first: boolean) => void | Promise<void>;
-  /**
-   * Mounted for as long as the shell shows, inside it, and drawn nowhere: the place for keys
-   * that work on every screen of the shell (`useAction`). A layer over the main area or the
-   * reconnecting screen turns its keys off; it is unmounted when the shell goes away.
-   */
-  Background?: ComponentType;
+  activate?: (ctx: ShellContext) => () => void;
 }
 
 export interface LayerHandle {
@@ -116,17 +113,11 @@ export interface ShellContext {
   readonly locale: Locale;
   /** Every slash command, sorted by name. */
   readonly commands: readonly SlashCommand[];
-  /**
-   * Put something over the main area until the handle is closed. Layers stack. They belong to the
-   * shell: when it goes away (the connection is lost for good, refused, or replaced), every layer
-   * is closed.
-   *
-   * A context belongs to the shell of one connection, from the connection's first attempt until
-   * that shell goes away. After that, this context's `openLayer` opens nothing, also while a later
-   * shell shows, and returns a handle whose `close` does nothing. A layer opened before the shell
-   * first shows (from `onConnected`) appears when it does.
-   */
-  openLayer: (render: (handle: LayerHandle) => ReactNode) => LayerHandle;
+  openLayer: (create: (handle: LayerHandle) => View) => LayerHandle;
+  readonly tui: TUI;
+  readonly styles: Styles;
+  messages: <K extends string>(catalog: MessageCatalog<K>) => Translate<K>;
+  bindAction: (action: ActionName, handler: () => void) => () => void;
   /** A short line in the status area. */
   notify: (text: string, tone?: NoticeTone) => void;
   /** The tab in front now; undefined while the home screen is. */

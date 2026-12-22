@@ -1,10 +1,9 @@
 import type { ShellContext } from "../../../extensions/types";
-import { createElement } from "react";
 import { agentsOf } from "../../../extensions/eager-lists";
 import { translatorFor } from "../../../i18n/messages";
 import { ordinaryAgents } from "../../kit/captain";
 import { manageMessages } from "../messages";
-import { NewConversationLayer } from "./layer";
+import { newConversationView } from "./view";
 
 /** The ops `/new` calls. */
 export const NEW_CONVERSATION_OPS = [
@@ -28,7 +27,5 @@ export function openNewConversation(
     ctx.notify(translatorFor(manageMessages, ctx.locale)("noAgents"), "error");
     return;
   }
-  ctx.openLayer((handle) =>
-    createElement(NewConversationLayer, { startPath: path, handle }),
-  );
+  ctx.openLayer((handle) => newConversationView(ctx, handle, path));
 }

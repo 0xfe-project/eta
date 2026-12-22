@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { createShutdown } from "../src/ui/shutdown";
 
-type Step = "releaseTerminal" | "stop" | "killNow" | "unmount" | "writeError";
+type Step = "releaseTerminal" | "stop" | "killNow" | "restore" | "writeError";
 
 function harness(throwing: Step[] = []) {
   const events: string[] = [];
@@ -26,12 +26,9 @@ function harness(throwing: Step[] = []) {
       events.push("kill");
       fail("killNow");
     },
-    unmount: () => {
-      events.push("unmount");
-      fail("unmount");
-    },
-    waitForUnmount: async () => {
-      events.push("unmounted");
+    restore: () => {
+      events.push("restore");
+      fail("restore");
     },
     writeError: (text) => {
       events.push(`stderr:${text.split("\n")[0]}`);
@@ -48,7 +45,7 @@ describe("crash always ends the process", () => {
     "releaseTerminal",
     "stop",
     "killNow",
-    "unmount",
+    "restore",
     "writeError",
   ])("still tries every step and exits 1 when %s throws", async (step) => {
     const { events, shutdown } = harness([step]);
@@ -57,7 +54,7 @@ describe("crash always ends the process", () => {
       "release",
       "stop",
       "kill",
-      "unmount",
+      "restore",
       "stderr:Error: boom",
       "exit:1",
     ]);
@@ -66,13 +63,7 @@ describe("crash always ends the process", () => {
   it("still quits and exits 0 when releasing the terminal throws", async () => {
     const { events, shutdown } = harness(["releaseTerminal"]);
     await shutdown.quit();
-    expect(events).toEqual([
-      "release",
-      "stop",
-      "unmount",
-      "unmounted",
-      "exit:0",
-    ]);
+    expect(events).toEqual(["release", "stop", "restore", "exit:0"]);
   });
 
   it("exits 1 once when every step throws", async () => {
@@ -80,13 +71,13 @@ describe("crash always ends the process", () => {
       "releaseTerminal",
       "stop",
       "killNow",
-      "unmount",
+      "restore",
       "writeError",
     ]);
     await expect(shutdown.crash(new Error("boom"))).resolves.toBeUndefined();
     await shutdown.crash(new Error("again"));
     expect(events.filter((e) => e.startsWith("exit:"))).toEqual(["exit:1"]);
-    expect(events).toContain("unmount");
+    expect(events).toContain("restore");
   });
 });
 
@@ -106,7 +97,7 @@ describe("a program that has the terminal", () => {
     await shutdown.quit();
     expect(events).toContain("child:kill");
     expect(events.indexOf("child:kill")).toBeLessThan(
-      events.indexOf("unmount"),
+      events.indexOf("restore"),
     );
     expect(events.at(-1)).toBe("exit:0");
   });

@@ -1,109 +1,125 @@
-// `height` throughout is the rows the transcript's lines share with the hint back to the bottom: while
-// the view follows the newest line every row is a line, otherwise the last row is the hint.
+import type { TranscriptColumn } from "./column";
+import type { Rows } from "./index-rows";
+import type { Anchor } from "./ui";
+import { ScrollView } from "@earendil-works/pi-tui";
+import { anchorAt, blockAt, NO_ROWS, rowOfAnchor } from "./index-rows";
 
-/** Pinned to the newest line, or showing from line `top` (0 is the oldest line loaded). */
-export type LineScroll = { follow: true } | { follow: false; top: number };
-
-/** What is on screen. */
-export interface Viewport {
-  /** The first line shown. */
-  top: number;
-  /** How many lines are shown. */
-  rows: number;
-  /** How many lines are under the last one shown. */
-  below: number;
-  following: boolean;
+export interface ScrollHooks {
+  reachedTop: () => void;
+  laidOut: () => void;
+  redraw: () => void;
 }
 
-const FOLLOW: LineScroll = { follow: true };
-
-/** Rows left for lines while the view does not follow. */
-function rowsAway(height: number): number {
-  return Math.max(0, height - 1);
+interface ScrollInternals {
+  followingEnd: boolean;
+  currentScrollTop: number;
 }
 
-/** The top of a view that follows. */
-function followTop(total: number, height: number): number {
-  return Math.max(0, total - height);
-}
+export class TranscriptScroll extends ScrollView {
+  private shown: Rows = NO_ROWS;
+  private restoring: Anchor | undefined;
+  private read: Anchor | undefined;
+  private readonly column: TranscriptColumn;
+  private readonly hooks: ScrollHooks;
 
-/**
- * The scroll with its top inside the lines. A top at or under the one a following view has follows
- * again: there the following view shows every line the view away would, and the last line too,
- * which the hint row would cover.
- */
-export function normalized(
-  scroll: LineScroll,
-  total: number,
-  height: number,
-): LineScroll {
-  if (scroll.follow) return scroll;
-  const top = Math.max(0, scroll.top);
-  if (top >= followTop(total, height)) return FOLLOW;
-  return top === scroll.top ? scroll : { follow: false, top };
-}
-
-export function viewportOf(
-  scroll: LineScroll,
-  total: number,
-  height: number,
-): Viewport {
-  const settled = normalized(scroll, total, height);
-  if (settled.follow) {
-    const top = followTop(total, height);
-    return {
-      top,
-      rows: Math.min(height, total - top),
-      below: 0,
-      following: true,
-    };
+  constructor(column: TranscriptColumn, hooks: ScrollHooks) {
+    super(column, { follow: "end", primary: true, scrollbar: "hidden" });
+    this.column = column;
+    this.hooks = hooks;
   }
-  const rows = rowsAway(height);
-  return {
-    top: settled.top,
-    rows,
-    below: total - settled.top - rows,
-    following: false,
-  };
-}
 
-/** One page: the view less one line, so the line at the edge stays in sight. */
-export function pageSize(height: number): number {
-  return Math.max(1, height - 1);
-}
+  restore(anchor: Anchor | undefined): void {
+    this.restoring = anchor;
+  }
 
-/** The view showing from line `top`. */
-export function scrolledTo(
-  top: number,
-  total: number,
-  height: number,
-): LineScroll {
-  return normalized({ follow: false, top }, total, height);
-}
+  get anchor(): Anchor | undefined {
+    if (this.restoring !== undefined) return this.restoring;
+    return this.isFollowingEnd ? undefined : this.reading();
+  }
 
-/** Moved `delta` lines (negative is up). A view that cannot move stays as it is. */
-export function scrolledBy(
-  scroll: LineScroll,
-  delta: number,
-  total: number,
-  height: number,
-): LineScroll {
-  const { top } = viewportOf(scroll, total, height);
-  const next = Math.max(0, top + delta);
-  if (next === top) return scroll;
-  return scrolledTo(next, total, height);
-}
+  override updateLayout(
+    contentHeight: number,
+    viewportHeight: number,
+    requestRender: () => void,
+  ): void {
+    const { rows } = this.column;
+    this.keepInPlace(rows, contentHeight, viewportHeight);
+    super.updateLayout(contentHeight, viewportHeight, requestRender);
+    this.shown = rows;
+    if (this.hasUndrawnInView()) this.hooks.redraw();
+    this.hooks.laidOut();
+  }
 
-/** The least scrolling that puts `line` on screen. */
-export function revealLine(
-  scroll: LineScroll,
-  line: number,
-  total: number,
-  height: number,
-): LineScroll {
-  const view = viewportOf(scroll, total, height);
-  if (line >= view.top && line < view.top + view.rows) return scroll;
-  const rows = rowsAway(height);
-  const top = line < view.top ? line : line - rows + 1;
-  return scrolledTo(top, total, height);
+  override scrollBy(lines: number): number {
+    const rest = super.scrollBy(lines);
+    this.moved(lines < 0);
+    return rest;
+  }
+
+  override scrollTo(
+    scrollTop: number,
+    options?: { disableFollow?: boolean },
+  ): void {
+    const before = this.scrollTop;
+    super.scrollTo(scrollTop, options);
+    this.moved(this.scrollTop < before);
+  }
+
+  override scrollToStart(): void {
+    super.scrollToStart();
+    this.moved(true);
+  }
+
+  override scrollToEnd(): void {
+    super.scrollToEnd();
+    this.moved(false);
+  }
+
+  private moved(upward: boolean): void {
+    if (upward && this.scrollTop === 0) this.hooks.reachedTop();
+    this.hooks.redraw();
+  }
+
+  private keepInPlace(
+    rows: Rows,
+    contentHeight: number,
+    viewportHeight: number,
+  ): void {
+    const unchanged = rows === this.shown || this.isFollowingEnd;
+    const anchor = this.restoring ?? (unchanged ? undefined : this.reading());
+    if (anchor === undefined) return;
+    if (contentHeight <= viewportHeight) {
+      if (rows.keys.length > 0) this.restoring = undefined;
+      return;
+    }
+    const top = rowOfAnchor(rows, anchor, this.shown);
+    if (rows.keys.length > 0) this.restoring = undefined;
+    if (top === undefined) return;
+    const internal = this as unknown as ScrollInternals;
+    internal.followingEnd = false;
+    internal.currentScrollTop = top;
+  }
+
+  private reading(): Anchor | undefined {
+    this.read = anchorAt(
+      this.shown,
+      this.scrollTop,
+      this.viewportHeight,
+      this.read,
+    );
+    return this.read;
+  }
+
+  private hasUndrawnInView(): boolean {
+    if (!this.column.drawing) return false;
+    const { rows } = this.column;
+    for (
+      let block = blockAt(rows, this.scrollTop);
+      block < rows.keys.length &&
+      rows.starts[block]! < this.scrollTop + this.viewportHeight;
+      block += 1
+    )
+      if (!rows.ready[block]) return true;
+    return false;
+  }
 }

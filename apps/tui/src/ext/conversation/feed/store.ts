@@ -47,6 +47,11 @@ export interface FeedState {
    * the last page's (false after an empty page).
    */
   hasOlder: boolean;
+  /**
+   * How many times a window has started past every row held, with rows between them unread: the
+   * older rows are then dropped, to be paged in again from the window.
+   */
+  restarted: number;
   /** A `loadOlder` page is on its way. */
   loadingOlder: boolean;
   ui: FeedUi;
@@ -139,6 +144,7 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     held: [],
     sessions: new Map(),
     hasOlder: false,
+    restarted: 0,
     loadingOlder: false,
     ui: { ...INITIAL_TRANSCRIPT_UI, composer: undefined },
   }));
@@ -170,6 +176,12 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     store.setState({ sessions: new Map(sessions).set(sessionId, next) });
   };
 
+  const restart = () => {
+    known = [];
+    olderThanPages = undefined;
+    store.setState((state) => ({ restarted: state.restarted + 1 }));
+  };
+
   const readConversation = (state: WireState) => {
     const sections = state.targets[target]?.sections as
       | Partial<Record<"info" | "members" | "timeline", unknown>>
@@ -178,6 +190,7 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     const timeline = sections.timeline as TimelineSection | undefined;
     if (timeline !== undefined && timeline !== lastTimeline) {
       lastTimeline = timeline;
+      if (timeline.hasMore && startsPast(timeline.messages, known)) restart();
       known = foldWindow(known, timeline.messages);
       publishRows(timeline.held);
     }
@@ -281,6 +294,7 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
       const { loadingOlder, hasOlder } = store.getState();
       if (loadingOlder || !hasOlder || oldest === undefined) return;
       store.setState({ loadingOlder: true });
+      const { restarted } = store.getState();
       try {
         const page = await wire.call<HistoryResult>(
           "conversations",
@@ -291,6 +305,7 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
             limit: PAGE,
           },
         );
+        if (store.getState().restarted !== restarted) return;
         known = mergeRows(known, page.messages);
         olderThanPages = page.messages.length > 0 && page.hasMore;
         publishRows(store.getState().held);
@@ -302,6 +317,18 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
       store.setState((state) => ({ ui: { ...state.ui, ...update } }));
     },
   };
+}
+
+function startsPast(
+  window: readonly MessageView[],
+  known: readonly MessageView[],
+): boolean {
+  const newest = known.at(-1);
+  return (
+    newest !== undefined &&
+    window.length > 0 &&
+    window.every((row) => row.seq > newest.seq)
+  );
 }
 
 /** A session's live state without what its events streamed; the same object when there was none. */

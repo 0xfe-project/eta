@@ -26,6 +26,7 @@ export const mcpMessages = defineMessages({
     login: "Sign in",
     detailFooter: "↑↓ move · Enter run · Esc back",
     connecting: "Connecting…",
+    connectFailed: "{server} did not connect: {error}",
     connected: "Connected",
     noOrigin:
       "There is no connection to the host, so there is no address to come back to.",
@@ -34,7 +35,10 @@ export const mcpMessages = defineMessages({
       "If the browser cannot come back to this host, paste the address it ends up on below.",
     loginLabel: "Address after signing in",
     loginFooter: "Enter to send · Esc to give up",
+    loginSendingFooter: "Esc to give up",
+    connectingFooter: "↑↓ move · Esc back",
     loginSending: "Sending…",
+    signInFailed: "Sign-in to {server} failed: {error}",
     signedIn: "Signed in to {server}",
   },
   zh: {
@@ -62,6 +66,7 @@ export const mcpMessages = defineMessages({
     login: "登录",
     detailFooter: "↑↓ 移动 · 回车执行 · Esc 返回",
     connecting: "正在连接…",
+    connectFailed: "{server} 没有连上：{error}",
     connected: "已连接",
     noOrigin: "没有连着 host，没有可以跳回的地址。",
     loginOpen: "在浏览器里打开这个地址登录：",
@@ -69,7 +74,10 @@ export const mcpMessages = defineMessages({
       "浏览器回不到这台 host 时，把授权完成后地址栏里的地址贴到下面。",
     loginLabel: "授权完成后的地址",
     loginFooter: "回车提交 · Esc 放弃",
+    loginSendingFooter: "Esc 放弃",
+    connectingFooter: "↑↓ 移动 · Esc 返回",
     loginSending: "正在提交…",
+    signInFailed: "{server} 登录失败：{error}",
     signedIn: "已登录 {server}",
   },
 });

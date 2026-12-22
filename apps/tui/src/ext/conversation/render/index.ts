@@ -6,22 +6,17 @@ import type {
   TranscriptItem,
 } from "../contract";
 import type { DrawContext, DrawnItem } from "./context";
-import { createElement } from "react";
-import { MarkdownDisplay } from "../../../ui/gemini/markdown-display";
 import { contextFor } from "./context";
 import { drawFiles } from "./files";
 import { drawSummary, drawThinking } from "./folded-text";
 import { drawAuthor, drawNotice, drawOutcome } from "./labels";
-import { draw, trimBlank } from "./lines";
+import { trimBlank } from "./lines";
+import { drawMarkdown, drawStreaming } from "./markdown";
 import { drawSteps } from "./steps";
 import { drawTool } from "./tool";
 import { drawUser } from "./user";
 import { drawVoice } from "./voice";
 
-/**
- * Draws one transcript item into lines no wider than `options.width`, without blank lines at
- * either end; an author with the style of the frame its reply is drawn in.
- */
 export function renderItem(
   item: AuthorItem,
   options: RenderOptions,
@@ -52,7 +47,6 @@ function finished(drawn: DrawnItem): RenderedItem {
   };
 }
 
-/** Every item but an author, which `renderItem` draws itself. */
 function drawItem(
   item: Exclude<TranscriptItem, AuthorItem>,
   context: DrawContext,
@@ -68,14 +62,9 @@ function drawItem(
       return drawThinking(item, context);
     case "text":
       return {
-        lines: draw(
-          createElement(MarkdownDisplay, {
-            text: item.text,
-            width: context.width,
-            palette: context.palette,
-          }),
-          context.width,
-        ),
+        lines: item.streaming
+          ? drawStreaming(item.key, item.text, context.width, context.styles)
+          : drawMarkdown(item.text, context.width, context.styles),
         source: item.text,
         foldable: false,
       };

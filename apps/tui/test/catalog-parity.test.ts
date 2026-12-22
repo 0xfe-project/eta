@@ -20,7 +20,7 @@ function placeholdersOf(text: string): string[] {
 
 const srcDir = resolve(import.meta.dirname, "../src");
 // The entry point runs the program when imported.
-const NOT_IMPORTED = new Set(["main.tsx"]);
+const NOT_IMPORTED = new Set(["main.ts"]);
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

@@ -1,14 +1,19 @@
-import type { ReactNode } from "react";
-import type { TabRef, TuiState } from "../../config/types";
-import type { LayerHandle, NoticeTone } from "../../extensions/types";
+import type { ActionName, TabRef, TuiState } from "../../config/types";
+import type { LayerHandle, NoticeTone, View } from "../../extensions/types";
 import type { TabsState } from "./tabs";
 import { createStore } from "zustand/vanilla";
 import { closeTab, goToTab, openTab, restoreTabs, stepTab } from "./tabs";
 
 interface Layer {
   id: number;
-  render: (handle: LayerHandle) => ReactNode;
   handle: LayerHandle;
+  view: View;
+}
+
+export interface Binding {
+  id: number;
+  action: ActionName;
+  handler: () => void;
 }
 
 /** What `openLayer` hands back for a shell that is gone: there is no layer to close. */
@@ -23,6 +28,7 @@ export interface Notice {
 export interface SessionState extends TabsState {
   /** Bottom first; the last one is on top and receives the keys. */
   layers: Layer[];
+  bindings: Binding[];
   notice: Notice | undefined;
   /** The shell the layers belong to; undefined while there is none. */
   shell: number | undefined;
@@ -47,16 +53,47 @@ export function createSession(saved: TuiState) {
   const store = createStore<SessionState>(() => ({
     ...restoreTabs(saved),
     layers: [],
+    bindings: [],
     notice: undefined,
     shell: undefined,
   }));
   let nextId = 1;
   let shellWire: object | undefined;
+  const tabViews = new Map<string, View>();
+  const keyOf = (tab: TabRef) => JSON.stringify([tab.kind, tab.id]);
+  const activeKey = ({ tabs, activeTab }: TabsState) => {
+    const tab = activeTab === undefined ? undefined : tabs[activeTab];
+    return tab && keyOf(tab);
+  };
+  const disposeAll = (views: readonly View[]) => {
+    const failures: unknown[] = [];
+    for (const view of views) {
+      try {
+        view.dispose();
+      } catch (failure) {
+        failures.push(failure);
+      }
+    }
+    if (failures.length > 0) throw failures[0];
+  };
   const setTabs = (change: (state: TabsState) => TabsState) => {
     const state = store.getState();
     const next = change(state);
-    if (next.tabs !== state.tabs || next.activeTab !== state.activeTab)
-      store.setState({ tabs: next.tabs, activeTab: next.activeTab });
+    if (next.tabs === state.tabs && next.activeTab === state.activeTab) return;
+    const existing = [...tabViews];
+    store.setState({ tabs: next.tabs, activeTab: next.activeTab });
+    const before = activeKey(state);
+    const after = activeKey(next);
+    const open = new Set(next.tabs.map(keyOf));
+    const closed: View[] = [];
+    for (const [key, view] of existing) {
+      if (!open.has(key)) {
+        tabViews.delete(key);
+        closed.push(view);
+      } else if (before !== after && (key === before || key === after))
+        view.setVisible?.(key === after);
+    }
+    disposeAll(closed);
   };
 
   return {
@@ -79,28 +116,73 @@ export function createSession(saved: TuiState) {
     followShell: (wire: object | undefined) => {
       if (wire === shellWire) return;
       shellWire = wire;
+      const views = [
+        ...store
+          .getState()
+          .layers.map((layer) => layer.view)
+          .reverse(),
+        ...tabViews.values(),
+      ];
+      tabViews.clear();
       store.setState({
         layers: [],
+        bindings: [],
         shell: wire === undefined ? undefined : nextId++,
       });
+      disposeAll(views);
     },
 
     openLayer: (
       shell: number,
-      render: (handle: LayerHandle) => ReactNode,
+      create: (handle: LayerHandle) => View,
     ): LayerHandle => {
       if (shell !== store.getState().shell) return NO_LAYER;
       const id = nextId++;
+      let closed = false;
       const handle: LayerHandle = {
-        close: () =>
+        close: () => {
+          closed = true;
+          const layer = store.getState().layers.find((l) => l.id === id);
+          if (layer === undefined) return;
           store.setState((s) => ({
             layers: s.layers.filter((l) => l.id !== id),
-          })),
+          }));
+          layer.view.dispose();
+        },
       };
-      store.setState((s) => ({
-        layers: [...s.layers, { id, render, handle }],
-      }));
+      const view = create(handle);
+      if (closed || shell !== store.getState().shell) view.dispose();
+      else
+        store.setState((s) => ({
+          layers: [...s.layers, { id, handle, view }],
+        }));
       return handle;
+    },
+
+    tabView: (tab: TabRef, create: () => View): View => {
+      const key = keyOf(tab);
+      let view = tabViews.get(key);
+      if (view === undefined) {
+        view = create();
+        tabViews.set(key, view);
+      }
+      return view;
+    },
+
+    bindAction: (
+      shell: number,
+      action: ActionName,
+      handler: () => void,
+    ): (() => void) => {
+      if (shell !== store.getState().shell) return () => {};
+      const id = nextId++;
+      store.setState((s) => ({
+        bindings: [...s.bindings, { id, action, handler }],
+      }));
+      return () =>
+        store.setState((s) => ({
+          bindings: s.bindings.filter((b) => b.id !== id),
+        }));
     },
 
     notify: (text: string, tone: NoticeTone = "info") => {

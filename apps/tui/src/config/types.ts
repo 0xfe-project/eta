@@ -83,7 +83,6 @@ export interface KeyBinding {
   shift: boolean;
 }
 
-/** The colour slots the interface paints with; each value is an Ink colour. */
 export const THEME_TOKENS = [
   /** The start of the logo's gradient. */
   "brand",

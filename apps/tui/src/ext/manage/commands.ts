@@ -6,7 +6,6 @@ import type { ConversationSummary } from "@eta/client-contracts";
 import type { ShellContext, SlashCommand } from "../../extensions/types";
 import type { StewardChoice } from "./actions";
 import type { NamedAgent } from "./facts";
-import { createElement } from "react";
 import { hostHas } from "../../extensions/host-ops";
 import { commandUsage } from "../../extensions/usage";
 import { translatorFor } from "../../i18n/messages";
@@ -18,8 +17,8 @@ import { membersOf, outsidersOf, summaryOf } from "./facts";
 
 import { manageMessages } from "./messages";
 import { NEW_CONVERSATION_OPS, openNewConversation } from "./new/open";
-import { PickLayer } from "./pick-layer";
-import { StewardLayer } from "./steward-layer";
+import { pickView } from "./pick-view";
+import { stewardView } from "./steward-view";
 
 const texts = (ctx: ShellContext) => translatorFor(manageMessages, ctx.locale);
 
@@ -267,7 +266,7 @@ function membershipCommand(
         if (agent !== undefined) await act(ctx, front.id, agent);
         return;
       }
-      const t = texts(ctx);
+      const t = ctx.messages(manageMessages);
       const conversation = front.summary.name;
       if (candidates.length === 0) {
         ctx.notify(
@@ -278,20 +277,31 @@ function membershipCommand(
         );
         return;
       }
+      const live = () => {
+        const now = ctx.wire.store.getState();
+        const summary = summaryOf(now, front.id);
+        if (summary === undefined) return [];
+        return op === "invite"
+          ? outsidersOf(now, summary)
+          : membersOf(now, summary);
+      };
       ctx.openLayer((handle) =>
-        createElement(PickLayer, {
-          title: t(op === "invite" ? "inviteTitle" : "removeTitle", {
-            conversation,
-          }),
-          rows: candidates.map((agent) => ({
-            key: agent.id,
-            label: agent.name,
-          })),
-          onChoose: (index) => {
-            if (!hostHas(ctx, requiredOp, described.name)) return;
-            ctx.reportFailure(act(ctx, front.id, candidates[index]!));
+        pickView(ctx, handle, {
+          title: () =>
+            t(op === "invite" ? "inviteTitle" : "removeTitle", {
+              conversation,
+            }),
+          rows: () =>
+            live().map((agent) => ({ key: agent.id, label: agent.name })),
+          empty: () =>
+            t(op === "invite" ? "nobodyToInvite" : "nobodyToRemove", {
+              conversation,
+            }),
+          allowed: () => hostHas(ctx, requiredOp, described.name),
+          choose: async (key) => {
+            const agent = live().find((each) => each.id === key);
+            if (agent !== undefined) await act(ctx, front.id, agent);
           },
-          handle,
         }),
       );
     },
@@ -394,16 +404,11 @@ const stewardCommand: SlashCommand = {
       return;
     }
     ctx.openLayer((handle) =>
-      createElement(StewardLayer, {
+      stewardView(ctx, handle, {
         conversationId: id,
         conversationName: summary?.name ?? id,
-        members,
-        onChoose: (choice) => {
-          if (!hostHas(ctx, "conversations.setSteward", stewardCommand.name))
-            return;
-          ctx.reportFailure(setSteward(ctx, id, choice));
-        },
-        handle,
+        allowed: () =>
+          hostHas(ctx, "conversations.setSteward", stewardCommand.name),
       }),
     );
   },
