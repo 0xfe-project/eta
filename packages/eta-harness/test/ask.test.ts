@@ -6,8 +6,14 @@
  * something either way. What it must also never do is confuse two questions, or
  * let one waiting question stop a second one from being asked.
  */
+import type { AskPayload } from "@eta/core/session";
 import { describe, expect, it, vi } from "vitest";
-import { AskRegistry, askResponseText, normalizeAskOptions } from "../src/ask";
+import {
+  AskRegistry,
+  askResponseText,
+  createAskUserTool,
+  normalizeAskOptions,
+} from "../src/ask";
 
 const question = (id: string, text = "which one?") => ({
   questionId: id,
@@ -161,5 +167,94 @@ describe("ask plumbing", () => {
       "plain words",
     );
     expect(askResponseText({ kind: "none" })).toBe("No answer from the user.");
+  });
+});
+
+/** Ask through the tool, answer with `pick`, and see what was put to the user and told the model. */
+async function askUser(
+  args: {
+    context?: string;
+    options: { title: string; description?: string; detail?: string }[];
+  },
+  pick = "Keep",
+) {
+  let asked: AskPayload | undefined;
+  const tool = createAskUserTool({
+    registry: new AskRegistry({
+      headless: async () => ({ kind: "selection", selections: [pick] }),
+    }),
+    onAsk: (payload) => {
+      asked = payload;
+    },
+  });
+  const result = await tool.execute({ question: "Which way?", ...args }, {
+    call: { toolCallId: "ask-1" },
+    update: () => undefined,
+  } as never);
+  return { asked: asked!, result };
+}
+
+describe("what the user is shown about each option of ask_user", () => {
+  it("lists the descriptions under the model's context, and answers with the title", async () => {
+    const { asked, result } = await askUser({
+      context: "The schema changed.",
+      options: [
+        { title: "Keep", description: "Leave the old table in place" },
+        { title: "Drop", description: "Delete it and its rows" },
+      ],
+    });
+    expect(asked.context).toBe(
+      "The schema changed.\n\n- Keep: Leave the old table in place\n- Drop: Delete it and its rows",
+    );
+    expect(asked.options).toEqual(["Keep", "Drop"]);
+    expect(result.content).toEqual([{ type: "text", text: "Selected: Keep" }]);
+  });
+
+  it("is the list alone when the model gave no context or a blank one", async () => {
+    for (const context of [undefined, "  \n"]) {
+      const { asked } = await askUser({
+        ...(context === undefined ? {} : { context }),
+        options: [{ title: "Keep", description: "As it is" }],
+      });
+      expect(asked.context).toBe("- Keep: As it is");
+    }
+  });
+
+  it("lists only the options that say something beyond their title", async () => {
+    const { asked } = await askUser({
+      options: [
+        { title: "Keep" },
+        { title: "Blank", description: " \n " },
+        { title: "Same", description: " Same " },
+        { title: "Drop", detail: "Delete it" },
+      ],
+    });
+    expect(asked.context).toBe("- Drop: Delete it");
+    expect(asked.options).toEqual(["Keep", "Blank", "Same", "Drop"]);
+  });
+
+  it("leaves the context exactly as given when no option has a description", async () => {
+    for (const context of [undefined, "", "  Why I ask.\n"]) {
+      const { asked } = await askUser({
+        ...(context === undefined ? {} : { context }),
+        options: [{ title: "Keep" }, { title: "Drop", description: "Drop" }],
+      });
+      expect(asked.context).toBe(context);
+      expect("context" in asked).toBe(context !== undefined);
+    }
+  });
+
+  it("keeps each option on one line whatever line breaks it was given", async () => {
+    const { asked } = await askUser({
+      options: [
+        {
+          title: "Keep\nit",
+          description: "First line\r\n\r\n- not another option\nlast",
+        },
+      ],
+    });
+    expect(asked.context).toBe(
+      "- Keep it: First line - not another option last",
+    );
   });
 });
