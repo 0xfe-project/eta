@@ -1,7 +1,10 @@
 import type { ConversationSummary } from "@eta/client-contracts";
 import { signal } from "nsh";
+import { conversationsApi } from "../api/domains/conversations";
+import { useSubmit } from "../api/use-submit";
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
+import { problemText } from "../services/problem-text";
 import { showToast } from "./toast-store";
 
 /** Replies that have not ended yet: archiving only marks the group, so they go on. */
@@ -21,7 +24,10 @@ export function useContextReset(props: {
   onClose: () => void;
 }) {
   const host = useHost();
-  const busy = signal(false);
+  const submit = useSubmit(conversationsApi.mutations.resetContext, {
+    errorPolicy: "banner",
+  });
+  const busy = () => submit.pending();
   const running = () => runningReplies(props.conversation) > 0;
   const disabled = () =>
     busy() || running() || !host.can("conversations.resetContext");
@@ -31,27 +37,104 @@ export function useContextReset(props: {
         ? "resetCaptainContextBody"
         : "resetContextBody",
     );
-  async function reset() {
+  function reset() {
     if (disabled()) return;
     const { id, kind } = props.conversation;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("conversations", "resetContext", { conversationId: id }),
+    void submit.run(
+      { conversationId: id },
+      {
+        onSuccess: () => {
+          props.onClose();
+          if (kind === "captain")
+            showToast({ title: uiText("captainContextCleared") });
+        },
+      },
     );
-    busy.set(false);
-    if (result === undefined) return;
-    props.onClose();
-    if (kind === "captain")
-      showToast({ title: uiText("captainContextCleared") });
   }
   return { busy, running, disabled, body, reset };
 }
 
+/** The rename dialog's field, and the save that reports a name already taken. */
+export function useRenameGroup(props: {
+  group: ConversationSummary;
+  onClose: () => void;
+}) {
+  const submit = useSubmit(conversationsApi.mutations.updateAfterAnswer, {
+    errorPolicy: "inline",
+  });
+  const name = signal(props.group.name);
+  const error = signal("");
+  const valid = () => !!name().trim() && name().trim() !== props.group.name;
+  return {
+    name,
+    error,
+    valid,
+    busy: () => submit.pending(),
+    edit(value: string) {
+      name.set(value);
+      error.set("");
+    },
+    save() {
+      if (!valid()) return;
+      void submit.run(
+        { conversationId: props.group.id, name: name().trim() },
+        {
+          onSuccess: () => props.onClose(),
+          // The host refuses a live group's name in the same project.
+          onError: (problem) => {
+            const message =
+              problem instanceof Error ? problem.message : String(problem);
+            error.set(
+              /already exists/.test(message)
+                ? uiText("groupNameTaken")
+                : problemText(problem),
+            );
+          },
+        },
+      );
+    },
+  };
+}
+
+/** Archives the group its dialog was opened for. */
+export function useArchiveGroup(props: {
+  group: ConversationSummary;
+  onClose: () => void;
+  onArchived: (id: string) => void;
+}) {
+  const host = useHost();
+  const submit = useSubmit(conversationsApi.mutations.updateAfterAnswer, {
+    errorPolicy: "banner",
+  });
+  // Closing ends the dialog's group: hold on to which one it was.
+  const id = props.group.id;
+  const running = () => runningReplies(props.group);
+  const done = () => {
+    props.onArchived(id);
+    props.onClose();
+  };
+  return {
+    busy: () => submit.pending(),
+    running,
+    archive() {
+      if (submit.pending()) return;
+      // A group with no reply running is archived ahead of the host (#380), with a toast to take it
+      // back; stopping replies cannot be taken back quietly, so that one waits for the host.
+      if (!running()) {
+        archiveGroupAhead(host, id);
+        done();
+        return;
+      }
+      void submit.run(
+        { conversationId: id, archived: true },
+        { onSuccess: done },
+      );
+    },
+  };
+}
+
 /** Archives a group ahead of the host: it leaves the sidebar at once, and a toast can bring it back. */
-export function archiveGroupAhead(
-  host: ReturnType<typeof useHost>,
-  id: string,
-): void {
+function archiveGroupAhead(host: ReturnType<typeof useHost>, id: string): void {
   const update = (archived: boolean) =>
     host.optimistic(id, { archived }, () =>
       host.call("conversations", "update", { conversationId: id, archived }),
