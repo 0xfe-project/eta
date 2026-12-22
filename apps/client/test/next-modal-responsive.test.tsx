@@ -76,7 +76,7 @@ test("ArtifactPreviewModal renders dedicated full-screen phone page with overflo
   expect(app.shows("id:next-artifact-phone-menu-btn")).toBe(true);
   await app.press("id:next-artifact-phone-menu-btn");
   await app.waitFor("id:next-artifact-phone-menu");
-  expect(app.shows("id:next-artifact-share-btn")).toBe(true);
+  expect(app.shows("id:next-artifact-share-btn")).toBe(false);
   expect(app.shows("id:next-artifact-export-pdf-btn")).toBe(true);
   expect(app.shows("id:next-artifact-open-browser-btn")).toBe(true);
   expect(app.shows("id:next-artifact-download-btn")).toBe(true);
@@ -110,6 +110,13 @@ test("ArtifactPreviewModal renders centered Modal on tablet respecting safeArea 
   expect(box.width).toBe(820 - 32);
   expect(box.y).toBe(safeArea.top + 16);
   expect(box.y + box.height).toBe(1180 - safeArea.bottom - 16);
+  expect(app.shows("id:next-artifact-share-btn")).toBe(false);
+  await app.press("id:next-artifact-version-select");
+  await app.waitFor("id:next-artifact-version-list");
+  await app.press("label:Version 1");
+  await app.waitFor("label:Unshare");
+  expect(app.shows("id:next-artifact-share-banner")).toBe(false);
+  expect(app.shows("id:next-artifact-copy-share-btn")).toBe(false);
 
   await app.back();
   await app.waitUntil(() => !app.shows("id:next-artifact-preview-modal"));

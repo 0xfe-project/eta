@@ -46,6 +46,7 @@ test("macOS desktop keeps root SafeArea unpadded while Colorful overlays clear t
   // ArtifactPreviewModal
   await app.press("id:open-next-artifact");
   await app.waitFor("id:next-artifact-preview-modal");
+  expect(app.shows("id:next-artifact-share-btn")).toBe(false);
   expectFullBleed(
     app,
     "id:next-artifact-preview-modal-backdrop",
@@ -179,6 +180,7 @@ test("macOS Minimalist overlays clear 44px title bar and clamp heights without b
   // Legacy ArtifactPreview
   await app.press("id:open-legacy-artifact");
   await app.waitFor("id:artifact-preview-modal");
+  expect(app.shows("label:Share publicly")).toBe(false);
   expectFullBleed(app, "id:artifact-preview-modal-backdrop", width, height);
   const artifact = app.layout("id:artifact-preview-modal")!;
   expect(artifact.y).toBeGreaterThanOrEqual(MAC_TITLE_BAR);

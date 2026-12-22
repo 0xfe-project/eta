@@ -199,7 +199,7 @@ function Fixture() {
       },
     },
   }));
-  host.address.set({ origin: "http://127.0.0.1:8787", local: true });
+  host.address.set({ origin: "https://eta.example.com", local: false });
 
   host.call = async <T,>(
     target: string,

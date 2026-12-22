@@ -26,17 +26,72 @@ export function hostArtifactUrl(
   return link;
 }
 
+/** Public share links are opened on another device. Preview/download URLs can stay local. */
+function publicShareAddress(link: URL): boolean {
+  if (
+    !["http:", "https:"].includes(link.protocol) ||
+    link.username ||
+    link.password
+  )
+    return false;
+  const name = link.hostname
+    .toLowerCase()
+    .replace(/\.$/, "")
+    .replace(/^\[|\]$/g, "");
+  if (name.includes(":")) {
+    // URL canonicalizes IPv4-mapped IPv6 addresses to two hexadecimal words.
+    const mapped = /^::ffff:([\da-f]{1,4}):[\da-f]{1,4}$/.exec(name);
+    if (!mapped)
+      return (
+        name !== "::" &&
+        name !== "::1" &&
+        !/^(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):/.test(name)
+      );
+    const high = Number.parseInt(mapped[1]!, 16);
+    return publicIPv4(high >> 8, high & 255);
+  }
+  if (
+    !name.includes(".") ||
+    name.endsWith(".") ||
+    /(?:^|\.)(?:localhost|local|lan|home\.arpa)$/.test(name)
+  )
+    return false;
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(name)) return true;
+  const [a, b] = name.split(".", 2);
+  return publicIPv4(Number(a), Number(b));
+}
+
+function publicIPv4(a: number, b: number): boolean {
+  return !(
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+export function canShareArtifact(
+  origin: string | undefined,
+  shareUrl?: string | null,
+): boolean {
+  if (!origin) return false;
+  try {
+    return publicShareAddress(new URL(shareUrl ?? "/", origin));
+  } catch {
+    return false;
+  }
+}
+
 /** Validates a version's public share link against the connected host origin. */
 export function validateArtifactShareUrl(
   shareUrl: string,
   origin: string,
 ): URL {
   const link = new URL(shareUrl, origin);
-  if (
-    !["http:", "https:"].includes(link.protocol) ||
-    link.username ||
-    link.password
-  )
+  if (!publicShareAddress(link))
     throw new Error("The host returned an invalid share link.");
   return link;
 }

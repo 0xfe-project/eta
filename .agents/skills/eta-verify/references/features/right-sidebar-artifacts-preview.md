@@ -20,6 +20,7 @@ bun run --cwd apps/client test test/next-artifact-browser-picker.test.tsx
 ```
 
 - Publish or seed a multi-version artifact, switch versions in `ArtifactPreviewModal`, and confirm the rendered entry updates to match.
+- On localhost and LAN hosts, verify that public link creation and copying are hidden in both preview layouts. Existing shares can still be revoked. Preview and downloads remain available. Use a public host for the share flow below.
 - Create a share link and `curl -i` `/share/<token>/` and `/preview/<cap>/files/<entry>` to confirm `200`, `Content-Security-Policy: sandbox ...` (without `allow-same-origin`), `Referrer-Policy: no-referrer`, and no `Set-Cookie`.
 - Revoke the share link and verify `404` (not SPA fallback), then inspect `artifact` and `artifact_share` rows in `eta.sqlite`.
 

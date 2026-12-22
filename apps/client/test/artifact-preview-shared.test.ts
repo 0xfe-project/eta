@@ -10,6 +10,7 @@ import {
   savedNotice,
 } from "../src/shared/artifact-preview";
 import {
+  canShareArtifact,
   hostArtifactUrl,
   validateArtifactShareUrl,
 } from "../src/shared/preview-url";
@@ -31,10 +32,51 @@ test("hostArtifactUrl validates origin, path prefix, and credentials", () => {
   ).toThrow();
 });
 
-test("validateArtifactShareUrl allows http/https links without credentials", () => {
+test("public artifact links exclude local and private hosts, including ports and IPv6", () => {
+  for (const name of [
+    "localhost",
+    "app.localhost.",
+    "app.localhost..",
+    "home.arpa",
+    "eta.home.arpa",
+    "eta.local",
+    "host.lan",
+    "127.0.0.1",
+    "127.1",
+    "0.0.0.0",
+    "10.0.0.1",
+    "172.16.0.1",
+    "172.31.255.255",
+    "192.168.1.2",
+    "169.254.1.1",
+    "100.64.0.1",
+    "[::1]",
+    "[::]",
+    "[fc00::1]",
+    "[fe80::1]",
+    "[::ffff:192.168.1.1]",
+  ]) {
+    const origin = `http://${name}:8787`;
+    expect(canShareArtifact(origin)).toBe(false);
+    expect(() => validateArtifactShareUrl("/share/tok/", origin)).toThrow();
+  }
+  for (const name of [
+    "eta.example.com",
+    "localhost.example.com",
+    "172.15.0.1",
+    "172.32.0.1",
+    "8.8.8.8",
+    "[2606:4700:4700::1111]",
+  ])
+    expect(canShareArtifact(`https://${name}:443`)).toBe(true);
+  expect(canShareArtifact(undefined)).toBe(false);
+  expect(canShareArtifact("invalid")).toBe(false);
   expect(
-    validateArtifactShareUrl("/share/tok123/", "http://127.0.0.1:8787").href,
-  ).toBe("http://127.0.0.1:8787/share/tok123/");
+    canShareArtifact("https://eta.example.com", "http://localhost/share/tok/"),
+  ).toBe(false);
+  expect(
+    validateArtifactShareUrl("/share/tok123/", "https://eta.example.com").href,
+  ).toBe("https://eta.example.com/share/tok123/");
   expect(() =>
     validateArtifactShareUrl("javascript:alert(1)", "http://127.0.0.1:8787"),
   ).toThrow();
