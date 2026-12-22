@@ -29,6 +29,7 @@ bun run --cwd apps/client test test/next-inbox-tasks.test.tsx
 ## Gotchas
 
 - `inbox.answer` rejects empty `freeform` strings or empty `selections` arrays.
+- Every Pending badge (Next sidebar and `NextPhoneTabBar`) counts `inboxItemsFromHost(host)`, the same list as `NextInboxPage`; never count `host.list("inbox")` directly — that section also carries settled question history.
 - `Up`/`Down`/`Enter` shortcuts use `when: "notEditing"` and pause under open modals; typing inside an answer input must not change selection.
 - Host restarts expire pending questions (`expirePending`); one failing item preview must isolate retry without breaking sibling rows.
 - ACP `session/request_permission` remains auto-approved (`allow_once` / `allow_always`) and never opens an Inbox card; only ACP `elicitation.form` (`elicitation/create`) creates Inbox questions (and cancels them on turn stop, `$/cancel_request`, or agent exit).

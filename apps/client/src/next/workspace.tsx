@@ -44,6 +44,7 @@ import { WindowBar } from "../desktop/window";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { exitAppOnBack, registerBackHandler } from "../shared/back-handler";
+import { inboxItemsFromHost } from "../shared/inbox-items";
 import { motion } from "../shared/motion";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { createLeavingSnapshot } from "../shared/push-transition";
@@ -663,7 +664,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       return true;
     },
   });
-  const pendingCount = () => host.list("inbox").length;
+  const pendingCount = () => inboxItemsFromHost(host).length;
 
   const renderChatPage = () => (
     <NextChatPage
