@@ -478,19 +478,23 @@ export function createChatInput(options: ChatInputOptions) {
       ],
     });
     const offeredLine = offered();
-    if (offeredLine) hiddenLine.set(offeredLine);
+    // Hide this sentence only when it is what was sent. Other words leave it for the empty draft.
+    const sentTheLine = offeredLine !== "" && sent.text.trim() === offeredLine;
+    if (sentTheLine) hiddenLine.set(offeredLine);
     editor.clear();
     drafts.flush();
-    void host
-      .call(
-        "conversations",
-        "consumeNextLine",
-        { conversationId },
-        {
-          silent: true,
-        },
-      )
-      .catch(() => undefined);
+    if (sentTheLine) {
+      void host
+        .call(
+          "conversations",
+          "consumeNextLine",
+          { conversationId },
+          {
+            silent: true,
+          },
+        )
+        .catch(() => undefined);
+    }
     flush();
     editor.focus();
   }
