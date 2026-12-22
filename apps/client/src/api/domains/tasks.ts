@@ -72,7 +72,6 @@ export const tasksApi = {
             transport.trpc.tasks.update.mutate({ taskId, status, ...choices }),
           );
         },
-        errorPolicy: "global" as const,
       }),
 
     /** `archive` for one that shows only once the host has stopped the runs. */
@@ -102,7 +101,6 @@ export const tasksApi = {
               dependsOn,
             });
         },
-        errorPolicy: "global" as const,
       }),
 
     /** Comments what is missing, then sends the task back to its executor. */
@@ -120,15 +118,9 @@ export const tasksApi = {
             start: true,
           });
         },
-        errorPolicy: "global" as const,
       }),
 
-    cancelWatch: (transport: ApiTransport) =>
-      etaMutationOptions(transport, {
-        mutationFn: (vars: TaskArgs["cancelWatch"]) =>
-          transport.trpc.tasks.cancelWatch.mutate(vars),
-        errorPolicy: "global" as const,
-      }),
+    cancelWatch: mutationOf((trpc) => trpc.tasks.cancelWatch),
 
     archive: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
@@ -152,25 +144,10 @@ export const tasksApi = {
         errorPolicy: "global" as const,
       }),
 
-    rerun: (transport: ApiTransport) =>
-      etaMutationOptions(transport, {
-        mutationFn: (vars: TaskArgs["rerun"]) =>
-          transport.trpc.tasks.rerun.mutate(vars),
-        errorPolicy: "global" as const,
-      }),
+    rerun: mutationOf((trpc) => trpc.tasks.rerun),
 
-    interrupt: (transport: ApiTransport) =>
-      etaMutationOptions(transport, {
-        mutationFn: (vars: TaskArgs["interrupt"]) =>
-          transport.trpc.tasks.interrupt.mutate(vars),
-        errorPolicy: "global" as const,
-      }),
+    interrupt: mutationOf((trpc) => trpc.tasks.interrupt),
 
-    remove: (transport: ApiTransport) =>
-      etaMutationOptions(transport, {
-        mutationFn: (vars: TaskArgs["delete"]) =>
-          transport.trpc.tasks.delete.mutate(vars),
-        errorPolicy: "global" as const,
-      }),
+    remove: mutationOf((trpc) => trpc.tasks.delete),
   },
 };
