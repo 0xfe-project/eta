@@ -42,6 +42,7 @@ import { useMachineUpdate } from "./machine-update";
 import { PhonePairing } from "./phone-pairing";
 import {
   alternateTailscalePort,
+  lanFirewallNotice,
   lanUrls,
   mergeLanAccessResult,
   mergeTailscaleServeResult,
@@ -619,14 +620,20 @@ function LanAccessRow(props: {
   const host = useHost();
   const c = colors();
   const toggling = signal(false);
+  const turningOn = signal(false);
+  const refused = signal(false);
   const actionError = signal("");
   const lan = () => props.addresses.lan;
+  const firewall = () =>
+    lanFirewallNotice(lan(), { asking: turningOn(), refused: refused() });
   const url = () => lanUrls(props.addresses)[0];
   const error = () => actionError() || lan()?.error || "";
 
   async function toggle(enabled: boolean) {
     if (toggling()) return;
     toggling.set(true);
+    turningOn.set(enabled);
+    refused.set(false);
     actionError.set("");
     try {
       const result = await host.call<MachineResults["setLanAccess"]>(
@@ -636,11 +643,13 @@ function LanAccessRow(props: {
       );
       if (result.accessToken)
         await syncLocalSessionAuth(host, result.accessToken);
+      refused.set(enabled && !result.lan.enabled);
       props.onChange(mergeLanAccessResult(props.addresses, result));
     } catch (err) {
       actionError.set(problemText(err));
     } finally {
       toggling.set(false);
+      turningOn.set(false);
     }
   }
 
@@ -706,6 +715,26 @@ function LanAccessRow(props: {
             <Label variant="small" tone="warningInk">
               {error()}
             </Label>
+          </If>
+          <If when={firewall()}>
+            {(notice) => (
+              <View
+                testID="lan-firewall"
+                style={{ gap: space[8], alignItems: "flex-start" }}
+              >
+                <Label variant="small" tone="warningInk">
+                  {notice().text}
+                </Label>
+                <If when={notice().canAllow}>
+                  <Button
+                    label={uiText("lanFirewallAllow")}
+                    size={props.phone ? control.md : control.sm}
+                    disabled={toggling()}
+                    onPress={() => void toggle(true)}
+                  />
+                </If>
+              </View>
+            )}
           </If>
         </View>
         <View style={{ ...row, gap: space[8], height: space[24] }}>

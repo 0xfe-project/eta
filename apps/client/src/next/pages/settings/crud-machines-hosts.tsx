@@ -14,6 +14,7 @@ import { useMachineUpdate } from "../../../shared/machine-update";
 import {
   alternateTailscalePort,
   isMachineUpdatable,
+  lanFirewallNotice,
   lanUrls,
   machineStatus,
   machineSystem,
@@ -59,8 +60,12 @@ function LanAccessSection(props: {
 }) {
   const host = useHost();
   const toggling = signal(false);
+  const turningOn = signal(false);
+  const refused = signal(false);
   const actionError = signal("");
   const lan = () => props.addresses.lan;
+  const firewall = () =>
+    lanFirewallNotice(lan(), { asking: turningOn(), refused: refused() });
   const url = () => lanUrls(props.addresses)[0];
   const on = () => Boolean(lan()?.enabled && !lan()?.error);
   const error = () => actionError() || lan()?.error || "";
@@ -68,6 +73,8 @@ function LanAccessSection(props: {
   async function toggle(enabled: boolean) {
     if (toggling()) return;
     toggling.set(true);
+    turningOn.set(enabled);
+    refused.set(false);
     actionError.set("");
     try {
       const result = await host.call<MachineResults["setLanAccess"]>(
@@ -77,11 +84,13 @@ function LanAccessSection(props: {
       );
       if (result.accessToken)
         await syncLocalSessionAuth(host, result.accessToken);
+      refused.set(enabled && !result.lan.enabled);
       props.onChange(mergeLanAccessResult(props.addresses, result));
     } catch (cause) {
       actionError.set(problemText(cause));
     } finally {
       toggling.set(false);
+      turningOn.set(false);
     }
   }
 
@@ -126,6 +135,29 @@ function LanAccessSection(props: {
           <SetRow divider>
             <NextText variant="small" tone="warningInk">
               {message()}
+            </NextText>
+          </SetRow>
+        )}
+      </If>
+      <If when={firewall()}>
+        {(notice) => (
+          <SetRow
+            divider
+            testID="next-lan-firewall"
+            trailing={
+              <If when={notice().canAllow}>
+                <SetButton
+                  testID="next-lan-firewall-allow"
+                  label={uiText("lanFirewallAllow")}
+                  size="sm"
+                  disabled={toggling()}
+                  onPress={() => void toggle(true)}
+                />
+              </If>
+            }
+          >
+            <NextText variant="small" tone="warningInk">
+              {notice().text}
             </NextText>
           </SetRow>
         )}

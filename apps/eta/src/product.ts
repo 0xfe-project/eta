@@ -157,6 +157,7 @@ import { previewRemoveMachine, removeMachine } from "./machines/remove";
 import { serveLink } from "./machines/service";
 import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
+import { createWindowsFirewall } from "./machines/windows-firewall";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
 import { memoryPlugin } from "./memory/plugin";
@@ -179,6 +180,7 @@ import { projectsPlugin } from "./projects/plugin";
 import { createPrMetadataLookup } from "./projects/pr-metadata";
 import { ProjectStore } from "./projects/store";
 import { windowsPty } from "./projects/windows-pty";
+import { COMPILED } from "./resources";
 import { RoutineCards } from "./routines/cards";
 import {
   currentRoutineCausalChain,
@@ -1088,6 +1090,11 @@ export function createProduct(options: {
       return running.server.listen(listenOptions);
     },
     advertise: options.advertise ?? advertiser?.advertise,
+    // A checkout runs in `bun.exe`, and a rule for that would let in whatever else it runs.
+    firewall:
+      process.platform === "win32" && COMPILED
+        ? createWindowsFirewall(process.execPath)
+        : undefined,
     changed: () => wire?.pushNow("machines"),
     warn,
   });

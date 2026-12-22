@@ -264,6 +264,29 @@ export function mergeTailscaleServeResult(
   };
 }
 
+/**
+ * What to say about a Windows host's firewall beside its LAN switch, and whether pressing Allow
+ * can change it. `asking` while the switch is being turned on, `refused` when that ended with a no.
+ */
+export function lanFirewallNotice(
+  lan: MachineResults["addresses"]["lan"],
+  turn: { asking: boolean; refused: boolean },
+): { text: string; canAllow: boolean } | undefined {
+  const say = (key: Parameters<typeof uiText>[0], canAllow = false) => ({
+    text: uiText(key),
+    canAllow,
+  });
+  if (lan?.firewall === "blocked") {
+    if (turn.asking) return say("lanFirewallAsking");
+    if (lan.enabled) return say("lanFirewallBlocked", true);
+    return turn.refused ? say("lanFirewallRefused") : undefined;
+  }
+  if (!lan?.enabled) return undefined;
+  if (lan.firewall === "no-desktop") return say("lanFirewallNoDesktop");
+  if (lan.firewall === "public-network") return say("lanFirewallPublicNetwork");
+  return undefined;
+}
+
 /** The addresses after `machines.setLanAccess`: its LAN state, routes and the token it asks for. */
 export function mergeLanAccessResult(
   prev: MachineResults["addresses"],
