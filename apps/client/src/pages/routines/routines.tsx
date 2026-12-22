@@ -10,6 +10,9 @@ import type { Layout } from "../../components";
 import type { StarterRecipe } from "../../shared/routines/recipes";
 import type { RunDayBucketKey } from "../../shared/routines/spine";
 import { effect, signal, View, windowSize } from "nsh";
+import { captainApi } from "../../api/domains/captain";
+import { routinesApi } from "../../api/domains/routines";
+import { useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -101,10 +104,20 @@ export function Routines(props: {
   const drawer = signal(false);
   const deleting = signal<RoutineInfo | null>(null);
   const feedback = signal("");
-  const starting = signal(false);
-  const stopping = signal(false);
-  const sendingFeedback = signal(false);
-  const turningCaptainOn = signal(false);
+  const setEnabled = useSubmit(routinesApi.mutations.setEnabled, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const run = useSubmit(routinesApi.mutations.run, { errorPolicy: "banner" });
+  const cancelRun = useSubmit(routinesApi.mutations.cancelRun, {
+    errorPolicy: "banner",
+  });
+  const sendNote = useSubmit(routinesApi.mutations.feedback, {
+    errorPolicy: "banner",
+  });
+  const turnCaptainOn = useSubmit(captainApi.mutations.setSetting, {
+    errorPolicy: "banner",
+  });
 
   const list = () => host.list<RoutineSummary>("routines");
   follow(() => "routines");
@@ -164,7 +177,7 @@ export function Routines(props: {
     list().some((item) => item.unseenReports || item.unseenFailures);
 
   const isRoutineRunning = () => {
-    if (starting()) return true;
+    if (run.pending()) return true;
     const summary = selectedSummary();
     if (summary && routineIsRunning(summary)) return true;
     return runs().some((run) => run.status === "running");
@@ -175,21 +188,21 @@ export function Routines(props: {
   const docTab = (): DocTab => (editing() === "edit" ? "config" : "report");
 
   function applyToggle(routineId: string, enabled: boolean) {
-    void host
-      .optimistic(routineId, { enabled }, () =>
-        host.call("routines", "update", { routineId, enabled }),
-      )
-      .catch((problem: unknown) =>
-        showToast({
-          title: uiText("saveFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-          action: {
-            label: uiText("retry"),
-            onPress: () => applyToggle(routineId, enabled),
-          },
-        }),
-      );
+    void setEnabled.run(
+      { routineId, enabled },
+      {
+        onError: (problem) =>
+          showToast({
+            title: uiText("saveFailed"),
+            body: problem instanceof Error ? problem.message : String(problem),
+            tone: "red",
+            action: {
+              label: uiText("retry"),
+              onPress: () => applyToggle(routineId, enabled),
+            },
+          }),
+      },
+    );
   }
 
   function toggle(item: RoutineInfo) {
@@ -224,50 +237,36 @@ export function Routines(props: {
     },
   });
 
-  async function runNow(routineId: string) {
-    if (!canRun() || starting()) return;
-    starting.set(true);
-    const result = await host.action(() =>
-      host.call<{ run: { id: string } }>("routines", "run", { routineId }),
+  function runNow(routineId: string) {
+    if (!canRun()) return;
+    void run.run(
+      { routineId },
+      {
+        onSuccess: (result) => {
+          if (!result?.run?.id) return;
+          selectedRunId.set(result.run.id);
+          editing.set(null);
+        },
+      },
     );
-    starting.set(false);
-    if (result?.run?.id) {
-      selectedRunId.set(result.run.id);
-      editing.set(null);
-    }
   }
 
-  async function cancelActiveRun(routineId: string) {
-    if (stopping()) return;
+  function cancelActiveRun(routineId: string) {
     const active =
-      runs().find((run) => run.status === "running") ??
-      selectedSummary()?.runs.find((run) => run.status === "running");
-    stopping.set(true);
-    try {
-      await host.action(() =>
-        host.call("routines", "cancelRun", {
-          routineId,
-          ...(active ? { runId: active.id } : {}),
-        }),
-      );
-    } finally {
-      stopping.set(false);
-    }
+      runs().find((item) => item.status === "running") ??
+      selectedSummary()?.runs.find((item) => item.status === "running");
+    void cancelRun.run({
+      routineId,
+      ...(active ? { runId: active.id } : {}),
+    });
   }
 
   function sendFeedback(routineId: string, runId: string) {
-    if (sendingFeedback() || !feedback().trim()) return;
-    sendingFeedback.set(true);
-    void host
-      .action(async () => {
-        await host.call("routines", "feedback", {
-          routineId,
-          runId,
-          text: feedback().trim(),
-        });
-        feedback.set("");
-      })
-      .finally(() => sendingFeedback.set(false));
+    if (!feedback().trim()) return;
+    void sendNote.run(
+      { routineId, runId, text: feedback().trim() },
+      { onSuccess: () => feedback.set("") },
+    );
   }
 
   const runsFeedGroups = () => {
@@ -334,19 +333,13 @@ export function Routines(props: {
           <Button
             label={uiText("turnCaptainOn")}
             size={phone() ? control.touch : control.md}
-            busy={turningCaptainOn()}
-            onPress={() => {
-              if (turningCaptainOn()) return;
-              turningCaptainOn.set(true);
-              void host
-                .action(() =>
-                  host.call("captain", "setSetting", {
-                    key: "supervisorEnabled",
-                    value: true,
-                  }),
-                )
-                .finally(() => turningCaptainOn.set(false));
-            }}
+            busy={turnCaptainOn.pending()}
+            onPress={() =>
+              void turnCaptainOn.run({
+                key: "supervisorEnabled",
+                value: true,
+              })
+            }
           />
         </If>
       </View>
@@ -553,7 +546,7 @@ export function Routines(props: {
                     accessibilityLabel={uiText("autoRunNow")}
                     accessibilityState={{ disabled: !canRun() }}
                     onPress={() => {
-                      if (canRun()) void runNow(currentInfo().id);
+                      if (canRun()) runNow(currentInfo().id);
                     }}
                     hoverStyle={
                       canRun() ? { backgroundColor: c().selected } : undefined
@@ -582,8 +575,8 @@ export function Routines(props: {
                   testID="legacy-routine-stop-btn"
                   role="button"
                   accessibilityLabel={uiText("autoStopRun")}
-                  accessibilityState={{ disabled: stopping() }}
-                  onPress={() => void cancelActiveRun(currentInfo().id)}
+                  accessibilityState={{ disabled: cancelRun.pending() }}
+                  onPress={() => cancelActiveRun(currentInfo().id)}
                   hoverStyle={{ backgroundColor: c().selected }}
                   focusVisibleStyle={focusRing(c(), "inset")}
                   style={{
@@ -594,8 +587,8 @@ export function Routines(props: {
                     borderWidth: border.hair,
                     borderColor: c().strong,
                     backgroundColor: c().canvas,
-                    opacity: stopping() ? opacity.disabled : 1,
-                    cursor: stopping() ? "default" : "pointer",
+                    opacity: cancelRun.pending() ? opacity.disabled : 1,
+                    cursor: cancelRun.pending() ? "default" : "pointer",
                   }}
                 >
                   <MonoKubaiIcon name="stop" size={icon.sm} tone="ink" />
@@ -996,12 +989,12 @@ export function Routines(props: {
                         feedback.set("");
                       }}
                       canRun={canRun()}
-                      starting={starting()}
+                      starting={run.pending()}
                       feedback={feedback()}
-                      sendingFeedback={sendingFeedback()}
+                      sendingFeedback={sendNote.pending()}
                       onFeedback={feedback.set}
                       onSendFeedback={(runId) => sendFeedback(item().id, runId)}
-                      onRun={() => void runNow(item().id)}
+                      onRun={() => runNow(item().id)}
                     />
                   )}
                 </If>
