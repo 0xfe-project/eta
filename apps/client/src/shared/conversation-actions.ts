@@ -54,6 +54,27 @@ export function useContextReset(props: {
   return { busy, running, disabled, body, reset };
 }
 
+/**
+ * Stops one running reply. The press stays asked until the host says the reply is stopping; only a
+ * refusal takes it back.
+ */
+export function useStopReply() {
+  const submit = useSubmit(conversationsApi.mutations.stop, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+  const asked = signal(false);
+  return {
+    asked: () => asked(),
+    /** For a row that now shows another message. */
+    forget: () => asked.set(false),
+    stop(vars: Parameters<typeof submit.run>[0]) {
+      asked.set(true);
+      void submit.run(vars, { onError: () => asked.set(false) });
+    },
+  };
+}
+
 /** The rename dialog's field, and the save that reports a name already taken. */
 export function useRenameGroup(props: {
   group: ConversationSummary;

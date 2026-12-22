@@ -43,6 +43,8 @@ export const routinesApi = {
       }),
 
     confirmDraft: mutationOf((trpc) => trpc.routines.confirmDraft),
+    discardDraft: mutationOf((trpc) => trpc.routines.discardDraft),
+    seen: mutationOf((trpc) => trpc.routines.seen),
     remove: mutationOf((trpc) => trpc.routines.delete),
     run: mutationOf((trpc) => trpc.routines.run),
     cancelRun: mutationOf((trpc) => trpc.routines.cancelRun),

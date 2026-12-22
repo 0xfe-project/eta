@@ -69,6 +69,10 @@ export const queryKeys = {
     marketPreview: (source: string, name: string) =>
       ["plugins", "marketPreview", source, name] as const,
   },
+  artifacts: {
+    preview: (artifactId: string, version: number, ask: string) =>
+      ["artifacts", "preview", artifactId, version, ask] as const,
+  },
   agents: {
     all: ["agents"] as const,
     runtimes: (machineId: string | null | undefined) =>
