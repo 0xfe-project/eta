@@ -40,6 +40,7 @@ const node = (
   status,
   projectId: "p",
   workspaceMode: "worktree",
+  worktreeBranch: `feat/t-${number}`,
   parentId: null,
   ...extra,
 });
@@ -112,8 +113,22 @@ describe("the graph", () => {
       return derived.kind === "branch" ? derived.branch : derived.kind;
     };
     expect(base([node(1), node(2, "in_review")], [edge(1, 2)])).toBe(
-      "eta/task-2",
+      "feat/t-2",
     );
+    // Legacy persisted eta/task-<N> branch still stacks seamlessly.
+    expect(
+      base(
+        [node(1), node(2, "in_review", { worktreeBranch: "eta/task-2" })],
+        [edge(1, 2)],
+      ),
+    ).toBe("eta/task-2");
+    // Unrun legacy worktree task with null worktreeBranch never guesses from number.
+    expect(
+      base(
+        [node(1), node(2, "in_review", { worktreeBranch: null })],
+        [edge(1, 2)],
+      ),
+    ).toBe("none");
     // Done: its branch is usually merged and gone, so the checkout's HEAD.
     expect(base([node(1), node(2, "done")], [edge(1, 2)])).toBe("head");
     // Two dependencies, another project, a task with no worktree: nothing to derive.
@@ -552,7 +567,7 @@ describe("the base of a task that builds on one other", () => {
       git(path, "commit", "-q", "-m", "a's work");
 
       const b = make("B", [{ task: a.id }]);
-      expect(taskOf(w, b.id).workspace.base).toBe("eta/task-1");
+      expect(taskOf(w, b.id).workspace.base).toBe("feat/a");
       await until(() => reviewed(w, b.id));
       expect(
         existsSync(join(taskOf(w, b.id).workspace.path!, "from-a.txt")),

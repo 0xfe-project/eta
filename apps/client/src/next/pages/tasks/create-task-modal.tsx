@@ -78,6 +78,8 @@ export function CreateTaskModal(props: {
     props.initialStatus === "backlog" ? "backlog" : "todo",
   );
   const workspaceMode = signal<TaskWorkspaceMode>("worktree");
+  const workspaceTouched = signal(false);
+  const branchName = signal("");
   const baseBranch = signal("");
   const dependsOn = signal<string[]>(props.initialDependsOn ?? []);
   const saving = signal(false);
@@ -188,10 +190,16 @@ export function CreateTaskModal(props: {
               : workspaceMode() === "local"
                 ? { base: "" }
                 : {}),
+            ...(workspaceMode() === "worktree" && branchName().trim()
+              ? { branch: branchName().trim() }
+              : {}),
           },
         ],
         conversationId: conversationId() || undefined,
         status: status(),
+        ...(workspaceTouched() || workspaceMode() === "local"
+          ? { workspace: workspaceMode() }
+          : {}),
       }),
     );
     saving.set(false);
@@ -572,10 +580,46 @@ export function CreateTaskModal(props: {
                   { value: "worktree", label: text("nextWorktree") },
                   { value: "local", label: text("nextLocal") },
                 ]}
-                onChange={workspaceMode.set}
+                onChange={(next) => {
+                  workspaceTouched.set(true);
+                  workspaceMode.set(next);
+                }}
               />
             </View>
           </View>
+
+          {/* Optional semantic branch (worktree mode only) */}
+          <If when={workspaceMode() === "worktree"}>
+            <View style={{ gap: space[4] }}>
+              <NextText variant="caption" tone="muted">
+                {text("nextBranch")}
+              </NextText>
+              <Input
+                testID="next-create-branch"
+                accessibilityLabel={text("nextBranch")}
+                value={branchName()}
+                onChange={({ value }) => branchName.set(value)}
+                placeholder={text("nextBranchPlaceholder")}
+                style={{
+                  height: control.md,
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  backgroundColor: nextElevation(c()).input,
+                  ...(nextElevation(c()).isDark
+                    ? {
+                        borderWidth: 1,
+                        borderColor: nextElevation(c()).cardBorder,
+                      }
+                    : { boxShadow: [...shadowSet().btn] }),
+                  fontFamily: fontFamily(fonts().interface, nextSansFont),
+                  fontSize: inputFontSize,
+                  color: c().ink,
+                  placeholderColor: c().faint,
+                  caretColor: c().ink,
+                }}
+              />
+            </View>
+          </If>
 
           {/* Row 3: Parent Task + Dependencies */}
           <View style={{ ...row, gap: space[12] }}>

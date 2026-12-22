@@ -2824,6 +2824,13 @@ export function NextMessageStream(props: {
       const assigneeName = assigneeId
         ? (host.agent(assigneeId)?.name ?? assigneeId)
         : text("nextUnassigned");
+      const draftMeta = [
+        assigneeName,
+        data.branch?.trim() || undefined,
+        data.base?.trim() || undefined,
+      ]
+        .filter(Boolean)
+        .join(" · ");
       out.push({
         key: `card:${message.id}`,
         kind: "draft",
@@ -2833,7 +2840,7 @@ export function NextMessageStream(props: {
           : text("nextDraftPending"),
         pillTone: discarded ? "muted" : "warning",
         title: draftTitle(message),
-        meta: assigneeName,
+        meta: draftMeta,
         draftMessage: message,
         draftPending: !discarded,
       });

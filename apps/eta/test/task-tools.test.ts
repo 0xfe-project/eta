@@ -10,11 +10,14 @@ import type {
   TaskCardData,
 } from "@eta/client-contracts";
 import type { KernelTool } from "@eta/core";
+import { execFileSync } from "node:child_process";
+import process from "node:process";
 import { describe, expect, it } from "vitest";
 import { taskKey } from "../src/session-owner";
 import { SettingStore } from "../src/settings/store";
 import { TaskDraftExpirer } from "../src/tasks/draft-timeout";
 import { until } from "./support/client";
+import { tempDir } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -895,7 +898,23 @@ describe("the task tools", () => {
     const ada = await w.agent("Ada");
     const bola = await w.agent("Bola");
     const outsider = await w.agent("Outsider");
-    const project = await w.project();
+    const repoDir = await tempDir("eta-tools-repo-");
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    execFileSync("git", ["init", "-q", "-b", "main"], {
+      cwd: repoDir,
+      env: gitEnv,
+    });
+    execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "init"], {
+      cwd: repoDir,
+      env: gitEnv,
+    });
+    const project = await w.project({ path: repoDir });
     const group = await w.group(project.id, [ada.id, bola.id], "review-flow");
     await w.watch(group.id);
 
@@ -988,12 +1007,15 @@ describe("the task tools", () => {
       acceptance: "Reviewed acceptance",
       assignee: "Bola",
       status: "backlog",
-      base: `#${depTask.number}`,
+      workspace: "worktree",
+      base: "release/1.2",
+      branch: "feat/reviewed-draft",
       parent: `#${parentTask.number}`,
       dependsOn: [{ task: `#${depTask.number}`, requireDone: true }],
     });
     expect(editedExplicit.isError).toBe(false);
     expect(editedExplicit.text).toContain("executed by Bola");
+    expect(editedExplicit.text).toContain("on branch feat/reviewed-draft");
 
     // Invalid assignee (non-member) is refused.
     const badAssignee = await callTool(bolaTools, "edit_draft_task", {
@@ -1016,7 +1038,9 @@ describe("the task tools", () => {
       title: "Reviewed title",
       status: "backlog",
       assignee: bola.id,
-      base: `eta/task-${depTask.number}`,
+      workspace: "worktree",
+      base: "release/1.2",
+      branch: "feat/reviewed-draft",
       parentId: parentTask.id,
       dependsOn: [{ taskId: depTask.id, requireDone: true }],
     });
@@ -1040,8 +1064,17 @@ describe("the task tools", () => {
       status: "backlog",
       assigneeAgentId: bola.id,
       parentId: parentTask.id,
-      workspace: { base: `eta/task-${depTask.number}` },
+      workspace: {
+        mode: "worktree",
+        base: "release/1.2",
+        branch: "feat/reviewed-draft",
+      },
     });
+    const inspected = await callTool(adaTools, "get_task", {
+      task: `#${confirmed.task.number}`,
+    });
+    expect(inspected.isError).toBe(false);
+    expect(inspected.text).toContain("on branch feat/reviewed-draft");
     expect(confirmed.task.description).toContain("## Goal\n\nReviewed goal");
     expect(confirmed.task.description).toContain(
       "## Acceptance criteria\n\nReviewed acceptance",

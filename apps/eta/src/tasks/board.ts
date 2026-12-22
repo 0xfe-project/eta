@@ -47,6 +47,7 @@ import {
   CAPTAIN_ASSIGNEE_ERROR,
   resolveAssignee,
 } from "./assignee";
+import { validateBaseRef } from "./branch";
 import { nameOf, TaskGraph } from "./graph";
 import { finished, workable } from "./status";
 import { executorOf } from "./store";
@@ -68,8 +69,10 @@ export interface NewTaskInput {
   after?: readonly number[] | undefined;
   /** An earlier task of the batch it is a subtask of, by index; else the batch's parent. */
   under?: number | undefined;
-  /** Where its worktree starts (`#N`, a branch or a commit; empty is HEAD); absent is derived. */
+  /** Where its worktree starts (git branch, tag, or commit SHA; empty is HEAD); absent is derived. */
   base?: string | undefined;
+  /** Optional semantic git branch name for a `worktree` task. */
+  branch?: string | undefined;
 }
 
 /** What the system writes on a parent's status it found stale and made again (`reconcile`). */
@@ -205,6 +208,7 @@ const graphTaskOf = (task: TaskRecord): GraphTask => ({
   status: task.status,
   projectId: task.projectId,
   workspaceMode: task.workspaceMode,
+  worktreeBranch: task.worktreeBranch,
   parentId: task.parentId,
 });
 
@@ -423,8 +427,10 @@ export class TaskBoard {
       title: string;
       conversationId: string;
       workspace: TaskWorkspaceMode;
-      /** The branch (or `#number` of another task) the worktree starts at. */
+      /** The git branch, tag, or commit SHA the worktree starts at. */
       base?: string | undefined;
+      /** Optional semantic git branch name for a `worktree` task. */
+      branch?: string | undefined;
       /** The agent the work is for, when that is not the maker: its name or id. */
       assignee?: string | undefined;
       captainAssignmentId?: string | null | undefined;
@@ -448,7 +454,7 @@ export class TaskBoard {
     if (actor.kind !== "agent" || actor.agentId === null)
       throw new Error("only an agent makes a task");
     const { title, ...fields } = this.#fieldsOf(input);
-    const { base, assignee } = input;
+    const { base, branch, assignee } = input;
     if (title === undefined) throw new Error("a task needs a title");
     const conversationId = this.#conversation(input.conversationId)!;
     const conversation = this.#deps.conversations.get(conversationId);
@@ -488,7 +494,9 @@ export class TaskBoard {
           provenance?.captainAssignmentId ?? input.captainAssignmentId,
         captainMessageId:
           provenance?.captainMessageId ?? input.captainMessageId,
-        baseBranch: base === undefined ? undefined : this.#baseOf(base),
+        baseBranch:
+          base === undefined ? undefined : this.#baseOf(base) || undefined,
+        worktreeBranch: branch,
         projectId: this.#deps.conversations.get(conversationId)?.projectId,
         workspaceMode: input.workspace,
       });
@@ -593,6 +601,7 @@ export class TaskBoard {
         after: [...new Set(entry.after ?? [])],
         under: entry.under,
         base: entry.base === undefined ? undefined : this.#baseOf(entry.base),
+        branch: entry.branch,
       };
     });
     const parents = new Set<number>(
@@ -612,6 +621,7 @@ export class TaskBoard {
           projectId,
           workspaceMode: workspace,
           baseBranch: entry.base,
+          worktreeBranch: entry.branch,
         }),
       );
       planned.forEach((entry, index) => {
@@ -1492,15 +1502,11 @@ export class TaskBoard {
   /* ---------------------------------------------------------------- drafts */
 
   /**
-   * A base a task names, resolved: `#N` is that task's `eta/task-<N>` branch, so one task can
-   * build on another. A branch or commit is kept as written; an empty base is none at all.
+   * Validate a git `base` ref straight through without expanding `#N` or numeric commit SHAs.
+   * Empty string stays empty so callers can treat it as absent or explicit HEAD override.
    */
   #baseOf(base: string): string {
-    const trimmed = base.trim();
-    if (trimmed === "") return "";
-    const mentioned = /^#?(\d+)$/.exec(trimmed);
-    if (mentioned !== null) return `eta/task-${mentioned[1]}`;
-    return trimmed;
+    return validateBaseRef(base);
   }
 
   /**
@@ -1526,7 +1532,10 @@ export class TaskBoard {
       ...input,
       draft: {
         ...draft,
-        base: draft.base === undefined ? undefined : this.#baseOf(draft.base),
+        base:
+          draft.base === undefined
+            ? undefined
+            : this.#baseOf(draft.base) || undefined,
         dependsOn: dependsOn.length === 0 ? undefined : dependsOn,
         parentId: parent?.id,
       },
@@ -1581,7 +1590,7 @@ export class TaskBoard {
   confirmDraft(input: {
     conversationId: string;
     messageId: string;
-    edits?: FieldsInput | undefined;
+    edits?: (FieldsInput & { branch?: string | undefined }) | undefined;
     /** The host confirms it, after the draft waited this many minutes; the user did not. */
     auto?: { minutes: number } | undefined;
   }): { task: BoardTaskDetail; message: MessageView } {
@@ -1592,7 +1601,12 @@ export class TaskBoard {
         const confirmed = this.#deps.cards.confirm({
           conversationId: input.conversationId,
           messageId: input.messageId,
-          fields: this.#fieldsOf(input.edits ?? {}),
+          fields: {
+            ...this.#fieldsOf(input.edits ?? {}),
+            ...(input.edits?.branch === undefined
+              ? {}
+              : { branch: input.edits.branch }),
+          },
           auto: input.auto === undefined ? undefined : "timeout",
         });
         const edges = confirmed.created ? confirmed.dependsOn : [];

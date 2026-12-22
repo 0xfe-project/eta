@@ -138,6 +138,24 @@ test("shows the relationships already in the draft", async () => {
   expect(app.shows("label:Create")).toBe(true);
 });
 
+test("worktree draft shows branch input and sends edited branch on confirm", async () => {
+  const app = await open("./fixtures/draft-conversation.tsx", {
+    urlScheme: "eta://fixture/rich",
+    locale: "en-US",
+  });
+  await app.press("label:Edit and confirm");
+  expect(app.value("label:Branch")).toBe("");
+  await app.type("label:Branch", "feat/exhibit-labels");
+  await app.press("label:Create");
+  await app.waitFor("text:Calls: 1");
+  const call = app
+    .texts()
+    .find((text) => text.startsWith("tasks.confirmDraft"))!;
+  expect(
+    JSON.parse(call.slice("tasks.confirmDraft ".length)).edits.branch,
+  ).toBe("feat/exhibit-labels");
+});
+
 test("discarding sends the draft's id and asks nothing first", async () => {
   const app = await open("./fixtures/draft-conversation.tsx", {
     locale: "en-US",

@@ -292,13 +292,15 @@ test("NextTaskDraftModal renders document-first Preview layout, toggles Edit mod
   // Editorial body takes 65%+ of modal height
   expect(previewBox.height / modalBox.height).toBeGreaterThanOrEqual(0.65);
 
-  // Toggle to Edit mode -> title and description inputs appear
+  // Toggle to Edit mode -> title, branch, and description inputs appear
   await app.press("id:next-draft-modal-desc-mode >> label:Edit");
   await app.waitFor("id:next-draft-modal-title");
+  await app.waitFor("id:next-draft-modal-branch");
   await app.waitFor("id:next-draft-modal-description");
   await app.type("id:next-draft-modal-title", " v2");
+  await app.type("id:next-draft-modal-branch", "feat/modal-branch");
 
-  // Toggle back to Preview -> updated title is visible in heading
+  // Toggle back to Preview -> updated title and branch are visible
   await app.press("id:next-draft-modal-desc-mode >> label:Preview");
   await app.waitFor("id:next-draft-modal-title-heading");
   expect(
@@ -306,20 +308,26 @@ test("NextTaskDraftModal renders document-first Preview layout, toggles Edit mod
       "id:next-draft-modal-title-heading >> text:Redesign NextTaskDraftModal into document-first Linear-style review layout with full wrapping heading v2",
     ),
   ).toBe(true);
+  expect(app.shows("id:next-draft-modal-meta >> text:feat/modal-branch")).toBe(
+    true,
+  );
 
   // Cancel closes modal without confirming
   await app.press("id:next-draft-modal-cancel");
   await app.waitFor("id:next-task-draft-modal", { state: "gone" });
 
-  // Reopen, pick Backlog in footer SegControl, and confirm
+  // Reopen, pick Backlog in footer SegControl, and confirm (branch reset on cancel/reopen)
   await app.press("id:next-draft-inspect-btn >> nth=2");
   await app.waitFor("id:next-task-draft-modal");
+  await app.press("id:next-draft-modal-desc-mode >> label:Edit");
+  await app.waitFor("id:next-draft-modal-branch");
+  await app.type("id:next-draft-modal-branch", "feat/confirmed-branch");
   await app.press("id:next-draft-modal-status >> label:Backlog");
   await app.press("id:next-draft-modal-confirm");
   await app.waitFor("id:next-draft-modal-confirm-spinner");
   expect(
     app.shows(
-      "text:edits:draft-modal:backlog:Redesign NextTaskDraftModal into document-first Linear-style review layout with full wrapping heading",
+      "text:edits:draft-modal:backlog:Redesign NextTaskDraftModal into document-first Linear-style review layout with full wrapping heading:feat/confirmed-branch",
     ),
   ).toBe(true);
   await app.host.send("resolve-confirm");

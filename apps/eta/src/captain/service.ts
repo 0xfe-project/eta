@@ -1016,6 +1016,7 @@ export class CaptainService {
     status?: "todo" | "backlog" | undefined;
     workspace?: TaskWorkspaceMode | undefined;
     base?: string | undefined;
+    branch?: string | undefined;
     parent?: string | undefined;
     dependsOn?: readonly DependencyInput[] | undefined;
     message?: string | undefined;
@@ -1084,6 +1085,7 @@ export class CaptainService {
         conversationId: conversation.id,
         workspace,
         base: input.base,
+        branch: input.branch,
         assignee: assigneeId,
         dependsOn: input.dependsOn,
         parent: input.parent,

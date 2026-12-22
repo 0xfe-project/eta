@@ -176,9 +176,10 @@ describe("a task draft", () => {
         title: "Follow up",
         goal: "Do the follow-up",
         acceptance: "It is done",
-        workspace: "local",
+        workspace: "worktree",
         assignee: bola.id,
-        base: "#1",
+        base: "release/1.2",
+        branch: "feat/follow-up-custom",
       },
     });
     const { task } = await confirm(w, group.id, draft2.id);
@@ -187,16 +188,29 @@ describe("a task draft", () => {
       createdBy: { kind: "agent", agentId: ada.id },
       assigneeAgentId: bola.id,
     });
-    expect(task.workspace).toMatchObject({ base: "eta/task-1" });
+    expect(task.workspace).toMatchObject({
+      base: "release/1.2",
+      branch: "feat/follow-up-custom",
+    });
     // The stored row says it too: the worktree will start there, not at the checkout's HEAD.
     expect(
       w.host.db
         .query<
-          { base_branch: string | null; assignee_agent: string | null },
+          {
+            base_branch: string | null;
+            worktree_branch: string | null;
+            assignee_agent: string | null;
+          },
           []
-        >("SELECT base_branch, assignee_agent FROM task WHERE number = 2")
+        >(
+          "SELECT base_branch, worktree_branch, assignee_agent FROM task WHERE number = 2",
+        )
         .get(),
-    ).toEqual({ base_branch: "eta/task-1", assignee_agent: bola.id });
+    ).toEqual({
+      base_branch: "release/1.2",
+      worktree_branch: "feat/follow-up-custom",
+      assignee_agent: bola.id,
+    });
     void project;
   });
 

@@ -129,6 +129,7 @@ import {
   validateTimerWatch,
 } from "../watches/timer";
 import { dryRunWatch, WATCH_MAX_TIMEOUT_MS } from "../watches/tree";
+import { resolveTaskBranch, shortTaskId } from "./branch";
 import {
   GROUP_WAKE_BUDGET,
   groupMembersNamed,
@@ -887,7 +888,11 @@ export class TaskRunner implements TaskRuns {
   ): TaskPullRequestView[] {
     const watch = this.#deps.watches?.store.lastOf(taskId);
     if (watch === undefined) return [];
-    const pr = pullRequestFromWatch(watch, workspaceBranch);
+    const effectiveBranch =
+      workspaceBranch === undefined
+        ? this.#deps.tasks.get(taskId)?.worktreeBranch
+        : workspaceBranch;
+    const pr = pullRequestFromWatch(watch, effectiveBranch);
     return pr ? [pr] : [];
   }
 
@@ -2914,10 +2919,16 @@ export class TaskRunner implements TaskRuns {
     if (task.workspaceMode === "worktree" && !elsewhere) {
       // The base is worked out now: one the task depends on may be done, and its branch gone.
       const { base, why } = board.baseFor(task);
+      const candidateBranch =
+        task.worktreeBranch?.trim() ||
+        resolveTaskBranch({ title: task.title, taskId: task.id, base });
       const made = await prepareWorktree(this.#deps.transport(machine), {
         projectPath: project.path,
         projectId: project.id,
         number: task.number,
+        branch: candidateBranch,
+        reattach: task.worktreePath !== null,
+        shortId: shortTaskId(task.id),
         base,
         root:
           machine.kind === "primary"
@@ -2931,7 +2942,10 @@ export class TaskRunner implements TaskRuns {
       });
       cwd = made.cwd;
       branch = made.branch;
-      if (task.worktreePath !== made.path)
+      if (
+        task.worktreePath !== made.path ||
+        task.worktreeBranch !== made.branch
+      )
         board.setWorktree(task.id, made.path, made.branch);
     }
     if (live.stopped !== undefined) return { ended: { status: "interrupted" } };

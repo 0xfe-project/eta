@@ -265,6 +265,11 @@ export const tasksMessages = {
   draftWorktree: ["Git worktree", "独立 Git 工作树"],
   draftLocal: ["Project directory", "项目目录"],
   draftBase: ["Base", "基线"],
+  draftBranch: ["Branch", "分支"],
+  branchAutoPlaceholder: [
+    "Auto-generated from title",
+    "留空时根据标题自动生成",
+  ],
   draftProposer: ["{{name}} (proposer)", "{{name}}（提案人）"],
   draftParent: ["Parent task", "父任务"],
   draftRequireDone: ["Must be done", "须已完成"],

@@ -199,7 +199,7 @@ describe("finish_task on a worktree", () => {
     });
     expect(r.results[0]).toContain("Not delivered yet");
     expect(r.results[0]).toContain(
-      "eta/task-1 has 1 commit that no remote has",
+      "feat/do-it has 1 commit that no remote has",
     );
   });
 
@@ -224,7 +224,7 @@ describe("finish_task on a worktree", () => {
     const r = await room({ workspace: "worktree", git: true, leave: "pushed" });
     expect(r.briefs[0]).toContain("## Delivering the result");
     expect(r.briefs[0]).toContain(
-      "commit it on eta/task-1, push the branch and open a pull request",
+      "commit it on feat/do-it, push the branch and open a pull request",
     );
     expect(r.briefs[0]).toContain("publish it as an artifact on the task");
   });

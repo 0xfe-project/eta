@@ -6,7 +6,7 @@ Host SQLite schema, conversation/session lifecycle, task queue & git worktrees, 
 
 - `sqlite-and-sessions`: `eta.sqlite` (WAL, foreign keys, migrations `0001..0079`) plus per-session `sessions/<id>/{meta.json,journal.jsonl}`.
 - `engine-and-queue`: conversation engine (serial per session, parallel across sessions), `task_run` queue bounded by `machine.max_active_runs`, and host-level `watches/` scheduler (`task_watch` owners `"task" | "conversation" | "routine"`).
-- `worktrees-and-wakes`: isolated worktrees (`eta/task-<n>` under `$HOME/.eta/worktrees/<projectId>/task-<n>`), blocking task `finish_task`/`ask_group`/`wait_external` (`GROUP_WAKE_BUDGET = 3`), and non-blocking invisible conversation/Captain watches (`wait_external`/`list_watches`/`cancel_watch` with 4-layer GC).
+- `worktrees-and-wakes`: isolated worktrees on persisted semantic `worktree_branch` (3-tier `git-check-ref-format` validated/sanitized/title-or-id fallback, legacy `eta/task-<n>` preserved) under `$HOME/.eta/worktrees/<projectId>/task-<n>`, pure git-ref `base`, blocking task `finish_task`/`ask_group`/`wait_external` (`GROUP_WAKE_BUDGET = 3`), and non-blocking invisible conversation/Captain watches (`wait_external`/`list_watches`/`cancel_watch` with 4-layer GC).
 - `crash-cleanup`: startup `failInterrupted` and `expirePending` cleanup for orphaned runs and questions.
 
 ## How to get to it (user POV)
@@ -19,7 +19,7 @@ Exercised through chat wakes, non-blocking conversation external watches, task e
 bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-workspace.test.ts test/task-worktree-release.test.ts test/task-watch.test.ts test/conversation-watch.test.ts test/task-comment-cross-scope.test.ts test/task-group-cross-scope.test.ts
 ```
 
-- Run a conversation wake, non-blocking conversation watch, or task run; inspect `eta.sqlite` (`message`, `task_run`, `task_activity`, `task_watch`), `sessions/<id>/{meta.json,journal.jsonl}`, and worktree branch `eta/task-<n>`.
+- Run a conversation wake, non-blocking conversation watch, or task run; inspect `eta.sqlite` (`message`, `task`, `task_run`, `task_activity`, `task_watch`), `sessions/<id>/{meta.json,journal.jsonl}`, and worktree `worktree_branch` (semantic or legacy `eta/task-<n>`).
 - Restart the host mid-run to confirm `failInterrupted` marks active rows `failed` while keeping completed history.
 - Archive or delete both clean and dirty worktree tasks and verify only clean worktrees are removed while branches stay.
 - Run `bun run --cwd apps/eta test captain-acceptance`. Inspect `captain_review` for one `task_in_review` or `task_blocked` per status entry, including ordinary tasks. Repeat edits, switch steward, and move to done without generating another review. Re-entering review must create a fresh one.

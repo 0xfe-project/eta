@@ -3,14 +3,14 @@
  *
  * Both are one shell script run through the machine's transport, so the primary does it in its own
  * shell and a daemon does it over the link, with the same text. A task in `worktree` mode works in
- * a git worktree of the project's repository, on the branch `eta/task-<number>`, which starts at
- * the commit the project's checkout is on. The worktree lives outside the project's directory, in
- * the machine's own eta data (`<data dir>/worktrees/<project id>/task-<number>` on the primary,
- * `~/.eta/worktrees/...` on a daemon's machine): the project's `git status` stays clean, the path
- * is a function of the task (so a rerun finds its way back to the same files), and it
- * stays while the task is open, since it holds the work that is being reviewed; a finished,
- * archived or deleted task's clean worktree is removed (`removeWorktree`). A task in `local` mode works in the
- * project's directory itself.
+ * a git worktree of the project's repository, on its persisted semantic (or legacy) git branch,
+ * which starts at the base ref or the commit the project's checkout is on. The worktree lives
+ * outside the project's directory, in the machine's own eta data
+ * (`<data dir>/worktrees/<project id>/task-<number>` on the primary, `~/.eta/worktrees/...` on a
+ * daemon's machine): the project's `git status` stays clean, the internal cache path stays stable
+ * across reruns, and it stays while the task is open, since it holds the work that is being
+ * reviewed; a finished, archived or deleted task's clean worktree is removed (`removeWorktree`).
+ * A task in `local` mode works in the project's directory itself.
  */
 import type { TaskWorkspaceMode } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
@@ -20,11 +20,9 @@ import type { ProjectStore } from "../projects/store";
 import type { WorkspaceChoice } from "./tools";
 import process from "node:process";
 import { shellQuote } from "@eta/ssh";
+import { shortTaskId, validateBaseRef } from "./branch";
 
 const TIMEOUT_MS = 60_000;
-
-/** The branch of a task's worktree. */
-const branchOf = (number: number): string => `eta/task-${number}`;
 
 const noCommitsMessage = (path: string): string =>
   `${path} has no commits yet, so a git worktree cannot be created; use local mode or make an initial commit first`;
@@ -164,18 +162,28 @@ export async function prepareWorktree(
     projectPath: string;
     projectId: string;
     number: number;
+    /** Target git branch for this task (semantic or legacy persisted branch). */
+    branch: string;
+    /** True when the task previously materialized a worktree that may have been cleaned up. */
+    reattach?: boolean | undefined;
+    /** Short stable task id suffix used if `-2`..`-50` are all taken on first materialization. */
+    shortId?: string | undefined;
     root: string;
     /**
-     * The branch or commit the worktree starts at, as the task named it (`#N` already resolved
-     * to `eta/task-<N>`). Absent is the project checkout's HEAD, which is where a worktree has
-     * always started.
+     * The git branch, tag, or commit SHA the worktree starts at. Absent is the project checkout's
+     * HEAD, which is where a worktree has always started.
      */
     base?: string | null | undefined;
   },
 ): Promise<Worktree> {
-  const branch = branchOf(input.number);
-  const base = input.base?.trim();
-  const hasBase = base !== undefined && base !== "";
+  const branch = input.branch.trim();
+  if (branch === "" || branch.startsWith("-")) {
+    throw new Error(`invalid worktree branch name: "${input.branch}"`);
+  }
+  const base = input.base == null ? "" : validateBaseRef(input.base);
+  const hasBase = base !== "";
+  const reattach = input.reattach === true;
+  const shortId = shortTaskId(input.shortId?.trim() || crypto.randomUUID());
   const verifyCommit = hasBase
     ? [
         `    if ! git rev-parse --verify ${shellQuote(`${base}^{commit}`)} >/dev/null 2>&1; then`,
@@ -183,24 +191,75 @@ export async function prepareWorktree(
         `    fi`,
       ]
     : [`    git rev-parse --verify HEAD >/dev/null 2>&1 || exit 6`];
+  const createFromBase = `    git worktree add -b "$resolved" "$wt"${hasBase ? ` ${shellQuote(base)}` : ""} >&2 || exit 5`;
   const script = [
     `cd ${shellQuote(input.projectPath)} || { echo ${shellQuote(`no such directory: ${input.projectPath}`)} >&2; exit 2; }`,
     `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo ${shellQuote(`${input.projectPath} is not a git repository, so its tasks can only run in local mode`)} >&2; exit 3; }`,
     `prefix=$(git rev-parse --show-prefix)`,
     `wt=${input.root}/worktrees/${shellQuote(input.projectId)}/task-${input.number}`,
-    `if [ ! -d "$wt" ]; then`,
-    `  if git show-ref --verify --quiet ${shellQuote(`refs/heads/${branch}`)}; then`,
+    `candidate=${shellQuote(branch)}`,
+    `resolved="$candidate"`,
+    `if [ -d "$wt" ]; then`,
+    `  actual=$(git -C "$wt" symbolic-ref --short -q HEAD 2>/dev/null || true)`,
+    `  if [ -n "$actual" ]; then`,
+    `    resolved="$actual"`,
+    `  fi`,
+    `elif [ ${reattach ? "1" : "0"} -eq 1 ]; then`,
+    `  if git show-ref --verify --quiet "refs/heads/$candidate"; then`,
     `    mkdir -p "$(dirname "$wt")" || exit 4`,
-    `    git worktree add "$wt" ${shellQuote(branch)} >&2 || exit 5`,
+    `    git worktree add "$wt" "$candidate" >&2 || exit 5`,
     `  else`,
     ...verifyCommit,
     `    mkdir -p "$(dirname "$wt")" || exit 4`,
-    // The path comes before the base: after `-b <branch> <path> <base>`, with the path last,
-    // git takes the path for a commit-ish ("invalid reference").
-    `    git worktree add -b ${shellQuote(branch)} "$wt"${hasBase ? ` ${shellQuote(base)}` : ""} >&2 || exit 5`,
+    createFromBase,
     `  fi`,
+    `else`,
+    ...verifyCommit,
+    `  wt_branches=$(git worktree list --porcelain 2>/dev/null | sed -n 's|^branch refs/heads/||p')`,
+    `  is_taken() {`,
+    `    probe="$1"`,
+    `    git show-ref --verify --quiet "refs/heads/$probe" && return 0`,
+    `    git show-ref --verify --quiet "refs/remotes/origin/$probe" && return 0`,
+    `    printf '%s\\n' "$wt_branches" | grep -qxF -- "$probe" && return 0`,
+    `    return 1`,
+    `  }`,
+    `  if is_taken "$resolved"; then`,
+    `    found=""`,
+    `    i=2`,
+    `    while [ "$i" -le 50 ]; do`,
+    `      probe="\${candidate}-\${i}"`,
+    `      if ! is_taken "$probe"; then`,
+    `        found="$probe"`,
+    `        break`,
+    `      fi`,
+    `      i=$((i + 1))`,
+    `    done`,
+    `    if [ -z "$found" ]; then`,
+    `      base_probe="\${candidate}-${shortId}"`,
+    `      if ! is_taken "$base_probe"; then`,
+    `        found="$base_probe"`,
+    `      else`,
+    `        j=2`,
+    `        while [ "$j" -le 50 ]; do`,
+    `          probe="\${base_probe}-\${j}"`,
+    `          if ! is_taken "$probe"; then`,
+    `            found="$probe"`,
+    `            break`,
+    `          fi`,
+    `          j=$((j + 1))`,
+    `        done`,
+    `        if [ -z "$found" ]; then`,
+    `          echo "could not find a free branch name starting from $candidate" >&2`,
+    `          exit 7`,
+    `        fi`,
+    `      fi`,
+    `    fi`,
+    `    resolved="$found"`,
+    `  fi`,
+    `  mkdir -p "$(dirname "$wt")" || exit 4`,
+    createFromBase,
     `fi`,
-    `printf '%s\\n%s' "$wt" "$prefix"`,
+    `printf '%s\\n%s\\n%s' "$wt" "$resolved" "$prefix"`,
   ].join("\n");
   const result = await transport.run(script, { timeoutMs: TIMEOUT_MS });
   if (result.code === 6) {
@@ -212,7 +271,8 @@ export async function prepareWorktree(
         `could not make the worktree (exit ${result.code})`,
     );
   }
-  const [path = "", prefix = ""] = result.stdout.split("\n");
+  const [path = "", resolvedBranch = "", prefix = ""] =
+    result.stdout.split("\n");
   if (path === "") throw new Error("the worktree has no path");
   const inside = prefix.replace(/\/$/, "");
   // Git Bash reports drive paths with forward slashes. The primary's task rows and the Node
@@ -224,7 +284,7 @@ export async function prepareWorktree(
   return {
     path: nativePath,
     cwd: inside === "" ? nativePath : `${nativePath}/${inside}`,
-    branch,
+    branch: resolvedBranch.trim() || branch,
   };
 }
 

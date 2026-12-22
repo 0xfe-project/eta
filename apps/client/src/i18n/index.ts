@@ -323,6 +323,11 @@ const messages = {
   nextWorkspaceMode: ["Workspace", "工作区"],
   nextWorktree: ["Worktree", "独立工作树"],
   nextLocal: ["Local", "本地目录"],
+  nextBranch: ["Branch", "分支"],
+  nextBranchPlaceholder: [
+    "Auto-generated from title",
+    "留空时根据标题自动生成",
+  ],
   nextDeleteTask: ["Delete task", "删除任务"],
   nextDeleteConfirm: [
     "Delete this task permanently? Its activity history will be removed.",

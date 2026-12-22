@@ -115,6 +115,7 @@ describe("workspaceChooser and prepareWorktree", () => {
             projectPath: repoDir,
             projectId: project.id,
             number: 1,
+            branch: "feat/empty-repo",
             root: shellQuote(dataDir),
             ...(base === undefined ? {} : { base }),
           }),
@@ -143,6 +144,7 @@ describe("workspaceChooser and prepareWorktree", () => {
           projectPath: plainDir,
           projectId: project.id,
           number: 2,
+          branch: "feat/plain",
           root: shellQuote(dataDir),
         }),
       ).rejects.toThrow(/is not a git repository/);
@@ -172,17 +174,18 @@ describe("workspaceChooser and prepareWorktree", () => {
         projectPath: repoDir,
         projectId: project.id,
         number: 3,
+        branch: "feat/init-repo",
         root: shellQuote(dataDir),
       });
       expect(existsSync(made.path)).toBe(true);
-      expect(made.branch).toBe("eta/task-3");
+      expect(made.branch).toBe("feat/init-repo");
       expect(
         (
           await sh(
             `cd ${shellQuote(made.path)} && git rev-parse --abbrev-ref HEAD`,
           )
         ).trim(),
-      ).toBe("eta/task-3");
+      ).toBe("feat/init-repo");
 
       // A missing explicit base on a repo with commits reports git's invalid reference error, not no-commits.
       let missingBaseMessage = "";
@@ -191,6 +194,7 @@ describe("workspaceChooser and prepareWorktree", () => {
           projectPath: repoDir,
           projectId: project.id,
           number: 4,
+          branch: "feat/missing-base",
           root: shellQuote(dataDir),
           base: "no-such-branch",
         });
@@ -208,11 +212,12 @@ describe("workspaceChooser and prepareWorktree", () => {
         projectPath: repoDir,
         projectId: project.id,
         number: 5,
+        branch: "feat/from-base",
         root: shellQuote(dataDir),
         base: "main",
       });
       expect(existsSync(fromBase.path)).toBe(true);
-      expect(fromBase.branch).toBe("eta/task-5");
+      expect(fromBase.branch).toBe("feat/from-base");
     },
     gitTimeout,
   );

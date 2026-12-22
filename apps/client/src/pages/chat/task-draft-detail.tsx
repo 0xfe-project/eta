@@ -96,6 +96,7 @@ export function TaskDraftDetail(props: {
       ? props.message.data.title
       : props.message.text;
   const title = signal(initialTitle.trim());
+  const branch = signal(data().branch ?? "");
   const status = signal<TaskDraftStatus>(draftStatus(data()));
   const busy = signal(false);
   /** Why the last confirmation failed, in the host's words. */
@@ -127,6 +128,9 @@ export function TaskDraftDetail(props: {
     busy.set(true);
     failure.set("");
     let result: TaskResults["confirmDraft"];
+    const nextBranch = branch().trim();
+    const branchChanged =
+      data().workspace === "worktree" && nextBranch !== (data().branch ?? "");
     try {
       result = await host.call<TaskResults["confirmDraft"]>(
         "tasks",
@@ -138,6 +142,7 @@ export function TaskDraftDetail(props: {
             title: title().trim(),
             description: description.read(),
             status: status(),
+            ...(branchChanged ? { branch: nextBranch } : {}),
           },
         },
       );
@@ -180,6 +185,7 @@ export function TaskDraftDetail(props: {
               : undefined,
       },
       { label: uiText("executor"), value: executor() },
+      { label: uiText("draftBranch"), value: data().branch },
       { label: uiText("draftBase"), value: data().base },
     ].filter((field): field is { label: string; value: string } =>
       Boolean(field.value),
@@ -262,6 +268,18 @@ export function TaskDraftDetail(props: {
                 phone={props.phone}
               />
             </FormRow>
+            <If when={data().workspace === "worktree"}>
+              <FormRow label={uiText("draftBranch")}>
+                <Field
+                  label={uiText("draftBranch")}
+                  placeholder={uiText("branchAutoPlaceholder")}
+                  value={branch()}
+                  maxLength={120}
+                  onChange={branch.set}
+                  style={{ ...input, height: control.lg }}
+                />
+              </FormRow>
+            </If>
             <FormRow label={uiText("status")}>
               <View style={{ ...row }}>
                 <Segmented
