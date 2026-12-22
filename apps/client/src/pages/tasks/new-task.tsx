@@ -1,6 +1,6 @@
-import type { TaskResults } from "@eta/client-contracts";
+import type { TaskResults, TaskWorkspaceMode } from "@eta/client-contracts";
 import type { JSX } from "nsh";
-import { signal, View } from "nsh";
+import { effect, signal, View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -43,6 +43,9 @@ export function NewTask(props: {
   const parent = signal("");
   const waitsFor = signal<string[]>([]);
   const start = signal<"ready" | "backlog">("ready");
+  const workspace = signal<TaskWorkspaceMode>("worktree");
+  const workspaceTouched = signal(false);
+  const branch = signal("");
   const busy = signal(false);
   const groups = () =>
     host
@@ -50,6 +53,10 @@ export function NewTask(props: {
       .filter((item) => item.kind === "group" && !item.archived);
   const selectedParent = () =>
     parent() ? host.tasks().find((task) => task.id === parent()) : undefined;
+  effect(() => {
+    const mode = selectedParent()?.workspaceMode;
+    if (!workspaceTouched() && mode) workspace.set(mode);
+  });
   const effectiveGroup = () => {
     const chosenId = conversation() || selectedParent()?.conversationId;
     return chosenId
@@ -98,10 +105,14 @@ export function NewTask(props: {
             description: description.read(),
             assignee: executor(),
             dependsOn: waitsFor().map((task) => ({ task })),
+            ...(workspace() === "worktree" && branch().trim()
+              ? { branch: branch().trim() }
+              : {}),
           },
         ],
         status: start() === "backlog" ? "backlog" : "todo",
         conversationId: conversation() || undefined,
+        ...(workspaceTouched() ? { workspace: workspace() } : {}),
       }),
     );
     busy.set(false);
@@ -259,6 +270,39 @@ export function NewTask(props: {
               </Each>
             </ActionMenu>
           </NewTaskRow>
+          <NewTaskRow label={uiText("draftWorkspace")}>
+            <Segmented<TaskWorkspaceMode>
+              options={[
+                { value: "worktree", label: uiText("draftWorktree") },
+                { value: "local", label: uiText("draftLocal") },
+              ]}
+              value={workspace()}
+              paddingHorizontal={8}
+              bordered={false}
+              onChange={(next) => {
+                workspaceTouched.set(true);
+                workspace.set(next);
+              }}
+            />
+          </NewTaskRow>
+          <If when={workspace() === "worktree"}>
+            <NewTaskRow label={uiText("draftBranch")}>
+              <Field
+                label={uiText("draftBranch")}
+                placeholder={uiText("branchAutoPlaceholder")}
+                value={branch()}
+                maxLength={120}
+                onChange={branch.set}
+                style={{
+                  flex: 1,
+                  height: control.sm,
+                  paddingHorizontal: space[8],
+                  ...textStyle(type("small")),
+                  borderColor: c().strong,
+                }}
+              />
+            </NewTaskRow>
+          </If>
           <NewTaskRow label={uiText("newTaskStart")}>
             <Segmented
               options={[
@@ -289,7 +333,7 @@ export function NewTask(props: {
 }
 
 /** A row's label column. */
-const rowLabelWidth = 64;
+const rowLabelWidth = 76;
 
 function NewTaskRow(props: { label: string; children: JSX.Element }) {
   return (

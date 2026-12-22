@@ -378,7 +378,8 @@ function Fixture() {
           ? edits.title.trim()
           : String(old.data.title ?? msgId);
       const status = typeof edits.status === "string" ? edits.status : "todo";
-      lastEdits.set(`${msgId}:${status}:${title}`);
+      const branch = typeof edits.branch === "string" ? `:${edits.branch}` : "";
+      lastEdits.set(`${msgId}:${status}:${title}${branch}`);
       const assigneeId =
         typeof old.data.assignee === "string"
           ? old.data.assignee

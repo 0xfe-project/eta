@@ -38,6 +38,8 @@ export interface GraphTask {
   status: BoardTaskStatus;
   projectId: string | null;
   workspaceMode: TaskWorkspaceMode;
+  /** The task's persisted git branch (semantic or legacy); null when unset or local. */
+  worktreeBranch: string | null;
   /** The task it is a subtask of. */
   parentId: string | null;
 }
@@ -82,10 +84,6 @@ export interface Derived {
 /** A task as a reader names it: `#12 "Title"`. */
 export const nameOf = (task: Pick<GraphTask, "number" | "title">): string =>
   `#${task.number} "${task.title}"`;
-
-/** The branch a task's worktree is made on. */
-const branchOf = (task: Pick<GraphTask, "number">): string =>
-  `eta/task-${task.number}`;
 
 /** Why a cycle through the tree is one: said whenever subtasks are part of the question. */
 const TREE_HINT =
@@ -347,9 +345,11 @@ export class TaskGraph {
       this.hasChildren(target.id)
     )
       return { kind: "none" };
-    return target.status === "done"
-      ? { kind: "head", task: target }
-      : { kind: "branch", task: target, branch: branchOf(target) };
+    if (target.status === "done") return { kind: "head", task: target };
+    const branch = target.worktreeBranch?.trim() ?? "";
+    return branch === ""
+      ? { kind: "none" }
+      : { kind: "branch", task: target, branch };
   }
 
   /* ---------------------------------------------------------------- inside */

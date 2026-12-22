@@ -50,6 +50,7 @@ import { Type } from "typebox";
 import { resolveNamed } from "../conversations/routing";
 import { heldIn, taskOf } from "../session-owner";
 import { ARCHIVED_RULE, archivedNote, archivedSaid } from "./archived";
+import { resolveTaskBranch } from "./branch";
 import { GROUP_WAKE_BUDGET } from "./group-wake";
 import { executorOf } from "./store";
 
@@ -258,6 +259,14 @@ const workspaceParameter = Type.Optional(
         "itself; the only choice when the project is not a git repository)",
     },
   ),
+);
+
+const branchParameter = Type.Optional(
+  Type.String({
+    description:
+      "Optional semantic git branch name for a `worktree` task (e.g. `feat/oauth-pkce`). " +
+      "Invalid, trunk (`main`/`master`), or reserved names safely fall back to a sanitized or title-derived branch.",
+  }),
 );
 
 /** What a task waits for, as a model names it; the board checks it (`graph.ts` says what is refused). */
@@ -527,7 +536,14 @@ function reading(deps: TaskToolDeps) {
         const timeline = board.activity(task.id).map(entry).join("\n");
         const where =
           task.workspace.mode === "worktree"
-            ? `a git worktree${task.workspace.path === null ? "" : ` at ${task.workspace.path}`} on branch eta/task-${task.number}`
+            ? `a git worktree${task.workspace.path === null ? "" : ` at ${task.workspace.path}`} on branch ${
+                task.workspace.branch ??
+                resolveTaskBranch({
+                  title: task.title,
+                  taskId: task.id,
+                  base: task.workspace.base,
+                })
+              }`
             : "the project directory";
         const runs = task.runs
           .map(
@@ -633,12 +649,13 @@ function conversationTools(
       base: Type.Optional(
         Type.String({
           description:
-            "A branch name, a commit, or `#N` naming another task, that the task's worktree " +
-            "starts at. Write it whenever the work does not belong to the project checkout's " +
-            "current line: an executor in an isolated session cannot guess it. Absent is the " +
-            "project checkout's HEAD.",
+            "A git branch, tag, or commit SHA that the task's worktree starts at (task stacking " +
+            "uses `dependsOn`, not `#N` here). Write it whenever the work does not belong to the " +
+            "project checkout's current line: an executor in an isolated session cannot guess it. " +
+            "Absent is the project checkout's HEAD.",
         }),
       ),
+      branch: branchParameter,
       assignee: Type.Optional(
         Type.String({
           description:
@@ -656,7 +673,7 @@ function conversationTools(
           who.conversationId,
           args.workspace,
         );
-        const { base, assignee: rawAssignee, ...rest } = args;
+        const { base, branch, assignee: rawAssignee, ...rest } = args;
         const assignee = normalizeAssignee(rawAssignee);
         const row = board.draft({
           conversationId: who.conversationId,
@@ -665,6 +682,7 @@ function conversationTools(
             ...rest,
             workspace,
             base,
+            branch,
             assignee,
           },
         });
@@ -673,8 +691,10 @@ function conversationTools(
           typeof row.data.assignee === "string"
             ? nameOf(row.data.assignee)
             : assignee;
+        const draftBranch =
+          typeof row.data.branch === "string" ? row.data.branch : undefined;
         return text(
-          `Drafted "${args.title}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${workspace === "worktree" ? "a git worktree" : "the project directory"}${base === undefined ? "" : ` based on ${base}`}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
+          `Drafted "${args.title}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${workspace === "worktree" ? "a git worktree" : "the project directory"}${draftBranch === undefined ? "" : ` on branch ${draftBranch}`}${base === undefined ? "" : ` based on ${base}`}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
           { messageId: row.id, draftId: row.id },
         );
       } catch (error) {
@@ -729,7 +749,13 @@ function conversationTools(
       base: Type.Optional(
         Type.String({
           description:
-            "Updated branch name, commit, or `#N` naming another task (empty string clears it).",
+            "Updated git branch, tag, or commit SHA (empty string clears it; task stacking uses `dependsOn`).",
+        }),
+      ),
+      branch: Type.Optional(
+        Type.String({
+          description:
+            "Updated semantic git branch name for a `worktree` task (empty string clears it so the host derives one from the title).",
         }),
       ),
       assignee: Type.Optional(
@@ -780,13 +806,14 @@ function conversationTools(
           status?: unknown;
           workspace?: unknown;
           base?: unknown;
+          branch?: unknown;
           assignee?: unknown;
         };
         const resolvedAssignee =
           typeof data.assignee === "string" ? nameOf(data.assignee) : undefined;
         const later = data.status === "backlog";
         return text(
-          `Updated draft "${String(data.title ?? "")}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${data.workspace === "worktree" ? "a git worktree" : "the project directory"}${typeof data.base === "string" ? ` based on ${data.base}` : ""}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
+          `Updated draft "${String(data.title ?? "")}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${data.workspace === "worktree" ? "a git worktree" : "the project directory"}${typeof data.branch === "string" ? ` on branch ${data.branch}` : ""}${typeof data.base === "string" ? ` based on ${data.base}` : ""}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
           { messageId: row.id, draftId: row.id },
         );
       } catch (error) {
@@ -821,12 +848,13 @@ function conversationTools(
       base: Type.Optional(
         Type.String({
           description:
-            "A branch name, a commit, or `#N` naming another task, that the task's worktree " +
-            "starts at. Write it whenever the work does not belong to the project checkout's " +
-            "current line: an executor in an isolated session cannot guess it. Absent is the " +
-            "project checkout's HEAD.",
+            "A git branch, tag, or commit SHA that the task's worktree starts at (task stacking " +
+            "uses `dependsOn`, not `#N` here). Write it whenever the work does not belong to the " +
+            "project checkout's current line: an executor in an isolated session cannot guess it. " +
+            "Absent is the project checkout's HEAD.",
         }),
       ),
+      branch: branchParameter,
       assignee: Type.Optional(
         Type.String({
           description:
@@ -844,13 +872,14 @@ function conversationTools(
           who.conversationId,
           args.workspace,
         );
-        const { base, assignee: rawAssignee, ...rest } = args;
+        const { base, branch, assignee: rawAssignee, ...rest } = args;
         const assignee = normalizeAssignee(rawAssignee);
         const task = board.create(
           {
             ...rest,
             workspace,
             base,
+            branch,
             assignee,
             conversationId: who.conversationId,
           },
@@ -1260,9 +1289,10 @@ function runTools(
       base: Type.Optional(
         Type.String({
           description:
-            "A branch, a commit, or `#N`, its worktree starts at. Absent with exactly one dependency in this project: that task's branch; else the project checkout's HEAD.",
+            "A git branch, tag, or commit SHA its worktree starts at (task stacking uses `dependsOn`, not `#N` here). Absent with exactly one dependency in this project: that task's branch; else the project checkout's HEAD.",
         }),
       ),
+      branch: branchParameter,
     }),
     execute(args) {
       try {
@@ -1283,6 +1313,7 @@ function runTools(
             conversationId,
             workspace: parent.workspaceMode,
             base: args.base,
+            branch: args.branch,
             assignee,
             dependsOn: args.dependsOn,
             parent: parent.id,

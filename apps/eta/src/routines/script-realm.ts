@@ -2419,6 +2419,7 @@ export async function executeRoutineScript(
                 brief: Type.String(),
                 title: Type.Optional(Type.String()),
                 conversationId: Type.Optional(Type.String()),
+                branch: Type.Optional(Type.String()),
                 status: Type.Optional(
                   Type.Union([Type.Literal("todo"), Type.Literal("backlog")]),
                 ),
@@ -2452,6 +2453,9 @@ export async function executeRoutineScript(
                         agentId: targetAgentId,
                         title,
                         conversationId: args.conversationId ?? null,
+                        ...(args.branch === undefined
+                          ? {}
+                          : { branch: args.branch }),
                       },
                     });
                     return toolText(
@@ -2481,6 +2485,9 @@ export async function executeRoutineScript(
                           title,
                           description: args.brief,
                           assignee: targetAgentId,
+                          ...(args.branch === undefined
+                            ? {}
+                            : { branch: args.branch }),
                         },
                       ],
                       conversationId: fallbackConvId,
@@ -2873,6 +2880,7 @@ export async function executeRoutineScript(
         options: {
           title?: string;
           conversationId?: string;
+          branch?: string;
           status?: "todo" | "backlog";
         } = {},
       ) => {
@@ -2906,6 +2914,9 @@ export async function executeRoutineScript(
               agentId: targetAgentId,
               title,
               conversationId: options.conversationId ?? null,
+              ...(options.branch === undefined
+                ? {}
+                : { branch: options.branch }),
             },
           });
           return realm.own({
@@ -2928,6 +2939,9 @@ export async function executeRoutineScript(
               title,
               description: brief,
               assignee: targetAgentId,
+              ...(options.branch === undefined
+                ? {}
+                : { branch: options.branch }),
               status: options.status ?? "todo",
             });
             if (realm.killed) throw new Error("the realm was killed");
@@ -2953,7 +2967,16 @@ export async function executeRoutineScript(
         }
         const made = deps.board.make(
           {
-            tasks: [{ title, description: brief, assignee: targetAgentId }],
+            tasks: [
+              {
+                title,
+                description: brief,
+                assignee: targetAgentId,
+                ...(options.branch === undefined
+                  ? {}
+                  : { branch: options.branch }),
+              },
+            ],
             conversationId: fallbackConvId,
             status: options.status ?? "todo",
           },

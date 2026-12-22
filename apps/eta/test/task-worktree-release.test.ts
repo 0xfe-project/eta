@@ -27,11 +27,13 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-const make = () =>
+const make = (reattach = false) =>
   prepareWorktree(transport, {
     projectPath: join(dir, "repo"),
     projectId: "p",
     number: 7,
+    branch: "eta/task-7",
+    reattach,
     root: `'${join(dir, "data")}'`,
   });
 
@@ -40,7 +42,7 @@ describe("removeWorktree", () => {
     "removes a clean worktree and keeps its branch",
     async () => {
       await initRepo();
-      const made = await make();
+      const made = await make(false);
       expect(existsSync(made.path)).toBe(true);
       const said = await removeWorktree(transport, {
         projectPath: join(dir, "repo"),
@@ -51,8 +53,10 @@ describe("removeWorktree", () => {
       expect(
         await sh(`cd '${join(dir, "repo")}' && git branch --list eta/task-7`),
       ).toContain("eta/task-7");
-      // A task brought back finds its branch again.
-      expect(existsSync((await make()).path)).toBe(true);
+      // A legacy task brought back re-attaches to its persisted eta/task-7 branch.
+      const reattached = await make(true);
+      expect(existsSync(reattached.path)).toBe(true);
+      expect(reattached.branch).toBe("eta/task-7");
     },
     process.platform === "win32" ? 60_000 : undefined,
   );

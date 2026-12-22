@@ -16,6 +16,7 @@ import type {
  * without asking anyone.
  */
 import type { Database } from "bun:sqlite";
+import { dedupeBranchName, resolveTaskBranch } from "./branch";
 
 /** A task as stored: the view, and the description only its own page shows. */
 export interface TaskRecord extends BoardTaskView {
@@ -57,6 +58,8 @@ export interface NewTask {
   assigneeAgent?: string | undefined;
   /** The branch or commit its worktree starts at; null is the project checkout's HEAD. */
   baseBranch?: string | null | undefined;
+  /** Optional requested semantic git branch for `worktree` mode; resolved and deduped on create. */
+  worktreeBranch?: string | null | undefined;
   captainAssignmentId?: string | null | undefined;
   captainMessageId?: string | null | undefined;
   /** The task it is a subtask of; checking it is the graph's. */
@@ -236,14 +239,38 @@ export class TaskStore {
     const id = crypto.randomUUID();
     const now = Date.now();
     const status = input.status ?? "todo";
+    const workspaceMode = input.workspaceMode ?? "local";
     this.#db.transaction(() => {
+      let worktreeBranch: string | null = null;
+      if (workspaceMode === "worktree") {
+        const candidate = resolveTaskBranch({
+          requestedBranch: input.worktreeBranch,
+          title: input.title,
+          taskId: id,
+          base: input.baseBranch,
+        });
+        const taken = new Set<string>();
+        if (input.projectId !== undefined && input.projectId !== null) {
+          for (const row of this.#db
+            .query<{ worktree_branch: string }, [string]>(
+              "SELECT worktree_branch FROM task WHERE project_id = ? AND worktree_branch IS NOT NULL",
+            )
+            .all(input.projectId)) {
+            taken.add(row.worktree_branch);
+          }
+        }
+        worktreeBranch = dedupeBranchName(candidate, taken, {
+          base: input.baseBranch,
+          taskId: id,
+        });
+      }
       this.#db
         .query(
           `INSERT INTO task
              (id, title, description, status, created_by_agent, assignee_agent, conversation_id, origin_conversation_id,
-              project_id, workspace_mode, base_branch, captain_assignment_id, captain_message_id,
+              project_id, workspace_mode, base_branch, worktree_branch, captain_assignment_id, captain_message_id,
               parent_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -255,8 +282,9 @@ export class TaskStore {
           input.conversationId ?? null,
           input.conversationId ?? null,
           input.projectId ?? null,
-          input.workspaceMode ?? "local",
+          workspaceMode,
           input.baseBranch ?? null,
+          worktreeBranch,
           input.captainAssignmentId ?? null,
           input.captainMessageId ?? null,
           input.parentId ?? null,

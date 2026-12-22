@@ -560,7 +560,7 @@ describe("a task run", () => {
     });
   });
 
-  it("works in a worktree of its own on eta/task-<n> in worktree mode, and leaves it after the run", async () => {
+  it("works in a worktree of its own on a semantic branch in worktree mode, and leaves it after the run", async () => {
     const dir = await repo();
     const r = await room(finishes("Committed on the branch."), { dir });
     const task = make(r, "Add a file", "worktree");
@@ -571,15 +571,19 @@ describe("a task run", () => {
     expect(detail.workspace).toMatchObject({
       mode: "worktree",
       path: where,
-      branch: "eta/task-1",
+      branch: "feat/add-a-file",
     });
     expect(runsOf(r.w, task.id)[0]!.workspace).toBe(where);
     // The branch is the project's, the worktree is outside its directory, and both stay.
-    expect(git(dir, "branch", "--list", "eta/task-1")).toContain("eta/task-1");
+    expect(git(dir, "branch", "--list", "feat/add-a-file")).toContain(
+      "feat/add-a-file",
+    );
     expect(git(dir, "worktree", "list")).toContain(where.replaceAll("\\", "/"));
     expect(git(dir, "status", "--porcelain")).toBe("");
     expect(existsSync(where)).toBe(true);
-    expect(git(where, "rev-parse", "--abbrev-ref", "HEAD")).toBe("eta/task-1");
+    expect(git(where, "rev-parse", "--abbrev-ref", "HEAD")).toBe(
+      "feat/add-a-file",
+    );
 
     // A rerun finds its way back to the same files.
     await r.w.client.call("tasks", "rerun", { taskId: task.id });
@@ -605,15 +609,25 @@ describe("a task run", () => {
     expect(git(dir, "rev-parse", "main")).not.toBe(side);
   });
 
-  it("resolves a `#number` base to that task's branch, so one task can build on another", async () => {
+  it("starts a stacked task on its dependency's semantic branch via dependsOn", async () => {
     const dir = await repo();
     const r = await room(finishes(), { dir });
     const first = make(r, "First", "worktree", { base: "main" });
     await until(() => reviewed(r.w, first.id));
-    const second = make(r, "Second", "worktree", { base: `#${first.number}` });
-    expect(taskOf(r.w, second.id).workspace.base).toBe(
-      `eta/task-${first.number}`,
+    const firstBranch = taskOf(r.w, first.id).workspace.branch!;
+    expect(firstBranch).toBe("feat/first");
+    const second = r.w.host.product.board.create(
+      {
+        title: "Second",
+        description: "Second",
+        status: "todo",
+        conversationId: r.group.id,
+        workspace: "worktree",
+        dependsOn: [{ task: first.id }],
+      },
+      { kind: "agent", agentId: r.ada.id },
     );
+    expect(taskOf(r.w, second.id).workspace.base).toBe(firstBranch);
     await until(() => reviewed(r.w, second.id));
     const where = join(
       r.w.host.dataDir,
@@ -621,11 +635,9 @@ describe("a task run", () => {
       r.project.id,
       `task-${second.number}`,
     );
-    expect(git(where, "rev-parse", "--abbrev-ref", "HEAD")).toBe(
-      `eta/task-${second.number}`,
-    );
-    expect(git(where, "merge-base", `eta/task-${first.number}`, "HEAD")).toBe(
-      git(where, `rev-parse`, `eta/task-${first.number}`),
+    expect(git(where, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/second");
+    expect(git(where, "merge-base", firstBranch, "HEAD")).toBe(
+      git(where, "rev-parse", firstBranch),
     );
   });
 
@@ -1328,12 +1340,12 @@ describe("a task run on a daemon's machine", () => {
         expect(taskOf(r, task.id).workspace).toMatchObject({
           mode: "worktree",
           path: where,
-          branch: "eta/task-1",
+          branch: "feat/branchy",
         });
         expect(existsSync(where)).toBe(true);
         expect(existsSync(join(r.host.dataDir, "worktrees"))).toBe(false);
-        expect(git(r.dir, "branch", "--list", "eta/task-1")).toContain(
-          "eta/task-1",
+        expect(git(r.dir, "branch", "--list", "feat/branchy")).toContain(
+          "feat/branchy",
         );
       } finally {
         if (saved === undefined) delete process.env.HOME;

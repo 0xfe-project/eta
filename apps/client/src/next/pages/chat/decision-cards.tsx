@@ -825,6 +825,7 @@ export function NextTaskDraftModal(props: {
   const data = () => draftData(props.draft);
   const title = signal(draftTitle(props.draft));
   const description = signal(data().description ?? "");
+  const branch = signal(data().branch ?? "");
   const status = signal<TaskDraftStatus>(draftStatus(data()));
   const descMode = signal<"edit" | "preview">(props.initialMode ?? "preview");
   const busy = signal<"" | "confirm" | "discard">("");
@@ -837,6 +838,7 @@ export function NextTaskDraftModal(props: {
       const next = draftData(props.draft);
       title.set(draftTitle(props.draft));
       description.set(next.description ?? "");
+      branch.set(next.branch ?? "");
       status.set(draftStatus(next));
       busy.set("");
     }
@@ -865,6 +867,9 @@ export function NextTaskDraftModal(props: {
   async function confirm() {
     if (!canConfirm()) return;
     busy.set("confirm");
+    const nextBranch = branch().trim();
+    const branchChanged =
+      data().workspace === "worktree" && nextBranch !== (data().branch ?? "");
     try {
       const res = await host.action(() =>
         host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
@@ -874,6 +879,7 @@ export function NextTaskDraftModal(props: {
             title: title().trim(),
             description: description(),
             status: status(),
+            ...(branchChanged ? { branch: nextBranch } : {}),
           },
         }),
       );
@@ -1257,6 +1263,18 @@ export function NextTaskDraftModal(props: {
               <NextText variant="caption" tone="muted">
                 {workspaceLabel()}
               </NextText>
+              <If when={branch().trim()}>
+                {(value) => (
+                  <>
+                    <NextText variant="caption" tone="faint">
+                      {"·"}
+                    </NextText>
+                    <NextText variant="caption" tone="muted" mono>
+                      {value()}
+                    </NextText>
+                  </>
+                )}
+              </If>
               <If when={data().base}>
                 {(base) => (
                   <>
@@ -1271,6 +1289,38 @@ export function NextTaskDraftModal(props: {
               </If>
             </View>
           </View>
+
+          <If when={isEditing() && data().workspace === "worktree"}>
+            <View style={{ gap: space[4] }}>
+              <NextText variant="caption" tone="muted">
+                {text("nextBranch")}
+              </NextText>
+              <Input
+                testID="next-draft-modal-branch"
+                accessibilityLabel={text("nextBranch")}
+                value={branch()}
+                onChange={({ value }) => branch.set(value)}
+                placeholder={text("nextBranchPlaceholder")}
+                style={{
+                  height: control.md,
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  backgroundColor: nextElevation(c()).input,
+                  ...(nextElevation(c()).isDark
+                    ? {
+                        borderWidth: border.hair,
+                        borderColor: nextElevation(c()).cardBorder,
+                      }
+                    : { boxShadow: [...shadowSet().btn] }),
+                  fontFamily: fontFamily(fonts().interface, nextSansFont),
+                  ...textStyle(type("small")),
+                  color: c().ink,
+                  placeholderColor: c().faint,
+                  caretColor: c().ink,
+                }}
+              />
+            </View>
+          </If>
 
           <If when={data().autoFailure}>
             {(err) => (

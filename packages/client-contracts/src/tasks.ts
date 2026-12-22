@@ -45,9 +45,8 @@ export type BoardTaskStatus = (typeof TASK_STATUSES)[number];
 export const TASK_WORKSPACE_MODES = ["worktree", "local"] as const;
 
 /**
- * Where a worktree starts: a branch name or commit, as the agent that proposed the task wrote it
- * (a `#number` naming another task is resolved to that task's `eta/task-<number>` branch before
- * it is stored). Null is the old default: the project checkout's HEAD.
+ * Where a worktree starts: a git branch, tag, or commit SHA (task stacking uses `dependsOn`). Null
+ * is the default: the project checkout's HEAD.
  */
 export type TaskBaseBranch = string | null;
 export type TaskWorkspaceMode = (typeof TASK_WORKSPACE_MODES)[number];
@@ -407,7 +406,7 @@ export interface TaskWorkspace {
   base: TaskBaseBranch;
   /** The worktree's directory, once a run has made it; kept after the run. */
   path: string | null;
-  /** The worktree's branch (`eta/task-<number>`); null in `local`. */
+  /** The worktree's branch (semantic or legacy persisted branch); null in `local`. */
   branch: string | null;
 }
 
@@ -769,11 +768,15 @@ export interface TaskDraftData {
    */
   status?: TaskDraftStatus | undefined;
   /**
-   * The branch (or `#number` of another task) the worktree starts at; the board resolves a
-   * `#number` to `eta/task-<number>` when it makes the task. Absent is the project checkout's
-   * HEAD, the old behavior.
+   * Optional git branch, tag, or commit SHA the worktree starts at (task stacking uses
+   * `dependsOn`). Absent is the project checkout's HEAD, or derived from one dependency.
    */
   base?: string | undefined;
+  /**
+   * Optional semantic git branch name for a `worktree` task. Absent or invalid falls back to a
+   * title-derived or task-id-derived branch name when the task is created.
+   */
+  branch?: string | undefined;
   /**
    * The agent the work is for, when it is not the one proposing: an agent id. Absent is the
    * proposing agent, which executes it itself, as it always was.
@@ -999,12 +1002,17 @@ export interface NewTaskArgs {
   after?: number[];
   under?: number;
   /**
-   * Where its worktree starts, as `create_task`'s `base`: a branch, a commit, or `#N` (that task's
-   * `eta/task-<N>` branch). An empty string is the project checkout's HEAD, whatever it waits for.
-   * Absent is what the host derives when the run starts: the branch of the one unfinished task it
-   * waits for in the same project, else HEAD. Only a worktree reads it.
+   * Where its worktree starts: a git branch, tag, or commit SHA (task stacking uses `dependsOn`).
+   * An empty string is the project checkout's HEAD, whatever it waits for. Absent is what the host
+   * derives when the run starts: the branch of the one unfinished task it waits for in the same
+   * project, else HEAD. Only a worktree reads it.
    */
   base?: string;
+  /**
+   * Optional semantic git branch name for a `worktree` task. Absent or invalid falls back to a
+   * title-derived or task-id-derived branch name when the task is created.
+   */
+  branch?: string;
 }
 
 /** `tasks.create`: every task made in one write, or none. */
@@ -1016,6 +1024,8 @@ export interface CreateTasksArgs {
   conversationId?: string;
   /** `todo` (start once what they wait for is there, the default) or `backlog`. */
   status?: "todo" | "backlog";
+  /** Where the new tasks work; absent is the parent's mode, else the project's default. */
+  workspace?: TaskWorkspaceMode;
 }
 
 /** What may be changed about a task, and what a draft may be edited to on its way to the board. */
@@ -1173,7 +1183,7 @@ export interface TaskArgs {
   confirmDraft: {
     conversationId: string;
     messageId: string;
-    edits?: TaskFields;
+    edits?: TaskFields & { branch?: string };
   };
   /**
    * Discard a `task_draft` row of the conversation: no task is made and the row stays, marked

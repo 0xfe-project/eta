@@ -899,6 +899,27 @@ export function Message(props: {
                 {draftTitle(item())}
               </Label>
               <If
+                when={
+                  typeof item().data.branch === "string"
+                    ? (item().data.branch as string)
+                    : typeof item().data.base === "string"
+                      ? (item().data.base as string)
+                      : ""
+                }
+              >
+                {(ref) => (
+                  <Label
+                    variant="caption"
+                    tone="muted"
+                    mono
+                    lines={1}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
+                    {ref()}
+                  </Label>
+                )}
+              </If>
+              <If
                 when={!discarded()}
                 else={
                   <View

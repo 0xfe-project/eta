@@ -1917,6 +1917,18 @@ export function NextInboxPreview(props: {
                     <NextText variant="caption" tone="muted">
                       {`${targetStatusLabel()} · ${workspaceLabel()}`}
                     </NextText>
+                    <If when={data().branch}>
+                      {(branch) => (
+                        <View style={{ ...row, gap: space[8] }}>
+                          <NextText variant="caption" tone="faint">
+                            ·
+                          </NextText>
+                          <NextText variant="caption" tone="muted" mono>
+                            {`${uiText("draftBranch")}: ${branch()}`}
+                          </NextText>
+                        </View>
+                      )}
+                    </If>
                     <If when={data().base}>
                       {(base) => (
                         <View style={{ ...row, gap: space[8] }}>

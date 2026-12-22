@@ -42,3 +42,17 @@ test("the Create button takes the description too", async () => {
   await app.waitUntil(() => created(app) !== "");
   expect(created(app)).toContain('"description":"Use `snake_case` names"');
 });
+
+test("NewTask sends optional semantic branch in worktree mode and hides Branch in local mode", async () => {
+  const app = await open("./fixtures/new-task.tsx", { locale: "en-US" });
+  await app.type("label:Title", "Semantic branch task");
+  await app.type("label:Branch", "feat/semantic-ui");
+  await app.press("label:Project directory");
+  expect(app.shows("label:Branch")).toBe(false);
+  await app.press("label:Git worktree");
+  expect(app.shows("label:Branch")).toBe(true);
+  await app.press("label:Create");
+  await app.waitUntil(() => created(app) !== "");
+  const args = JSON.parse(created(app).slice("Calls: tasks.create ".length));
+  expect(args.tasks[0].branch).toBe("feat/semantic-ui");
+});

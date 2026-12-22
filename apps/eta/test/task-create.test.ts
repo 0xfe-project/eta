@@ -262,12 +262,13 @@ describe("where a task the user makes starts", () => {
     const made = await r.create({
       ...backlog,
       tasks: [
-        // Two to wait for: the user picks which one it goes on from.
+        // Numeric 7-digit SHA passes straight through without eta/task- rewriting.
         {
-          title: "Join on B",
+          title: "Numeric SHA",
           assignee: "Ada",
           dependsOn: [{ task: a!.id }, { task: b!.id }],
-          base: `#${b!.number}`,
+          base: "3339587",
+          branch: "feat/numeric-base",
         },
         { title: "Release", assignee: "Ada", base: " release/1.2 " },
         { title: "Commit", assignee: "Ada", base: "4f2a9c1" },
@@ -281,18 +282,25 @@ describe("where a task the user makes starts", () => {
       ],
     });
     expect(made.map((t) => r.task(t.id).workspace.base)).toEqual([
-      `eta/task-${b!.number}`,
+      "3339587",
       "release/1.2",
       "4f2a9c1",
       "",
     ]);
+    expect(r.task(made[0]!.id).workspace.branch).toBe("feat/numeric-base");
   });
 
-  it("refuses a base that is not a string", async () => {
+  it("refuses a base that is not a string, or starts with '-'", async () => {
     const r = await room();
     await expect(
       r.create({ tasks: [{ title: "X", assignee: "Ada", base: 12 }] }),
     ).rejects.toThrow(/base must be a string/);
+    await expect(
+      r.create({ tasks: [{ title: "X", assignee: "Ada", base: "--orphan" }] }),
+    ).rejects.toThrow(/must not start with "-"/);
+    await expect(
+      r.create({ tasks: [{ title: "X", assignee: "Ada", branch: 42 }] }),
+    ).rejects.toThrow(/branch must be a string/);
     expect(r.w.host.product.board.list()).toEqual([]);
   });
 

@@ -222,6 +222,11 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
   await app.waitFor("id:next-create-conv-btn");
   await app.waitFor("id:next-create-status-seg");
   await app.waitFor("id:next-create-workspace-seg");
+  await app.waitFor("id:next-create-branch");
+  await app.press("id:next-create-workspace-seg >> label:本地目录");
+  expect(app.shows("id:next-create-branch")).toBe(false);
+  await app.press("id:next-create-workspace-seg >> label:独立工作树");
+  await app.waitFor("id:next-create-branch");
   await app.waitFor("id:next-create-parent-btn");
   await app.waitFor("id:next-create-deps-btn");
   await app.press("id:next-create-cancel");

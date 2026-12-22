@@ -538,7 +538,14 @@ export function captainSessionTools(
           ),
           base: Type.Optional(
             Type.String({
-              description: "Branch, commit, or #N the worktree starts from.",
+              description:
+                "Git branch, tag, or commit SHA the worktree starts from (task stacking uses `dependsOn`).",
+            }),
+          ),
+          branch: Type.Optional(
+            Type.String({
+              description:
+                "Optional semantic git branch name for a `worktree` task (falls back to title/id derivation when omitted or invalid).",
             }),
           ),
           parent: Type.Optional(

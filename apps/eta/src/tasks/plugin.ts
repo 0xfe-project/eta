@@ -78,13 +78,18 @@ function fieldsOf(args: Args): FieldsInput {
   };
 }
 
-/** `confirmDraft`'s `edits`: an object of the same fields, or nothing. */
-function editsOf(call: CallFrame): FieldsInput {
+/** `confirmDraft`'s `edits`: an object of the same fields plus optional `branch`, or nothing. */
+function editsOf(call: CallFrame): FieldsInput & { branch?: string } {
   const raw = (call.args as Record<string, unknown> | undefined)?.edits;
   if (raw === undefined) return {};
   if (typeof raw !== "object" || raw === null || Array.isArray(raw))
     throw new TypeError("tasks.confirmDraft: edits must be an object");
-  return fieldsOf(new Args({ ...call, args: raw }));
+  const args = new Args({ ...call, args: raw });
+  const branch = args.optionalString("branch");
+  return {
+    ...fieldsOf(args),
+    ...(branch === undefined ? {} : { branch }),
+  };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -106,6 +111,14 @@ function baseOf(value: unknown, i: number): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string")
     throw new TypeError(`tasks.create: tasks[${i}].base must be a string`);
+  return value;
+}
+
+/** A task's `branch`: an optional string naming a semantic git branch for `worktree` mode. */
+function branchOf(value: unknown, i: number): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string")
+    throw new TypeError(`tasks.create: tasks[${i}].branch must be a string`);
   return value;
 }
 
@@ -135,6 +148,7 @@ function newTasksOf(call: CallFrame): NewTaskInput[] {
       after: indexesOf(entry.after, `tasks[${i}].after`),
       under: args.optionalInteger("under"),
       base: baseOf(entry.base, i),
+      branch: branchOf(entry.branch, i),
     };
   });
 }

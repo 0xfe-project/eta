@@ -99,9 +99,11 @@ test("Next palette: New task carries the query as its title (#58 row 7)", async 
   await app.press("id:next-search-row-create-task");
   await app.waitFor("id:next-tasks-page");
   await app.waitFor("id:next-tasks-new-modal");
-  // The title arrived prefilled: submitting right away creates the task with it.
+  // The title arrived prefilled; enter an optional semantic branch and submit.
+  await app.waitFor("id:next-create-branch");
+  await app.type("id:next-create-branch", "feat/zzquery");
   await app.press("id:next-create-submit");
-  await app.waitFor("text:created:zzquery");
+  await app.waitFor("text:created:zzquery:feat/zzquery");
 });
 
 test("Next palette: Escape removes the panel before the clock moves", async () => {

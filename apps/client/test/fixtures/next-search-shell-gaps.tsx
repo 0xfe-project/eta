@@ -167,9 +167,12 @@ function Fixture() {
       } as T;
     }
     if (target === "tasks" && action === "create") {
-      const body = (args ?? {}) as { tasks?: { title?: string }[] };
+      const body = (args ?? {}) as {
+        tasks?: { title?: string; branch?: string }[];
+      };
       const title = body.tasks?.[0]?.title ?? "";
-      createdTitle.set(title);
+      const branch = body.tasks?.[0]?.branch ?? "";
+      createdTitle.set(branch ? `${title}:${branch}` : title);
       return { tasks: [{ id: "t-new", number: 7, title }] } as T;
     }
     return undefined as T;

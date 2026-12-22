@@ -37,6 +37,7 @@ import {
   CAPTAIN_ASSIGNEE_ERROR,
   resolveAssignee,
 } from "./assignee";
+import { previewRequestedBranch } from "./branch";
 
 /** What the agent says about the work it proposes. */
 export interface DraftInput {
@@ -54,11 +55,15 @@ export interface DraftInput {
    */
   status?: TaskDraftStatus | undefined;
   /**
-   * The branch (or `#number` of another task, resolved to its `eta/task-<number>` branch) the
-   * worktree starts at; the board resolves it before making the task. Absent is the project
-   * checkout's HEAD, the old behavior.
+   * Optional git branch, tag, or commit SHA the worktree starts at (task stacking uses
+   * `dependsOn`). Absent is the project checkout's HEAD, or derived from one dependency.
    */
   base?: string | undefined;
+  /**
+   * Optional semantic git branch name for a `worktree` task; invalid or trunk values are dropped
+   * on the draft and fall back to title/id derivation when the task is created.
+   */
+  branch?: string | undefined;
   /**
    * The agent the work is for, when it is not the one proposing: its name or id, which the draft
    * resolves to the registry's id (see `assignee.ts`). Absent is the proposing agent, which
@@ -78,6 +83,7 @@ export interface ConfirmFields {
   title?: string | undefined;
   description?: string | undefined;
   status?: BoardTaskStatus | undefined;
+  branch?: string | undefined;
 }
 
 /** Partial edits an agent in the conversation may apply to a pending draft. */
@@ -90,6 +96,7 @@ export interface EditDraftInput {
   workspace?: TaskWorkspaceMode | undefined;
   status?: TaskDraftStatus | undefined;
   base?: string | undefined;
+  branch?: string | undefined;
   assignee?: string | undefined;
   dependsOn?: { taskId: string; requireDone: boolean }[] | undefined;
   parentId?: string | null | undefined;
@@ -257,6 +264,12 @@ export class TaskCards {
     const turn = this.#turnOf(input.conversationId, input.agentId);
     const source =
       input.draft.source?.trim() || this.#sourceOf(input.conversationId, turn);
+    const previewBranch =
+      input.draft.workspace === "worktree"
+        ? previewRequestedBranch(input.draft.branch, {
+            base: input.draft.base,
+          })
+        : undefined;
     const data: TaskDraftData = {
       title,
       description: [
@@ -268,6 +281,7 @@ export class TaskCards {
       workspace: input.draft.workspace,
       status: draftStatus(input.draft),
       ...(input.draft.base === undefined ? {} : { base: input.draft.base }),
+      ...(previewBranch === undefined ? {} : { branch: previewBranch }),
       ...(assignee === undefined ? {} : { assignee }),
       ...(input.draft.dependsOn === undefined
         ? {}
@@ -348,12 +362,21 @@ export class TaskCards {
 
     const description = updateDraftDescription(draft.description, input.edits);
     const status = input.edits.status ?? draft.status;
+    const nextWorkspace = input.edits.workspace ?? draft.workspace;
     const nextBase =
       input.edits.base !== undefined
         ? input.edits.base === ""
           ? undefined
           : input.edits.base
         : draft.base;
+    const nextBranch =
+      nextWorkspace !== "worktree"
+        ? undefined
+        : input.edits.branch !== undefined
+          ? input.edits.branch.trim() === ""
+            ? undefined
+            : previewRequestedBranch(input.edits.branch, { base: nextBase })
+          : draft.branch;
     const nextDependsOn =
       input.edits.dependsOn !== undefined
         ? input.edits.dependsOn.length === 0
@@ -371,11 +394,13 @@ export class TaskCards {
       ...draft,
       title,
       description,
-      workspace: input.edits.workspace ?? draft.workspace,
+      workspace: nextWorkspace,
       ...(status === undefined ? {} : { status }),
     };
     if (nextBase === undefined) delete next.base;
     else next.base = nextBase;
+    if (nextBranch === undefined) delete next.branch;
+    else next.branch = nextBranch;
     if (nextAssignee === undefined) delete next.assignee;
     else next.assignee = nextAssignee;
     if (nextDependsOn === undefined) delete next.dependsOn;
@@ -450,6 +475,10 @@ export class TaskCards {
     const executor = this.#deps.agents.get(assignee ?? row.agentId ?? "");
     if (executor !== undefined && project !== undefined)
       checkExternalAgentProject(executor, project, this.#deps.machines);
+    const requestedBranch =
+      input.fields.branch !== undefined
+        ? input.fields.branch.trim() || undefined
+        : draft.branch;
     return db.transaction(() => {
       const task = tasks.create({
         title,
@@ -463,6 +492,7 @@ export class TaskCards {
         captainAssignmentId: draft.captainAssignmentId,
         captainMessageId: draft.captainMessageId,
         baseBranch: draft.base || undefined,
+        worktreeBranch: requestedBranch,
         projectId: this.#deps.conversations.get(input.conversationId)
           ?.projectId,
         workspaceMode: draft.workspace ?? "local",
