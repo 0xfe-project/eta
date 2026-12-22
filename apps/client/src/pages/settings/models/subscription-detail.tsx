@@ -18,7 +18,7 @@ import { border, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { registerBackHandler } from "../../../shared/back-handler";
-import { createDismissable } from "../../../ui/behaviors";
+import { createDismissable } from "../../../shared/dismissable";
 import { LetterBox, PaneBack, SectionHeader } from "../section";
 import { logoKey, useSourceLogos } from "./logos";
 

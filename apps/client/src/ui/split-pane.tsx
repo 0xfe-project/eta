@@ -11,7 +11,7 @@ import {
 import { colors, focusRing } from "../components/theme";
 import { border } from "../components/tokens";
 import { useText } from "../i18n";
-import { createAdjustable } from "./behaviors";
+import { createAdjustable } from "./adjustable";
 
 const gripWidth = 12;
 const gripOutset = 4;

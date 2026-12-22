@@ -1,8 +1,7 @@
 import { mount, signal, Storage, Text, View, windowSize } from "nsh";
 import { MenuFrame, MenuRow } from "../../src/components/menu";
 import { Screen } from "../../src/components/theme";
-import { layerStack } from "../../src/shared/dismissable";
-import { createDismissable } from "../../src/ui/behaviors";
+import { createDismissable, layerStack } from "../../src/shared/dismissable";
 import { Modal } from "../../src/ui/dialog";
 import { Field } from "../../src/ui/input";
 import { Popover } from "../../src/ui/popover";
