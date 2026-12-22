@@ -25,7 +25,7 @@ import { EtaQueryProvider } from "./src/api/eta-query";
 import { createAppearancePreferences } from "./src/app/appearance-preferences";
 import { ClientUpdateNotice } from "./src/app/client-update-notice";
 import { ClientUpdateScreen } from "./src/app/client-update-screen";
-import { findSavedHostAgain, readHostId } from "./src/app/find-host-again";
+import { findSavedHostAgain } from "./src/app/find-host-again";
 import {
   createSavedHosts,
   needsLocalHostStart,
@@ -101,6 +101,7 @@ import {
   useHost,
 } from "./src/services/host";
 import { createLocalFiles, LocalFiles } from "./src/services/local-files";
+import { readHostId } from "./src/services/nearby-hosts";
 import { createPictureMode, PictureModes } from "./src/services/picture-mode";
 import {
   createProcessDetail,
