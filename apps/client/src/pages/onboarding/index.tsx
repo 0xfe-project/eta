@@ -3,6 +3,9 @@ import type { Theme, UiVersion } from "../../shared/appearance-types";
 import type { Persona } from "./persona-step";
 import type { OnboardingStep } from "./record";
 import { cleanup, effect, signal, View } from "nsh";
+import { agentsApi } from "../../api/domains/agents";
+import { queryErrorText } from "../../api/eta-query";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   colors,
@@ -21,7 +24,6 @@ import { StatusDot } from "../../components/status-dot";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
-import { problemText } from "../../services/problem-text";
 import { AddSource } from "../settings/models/add-source";
 import { ProviderDetail } from "../settings/models/provider-detail";
 import { AppearanceStep } from "./appearance-step";
@@ -94,9 +96,12 @@ export function Onboard(props: {
   const detail = signal("");
   const unchecked = signal<string[]>([]);
   const installedHere = signal<string[]>([]);
-  const working = signal(false);
+  const installing = useSubmit(agentsApi.mutations.createInTurn, {
+    errorPolicy: "inline",
+  });
+  const working = () => installing.pending();
   const activeCard = signal("");
-  const error = signal("");
+  const error = () => queryErrorText(installing.error());
   const total = signal(0);
   const installStartedAt = signal(0);
   const installClock = signal(0);
@@ -150,35 +155,34 @@ export function Onboard(props: {
       !cardsMissing() &&
       !loadingCards() &&
       cards().length > 0);
-  async function install() {
+  function install() {
     const model = chosenModel();
     if (!model || working()) return;
     const queue = selected();
     const now = Date.now();
     installStartedAt.set(now);
     installClock.set(now);
-    working.set(true);
-    error.set("");
     total.set(installedHere().length + queue.length);
-    try {
-      for (const card of queue) {
-        if (installed(card.id)) continue;
-        activeCard.set(card.id);
-        await host.call("agents", "create", {
+    // A card's id is the persona of the agent made from it.
+    void installing.run(
+      {
+        agents: queue.map((card) => ({
           name: card.name,
           persona: card.id,
           model,
-        });
-        installedHere.update((ids) => [...ids, card.id]);
-        installClock.set(Date.now());
-      }
-      step.set(completeScreen);
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      working.set(false);
-      activeCard.set("");
-    }
+        })),
+        skip: (agent) => installed(agent.persona),
+        started: (agent) => activeCard.set(agent.persona),
+        created: (agent) => {
+          installedHere.update((ids) => [...ids, agent.persona]);
+          installClock.set(Date.now());
+        },
+      },
+      {
+        onSuccess: () => step.set(completeScreen),
+        onSettled: () => activeCard.set(""),
+      },
+    );
   }
 
   return (
@@ -634,7 +638,7 @@ export function Onboard(props: {
                 tone="primary"
                 size={props.phone ? phoneButton : undefined}
                 disabled={installBlocked()}
-                onPress={() => void install()}
+                onPress={install}
                 style={footerButton(installBlocked())}
               />
             </If>

@@ -1,5 +1,4 @@
 import type {
-  AgentResults,
   AgentRuntime,
   AgentRuntimeInfo,
   AgentView,
@@ -22,6 +21,8 @@ import { Input } from "nsh/base";
 import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
 import { agentsApi } from "../../../api/domains/agents";
 import { useTransport } from "../../../api/transport";
+import { queryErrorText } from "../../../api/eta-query";
+import { useSubmit } from "../../../api/use-submit";
 import { localizedText, uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -240,8 +241,11 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
   const selectedPlugins = signal<string[]>([]);
   const editedInstructions = signal<string | undefined>(undefined);
   const editingInstructions = signal(false);
-  const busy = signal(false);
-  const submitError = signal("");
+  const creation = useSubmit(agentsApi.mutations.create, {
+    errorPolicy: "inline",
+  });
+  const busy = () => creation.pending();
+  const submitError = () => queryErrorText(creation.error());
   const pickError = signal("");
 
   const pasteOpen = signal(false);
@@ -315,7 +319,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
     values.set({});
     editedInstructions.set(undefined);
     editingInstructions.set(false);
-    submitError.set("");
+    creation.clearError();
     pickError.set("");
     runtime.set(entry.draft?.runtime ?? "eta");
     machineId.set(
@@ -554,38 +558,25 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
     return true;
   };
 
-  async function importAgent() {
+  function importAgent() {
     const current = chosen();
     if (!current || !canImport()) return;
-    busy.set(true);
-    submitError.set("");
-    try {
-      const patch = buildAgentPatch(undefined, {
-        name: effectiveName(current.template),
-        instructions: renderedInstructions(current),
-        model: effectiveModelValue(),
-        runtime: runtime(),
-        plugins: selectedPlugins(),
-        persona: isExternalRuntime(runtime())
-          ? ""
-          : (current.draft?.persona ?? ""),
-        machineId: effectiveMachineId() || null,
-        thinkingLevel: keptLevel(thinkingSpec(), thinkingLevel()),
-      });
-      const result = await host.call<AgentResults["create"]>(
-        "agents",
-        "create",
-        {
-          ...patch,
-          avatarSeed: avatarSeedFor(current.template.id),
-        },
-      );
-      props.onCreated(result.agent);
-    } catch (cause) {
-      submitError.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
+    const patch = buildAgentPatch(undefined, {
+      name: effectiveName(current.template),
+      instructions: renderedInstructions(current),
+      model: effectiveModelValue(),
+      runtime: runtime(),
+      plugins: selectedPlugins(),
+      persona: isExternalRuntime(runtime())
+        ? ""
+        : (current.draft?.persona ?? ""),
+      machineId: effectiveMachineId() || null,
+      thinkingLevel: keptLevel(thinkingSpec(), thinkingLevel()),
+    });
+    void creation.run(
+      { ...patch, avatarSeed: avatarSeedFor(current.template.id) },
+      { onSuccess: (result) => props.onCreated(result.agent) },
+    );
   }
 
   const missingDraftPlugins = (entry: GalleryEntry): string[] => {
@@ -702,7 +693,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                 role="button"
                 accessibilityLabel={localizedText("Import", "导入")}
                 accessibilityState={{ disabled: !canImport(), busy: busy() }}
-                onPress={() => void importAgent()}
+                onPress={importAgent}
                 hoverStyle={
                   canImport() ? { opacity: opacity.hover } : undefined
                 }
