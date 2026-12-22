@@ -2393,8 +2393,8 @@ export function NextQuoteSelectionOverlay(props: {
           align={"origin" in current().at ? "center" : "end"}
           offset={space[4]}
           onTouchStartCapture={props.controller.pressStart}
-          onTouchEndCapture={props.controller.pressEnd}
-          onTouchCancelCapture={props.controller.pressEnd}
+          onTouchEndCapture={props.controller.touchEnd}
+          onTouchCancelCapture={props.controller.touchCancel}
         >
           <View
             testID="next-quote-selection-btn"
