@@ -2,6 +2,39 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/next-settings-stack5.tsx";
 
+test("MCP browser sign-in dismisses the manual callback without resubmitting", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    locale: "en-US",
+    storage: { browserLogin: "automatic" },
+  });
+  await app.press("id:next-settings-nav-mcp");
+  await app.press("id:next-mcp-login-btn-linear-oauth");
+  await app.waitFor("text:linear-oauth · Signed in");
+  expect(app.count("id:next-mcp-oauth-modal")).toBe(0);
+});
+
+test("a late manual callback error does not undo browser sign-in", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    locale: "en-US",
+    storage: { browserLogin: "race" },
+  });
+  await app.press("id:next-settings-nav-mcp");
+  await app.press("id:next-mcp-login-btn-linear-oauth");
+  await app.waitFor("id:next-mcp-oauth-modal");
+  await app.type(
+    "id:next-mcp-callback-input",
+    "http://localhost/callback?code=test",
+  );
+  await app.press("id:next-mcp-complete-login-btn");
+  await app.waitFor("text:linear-oauth · Signed in");
+  expect(app.count("id:next-mcp-oauth-modal")).toBe(0);
+  expect(app.texts()).not.toContain("No pending login with that id");
+});
+
 test("Stack 5 P0 parity: Models OAuth/discovery, Machines QR/pending/SSH/Tailscale, Diagnostics 6-tab + Data, MCP OAuth, Row Search", async () => {
   const app = await open(fixture, {
     width: 1280,

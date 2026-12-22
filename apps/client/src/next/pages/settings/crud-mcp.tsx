@@ -4,7 +4,6 @@ import type {
   McpDraftProblems,
   McpFileScope,
   McpFileServer,
-  McpResults,
   McpServerView,
 } from "@eta/client-contracts";
 import {
@@ -102,7 +101,6 @@ export function McpServersSection() {
   // OAuth & connection lifecycle state
   const detailKey = signal<string | undefined>(undefined);
   const oauthTarget = signal<McpServerView | undefined>(undefined);
-  const oauthPending = signal<McpResults["login"] | undefined>(undefined);
   const oauthCallback = signal("");
   const logoutTarget = signal<McpServerView | undefined>(undefined);
   const busyServerKey = signal<string | undefined>(undefined);
@@ -140,8 +138,9 @@ export function McpServersSection() {
     mcpApi.mutations.deleteServer(transport, "inline"),
   );
   const loginMutation = useMutation(() => mcpApi.mutations.login(transport));
+  const oauthPending = () => oauthTarget() && loginMutation.data();
   const completeLoginMutation = useMutation(() =>
-    mcpApi.mutations.completeLogin(transport),
+    mcpApi.mutations.completeLogin(transport, "inline"),
   );
   const reconnectMutation = useMutation(() =>
     mcpApi.mutations.reconnect(transport),
@@ -189,7 +188,6 @@ export function McpServersSection() {
         ...(origin ? { redirectOrigin: origin } : {}),
       });
       oauthTarget.set(srv);
-      oauthPending.set(result);
       oauthCallback.set("");
       linkCopied.set(false);
       void openExternalLink(result.authorizationUrl).catch(() => {});
@@ -200,6 +198,33 @@ export function McpServersSection() {
       busyServerKey.set(undefined);
     }
   }
+
+  function closeLogin() {
+    oauthTarget.set(undefined);
+    loginMutation.reset();
+    oauthCallback.set("");
+  }
+
+  function loginSucceeded(target: McpServerView) {
+    closeLogin();
+    actionBanner.set({
+      tone: "green",
+      text: `${target.server} · ${uiText("mcpSignedIn")}`,
+    });
+  }
+
+  // The browser callback can consume the pending login without a manual submission.
+  effect(() => {
+    const target = oauthTarget();
+    if (!target || !oauthPending()) return;
+    const key = mcpServerKey(target);
+    if (
+      liveServers().some(
+        (s) => s.auth === "signed_in" && mcpServerKey(s) === key,
+      )
+    )
+      loginSucceeded(target);
+  });
 
   async function finishLogin() {
     const target = oauthTarget();
@@ -215,15 +240,10 @@ export function McpServersSection() {
         pendingId: pending.pendingId,
         callbackUrl,
       });
-      oauthTarget.set(undefined);
-      oauthPending.set(undefined);
-      oauthCallback.set("");
-      actionBanner.set({
-        tone: "green",
-        text: `${target.server} · ${uiText("mcpSignedIn")}`,
-      });
+      if (oauthPending() === pending) loginSucceeded(target);
     } catch (cause) {
-      actionBanner.set({ tone: "red", text: problemText(cause) });
+      if (oauthPending() === pending)
+        actionBanner.set({ tone: "red", text: problemText(cause) });
     } finally {
       busyKind.set("");
       busyServerKey.set(undefined);
@@ -620,7 +640,7 @@ export function McpServersSection() {
               each group is a collapsed summary until opened — a group needing a person
               (an error, or a sign-in waiting) opened itself and stays open. */}
           <Each of={liveGroups()} key={(group) => group.agentId}>
-            {(group, groupIdx) => {
+            {(group) => {
               const openNow = () => openGroups()[group().agentId] ?? false;
               const toggle = () =>
                 openGroups.update((prev) => ({
@@ -632,7 +652,8 @@ export function McpServersSection() {
                   testID={`next-mcp-agent-group:${group().agentId}`}
                   style={{
                     gap: space[8],
-                    paddingTop: groupIdx() > 0 ? space[12] : 0,
+                    paddingHorizontal: space[12],
+                    paddingVertical: space[8],
                   }}
                 >
                   <View
@@ -992,19 +1013,13 @@ export function McpServersSection() {
             subtitle={uiText("mcpSignInHint")}
             width={oauthModalWidth}
             dismissible={!busyKind()}
-            onClose={() => {
-              oauthTarget.set(undefined);
-              oauthPending.set(undefined);
-            }}
+            onClose={closeLogin}
             footer={
               <>
                 <SetButton
                   label={uiText("cancel")}
                   disabled={Boolean(busyKind())}
-                  onPress={() => {
-                    oauthTarget.set(undefined);
-                    oauthPending.set(undefined);
-                  }}
+                  onPress={closeLogin}
                 />
                 <SetButton
                   testID="next-mcp-complete-login-btn"

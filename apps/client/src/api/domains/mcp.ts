@@ -73,12 +73,15 @@ export const mcpApi = {
         errorPolicy: "global" as const,
       }),
 
-    completeLogin: (transport: ApiTransport) =>
+    completeLogin: (
+      transport: ApiTransport,
+      errorPolicy: ErrorPolicy = "global",
+    ) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: McpArgs["completeLogin"]) =>
           transport.trpc.mcp.completeLogin.mutate(vars),
         invalidates: [queryKeys.mcp.serversAll()],
-        errorPolicy: "global" as const,
+        errorPolicy,
       }),
 
     reconnect: (transport: ApiTransport) =>

@@ -72,7 +72,7 @@ export class FileSessionStore implements SessionStore {
   private readonly storageOptions: FileSessionStoreOptions["storage"];
   private readonly fallbackCwd: string;
   /** Journals this store opened, so it can close them rather than leaving them to the collector. */
-  private readonly openStorages = new Map<string, StorageService>();
+  private readonly openStorages = new Map<string, Promise<StorageService>>();
   private closed = false;
 
   constructor(options: FileSessionStoreOptions) {
@@ -90,9 +90,7 @@ export class FileSessionStore implements SessionStore {
     // already there is an error, not a silent overwrite of someone's history.
     await mkdir(directory);
     await this.writeMeta(directory, meta);
-    const storage = await this.openStorage(directory, meta.id);
-    this.openStorages.set(meta.id, storage);
-    return { meta, storage };
+    return { meta, storage: await this.openStorage(directory, meta.id) };
   }
 
   async open(id: string): Promise<StoredSession | undefined> {
@@ -102,13 +100,7 @@ export class FileSessionStore implements SessionStore {
     if ((await stat(directory).catch(() => undefined)) === undefined)
       return undefined;
     const meta = await this.metaFor(directory, id);
-    // One journal per session per store: opening it twice would mean two
-    // independent replays of the same file and two handles nobody closes.
-    const existing = this.openStorages.get(id);
-    if (existing !== undefined) return { meta, storage: existing };
-    const storage = await this.openStorage(directory, id);
-    this.openStorages.set(id, storage);
-    return { meta, storage };
+    return { meta, storage: await this.openStorage(directory, id) };
   }
 
   async list(): Promise<SessionListing[]> {
@@ -154,7 +146,7 @@ export class FileSessionStore implements SessionStore {
     if (before === undefined) return false;
     // Close the journal before deleting the directory under it: an open handle to
     // a removed file is a leak the runtime reports as an error later, far from here.
-    await this.openStorages.get(id)?.close();
+    await (await this.openStorages.get(id))?.close();
     this.openStorages.delete(id);
     await rm(directory, { recursive: true, force: true });
     return true;
@@ -164,7 +156,7 @@ export class FileSessionStore implements SessionStore {
     this.closed = true;
     const open = [...this.openStorages.values()];
     this.openStorages.clear();
-    for (const storage of open) await storage.close();
+    await Promise.all(open.map(async (storage) => (await storage).close()));
   }
 
   /**
@@ -194,15 +186,20 @@ export class FileSessionStore implements SessionStore {
     }
   }
 
-  /** A journal for one session's directory, replayed and ready to write. */
-  private async openStorage(
-    directory: string,
-    id: string,
-  ): Promise<StorageService> {
-    const storage = await JsonlStorage.open(join(directory, JOURNAL_FILE), {
+  /** Register the replay before yielding so concurrent readers and shutdown share it. */
+  private openStorage(directory: string, id: string): Promise<StorageService> {
+    // Metadata I/O may have raced close().
+    this.assertOpen();
+    const existing = this.openStorages.get(id);
+    if (existing) return existing;
+    const storage = JsonlStorage.open(join(directory, JOURNAL_FILE), {
       ...this.storageOptions,
       warn: (message: string) => this.warn(`[eta-server] ${id}: ${message}`),
+    }).catch((error: unknown) => {
+      this.openStorages.delete(id);
+      throw error;
     });
+    this.openStorages.set(id, storage);
     return storage;
   }
 

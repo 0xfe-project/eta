@@ -20,6 +20,7 @@ bun run --cwd apps/client test test/mcp-servers.test.tsx
 ```
 
 - Add/edit/delete an MCP server, verify exact JSON in `$HOME/.eta/mcp.json` (or `<project>/.mcp.json`), and reload to confirm read-back.
+- Open Captain before configuring any MCP server. Save the first server, finish OAuth if required, and load its tools in the same local session without reconnecting. Project entries must stay scoped to that project.
 - Switch `web_search` modes and edit private-network allowlist entries; verify `config.json` writes plus invalid-entry error banners.
 - Rename a machine or update `maxActiveRuns`, then verify the `machine` row in `eta.sqlite`.
 

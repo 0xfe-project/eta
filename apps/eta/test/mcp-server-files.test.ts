@@ -211,6 +211,59 @@ describe("mcp.deleteServer", () => {
   });
 });
 
+it("loads the first saved MCP server in an existing Captain session without reconnecting", async () => {
+  const cwd = await tempDir("eta-mcp-live-");
+  const { mcp, home } = await service({
+    projectDirectory: () => ({ path: cwd }),
+  });
+  const open = (dir: string) =>
+    mcp.host.sessionMcp({
+      id: dir,
+      createdAt: 0,
+      cwd: dir,
+      agentId: "a1",
+    } as never);
+  const captain = open(cwd);
+  const other = open(home);
+  try {
+    expect(captain.sink.servers()).toEqual([]);
+    const entry = {
+      name: "ones",
+      command: "bun",
+      args: [
+        fileURLToPath(
+          new URL(
+            "../../../packages/eta-mcp/test/fixtures/stdio-server.ts",
+            import.meta.url,
+          ),
+        ),
+      ],
+      env: {
+        FAKE_MCP: JSON.stringify({
+          tools: [{ name: "get_issue", description: "Read issue" }],
+        }),
+      },
+    };
+    mcp.saveServer(GLOBAL, entry);
+    await vi.waitFor(() => {
+      expect(captain.sink.search("get_issue")).toMatchObject([
+        { server: "ones", tool: { name: "get_issue" } },
+      ]);
+    });
+    expect(await captain.sink.load("ones")).toMatchObject([
+      { name: "get_issue" },
+    ]);
+    mcp.saveServer(project(), { ...entry, name: "local" });
+    mcp.deleteServer(GLOBAL, "ones");
+    expect(captain.sink.servers().map((s) => s.name)).toEqual(["local"]);
+    expect(other.sink.servers()).toEqual([]);
+  } finally {
+    captain.dispose?.();
+    other.dispose?.();
+    await mcp.close();
+  }
+});
+
 describe("a saved server, in a new session", () => {
   it("starts the command the form wrote and answers a tools list; the project's file overrides the global one", async () => {
     const projectDir = await tempDir("eta-mcp-files-project-");

@@ -157,9 +157,10 @@ describe("a run that does not stop when told to", () => {
     await stop(w, group.id, first.replies[0]!.id);
     await w.settled(group.id, first.replies[0]!.id);
 
-    // The old run ends a moment later, as a slow one does; the next message is answered.
+    // Release only after the next message is accepted. A timer here races the
+    // host's grace deadline when a loaded runner resumes both timers together.
     const second = await w.send(group.id, "are you there?");
-    setTimeout(() => late.open(), 100);
+    late.open();
     const answered = await w.settled(group.id, second.replies[0]!.id);
     expect(answered).toMatchObject({ status: "done", text: "answer 1" });
     expect(w.row(group.id, first.replies[0]!.id)?.status).toBe("stopped");

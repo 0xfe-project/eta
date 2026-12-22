@@ -22,7 +22,7 @@ import type {
   TraceDetail,
 } from "@eta/client-contracts";
 import type { ElementPickerController } from "../../src/shared/element-picker-context";
-import { mount, signal } from "nsh";
+import { mount, signal, Storage } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextSettingsPage } from "../../src/next/pages/settings";
 import { Host } from "../../src/services/host";
@@ -210,6 +210,15 @@ function Stack5Fixture() {
       overrides: null,
     },
   ];
+
+  function signInMcp() {
+    mcpLiveServers = mcpLiveServers.map((s) =>
+      s.server === "linear-oauth"
+        ? { ...s, auth: "signed_in", state: "connected", toolCount: 8 }
+        : s,
+    );
+    syncAll();
+  }
 
   const diagStatus: DiagnosticsStatus = {
     errors: 1,
@@ -643,18 +652,16 @@ function Stack5Fixture() {
       return { path: "~/.eta/mcp.json", servers: mcpFileServers };
     }
     if (target === "mcp" && action === "login") {
+      if ((await Storage.getItem("browserLogin")) === "automatic") signInMcp();
       return {
         pendingId: "mcp-pending-linear",
         authorizationUrl: "https://linear.app/oauth/authorize?client_id=eta",
       };
     }
     if (target === "mcp" && action === "completeLogin") {
-      mcpLiveServers = mcpLiveServers.map((s) =>
-        s.server === "linear-oauth"
-          ? { ...s, auth: "signed_in", state: "connected", toolCount: 8 }
-          : s,
-      );
-      syncAll();
+      signInMcp();
+      if ((await Storage.getItem("browserLogin")) === "race")
+        throw new Error("No pending login with that id");
       return { ok: true };
     }
     if (target === "mcp" && action === "logout") {
