@@ -21,6 +21,20 @@ const calls = (app: App, op: string) =>
     .split(" ")
     .filter((entry) => entry === op).length;
 
+const argsOf = (app: App, op: string) =>
+  line(app, "sent:")
+    .slice("sent: ".length)
+    .split(" ;; ")
+    .filter((entry) => entry.startsWith(`${op} `))
+    .map((entry) => JSON.parse(entry.slice(op.length + 1)));
+
+const row = (app: App) => line(app, "row:").slice("row: ".length);
+
+const becomes = async (app: App, expected: string) => {
+  await app.waitUntil(() => row(app).startsWith(expected));
+  expect(row(app).startsWith(expected)).toBe(true);
+};
+
 const sent = async (app: App, op: string, count: number) => {
   await app.waitUntil(() => calls(app, op) === count);
   expect(calls(app, op)).toBe(count);
@@ -68,14 +82,195 @@ test("legacy detail: one lock spans the task's operations", async () => {
   await sent(app, "tasks.removeDependency", 2);
 });
 
+test("legacy detail: waiting for another task adds it, then lifts the cancelled ones one by one, under the page's lock", async () => {
+  const app = await start("stuck");
+  await app.press("label:Wait for another task…");
+  await app.press("label:#4 Another");
+  await sent(app, "tasks.addDependency", 1);
+  expect(argsOf(app, "tasks.addDependency")).toEqual([
+    { taskId: "t1", dependsOn: "t4" },
+  ]);
+  expect(calls(app, "tasks.removeDependency")).toBe(0);
+  await app.keyboard.press("f8");
+  await sent(app, "tasks.removeDependency", 1);
+  await app.keyboard.press("f9");
+  await banner(app);
+  expect(calls(app, "tasks.removeDependency")).toBe(1);
+  expect(argsOf(app, "tasks.removeDependency")).toEqual([
+    { taskId: "t1", dependsOn: "t2" },
+  ]);
+  expect(app.shows("label:#4 Another")).toBe(true);
+
+  await app.press("label:#4 Another");
+  await app.keyboard.press("f8");
+  await app.keyboard.press("f8");
+  await app.keyboard.press("f8");
+  await app.waitUntil(() => !app.shows("label:#4 Another"));
+  expect(argsOf(app, "tasks.removeDependency").slice(1)).toEqual([
+    { taskId: "t1", dependsOn: "t2" },
+    { taskId: "t1", dependsOn: "t3" },
+  ]);
+});
+
+test("legacy detail: starting now in flight holds back the rail's own removal", async () => {
+  const app = await start("stuck");
+  await app.press("label:Don’t wait, start now");
+  await sent(app, "tasks.removeDependency", 1);
+  await app.press("label:Remove prerequisite #3");
+  await app.press("label:resolve");
+  await sent(app, "tasks.removeDependency", 2);
+  expect(argsOf(app, "tasks.removeDependency")).toEqual([
+    { taskId: "t1", dependsOn: "t2" },
+    { taskId: "t1", dependsOn: "t3" },
+  ]);
+});
+
+test("legacy detail: stopping and archiving waits for the host and holds the page's other buttons", async () => {
+  const app = await start("running");
+  await app.press("label:Task actions");
+  await app.press("label:Archive");
+  await app.press("role:button >> text:Stop and archive");
+  await sent(app, "tasks.archive", 1);
+  expect(argsOf(app, "tasks.archive")).toEqual([
+    { taskId: "t1", stopRuns: true },
+  ]);
+  expect(row(app).split("|")[2]).toBe("listed");
+  await app.keyboard.press("escape");
+  await app.press("label:Remove prerequisite #2");
+  expect(calls(app, "tasks.removeDependency")).toBe(0);
+  await app.press("label:resolve");
+  await app.waitUntil(() => !app.shows("label:Task actions"));
+});
+
+test("legacy board: a move asks first, sends nothing when refused, and lands at once when confirmed", async () => {
+  const app = await start("board-legacy");
+  const drag = async () => {
+    const card = app.layout("label:Submit task")!;
+    const column = app.layout("label:In progress")!;
+    await app.drag("label:Submit task", {
+      x: column.x + column.width / 2 - (card.x + card.width / 2),
+      y: column.y + 80 - (card.y + card.height / 2),
+    });
+  };
+  await drag();
+  await app.waitFor("label:Cancel");
+  await app.press("label:Cancel");
+  await app.waitUntil(() => !app.shows("label:Cancel"));
+  expect(calls(app, "tasks.update")).toBe(0);
+
+  await drag();
+  await app.waitFor("label:Cancel");
+  await app.press("label:Move");
+  await sent(app, "tasks.update", 1);
+  expect(argsOf(app, "tasks.update")).toEqual([
+    { taskId: "t1", status: "in_progress", start: true },
+  ]);
+  await becomes(app, "in_progress|");
+});
+
+test("next board: a dragged card moves only once the host says so", async () => {
+  const app = await start("board-next");
+  await app.press("id:next-tasks-display-btn");
+  await app.press("id:next-display-view-board");
+  await app.press("id:next-tasks-display-btn");
+  await app.waitFor("id:next-tasks-board");
+  const card =
+    app.layout("id:next-board-card-task-t1") ??
+    app.layout("id:next-board-card-t1")!;
+  const column = app.layout("id:next-board-col-in_progress")!;
+  await app.drag("id:next-board-card-t1", {
+    x: column.x + column.width / 2 - (card.x + card.width / 2),
+    y: column.y + column.height / 2 - (card.y + card.height / 2),
+  });
+  await sent(app, "tasks.update", 1);
+  expect(row(app).startsWith("todo|")).toBe(true);
+});
+
+test("next detail: status and title show at once, the description when the host has it", async () => {
+  const app = await start("detail-next");
+  await app.press("id:next-modal-status-btn");
+  await app.press("id:next-modal-status-in_progress");
+  await sent(app, "tasks.update", 1);
+  await becomes(app, "in_progress|");
+  await app.press("label:resolve");
+
+  await app.press("id:next-modal-edit-title-btn");
+  await app.clear("id:next-modal-title-input");
+  await app.type("id:next-modal-title-input", "Renamed");
+  await app.press("id:next-modal-title-save");
+  await sent(app, "tasks.update", 2);
+  await app.waitUntil(() => row(app).split("|")[1] === "Renamed");
+  await app.press("label:resolve");
+
+  await app.press("id:next-modal-edit-desc-btn");
+  await app.clear("id:next-modal-desc-input");
+  await app.type("id:next-modal-desc-input", "Rewritten");
+  await app.press("id:next-modal-desc-save");
+  await sent(app, "tasks.update", 3);
+  expect(row(app).split("|")[3]).toBe("Body");
+});
+
+test("next pane: a status shows at once", async () => {
+  const app = await start("pane-next");
+  await app.press("id:next-task-detail-status-btn");
+  await app.press("id:next-pane-status-in_progress");
+  await sent(app, "tasks.update", 1);
+  await becomes(app, "in_progress|");
+});
+
+test("next detail: rerun asks and then reruns", async () => {
+  const app = await start("detail-next");
+  await app.press("id:next-modal-rerun");
+  await app.press("id:next-task-run-confirm-submit");
+  await sent(app, "tasks.rerun", 1);
+  expect(argsOf(app, "tasks.rerun")).toEqual([{ taskId: "t1" }]);
+});
+
+test("next detail: stopping and archiving takes the row out at once", async () => {
+  const app = await start("running-next");
+  await app.press("id:next-modal-archive");
+  await app.press("id:next-modal-archive-confirm-btn");
+  await sent(app, "tasks.archive", 1);
+  expect(argsOf(app, "tasks.archive")).toEqual([
+    { taskId: "t1", stopRuns: true },
+  ]);
+  await app.waitUntil(() => row(app).split("|")[2] === "archived");
+});
+
+test("next plan: a dragged wait points the right way, and a second press keeps the dialog open", async () => {
+  const app = await start("plan");
+  const from = app.layout("id:next-plan-handle-t2")!;
+  const to = app.layout("id:next-plan-node-t3")!;
+  await app.drag("id:next-plan-handle-t2", {
+    x: to.x + to.width / 2 - (from.x + from.width / 2),
+    y: to.y + to.height / 2 - (from.y + from.height / 2),
+  });
+  await sent(app, "tasks.addDependency", 1);
+  expect(argsOf(app, "tasks.addDependency")).toEqual([
+    { taskId: "t3", dependsOn: "t2" },
+  ]);
+  await app.press("label:resolve");
+
+  await app.press("id:next-plan-handle-t2");
+  await app.press("id:next-plan-dep-candidate-t3");
+  await app.press("id:next-plan-dep-candidate-t3");
+  await sent(app, "tasks.addDependency", 2);
+  expect(app.shows("id:next-plan-add-dep-modal")).toBe(true);
+  await app.keyboard.press("f8");
+  await app.waitUntil(() => !app.shows("id:next-plan-add-dep-modal"));
+});
+
 test("next edit modal: one save at a time, a refusal shows in the banner", async () => {
   const app = await start("edit");
+  await app.clear("id:next-task-edit-title");
+  await app.type("id:next-task-edit-title", "Renamed");
   await app.press("id:next-task-edit-save");
   expect(await app.enabled("id:next-task-edit-save")).toBe(false);
   await app.submit("id:next-task-edit-title");
   await sent(app, "tasks.update", 1);
   expect(line(app, "events:")).toBe("events: ");
   expect(app.shows("id:next-task-edit-modal")).toBe(true);
+  expect(row(app).split("|")[1]).toBe("Submit task");
   await app.press("label:refuse");
   await banner(app);
   await app.waitFor("text:events: saved");
@@ -134,6 +329,11 @@ test("next stop: each run stops on its own and only once while in flight", async
   await sent(app, "tasks.interrupt", 3);
 });
 
+const closed = {
+  "detail-legacy": "label:Task actions",
+  "detail-next": "id:next-modal-archive",
+};
+
 const archive = {
   "detail-legacy": async (app: App) => {
     await app.press("label:Task actions");
@@ -151,6 +351,8 @@ for (const view of ["detail-legacy", "detail-next"] as const) {
     const app = await start(view);
     await archive[view](app);
     await sent(app, "tasks.archive", 1);
+    await app.waitUntil(() => row(app).split("|")[2] === "archived");
+    expect(app.shows(closed[view])).toBe(false);
     await app.waitFor("label:Undo");
     await app.press("label:Undo");
     expect(calls(app, "tasks.unarchive")).toBe(0);
@@ -168,7 +370,11 @@ for (const view of ["detail-legacy", "detail-next"] as const) {
     await app.press("label:refuse");
     await app.waitFor("text:Could not archive the task");
     expect(line(app, "banner:")).toBe("banner: ");
+    expect(app.shows(closed[view])).toBe(false);
+    await app.waitUntil(() => row(app).split("|")[2] === "listed");
+    await app.press("label:Undo");
     await app.press("label:Retry");
     await sent(app, "tasks.archive", 2);
+    expect(calls(app, "tasks.unarchive")).toBe(0);
   });
 }

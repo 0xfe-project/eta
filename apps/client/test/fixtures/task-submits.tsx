@@ -1,9 +1,10 @@
 import type { BoardTaskDetail, BoardTaskView } from "@eta/client-contracts";
 import { WireError } from "@eta/client-contracts/wire";
-import { mount, Overlay, signal, Text, View } from "nsh";
+import { keymap, mount, Overlay, signal, Text, View } from "nsh";
 import { EtaQueryProvider } from "../../src/api/eta-query";
 import { Button } from "../../src/components";
 import { NotificationHost } from "../../src/components/notifications";
+import { NextTaskDetailPane } from "../../src/next/pages/tasks/task-detail-pane";
 import { CreateTaskModal } from "../../src/next/pages/tasks/create-task-modal";
 import {
   NextTaskDeleteModal,
@@ -11,9 +12,14 @@ import {
 } from "../../src/next/pages/tasks/task-action-modals";
 import { NextTaskDetailModal } from "../../src/next/pages/tasks/task-detail-modal";
 import { NextTaskReturnModal } from "../../src/next/pages/tasks/task-return-modal";
+import { NextTaskRunConfirm } from "../../src/next/pages/tasks/task-run-confirm";
 import { NextTaskLiveRunStrip } from "../../src/next/pages/tasks/task-run-process";
+import { NextTasksPage } from "../../src/next/pages/tasks/tasks-page";
+import { NextTasksPlanBoard } from "../../src/next/pages/tasks/tasks-plan";
 import { NewTask } from "../../src/pages/tasks/new-task";
+import { TaskRunConfirm } from "../../src/pages/tasks/run-confirm";
 import { TaskDetail } from "../../src/pages/tasks/task-detail";
+import { Tasks } from "../../src/pages/tasks/tasks";
 import { createHost, Host } from "../../src/services/host";
 import { activeToasts } from "../../src/shared/toast-store";
 
@@ -72,6 +78,62 @@ const liveTask = {
 
 const listed = detail as unknown as BoardTaskView;
 
+const cancelled = (number: number) => ({
+  ...edge(number),
+  status: "cancelled" as const,
+  state: "cancelled" as const,
+});
+
+const other = (number: number, title: string) =>
+  ({
+    ...detail,
+    id: `t${number}`,
+    number,
+    title,
+    dependsOn: [],
+  }) as unknown as BoardTaskView;
+
+const stuck = {
+  ...detail,
+  status: "blocked",
+  dependsOn: [cancelled(2), cancelled(3)],
+  waitingOn: [cancelled(2), cancelled(3)],
+} as unknown as BoardTaskDetail;
+
+const running = {
+  ...liveTask,
+  runStatus: "running",
+} as unknown as BoardTaskDetail;
+
+/** The task as each view starts with it, and the tasks listed beside it. */
+const scenes: Record<
+  string,
+  { task: BoardTaskDetail; others?: BoardTaskView[] }
+> = {
+  stuck: { task: stuck, others: [other(4, "Another")] },
+  running: { task: running },
+  "running-next": { task: running },
+  plan: {
+    task: { ...detail, dependsOn: [] } as unknown as BoardTaskDetail,
+    others: [
+      {
+        ...other(2, "Second"),
+        dependsOn: [edge(1)],
+      } as unknown as BoardTaskView,
+      {
+        ...other(3, "Third"),
+        dependsOn: [edge(1)],
+      } as unknown as BoardTaskView,
+    ],
+  },
+};
+
+const viewOf: Record<string, string> = {
+  stuck: "detail-legacy",
+  running: "detail-legacy",
+  "running-next": "detail-next",
+};
+
 const section = (sections: Record<string, unknown>) => ({
   version: 1,
   revisions: {},
@@ -98,14 +160,32 @@ function Fixture() {
   }));
 
   const calls = signal<string[]>([]);
+  const sentArgs = signal<string[]>([]);
+  const askMoves = signal(false);
+  const can = host.can;
+  host.can = (name: string) =>
+    name === "tasks.moveAnswer" ? askMoves() : can(name);
   const events = signal<string[]>([]);
   const waiting: {
     action: string;
     resolve: (value: unknown) => void;
     reject: (error: unknown) => void;
   }[] = [];
-  host.call = (<T,>(target: string, action: string) => {
+  host.call = (<T,>(target: string, action: string, args?: unknown) => {
     calls.update((all) => [...all, `${target}.${action}`]);
+    sentArgs.update((all) => [
+      ...all,
+      `${target}.${action} ${JSON.stringify(args)}`,
+    ]);
+    if (action === "moveAnswer")
+      return Promise.resolve({
+        answer: {
+          ambiguous: true,
+          stopsRuns: false,
+          choices: ["start"],
+          causes: ["run_would_start"],
+        },
+      } as T);
     return new Promise<T>((resolve, reject) => {
       waiting.push({
         action,
@@ -123,8 +203,33 @@ function Fixture() {
   const show = (next: string) => {
     controls.set(false);
     open.set(true);
-    view.set(next);
+    const scene = scenes[next];
+    if (scene)
+      host.state.update((state) => ({
+        ...state,
+        targets: {
+          ...state.targets,
+          tasks: section({
+            list: [scene.task, ...(scene.others ?? [])],
+          }),
+          "tasks.t1": section({ task: scene.task, activity: [] }),
+        },
+      }));
+    askMoves.set(next === "board-legacy");
+    view.set(viewOf[next] ?? next);
     setTimeout(() => controls.set(true), 300);
+  };
+
+  const row = () => {
+    const task = host.section<BoardTaskDetail>("tasks.t1", "task");
+    return task
+      ? [
+          task.status,
+          task.title,
+          task.archivedAt ? "archived" : "listed",
+          task.description,
+        ].join("|")
+      : "";
   };
 
   function settle(ok: boolean) {
@@ -138,6 +243,10 @@ function Fixture() {
       next.action === "create" ? { tasks: [{ id: "made" }] } : { task: detail },
     );
   }
+
+  // The same two answers as keys, for where a dialog opened since covers the buttons.
+  keymap.bind("f8", () => settle(true), { when: "always" });
+  keymap.bind("f9", () => settle(false), { when: "always" });
 
   return (
     <Host.Provider value={host}>
@@ -153,6 +262,13 @@ function Fixture() {
               "delete",
               "return",
               "runs",
+              "stuck",
+              "running",
+              "running-next",
+              "pane-next",
+              "board-legacy",
+              "board-next",
+              "plan",
             ].map((name) => (
               <Button label={`show ${name}`} onPress={() => show(name)} />
             ))}
@@ -163,6 +279,8 @@ function Fixture() {
             .map((toast) => toast.title)
             .join("|")}`}</Text>
           <Text>{`events: ${events().join(" ")}`}</Text>
+          <Text>{`row: ${row()}`}</Text>
+          <Text>{`sent: ${sentArgs().join(" ;; ")}`}</Text>
           <View style={{ flex: 1, minHeight: 0 }}>
             <If when={view() === "new-legacy" && open()}>
               <NewTask
@@ -220,6 +338,34 @@ function Fixture() {
                 onClose={() => open.set(false)}
                 onSubmitted={() => note("returned")}
               />
+            </If>
+            <If when={view() === "pane-next"}>
+              <NextTaskDetailPane
+                taskId="t1"
+                isBoard={false}
+                onClose={() => {}}
+                onOpenInChat={() => {}}
+                onOpenModal={() => {}}
+              />
+            </If>
+            <If when={view() === "board-legacy"}>
+              <Tasks layout="desktop" onOpen={() => {}} onCreate={() => {}} />
+              <TaskRunConfirm layout="desktop" />
+            </If>
+            <If when={view() === "board-next"}>
+              <NextTasksPage onOpenTaskInChat={() => {}} />
+            </If>
+            <If when={view() === "plan"}>
+              <NextTasksPlanBoard
+                tasks={host.tasks()}
+                selectedTaskId=""
+                onSelectTask={() => {}}
+                onCreateSubtask={() => {}}
+                onAddStep={() => {}}
+              />
+            </If>
+            <If when={view() === "detail-next"}>
+              <NextTaskRunConfirm />
             </If>
             <If when={view() === "runs"}>
               <NextTaskLiveRunStrip task={liveTask} executorName="Ada" />
