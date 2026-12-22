@@ -1,7 +1,8 @@
 import { signal, View } from "nsh";
+import { diagnosticsApi } from "../../../api/domains/diagnostics";
+import { queryErrorText } from "../../../api/eta-query";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
-import { problemText } from "../../../services/problem-text";
 import { ElementPicking } from "../../../shared/element-picker-context";
 import { space } from "../../../shared/tokens";
 import { Modal, NextText } from "../../ui";
@@ -19,25 +20,23 @@ const clearModalWidth = 440;
  * Diagnostics Tools tab: Element Picker toggle and host log/run cleanup.
  */
 export function ToolsTab(props: { onCleared: () => void }) {
-  const host = useHost();
   const picker = ElementPicking();
   const clearing = signal(false);
-  const busy = signal(false);
-  const clearError = signal<string | undefined>(undefined);
+  const clear = useSubmit(diagnosticsApi.mutations.clear, {
+    errorPolicy: "inline",
+  });
+  const clearError = () => queryErrorText(clear.error());
 
-  const confirmClear = async () => {
-    busy.set(true);
-    clearError.set(undefined);
-    try {
-      await host.call("diagnostics", "clear", {});
-      clearing.set(false);
-      props.onCleared();
-    } catch (err) {
-      clearError.set(problemText(err));
-    } finally {
-      busy.set(false);
-    }
-  };
+  const confirmClear = () =>
+    void clear.run(
+      {},
+      {
+        onSuccess: () => {
+          clearing.set(false);
+          props.onCleared();
+        },
+      },
+    );
 
   return (
     <View testID="next-diagnostics-tab-tools" style={{ gap: space[20] }}>
@@ -77,7 +76,7 @@ export function ToolsTab(props: { onCleared: () => void }) {
               label={uiText("diagnosticsClear")}
               tone="danger"
               onPress={() => {
-                clearError.set(undefined);
+                clear.clearError();
                 clearing.set(true);
               }}
             />
@@ -101,8 +100,8 @@ export function ToolsTab(props: { onCleared: () => void }) {
                 testID="next-diagnostics-clear-confirm-btn"
                 label={uiText("diagnosticsClearConfirm")}
                 tone="danger"
-                busy={busy()}
-                onPress={() => void confirmClear()}
+                busy={clear.pending()}
+                onPress={confirmClear}
               />
             </>
           }
