@@ -1,5 +1,9 @@
-import type { MachineResults, MachineView } from "@eta/client-contracts";
-import { cleanup, signal, View } from "nsh";
+import type { MachineView } from "@eta/client-contracts";
+import { signal, View } from "nsh";
+import { machinesApi } from "../../../api/domains/machines";
+import { queryErrorText } from "../../../api/eta-query";
+import { useRead } from "../../../api/use-read";
+import { useSubmit } from "../../../api/use-submit";
 import {
   Button,
   colors,
@@ -12,8 +16,6 @@ import {
 import { FieldDialog } from "../../../components/field-dialog";
 import { space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
-import { problemText } from "../../../services/problem-text";
 import { validateMaxActiveRuns } from "../../../shared/settings-builders";
 
 /** Maximum height of the scrollable preview summary inside the remove-machine confirmation modal. */
@@ -24,21 +26,17 @@ export function RenameMachine(props: {
   phone: boolean;
   onClose: () => void;
 }) {
-  const host = useHost();
   const name = signal(props.item.name);
-  const busy = signal(false);
+  const submit = useSubmit(machinesApi.mutations.rename, {
+    errorPolicy: "banner",
+  });
   const valid = () => !!name().trim() && name().trim() !== props.item.name;
-  async function save() {
-    if (busy() || !valid()) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("machines", "rename", {
-        machineId: props.item.id,
-        name: name().trim(),
-      }),
+  function save() {
+    if (!valid()) return;
+    void submit.run(
+      { machineId: props.item.id, name: name().trim() },
+      { onSuccess: () => props.onClose() },
     );
-    busy.set(false);
-    if (result !== undefined) props.onClose();
   }
   return (
     <FieldDialog
@@ -46,10 +44,10 @@ export function RenameMachine(props: {
       label={uiText("machineName")}
       value={name()}
       phone={props.phone}
-      busy={busy()}
+      busy={submit.pending()}
       valid={valid()}
       onChange={name.set}
-      onSave={() => void save()}
+      onSave={save}
       onClose={props.onClose}
     />
   );
@@ -60,27 +58,22 @@ export function MachineRunsLimit(props: {
   phone: boolean;
   onClose: () => void;
 }) {
-  const host = useHost();
   const limit = signal(String(props.item.maxActiveRuns));
-  const busy = signal(false);
+  const submit = useSubmit(machinesApi.mutations.setMaxActiveRuns, {
+    errorPolicy: "banner",
+  });
   const parsedLimit = () => validateMaxActiveRuns(limit());
   const valid = () => {
     const value = parsedLimit();
     return value !== undefined && value !== props.item.maxActiveRuns;
   };
-  async function save() {
+  function save() {
     const value = parsedLimit();
-    if (busy() || value === undefined || value === props.item.maxActiveRuns)
-      return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("machines", "setMaxActiveRuns", {
-        machineId: props.item.id,
-        maxActiveRuns: value,
-      }),
+    if (value === undefined || value === props.item.maxActiveRuns) return;
+    void submit.run(
+      { machineId: props.item.id, maxActiveRuns: value },
+      { onSuccess: () => props.onClose() },
     );
-    busy.set(false);
-    if (result !== undefined) props.onClose();
   }
   return (
     <FieldDialog
@@ -88,7 +81,7 @@ export function MachineRunsLimit(props: {
       label={uiText("maximumTaskRuns")}
       value={limit()}
       phone={props.phone}
-      busy={busy()}
+      busy={submit.pending()}
       valid={valid()}
       description={
         <If when={props.phone}>
@@ -98,7 +91,7 @@ export function MachineRunsLimit(props: {
         </If>
       }
       onChange={limit.set}
-      onSave={() => void save()}
+      onSave={save}
       onClose={props.onClose}
     />
   );
@@ -111,39 +104,20 @@ export function RemoveMachine(props: {
   onClose: () => void;
   onRemoved?: () => void;
 }) {
-  const host = useHost();
   const c = colors();
-  const busy = signal(false);
-  const loading = signal(true);
-  const error = signal<string | undefined>(undefined);
-  const preview = signal<MachineResults["removePreview"] | undefined>(
-    undefined,
-  );
-
-  let alive = true;
-  cleanup(() => {
-    alive = false;
+  const submit = useSubmit(machinesApi.mutations.remove, {
+    errorPolicy: "banner",
   });
-
-  void host
-    .call<MachineResults["removePreview"]>("machines", "removePreview", {
-      machineId: props.item.id,
-    })
-    .then(
-      (result) => {
-        if (!alive) return;
-        preview.set(result);
-        loading.set(false);
-      },
-      (failure: unknown) => {
-        if (!alive) return;
-        error.set(problemText(failure));
-        loading.set(false);
-      },
-    );
+  const busy = () => submit.pending();
+  const preview = useRead(machinesApi.queries.removePreview, {
+    errorPolicy: "inline",
+    vars: () => ({ machineId: props.item.id }),
+  });
+  const loading = preview.loading;
+  const error = () => queryErrorText(preview.error());
 
   const hasDependents = () => {
-    const p = preview();
+    const p = preview.data();
     if (!p) return false;
     return (
       p.agents.length > 0 ||
@@ -154,17 +128,17 @@ export function RemoveMachine(props: {
     );
   };
 
-  async function remove() {
-    if (busy() || loading() || error()) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("machines", "remove", { machineId: props.item.id }),
+  function remove() {
+    if (loading() || error()) return;
+    void submit.run(
+      { machineId: props.item.id },
+      {
+        onSuccess: () => {
+          props.onClose();
+          props.onRemoved?.();
+        },
+      },
     );
-    busy.set(false);
-    if (result !== undefined) {
-      props.onClose();
-      props.onRemoved?.();
-    }
   }
 
   return (
@@ -196,7 +170,7 @@ export function RemoveMachine(props: {
           )}
         </If>
         <If when={!loading() && !error()}>
-          <If when={preview()}>
+          <If when={preview.data()}>
             {(data) => (
               <If
                 when={hasDependents()}
@@ -318,7 +292,7 @@ export function RemoveMachine(props: {
             tone="danger"
             busy={busy()}
             disabled={busy() || loading() || !!error()}
-            onPress={() => void remove()}
+            onPress={remove}
           />
         </View>
       </View>
