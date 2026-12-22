@@ -6,7 +6,7 @@ type Skin = "legacy" | "next";
 const start = async (
   skin: Skin,
   before: string[] = [],
-  modules: Record<string, unknown> = {},
+  modules: NonNullable<Parameters<typeof open>[1]>["modules"] = {},
 ) => {
   const app = await open("./fixtures/data-submits.tsx", {
     width: 1280,
@@ -566,16 +566,22 @@ test("next bundle is made once and says why it could not", async () => {
 
 for (const previewed of [false, true]) {
   test(`next bundle ${previewed ? "previewed first" : "saved at once"} hands over what was made`, async () => {
-    const written: string[] = [];
+    const written: [string, string][] = [];
     const app = await start("next", [], {
       "fs/promises": {
         mkdir: () => undefined,
         exists: () => false,
-        writeFile: (_path: string, data: Record<number, number>) => {
-          written.push(
-            new TextDecoder().decode(Uint8Array.from(Object.values(data))),
+        writeFile: (path: string, data: Record<number, number>) => {
+          const text = new TextDecoder().decode(
+            Uint8Array.from(Object.values(data)),
           );
+          written.push([path, text]);
         },
+        // Never the real ones: a failed save removes the file it began.
+        unlink: () => undefined,
+        rmdir: () => undefined,
+        rename: () => undefined,
+        readdir: () => [],
       },
       os: { homedir: "/Users/tester" },
       "nsh-directories": {
@@ -599,9 +605,11 @@ for (const previewed of [false, true]) {
       await sent(app, 1);
       await app.host.send("ok");
     }
-    await app.waitUntil(() => written.length > 0);
+    const file = "Downloads/bundle.json";
+    await app.waitFor(`text:Diagnostics bundle saved: /Users/tester/${file}`);
     await settledAt(app, 1);
-    expect(written).toEqual(["bundle body text"]);
+    // nsh fills the home folder in below the functions replaced here.
+    expect(written).toEqual([[`\${homeDir}/${file}`, "bundle body text"]]);
   });
 }
 
