@@ -129,3 +129,41 @@ for (const phone of [false, true])
     await app.press("id:recent:0:s1");
     expect(sent(app)).toBe("Sent: agents.update s1");
   });
+
+for (const phone of [false, true])
+  test(`${phone ? "phone" : "desktop"}: a face put together by hand is saved once, when it is worn`, async () => {
+    const app = await editing({ seeds: ["etavatar:v3:bear:sky"], phone });
+    await app.press("id:avatar-look-trigger");
+    await app.press("id:avatar-shape:dog");
+    await app.press("id:avatar-color:coral");
+    expect(shows(app, "etavatar:v3:dog:coral")).toBe(true);
+    expect(sent(app)).toBe("Sent: ");
+    await app.press("id:avatar-look-use");
+    expect(sent(app)).toBe("Sent: agents.update etavatar:v3:dog:coral");
+    expect(kept(app)).toBe("Kept: etavatar:v3:dog:coral etavatar:v3:bear:sky");
+    expect(marked(app, "etavatar:v3:dog:coral")).toBe(true);
+  });
+
+test("closing the picker puts the worn face back", async () => {
+  const app = await editing({ seeds: ["etavatar:v3:bear:sky"] });
+  await app.press("id:avatar-look-trigger");
+  await app.press("id:avatar-shape:lemon");
+  expect(shows(app, "etavatar:v3:lemon:sky")).toBe(true);
+  await app.press("id:avatar-look-trigger");
+  expect(shows(app, "etavatar:v3:bear:sky")).toBe(true);
+  expect(sent(app)).toBe("Sent: ");
+});
+
+test("a face can be solid, and the flat one picked before comes back", async () => {
+  const app = await editing({ seeds: ["etavatar:v3:bear:sky"] });
+  await app.press("id:avatar-look-trigger");
+  await app.press("id:avatar-shape:dog");
+  await app.press("label:3D solid");
+  expect(shows(app, "etavatar:v2:freddy:sky")).toBe(true);
+  await app.press("label:2D flat");
+  expect(shows(app, "etavatar:v3:dog:sky")).toBe(true);
+  await app.press("label:3D solid");
+  await app.press("id:avatar-shape:cloudee");
+  await app.press("id:avatar-look-use");
+  expect(sent(app)).toBe("Sent: agents.update etavatar:v2:cloudee:sky");
+});

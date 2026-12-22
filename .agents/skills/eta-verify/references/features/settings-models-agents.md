@@ -7,6 +7,7 @@ Settings search, model services/CPA connectors, agents, external ACP agents, run
 - `settings-search`: live sidebar filtering (`next-settings-search-input`) across all 17 sections and individual rows.
 - `model-services`: `ModelServicesSection` + `NextAddSourceModal` (API-key providers, `providers.discover`, checks, Codex/Grok/Gemini CPA connectors, enable toggles).
 - `agents-crud`: `AgentsSection` (3-tab Basic/Prompt/Plugins modal, `eta` vs ACP runtime, machine pin, model/thinking; standalone Template Gallery entry hidden) and `ExternalAgentsSection`.
+- `agent-avatar`: draw a random face, wear a recent one, or put one together, flat (2D) or solid (3D), from a character and a colour (`next-avatar-look` / `avatar-look`), saved by **Wear it** through `agents.update`.
 - `runtimes-plugins-channels`: `RuntimesSection`, `PluginsPage`/`PluginsSettingsSection`, and `ChannelsSection` (Telegram/Discord/Weixin/Feishu/KOOK/QQ/WeCom/Slack/DingTalk/Matrix/LINE/WhatsApp Business/Microsoft Teams).
 
 ## How to get to it (user POV)
@@ -18,11 +19,14 @@ Open Settings (`next-nav-settings`) or `Cmd/Ctrl+K`, then pick Model services, A
 ```sh
 bun run --cwd apps/client test test/next-settings-stack5.test.tsx
 bun run --cwd apps/client test test/next-agent-runtimes-cache.test.tsx
+bun run --cwd apps/client test test/next-agent-avatar.test.tsx
+bun run --cwd apps/client test test/agent-avatar.test.tsx
 ```
 
 - Add/edit/remove a model provider, confirm `$HOME/.eta/config.json` writes (and stale revision rejection), then restart host to verify reload read-back.
 - Create/edit/delete an agent, verify `agent` in `eta.sqlite` across reload, test invalid field validation, and add/test/remove an external ACP agent.
 - Jump from New Agent to Plugins Market and confirm returning preserves the unsaved draft.
+- In both styles, edit an agent and open **Make your own**. Picking a shape or a colour changes only the large face; **Wear it** saves `etavatar:v3:<shape>:<color>` (2D) or `etavatar:v2:<preset>:<color>` (3D) in `agent.avatar_seed` once, closing the section drops the draft. Reload and find the face in the member list, the messages and the sidebar.
 - Agent faces survive an upgrade: before upgrading a data dir with agents that drew faces (random `avatar_seed`), never drew one (NULL, the id) and came from a template, note each face. After the host start, `agent.avatar_seed` and every `avatar_seeds` entry read `etavatar:v3:<shape>:<color>` and every face, recent ones included, looks the same. Draw a new face and wear a recent one back. Run `bun run --cwd apps/eta test test/migrations-avatar-pins.test.ts`.
 
 - In Colorful, open Chat channels and check each configured row for one platform logo before its name, including disabled channels and multiple accounts on the same platform. Compare the actual artwork in light and dark mode with the references below, including the member and message avatar fallbacks. A platform without a logo uses the chat icon. Check long names and row controls on a narrow screen in both themes.
