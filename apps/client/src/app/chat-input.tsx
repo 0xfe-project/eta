@@ -125,21 +125,6 @@ export function createChatInput(options: ChatInputOptions) {
     })),
   );
 
-  const captainExtra = computed(() => {
-    if (!options.group()) return [];
-    const captain = host.captain();
-    return captain ? [{ id: captain.id, name: captain.name }] : [];
-  });
-
-  const mentionable = computed(() => {
-    const current = members();
-    if (!options.group()) return current;
-    const captain = host.captain();
-    if (!captain || current.some((member) => member.id === captain.id))
-      return current;
-    return [...current, { id: captain.id, name: captain.name, busy: false }];
-  });
-
   const transport = useTransport();
   const getQueryClient = useQueryClientAccessor();
 
@@ -203,13 +188,11 @@ export function createChatInput(options: ChatInputOptions) {
   });
 
   /** The members as `@` names them, for reading a message's mentions back. */
-  const mentionRefs = () => {
-    const list = mentionable();
-    return list.map((member) => ({
+  const mentionRefs = () =>
+    members().map((member) => ({
       id: member.id,
-      label: mentionLabel(member, list),
+      label: mentionLabel(member, members()),
     }));
-  };
 
   function stopConversation() {
     void host.action(() =>
@@ -226,14 +209,13 @@ export function createChatInput(options: ChatInputOptions) {
           options.writing() && out.state().blank ? stopConversation : undefined,
       }),
       mention({
-        members: () => {
-          if (!options.group()) return [];
-          const list = mentionable();
-          return list.map((member) => ({
-            ...member,
-            name: mentionLabel(member, list),
-          }));
-        },
+        members: options.group()
+          ? () =>
+              members().map((member) => ({
+                ...member,
+                name: mentionLabel(member, members()),
+              }))
+          : undefined,
         skills,
         onSkills: askSkills,
         files,
@@ -265,7 +247,6 @@ export function createChatInput(options: ChatInputOptions) {
       return composerTarget({
         text: text(),
         members: members(),
-        extra: captainExtra(),
         sticky: store.sticky(),
         steward: steward
           ? {
@@ -428,7 +409,6 @@ export function createChatInput(options: ChatInputOptions) {
             members: options.members(),
             steward: options.steward(),
             mentions,
-            captainId: host.captain()?.id,
           }),
         }),
       ],

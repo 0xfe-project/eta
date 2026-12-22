@@ -600,6 +600,13 @@ export const settingsMessages = {
     "Let the task's maker answer first",
     "先由创建任务的负责人回答",
   ],
+  crossGroupMode: ["Cross-group coordination", "跨群协同模式"],
+  crossGroupModeHint: [
+    "Steward routes coordinate_group requests directly to the target group's steward (or named member). Captain routes them through global Captain.",
+    "「负责人直连」将 coordinate_group 请求直接发往目标群负责人（或指定成员）；「Captain 统筹」统一经由全局 Captain 分派与回传。",
+  ],
+  crossGroupModeSteward: ["Steward", "负责人直连"],
+  crossGroupModeCaptain: ["Captain", "Captain 统筹"],
   taskAsksHint: [
     "When on, an agent's question in a task goes first to the agent that made the task. It answers if it can, and sends the rest to you. Each answer it gives is written on the task's timeline.",
     "开启后，任务里 agent 的提问先由创建任务的负责人回答，答不了再转给你，自答会记在任务时间线。",

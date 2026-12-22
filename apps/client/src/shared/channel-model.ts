@@ -231,24 +231,13 @@ export const languageLabel = {
   en: "channelLanguageEn",
 } as const satisfies Record<ChannelLanguage, MessageKey>;
 
-/** Where messages go, as the user chooses it; `new` is only offered when adding. */
-export type TargetChoice =
-  | { kind: "new" }
-  | { kind: "group"; id: string }
-  | { kind: "captain" };
+/** Where messages go, as the user chooses it. */
+export type TargetChoice = { kind: "group"; id: string } | { kind: "captain" };
 
-/** `new` is no `target` at all: the host makes the group. */
-export function targetInput(
-  choice: TargetChoice,
-): ChannelTargetInput | undefined {
-  switch (choice.kind) {
-    case "new":
-      return undefined;
-    case "group":
-      return { kind: "group", id: choice.id };
-    case "captain":
-      return { kind: "captain" };
-  }
+export function targetInput(choice: TargetChoice): ChannelTargetInput {
+  return choice.kind === "group"
+    ? { kind: "group", id: choice.id }
+    : { kind: "captain" };
 }
 
 export function choiceOf(target: ChannelTarget): TargetChoice {
@@ -481,7 +470,7 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
     allowedSenders: [...form.senders],
     ...(Object.keys(senderNames).length > 0 ? { senderNames } : {}),
     ...(baseUrl ? { baseUrl } : {}),
-    ...(target ? { target } : {}),
+    target,
     language: form.language,
     ...(form.mirror ? { mirror: true } : {}),
     ...(platform.guilds && form.guilds ? { guilds: true } : {}),
@@ -563,7 +552,7 @@ export function updateArgs(
       ? { allowedSenders: [...form.senders] }
       : {}),
     ...(names && !sameNames(names, saved) ? { senderNames: names } : {}),
-    ...(target && !sameTarget(form.target, channel.target) ? { target } : {}),
+    ...(!sameTarget(form.target, channel.target) ? { target } : {}),
     ...(form.language !== channel.language ? { language: form.language } : {}),
     ...(form.mirror !== undefined && form.mirror !== channel.mirror
       ? { mirror: form.mirror }

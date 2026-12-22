@@ -15,6 +15,10 @@ import type { ShownPicture } from "../../shared/picture-viewer-state";
 import type { DeliveryActions } from "./composer-delivery";
 import {
   captainProposalOf,
+  captainRequestResolutionOf,
+  groupCoordinationInboundOf,
+  groupCoordinationOutboundOf,
+  groupCoordinationResolutionOf,
   isPictureType,
   publishedRefs,
   replyRunBlocks,
@@ -399,14 +403,75 @@ export function Message(props: {
     Array.isArray(item().data.attachments)
       ? (item().data.attachments as AttachmentView[])
       : [];
+  const outboundRequest = () => groupCoordinationOutboundOf(item());
+  const requestResolution = () => captainRequestResolutionOf(item());
+  const stewardResolution = () => groupCoordinationResolutionOf(item());
+  const groupRequest = () => groupCoordinationInboundOf(item());
+  const displayedText = () => {
+    const req = groupRequest();
+    if (req === undefined) return item().text;
+    return [
+      req.requestText,
+      ...(req.targetHint
+        ? [uiText("captainGroupRequestTargetHint", { target: req.targetHint })]
+        : []),
+      ...(req.contextText ? [req.contextText] : []),
+    ].join("\n\n");
+  };
+  const outboundLabel = () => {
+    const out = outboundRequest();
+    if (out === undefined) return undefined;
+    if (out.mode === "steward" && out.toConversationName) {
+      return uiText("groupCoordOutboundGroupBadge", {
+        group: out.toConversationName,
+      });
+    }
+    return uiText("captainRequestOutboundBadge");
+  };
+  const stewardResolutionLabel = () => {
+    const res = stewardResolution();
+    if (res === undefined) return undefined;
+    return uiText(
+      res.status === "declined"
+        ? "groupCoordDeclinedFromBadge"
+        : "groupCoordResolutionFromBadge",
+      { group: res.fromConversationName },
+    );
+  };
+  const resolutionLabel = () => {
+    const res = requestResolution();
+    if (res === undefined) return undefined;
+    const name = host.agent(res.toAgentId)?.name ?? res.toAgentName;
+    if (res.status === "declined") {
+      return name
+        ? uiText("captainDeclinedToBadge", { name })
+        : uiText("captainDeclinedBadge");
+    }
+    return name
+      ? uiText("captainResolutionToBadge", { name })
+      : uiText("captainResolutionBadge");
+  };
+  const headerName = () => {
+    const req = groupRequest();
+    if (req !== undefined)
+      return host.agent(req.fromAgentId)?.name ?? req.fromAgentName;
+    const res = stewardResolution();
+    if (res !== undefined)
+      return host.agent(res.fromAgentId)?.name ?? res.fromAgentName;
+    return (
+      host.agent(item().agentId)?.name ??
+      (item().author === "captain"
+        ? (host.captain()?.name ?? "Captain")
+        : uiText("agent"))
+    );
+  };
   /** What a finished reply shows: its words, or only its files (a `send_file` with no caption). */
   const shownAnswer = () => {
     if (props.mediaOnly || active() || item().status === "failed") {
       return undefined;
     }
-    return item().text || attached().length > 0
-      ? { text: item().text }
-      : undefined;
+    const text = displayedText();
+    return text || attached().length > 0 ? { text } : undefined;
   };
   /** The members as a message's text names them (`@label`), for its mentions. */
   const mentionRefs = () => {
@@ -414,12 +479,6 @@ export function Message(props: {
       id: member.agentId,
       name: host.agent(member.agentId)?.name ?? member.agentId,
     }));
-    if (!props.captain) {
-      const captain = host.captain();
-      if (captain && !named.some((member) => member.id === captain.id)) {
-        named.push({ id: captain.id, name: captain.name });
-      }
-    }
     return named.map((member) => ({
       id: member.id,
       label: mentionLabel(member, named),
@@ -1249,7 +1308,14 @@ export function Message(props: {
           !operation()
         }
       >
-        <If when={!props.captain && item().agentId}>
+        <If
+          when={
+            (!props.captain &&
+              (Boolean(item().agentId) || item().author === "captain")) ||
+            groupRequest() !== undefined ||
+            stewardResolution() !== undefined
+          }
+        >
           <View
             style={{
               ...row,
@@ -1259,13 +1325,107 @@ export function Message(props: {
             }}
           >
             <AgentFace
-              id={item().agentId}
+              id={
+                groupRequest()?.fromAgentId ??
+                stewardResolution()?.fromAgentId ??
+                item().agentId
+              }
+              seed={
+                item().author === "captain"
+                  ? resolveCaptainAvatarSeed(host)
+                  : undefined
+              }
               size={props.phone ? avatar.sm : avatar.sm}
             />
             <Label variant="small" weight={weight.strong}>
-              {host.agent(item().agentId)?.name ??
-                (item().author === "captain" ? "Captain" : uiText("agent"))}
+              {headerName()}
             </Label>
+            <If when={item().author === "captain"}>
+              <View
+                testID={`captain-badge-${item().id}`}
+                style={{
+                  borderWidth: 1,
+                  borderColor: c().border,
+                  paddingHorizontal: space[4],
+                  paddingVertical: 1,
+                }}
+              >
+                <Label variant="caption" tone="muted">
+                  Captain
+                </Label>
+              </View>
+            </If>
+            <If when={outboundLabel()}>
+              {(badge) => (
+                <View
+                  testID={`coord-outbound-badge-${item().id}`}
+                  style={{
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    paddingHorizontal: space[4],
+                    paddingVertical: 1,
+                  }}
+                >
+                  <Label variant="caption" tone="muted" lines={1}>
+                    {badge()}
+                  </Label>
+                </View>
+              )}
+            </If>
+            <If when={stewardResolutionLabel()}>
+              {(badge) => (
+                <View
+                  testID={`coord-resolution-badge-${item().id}`}
+                  style={{
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    paddingHorizontal: space[4],
+                    paddingVertical: 1,
+                  }}
+                >
+                  <Label variant="caption" tone="muted" lines={1}>
+                    {badge()}
+                  </Label>
+                </View>
+              )}
+            </If>
+            <If when={resolutionLabel()}>
+              {(badge) => (
+                <View
+                  testID={`captain-resolution-badge-${item().id}`}
+                  style={{
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    paddingHorizontal: space[4],
+                    paddingVertical: 1,
+                  }}
+                >
+                  <Label variant="caption" tone="muted">
+                    {badge()}
+                  </Label>
+                </View>
+              )}
+            </If>
+            <If when={groupRequest()}>
+              {(req) => (
+                <View
+                  testID={`group-request-badge-${item().id}`}
+                  style={{
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    paddingHorizontal: space[4],
+                    paddingVertical: 1,
+                  }}
+                >
+                  <Label variant="caption" tone="muted" lines={1}>
+                    {uiText("captainGroupRequestFrom", {
+                      group: req().fromConversationName,
+                      agent: headerName(),
+                    })}
+                  </Label>
+                </View>
+              )}
+            </If>
           </View>
         </If>
         <If

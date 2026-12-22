@@ -80,3 +80,17 @@ test("the Captain acceptance toggle submits just the selected reviewer", async (
   await app.press("label:Let Captain review and accept tasks");
   await app.waitFor('text:Sent: tasks.setSettings {"captainAcceptance":true}');
 });
+
+test("cross-group coordination defaults to Steward and switches to Captain", async () => {
+  const app = await openIt();
+  expect(app.texts()).toContain("Cross-group coordination");
+  expect(app.texts()).toContain("Steward");
+  await app.press("label:Cross-group coordination");
+  await app.press("label:Captain");
+  await app.waitFor(
+    'text:Sent: tasks.setSettings {"crossGroupMode":"captain"}',
+  );
+
+  const zh = await openIt("zh-CN", "label:跨群协同模式");
+  expect(zh.texts()).toContain("负责人直连");
+});

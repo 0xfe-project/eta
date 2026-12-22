@@ -12,6 +12,10 @@
  * for one put to itself.
  */
 import type { MessageView } from "@eta/client-contracts";
+import {
+  captainRequestResolutionOf,
+  groupCoordinationResolutionOf,
+} from "@eta/client-contracts";
 
 /** The most earlier rows a briefing carries; a long backlog is cut to its newest part. */
 const MAX_EARLIER = 100;
@@ -54,6 +58,10 @@ function withCrossScope(note: string, sameAgent: boolean): string {
   return sameAgent ? `(${CROSS_SCOPE_TASK_TO_GROUP} ${note.slice(1)}` : note;
 }
 
+/** What a requester is told when a settled cross-group resolution arrives. */
+const COORDINATION_RESOLUTION =
+  "(This is the settled answer to your cross-group coordination request. Use it to continue work or report in this group; do not send a thank-you or acknowledgment back via coordinate_group.)";
+
 export interface Briefing {
   text: string;
   /** How far the agent has now been shown: the member's new `lastSeq`. */
@@ -77,6 +85,8 @@ export function briefing(input: {
   filesOf?: (message: MessageView) => readonly string[];
   /** Compact 1-line summary of the agent's active watches in this conversation, if any. */
   activeWatchesHint?: string | undefined;
+  /** Compact reminder of open inbound steward-mode cross-group requests in this group, if any. */
+  openCoordinationHint?: string | undefined;
 }): Briefing {
   const filesOf = input.filesOf ?? (() => []);
   const speakerOf = (row: MessageView): string =>
@@ -139,6 +149,12 @@ export function briefing(input: {
   ) {
     parts.push(input.activeWatchesHint);
   }
+  if (
+    input.openCoordinationHint !== undefined &&
+    input.openCoordinationHint.trim() !== ""
+  ) {
+    parts.push(input.openCoordinationHint);
+  }
   if (lines.length > 0) {
     parts.push(
       "Since you last looked:",
@@ -166,6 +182,10 @@ export function briefing(input: {
       : []),
     ...(input.trigger.data.event === "task_ask"
       ? ["", withCrossScope(TASK_ASK, sameAgentTrigger)]
+      : []),
+    ...(groupCoordinationResolutionOf(input.trigger) !== undefined ||
+    captainRequestResolutionOf(input.trigger) !== undefined
+      ? ["", COORDINATION_RESOLUTION]
       : []),
   );
   return { text: parts.join("\n"), seen };

@@ -80,6 +80,7 @@ export function captainPlugin(deps: CaptainPluginDeps, applied: () => void) {
             throw new Error("captain.assign: mode must be queue or steer");
           const rawAgentIds = (call.args as { agentIds?: unknown } | undefined)
             ?.agentIds;
+          const requestId = args.optionalString("requestId");
           const result = await service.assign({
             conversationId: args.string("conversationId"),
             text: args.string("text"),
@@ -88,6 +89,7 @@ export function captainPlugin(deps: CaptainPluginDeps, applied: () => void) {
               : { agentIds: args.strings("agentIds") }),
             ...(mode === undefined ? {} : { mode }),
             rootMessageId: args.nullableString("rootMessageId") ?? null,
+            ...(requestId === undefined ? {} : { requestId }),
           });
           return { result };
         }),

@@ -59,14 +59,15 @@ export function NewConversation(props: {
   const agentAllowed = (id: string) => {
     const found = host.agent(id);
     return (
-      found === undefined || agentAllowedOnMachine(found, targetMachineId())
+      found === undefined ||
+      (!found.systemRole && agentAllowedOnMachine(found, targetMachineId()))
     );
   };
   const agents = () => {
     const chosen = picked();
     if (chosen !== undefined) return chosen.filter(agentAllowed);
     return host
-      .agents()
+      .people()
       .filter((agent) => agentAllowedOnMachine(agent, targetMachineId()))
       .slice(0, 1)
       .map((agent) => agent.id);

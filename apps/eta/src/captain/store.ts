@@ -9,6 +9,9 @@ import type {
   CaptainPromptVersionView,
   CaptainSettingsView,
   CaptainSettingView,
+  CoordinationMode,
+  CoordinationRequestStatus,
+  CoordinationRequestView,
 } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
 import type { AgentRecord } from "../agents/store";
@@ -35,11 +38,33 @@ interface AssignmentRow {
   conversation_id: string;
   message_id: string;
   root_message_id: string | null;
+  request_id: string | null;
   captain_agent_id: string;
   round: number;
   status: CaptainAssignmentStatus;
   created_at: number;
   updated_at: number;
+}
+
+interface RequestRow {
+  id: string;
+  mode: CoordinationMode;
+  from_conversation_id: string;
+  from_agent_id: string;
+  from_message_id: string | null;
+  to_conversation_id: string | null;
+  to_agent_id: string | null;
+  target_hint: string | null;
+  root_message_id: string | null;
+  hop_depth: number;
+  request_text: string;
+  context_text: string | null;
+  status: CoordinationRequestStatus;
+  resolved_by_agent_id: string | null;
+  resolution_message_id: string | null;
+  created_at: number;
+  updated_at: number;
+  resolved_at: number | null;
 }
 
 interface TargetRow {
@@ -148,12 +173,34 @@ const assignmentOf = (
   conversationId: row.conversation_id,
   messageId: row.message_id,
   rootMessageId: row.root_message_id,
+  requestId: row.request_id ?? null,
   captainAgentId: row.captain_agent_id,
   round: row.round,
   status: row.status,
   targets: targets.map(targetOf),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
+});
+
+const requestOf = (row: RequestRow): CoordinationRequestView => ({
+  id: row.id,
+  mode: row.mode,
+  fromConversationId: row.from_conversation_id,
+  fromAgentId: row.from_agent_id,
+  fromMessageId: row.from_message_id,
+  toConversationId: row.to_conversation_id,
+  toAgentId: row.to_agent_id,
+  targetHint: row.target_hint,
+  rootMessageId: row.root_message_id,
+  hopDepth: row.hop_depth,
+  requestText: row.request_text,
+  contextText: row.context_text,
+  status: row.status,
+  resolvedByAgentId: row.resolved_by_agent_id,
+  resolutionMessageId: row.resolution_message_id,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+  resolvedAt: row.resolved_at,
 });
 
 const operationOf = (row: OperationRow): CaptainOperationView => ({
@@ -330,6 +377,7 @@ export class CaptainStore {
     conversationId: string;
     messageId: string;
     rootMessageId: string | null;
+    requestId?: string | null | undefined;
     captainAgentId: string;
     round: number;
     status?: CaptainAssignmentStatus | undefined;
@@ -346,14 +394,15 @@ export class CaptainStore {
       this.#db
         .query(
           `INSERT INTO captain_assignment
-             (id, conversation_id, message_id, root_message_id, captain_agent_id, round, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, conversation_id, message_id, root_message_id, request_id, captain_agent_id, round, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
           input.conversationId,
           input.messageId,
           input.rootMessageId,
+          input.requestId ?? null,
           input.captainAgentId,
           input.round,
           input.status ?? "dispatched",
@@ -1092,5 +1141,181 @@ export class CaptainStore {
         );
     })();
     return this.setting(key);
+  }
+
+  assignmentByReplyId(replyId: string): CaptainAssignmentView | undefined {
+    const row = this.#db
+      .query<{ id: string }, [string]>(
+        `SELECT a.id
+           FROM captain_assignment_target t
+           JOIN captain_assignment a ON a.id = t.assignment_id
+          WHERE t.reply_id = ?
+          ORDER BY a.created_at DESC, a.rowid DESC
+          LIMIT 1`,
+      )
+      .get(replyId);
+    return row === null ? undefined : this.assignment(row.id);
+  }
+
+  assignmentByMessageId(messageId: string): CaptainAssignmentView | undefined {
+    const row = this.#db
+      .query<{ id: string }, [string]>(
+        `SELECT id FROM captain_assignment
+          WHERE message_id = ?
+          ORDER BY created_at DESC, rowid DESC
+          LIMIT 1`,
+      )
+      .get(messageId);
+    return row === null ? undefined : this.assignment(row.id);
+  }
+
+  assignmentsForRequest(requestId: string): CaptainAssignmentView[] {
+    const rows = this.#db
+      .query<{ id: string }, [string]>(
+        `SELECT id FROM captain_assignment
+          WHERE request_id = ?
+          ORDER BY created_at DESC, rowid DESC`,
+      )
+      .all(requestId);
+    return rows.map((row) => this.assignment(row.id)!);
+  }
+
+  createRequest(input: {
+    id?: string | undefined;
+    mode: CoordinationMode;
+    fromConversationId: string;
+    fromAgentId: string;
+    fromMessageId?: string | null | undefined;
+    toConversationId?: string | null | undefined;
+    toAgentId?: string | null | undefined;
+    targetHint?: string | null | undefined;
+    rootMessageId?: string | null | undefined;
+    hopDepth: number;
+    requestText: string;
+    contextText?: string | null | undefined;
+  }): CoordinationRequestView {
+    const id = input.id ?? crypto.randomUUID();
+    const now = Date.now();
+    this.#db
+      .query(
+        `INSERT INTO coordination_request
+           (id, mode, from_conversation_id, from_agent_id, from_message_id, to_conversation_id, to_agent_id, target_hint, root_message_id, hop_depth, request_text, context_text, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
+      )
+      .run(
+        id,
+        input.mode,
+        input.fromConversationId,
+        input.fromAgentId,
+        input.fromMessageId ?? null,
+        input.toConversationId ?? null,
+        input.toAgentId ?? null,
+        input.targetHint ?? null,
+        input.rootMessageId ?? null,
+        input.hopDepth,
+        input.requestText,
+        input.contextText ?? null,
+        now,
+        now,
+      );
+    return this.request(id)!;
+  }
+
+  setRequestFromMessage(
+    id: string,
+    fromMessageId: string,
+  ): CoordinationRequestView | undefined {
+    this.#db
+      .query(
+        `UPDATE coordination_request
+            SET from_message_id = ?, updated_at = ?
+          WHERE id = ?`,
+      )
+      .run(fromMessageId, Date.now(), id);
+    return this.request(id);
+  }
+
+  request(id: string): CoordinationRequestView | undefined {
+    const row = this.#db
+      .query<RequestRow, [string]>(
+        "SELECT * FROM coordination_request WHERE id = ?",
+      )
+      .get(id);
+    return row === null ? undefined : requestOf(row);
+  }
+
+  requests(input?: {
+    status?: CoordinationRequestStatus | "all" | undefined;
+    mode?: CoordinationMode | "all" | undefined;
+    fromConversationId?: string | undefined;
+    toConversationId?: string | undefined;
+    limit?: number | undefined;
+  }): CoordinationRequestView[] {
+    const clauses: string[] = [];
+    const params: (string | number)[] = [];
+    if (input?.status !== undefined && input.status !== "all") {
+      clauses.push("status = ?");
+      params.push(input.status);
+    }
+    if (input?.mode !== undefined && input.mode !== "all") {
+      clauses.push("mode = ?");
+      params.push(input.mode);
+    }
+    if (input?.fromConversationId !== undefined) {
+      clauses.push("from_conversation_id = ?");
+      params.push(input.fromConversationId);
+    }
+    if (input?.toConversationId !== undefined) {
+      clauses.push("to_conversation_id = ?");
+      params.push(input.toConversationId);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limit = Math.max(1, Math.min(input?.limit ?? 50, 200));
+    params.push(limit);
+    const rows = this.#db
+      .query<RequestRow, (string | number)[]>(
+        `SELECT * FROM coordination_request ${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(...params);
+    return rows.map(requestOf);
+  }
+
+  countRequestsForRoot(rootMessageId: string): number {
+    const row = this.#db
+      .query<{ n: number }, [string]>(
+        "SELECT COUNT(*) AS n FROM coordination_request WHERE root_message_id = ?",
+      )
+      .get(rootMessageId);
+    return row?.n ?? 0;
+  }
+
+  resolveRequest(
+    id: string,
+    input: {
+      status: "resolved" | "declined";
+      resolvedByAgentId: string | null;
+      resolutionMessageId: string | null;
+    },
+  ): CoordinationRequestView | undefined {
+    const now = Date.now();
+    this.#db
+      .query(
+        `UPDATE coordination_request
+            SET status = ?,
+                resolved_by_agent_id = ?,
+                resolution_message_id = ?,
+                resolved_at = ?,
+                updated_at = ?
+          WHERE id = ? AND status = 'open'`,
+      )
+      .run(
+        input.status,
+        input.resolvedByAgentId,
+        input.resolutionMessageId,
+        now,
+        now,
+        id,
+      );
+    return this.request(id);
   }
 }

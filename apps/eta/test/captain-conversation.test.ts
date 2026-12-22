@@ -546,7 +546,7 @@ describe("steering Captain turns", () => {
     const ada = await w.agent("Ada");
     const project = await w.project();
     const direct = await w.host.product.captain.direct();
-    const originGroup = await w.group(project.id, [ada.id, direct.agentId]);
+    const originGroup = await w.group(project.id, [ada.id]);
     await w.watch(direct.conversationId);
 
     const proposed = await w.host.product.captain.proposals.propose(

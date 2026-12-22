@@ -203,8 +203,7 @@ test("only an error that names a private network gets the link to Network", () =
   expect(mentionsPrivateNetwork("Private Network address")).toBe(true);
 });
 
-test("the new group is the default and sends no target", () => {
-  expect(targetInput({ kind: "new" })).toBeUndefined();
+test("targetInput maps captain and group choices to wire targets", () => {
   expect(targetInput({ kind: "group", id: "g1" })).toEqual({
     kind: "group",
     id: "g1",
@@ -212,12 +211,11 @@ test("the new group is the default and sends no target", () => {
   expect(targetInput({ kind: "captain" })).toEqual({ kind: "captain" });
 });
 
-test("a group choice with no group is refused, the others are not", () => {
+test("a group choice with no group is refused, captain is not", () => {
   expect(targetProblem({ kind: "group", id: "" })).toBe(
     "channelTargetGroupMissing",
   );
   expect(targetProblem({ kind: "group", id: "g1" })).toBeUndefined();
-  expect(targetProblem({ kind: "new" })).toBeUndefined();
   expect(targetProblem({ kind: "captain" })).toBeUndefined();
 });
 
@@ -267,7 +265,7 @@ const form = {
   name: " Home ",
   token: " 123:abc ",
   senders: [] as string[],
-  target: { kind: "new" } as const,
+  target: { kind: "captain" } as const,
   language: "en" as const,
   enabled: false,
 };
@@ -281,19 +279,16 @@ test("a form needs a name and a token, and enabling needs a sender", () => {
   expect(addReady({ ...form, target: { kind: "group", id: "" } })).toBe(false);
 });
 
-test("adding without a target sends none, and Captain is only sent when chosen", () => {
+test("adding sends the chosen captain or group target", () => {
   const plain = addArgs(form);
   expect(plain).toEqual({
     platform: "telegram",
     name: "Home",
     token: "123:abc",
     allowedSenders: [],
+    target: { kind: "captain" },
     language: "en",
     enabled: false,
-  });
-  expect("target" in plain).toBe(false);
-  expect(addArgs({ ...form, target: { kind: "captain" } }).target).toEqual({
-    kind: "captain",
   });
   expect(
     addArgs({ ...form, target: { kind: "group", id: "g9" } }).target,
@@ -499,6 +494,7 @@ test("adding a plugin channel requires each declared field and sends only its co
     name: "Home",
     config: { account: "bot", secret: " exact " },
     allowedSenders: [],
+    target: { kind: "captain" },
     language: "en",
     guilds: true,
     enabled: false,

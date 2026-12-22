@@ -45,6 +45,8 @@ import { homedir } from "node:os";
 import {
   captainOutcomeOperationId,
   captainProposalOf,
+  groupCoordinationInboundOf,
+  groupCoordinationResolutionOf,
   isCaptainOutcome,
   isCaptainReview,
   isExternalRuntime,
@@ -221,6 +223,24 @@ interface Running {
   artifacts: ArtifactRef[];
 }
 
+export interface GroupCoordinator {
+  coordinate: (input: {
+    conversationId: string;
+    agentId: string;
+    reply: MessageView;
+    group?: string | undefined;
+    agent?: string | undefined;
+    request?: string | undefined;
+    context?: string | undefined;
+    replyTo?: string | undefined;
+    message?: string | undefined;
+    status?: "resolved" | "declined" | undefined;
+    wakeRequester?: boolean | undefined;
+  }) => Promise<{ ok: boolean; text: string }>;
+  openInboundHint: (conversationId: string) => string | undefined;
+  describeOpenRequests: (conversationId: string) => readonly string[];
+}
+
 export class Engine {
   readonly #db: Database;
   readonly #agents: AgentStore;
@@ -264,6 +284,7 @@ export class Engine {
   readonly #away = new Map<string, string>();
   #watches: ConversationWatchService | undefined;
   #routineCards: RoutineCards | undefined;
+  #coordinator: GroupCoordinator | undefined;
 
   constructor(options: EngineOptions) {
     this.#db = options.db;
@@ -310,6 +331,76 @@ export class Engine {
   /** Whether conversation watches (`wait_external`, `list_watches`, `cancel_watch`) are active. */
   hasWatches(): boolean {
     return this.#watches !== undefined;
+  }
+
+  /** Attach dual-mode cross-group coordinator for `coordinate_group`. */
+  setGroupCoordinator(coordinator: GroupCoordinator): void {
+    this.#coordinator = coordinator;
+  }
+
+  /** Whether `coordinate_group` is mounted for this session (group non-Captain members only). */
+  canCoordinateGroup(conversationId: string, agentId: string): boolean {
+    if (this.#coordinator === undefined) return false;
+    if (this.#conversations.get(conversationId)?.kind !== "group") return false;
+    return this.#agents.get(agentId)?.systemRole !== "captain";
+  }
+
+  /** The currently running reply row for `(conversationId, agentId)`, if any. */
+  activeReplyMessage(
+    conversationId: string,
+    agentId: string,
+  ): MessageView | undefined {
+    const running = this.#running.get(keyOf(conversationId, agentId));
+    return running === undefined
+      ? undefined
+      : this.#timeline.get(running.replyId);
+  }
+
+  /** Execute a `coordinate_group` request or reply from an active group member turn. */
+  async coordinateGroup(input: {
+    conversationId: string;
+    agentId: string;
+    group?: string | undefined;
+    agent?: string | undefined;
+    request?: string | undefined;
+    context?: string | undefined;
+    replyTo?: string | undefined;
+    message?: string | undefined;
+    status?: "resolved" | "declined" | undefined;
+    wakeRequester?: boolean | undefined;
+  }): Promise<{ ok: boolean; text: string }> {
+    const coordinator = this.#coordinator;
+    if (coordinator === undefined)
+      return {
+        ok: false,
+        text: "Cross-group coordination is not available on this host. Ask the user directly in this group or via ask_user.",
+      };
+    const conversation = this.#conversations.get(input.conversationId);
+    if (conversation === undefined || conversation.kind !== "group")
+      return {
+        ok: false,
+        text: "coordinate_group is only available inside group conversations.",
+      };
+    if (conversation.archived)
+      return {
+        ok: false,
+        text: "This group is archived and cannot coordinate with other groups.",
+      };
+    if (this.#agents.get(input.agentId)?.systemRole === "captain")
+      return {
+        ok: false,
+        text: "Captain cannot call coordinate_group.",
+      };
+    const reply = this.activeReplyMessage(input.conversationId, input.agentId);
+    if (reply === undefined)
+      return {
+        ok: false,
+        text: "You can only call coordinate_group while you are answering a message.",
+      };
+    return await coordinator.coordinate({
+      ...input,
+      reply,
+    });
   }
 
   /** The conversation watch service, when attached. */
@@ -794,31 +885,6 @@ export class Engine {
     let message!: MessageView;
     let nobody = false;
     this.#db.transaction(() => {
-      if (
-        conversation.kind === "group" &&
-        (input.author ?? "user") !== "captain"
-      ) {
-        const captain = this.#agents.captain();
-        if (captain !== undefined) {
-          const participants = this.#conversations.participants(
-            conversation.id,
-          );
-          mentions = mentions.map((entry) => {
-            if (entry === captain.id) return captain.id;
-            if (participants.some((p) => p.agentId === entry)) return entry;
-            const trimmed = entry.trim().replace(/^@/, "");
-            return trimmed.toLowerCase() === captain.name.toLowerCase()
-              ? captain.id
-              : entry;
-          });
-          if (
-            mentions.includes(captain.id) &&
-            !participants.some((p) => p.agentId === captain.id)
-          ) {
-            this.#conversations.addParticipant(conversation.id, captain.id);
-          }
-        }
-      }
       const routing = this.#policies.of(conversation.kind).route({
         members: this.#conversations
           .participants(conversation.id)
@@ -1144,7 +1210,6 @@ export class Engine {
         text: "You can only mention other members while you are answering a message.",
       };
     }
-    const conversation = this.#conversations.get(input.conversationId);
     const members = this.#conversations
       .participants(input.conversationId)
       .flatMap((participant) => {
@@ -1153,27 +1218,9 @@ export class Engine {
           ? []
           : [{ id: agent.id, name: agent.name, systemRole: agent.systemRole }];
       });
-    const captain =
-      conversation?.kind === "group" ? this.#agents.captain() : undefined;
-    const mentionable =
-      captain !== undefined &&
-      !members.some((member) => member.id === captain.id)
-        ? [
-            ...members,
-            {
-              id: captain.id,
-              name: captain.name,
-              systemRole: captain.systemRole,
-            },
-          ]
-        : members;
-    const { ids, unknown } = resolveNamed(
-      input.names,
-      mentionable,
-      input.agentId,
-    );
+    const { ids, unknown } = resolveNamed(input.names, members, input.agentId);
     if (ids.length === 0) {
-      const others = mentionable
+      const others = members
         .filter((member) => member.id !== input.agentId)
         .map((member) => member.name);
       return {
@@ -1201,15 +1248,6 @@ export class Engine {
         this.#timeline.countMentions(input.conversationId, root),
       );
       if (verdict === "capped") return;
-      if (
-        captain !== undefined &&
-        ids.includes(captain.id) &&
-        !this.#conversations
-          .participants(input.conversationId)
-          .some((participant) => participant.agentId === captain.id)
-      ) {
-        this.#conversations.addParticipant(input.conversationId, captain.id);
-      }
       for (const id of ids)
         woken.push(
           this.#timeline.queueReply(input.conversationId, id, message),
@@ -1226,7 +1264,7 @@ export class Engine {
       this.#schedule(input.conversationId, reply.agentId!, reply.id);
     this.#changed([input.conversationId]);
 
-    const names = ids.map((id) => nameIn(mentionable, id)).join(", ");
+    const names = ids.map((id) => nameIn(members, id)).join(", ");
     if (verdict === "capped") {
       return {
         ok: true,
@@ -1501,12 +1539,45 @@ export class Engine {
     const described = this.#policies
       .of(conversation.kind)
       .describe(conversation);
-    return [
+    const lines = [
       `Conversation: ${conversation.name}${described.note === undefined ? "" : ` (${described.note})`}`,
       `Project: ${project === undefined ? "(gone)" : `${project.name}, at ${project.path}`}`,
       `Members: ${members.join(", ")}`,
       ...described.lines,
-    ].join("\n");
+    ];
+    if (conversation.kind === "group") {
+      const siblings = this.#conversations
+        .ofKind("group")
+        .filter((other) => !other.archived && other.id !== conversationId);
+      if (siblings.length === 0) {
+        lines.push("Other groups: none");
+      } else {
+        lines.push("Other groups:");
+        for (const other of siblings) {
+          const otherProject =
+            this.#projects.get(other.projectId)?.name ?? "(gone)";
+          const otherMembers = this.#conversations
+            .participants(other.id)
+            .filter(
+              (p) => this.#agents.get(p.agentId)?.systemRole !== "captain",
+            );
+          const stewardLabel =
+            other.stewardId !== null &&
+            otherMembers.some((p) => p.agentId === other.stewardId)
+              ? (this.#agents.get(other.stewardId)?.name ?? "(deleted)")
+              : otherMembers.length === 1
+                ? `${this.#agents.get(otherMembers[0]!.agentId)?.name ?? "(deleted)"} (sole member)`
+                : "none";
+          lines.push(
+            `- ${other.name} (project: ${otherProject}, steward: ${stewardLabel})`,
+          );
+        }
+      }
+      const openLines =
+        this.#coordinator?.describeOpenRequests(conversationId) ?? [];
+      lines.push(...openLines);
+    }
+    return lines.join("\n");
   }
 
   /* ------------------------------------------------------------- context */
@@ -1958,6 +2029,11 @@ export class Engine {
       participant === undefined
     )
       return fail("gone", "The agent is no longer part of this conversation.");
+    if (conversation.kind === "group" && agent.systemRole === "captain")
+      return fail(
+        "unavailable",
+        "Captain only runs in its global conversation and never in a group.",
+      );
     const project = this.#projects.get(conversation.projectId);
     const home =
       project === undefined ? undefined : this.#machines.get(project.machineId);
@@ -2265,6 +2341,10 @@ export class Engine {
           conversation.id,
           participant.agentId,
         ),
+        openCoordinationHint:
+          conversation.kind === "group"
+            ? this.#coordinator?.openInboundHint(conversation.id)
+            : undefined,
       }),
       images,
     };
@@ -2374,6 +2454,19 @@ export class Engine {
   }
 
   #nameOf(message: MessageView): string {
+    const inbound = groupCoordinationInboundOf(message);
+    if (inbound !== undefined) {
+      const name =
+        this.#agents.get(inbound.fromAgentId)?.name ?? inbound.fromAgentName;
+      return `${name} (from group "${inbound.fromConversationName}")`;
+    }
+    const resolution = groupCoordinationResolutionOf(message);
+    if (resolution !== undefined) {
+      const name =
+        this.#agents.get(resolution.fromAgentId)?.name ??
+        resolution.fromAgentName;
+      return `${name} (from group "${resolution.fromConversationName}")`;
+    }
     if (message.author === "user") return "the user";
     if (message.author === "system") return "system";
     return this.#agents.get(message.agentId ?? "")?.name ?? "another agent";

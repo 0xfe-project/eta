@@ -46,6 +46,7 @@ import {
 } from "../../services/agent-machine";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { filterRegularMembers } from "../../shared/member-status";
 
 /** The steward menu's rows: a sheet's on phones, a list row elsewhere (a touch screen's are
  * `touchRow`). */
@@ -69,6 +70,11 @@ export function StewardMenu(props: {
   const c = colors();
   const pending = signal<string | null | undefined>(undefined);
   let turn = 0;
+  const regularMembers = () =>
+    filterRegularMembers(props.members, {
+      captainAgentId: host.captain()?.id,
+      agents: host.agents(),
+    });
   const activeSteward = () =>
     pending() !== undefined ? pending() : (props.current ?? null);
   function choose(agentId: string | null) {
@@ -161,7 +167,7 @@ export function StewardMenu(props: {
         </View>
       }
     >
-      <Each of={props.members} key={(member) => member.agentId}>
+      <Each of={regularMembers()} key={(member) => member.agentId}>
         {(member) => (
           <MenuRow
             role="menuitemradio"

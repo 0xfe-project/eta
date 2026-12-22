@@ -4,6 +4,7 @@
  * after. How long "a while" is, or never, is the user's setting, kept with the host's others.
  */
 import type {
+  CrossGroupMode,
   TaskArchiveDays,
   TaskBoardSettings,
   TaskDraftTimeout,
@@ -11,6 +12,7 @@ import type {
 import type { SettingStore } from "../settings/store";
 import type { TaskBoard } from "./board";
 import {
+  CROSS_GROUP_MODES,
   DEFAULT_TASK_ARCHIVE_DAYS,
   TASK_ARCHIVE_DAYS,
   TASK_DRAFT_TIMEOUT_ACTIONS,
@@ -27,6 +29,11 @@ const CAPTAIN_ACCEPTANCE_SETTING = "tasks.captainAcceptance";
 const AUTO_ANSWER_ASKS_SETTING = "tasks.autoAnswerAsks";
 /** The setting's key: a `TaskDraftTimeout`; off, 10 minutes, discard when never set. */
 const DRAFT_TIMEOUT_SETTING = "tasks.draftTimeout";
+/** The setting's key: `"steward"` (default) or `"captain"` for `coordinate_group` routing. */
+const CROSS_GROUP_MODE_SETTING = "tasks.crossGroupMode";
+
+const isCrossGroupMode = (value: unknown): value is CrossGroupMode =>
+  (CROSS_GROUP_MODES as readonly unknown[]).includes(value);
 
 const HOUR = 60 * 60 * 1000;
 
@@ -99,6 +106,10 @@ export function boardSettings(
   const captainAcceptance = !reactToResults && storedCaptain;
   const autoAnswerAsks = settings.get(AUTO_ANSWER_ASKS_SETTING) === true;
   const draftTimeout = draftTimeoutOf(settings.get(DRAFT_TIMEOUT_SETTING));
+  const storedCrossGroupMode = settings.get(CROSS_GROUP_MODE_SETTING);
+  const crossGroupMode: CrossGroupMode = isCrossGroupMode(storedCrossGroupMode)
+    ? storedCrossGroupMode
+    : "steward";
   if (stored === null)
     return {
       archiveAfterDays: null,
@@ -106,6 +117,7 @@ export function boardSettings(
       captainAcceptance,
       autoAnswerAsks,
       draftTimeout,
+      crossGroupMode,
     };
   return {
     archiveAfterDays: (TASK_ARCHIVE_DAYS as readonly unknown[]).includes(stored)
@@ -115,6 +127,7 @@ export function boardSettings(
     captainAcceptance,
     autoAnswerAsks,
     draftTimeout,
+    crossGroupMode,
   };
 }
 
@@ -127,6 +140,7 @@ export function saveBoardSettings(
     captainAcceptance?: unknown;
     autoAnswerAsks?: unknown;
     draftTimeout?: unknown;
+    crossGroupMode?: unknown;
   },
 ): TaskBoardSettings {
   // Everything is checked before anything is kept, so a refused call changes nothing.
@@ -160,6 +174,13 @@ export function saveBoardSettings(
     throw new Error(
       `autoAnswerAsks is true or false, not ${JSON.stringify(input.autoAnswerAsks)}`,
     );
+  if (
+    input.crossGroupMode !== undefined &&
+    !isCrossGroupMode(input.crossGroupMode)
+  )
+    throw new Error(
+      `crossGroupMode is one of ${CROSS_GROUP_MODES.join(", ")}, not ${JSON.stringify(input.crossGroupMode)}`,
+    );
   if (input.archiveAfterDays !== undefined) {
     const days = input.archiveAfterDays;
     if (
@@ -189,6 +210,8 @@ export function saveBoardSettings(
     settings.set(AUTO_ANSWER_ASKS_SETTING, input.autoAnswerAsks);
   if (draftTimeout !== undefined)
     settings.set(DRAFT_TIMEOUT_SETTING, draftTimeout);
+  if (input.crossGroupMode !== undefined)
+    settings.set(CROSS_GROUP_MODE_SETTING, input.crossGroupMode);
   return boardSettings(settings);
 }
 

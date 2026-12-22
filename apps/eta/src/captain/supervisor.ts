@@ -154,12 +154,23 @@ export class CaptainSupervisor {
         const blocked = task.status === "blocked";
         const dedupeKey = taskReviewKey(this.#deps.board, task.id, task.status);
         if (this.#deps.store.reviewByDedupe(dedupeKey)) continue;
+        const openGroupRequest = this.#deps.captain.openGroupRequestForTask(
+          task.id,
+        );
         this.#deps.store.createReview({
           kind: blocked ? "task_blocked" : "task_in_review",
           dedupeKey,
           taskId: task.id,
-          body: `Task #${task.number} “${task.title}” is ${blocked ? "blocked" : "ready for review"}.`,
-          data: { taskId: task.id, updatedAt: task.updatedAt },
+          body: `Task #${task.number} “${task.title}” is ${blocked ? "blocked" : "ready for review"}.${
+            openGroupRequest === undefined
+              ? ""
+              : ` Open group request ${openGroupRequest.requestId} (from ${openGroupRequest.fromAgentName} in “${openGroupRequest.fromConversationName}”) awaits resolve_group_request.`
+          }`,
+          data: {
+            taskId: task.id,
+            updatedAt: task.updatedAt,
+            ...(openGroupRequest === undefined ? {} : { openGroupRequest }),
+          },
         });
         continue;
       }

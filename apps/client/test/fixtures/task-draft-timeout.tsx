@@ -27,10 +27,14 @@ function Fixture() {
   }));
   host.call = (async (target: string, action: string, args: unknown) => {
     sent.set([...sent(), `${target}.${action} ${JSON.stringify(args)}`]);
-    const change = (args as { draftTimeout?: object }).draftTimeout ?? {};
+    const patch = (args ?? {}) as Partial<TaskBoardSettings>;
     const next: TaskBoardSettings = {
       ...kept,
-      draftTimeout: { ...kept.draftTimeout!, ...change },
+      ...patch,
+      draftTimeout: {
+        ...kept.draftTimeout!,
+        ...(patch.draftTimeout ?? {}),
+      },
     };
     Object.assign(kept, next);
     host.state.update((state) => ({

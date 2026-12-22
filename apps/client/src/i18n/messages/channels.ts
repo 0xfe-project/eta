@@ -123,11 +123,6 @@ export const channelsMessages = {
     "渠道启用时白名单不能为空。请先停用渠道。",
   ],
   channelTarget: ["Target", "写入目标"],
-  channelTargetNew: ["Create a new group", "自动新建群"],
-  channelTargetNewHint: [
-    "A new group with only Captain in it, named “{{platform}} · {{name}}”.",
-    "将新建只含 Captain 的群「{{platform}} · {{name}}」。",
-  ],
   channelTargetGroup: ["An existing group", "已有群"],
   channelTargetGroupPick: ["Choose a group", "选择一个群"],
   channelTargetGroupNone: ["No groups to choose from", "没有可选的群"],

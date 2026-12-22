@@ -27,6 +27,7 @@ import type {
 } from "../../../shared/appearance-types";
 import type { Flavor, PaletteId } from "../../../shared/palettes";
 import {
+  CROSS_GROUP_MODES,
   DEFAULT_TASK_ARCHIVE_DAYS,
   TASK_ARCHIVE_DAYS,
   TASK_DRAFT_TIMEOUT_ACTIONS,
@@ -640,6 +641,32 @@ export function TasksSection() {
                 checked={autoAnswer()}
                 disabled={saving()}
                 onChange={(v) => void savePatch({ autoAnswerAsks: v })}
+              />
+            }
+          />
+          <SetRow
+            divider
+            title={uiText("crossGroupMode")}
+            description={uiText("crossGroupModeHint")}
+            trailing={
+              <SetSelect
+                testID="next-tasks-cross-group-mode-select"
+                label={uiText("crossGroupMode")}
+                value={settings()?.crossGroupMode ?? "steward"}
+                disabled={saving()}
+                options={CROSS_GROUP_MODES.map((mode) => ({
+                  value: mode,
+                  label: uiText(
+                    mode === "captain"
+                      ? "crossGroupModeCaptain"
+                      : "crossGroupModeSteward",
+                  ),
+                }))}
+                onChange={(mode) => {
+                  if (mode !== (settings()?.crossGroupMode ?? "steward")) {
+                    void savePatch({ crossGroupMode: mode });
+                  }
+                }}
               />
             }
           />

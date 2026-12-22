@@ -11,6 +11,7 @@ import {
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { chatMaxWidth } from "../../../shared/appearance-types";
+import { filterRegularMembers } from "../../../shared/member-status";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { canHover } from "../../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
@@ -94,12 +95,19 @@ function NextComposerBody(
   const text = useText();
   const isGroup = () => props.group ?? true;
   const isBlocked = () => Boolean(props.disabled || props.blocked);
+  const regularMembers = () =>
+    isGroup()
+      ? filterRegularMembers(props.members, {
+          captainAgentId: host.captain()?.id,
+          agents: host.agents(),
+        })
+      : props.members;
 
   const input = createChatInput({
     conversationId: props.conversationId,
     origin: props.origin,
     store: props.store,
-    members: () => props.members,
+    members: regularMembers,
     steward: () => props.steward,
     group: isGroup,
     kind: () => props.kind ?? "group",
@@ -225,7 +233,7 @@ function NextComposerBody(
           onSettled={() => input.editor.focus()}
         />
 
-        <If when={isGroup() && props.members.length > 0}>
+        <If when={isGroup() && regularMembers().length > 0}>
           <View
             testID="next-recipient-bar"
             style={{
@@ -281,7 +289,7 @@ function NextComposerBody(
               </NextText>
             </View>
 
-            <Each of={props.members} key={(m) => m.agentId}>
+            <Each of={regularMembers()} key={(m) => m.agentId}>
               {(member) => {
                 const active = computed(() =>
                   input.target().ids.includes(member().agentId),
@@ -371,7 +379,7 @@ function NextComposerBody(
             testID="next-composer-input"
             label={text("nextMessagePlaceholder")}
             placeholder={
-              props.members.length > 0 && recipientNames()
+              regularMembers().length > 0 && recipientNames()
                 ? `${text("nextSendTo")} ${recipientNames()}…`
                 : props.name
                   ? uiText("messageWithCount", { name: props.name })

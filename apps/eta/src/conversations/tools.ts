@@ -162,6 +162,86 @@ export function conversationTools(
     toKernelTool(readImage, () => undefined),
     toKernelTool(sendFile, () => undefined),
   ];
+  if (engine.canCoordinateGroup(conversationId, agentId)) {
+    const coordinateGroup = defineTool({
+      name: "coordinate_group",
+      description:
+        "Coordinate asynchronously with another group, or reply to an open inbound cross-group request in this group. " +
+        "To start a request: pass `request` (and `group`, plus optional `agent` and `context`). Depending on host settings, " +
+        "the host routes it either directly to the target group's steward (or named member) or through global Captain. " +
+        "To answer or decline an open inbound steward-mode request targeting this group: pass `replyTo` (the ticket id) " +
+        'and `message` (plus optional `status`: "resolved" | "declined" and `wakeRequester`). ' +
+        "Call `conversation_info` to see other groups and open tickets. Never use this for teammates already in this group (use `mention`).",
+      parameters: Type.Object({
+        group: Type.Optional(
+          Type.String({
+            description:
+              "Target group id, name, or unique project name when initiating an outbound request.",
+          }),
+        ),
+        agent: Type.Optional(
+          Type.String({
+            description:
+              "Optional member id or name in the target group (defaults to its steward or sole member).",
+          }),
+        ),
+        request: Type.Optional(
+          Type.String({
+            minLength: 1,
+            description:
+              "What you need the other group (or Captain) to answer, investigate, or coordinate.",
+          }),
+        ),
+        context: Type.Optional(
+          Type.String({
+            description:
+              "Optional concise background context, constraints, or relevant paths/links.",
+          }),
+        ),
+        replyTo: Type.Optional(
+          Type.String({
+            description:
+              "Open inbound steward-mode coordination request id to resolve or decline.",
+          }),
+        ),
+        message: Type.Optional(
+          Type.String({
+            minLength: 1,
+            description:
+              "Your answer or reason when settling an inbound request with `replyTo`.",
+          }),
+        ),
+        status: Type.Optional(
+          Type.Union([Type.Literal("resolved"), Type.Literal("declined")], {
+            description:
+              "When replying with `replyTo`: resolved (default) or declined.",
+          }),
+        ),
+        wakeRequester: Type.Optional(
+          Type.Boolean({
+            description:
+              "When replying with `replyTo`: wake the requester in its group (default true).",
+          }),
+        ),
+      }),
+      async execute(args) {
+        const result = await engine.coordinateGroup({
+          conversationId,
+          agentId,
+          group: args.group,
+          agent: args.agent,
+          request: args.request,
+          context: args.context,
+          replyTo: args.replyTo,
+          message: args.message,
+          status: args.status,
+          wakeRequester: args.wakeRequester,
+        });
+        return result.ok ? text(result.text) : toolError(result.text);
+      },
+    });
+    base.push(toKernelTool(coordinateGroup, () => undefined));
+  }
   return [
     ...base,
     ...(watches === undefined

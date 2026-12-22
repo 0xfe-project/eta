@@ -174,7 +174,6 @@ export function ChannelsSection() {
   }
 
   function parseTarget(key: string): TargetChoice {
-    if (key === "new") return { kind: "new" };
     if (key.startsWith("group:"))
       return { kind: "group", id: key.slice("group:".length) };
     return { kind: "captain" };
@@ -314,14 +313,6 @@ export function ChannelsSection() {
   }
 
   const targetOptions = () => [
-    ...(editingChannel()
-      ? []
-      : [
-          {
-            value: "new",
-            label: uiText("channelTargetNew"),
-          },
-        ]),
     { value: "captain", label: uiText("channelTargetCaptainOption") },
     ...groups(editingChannel()).map((g) => ({
       value: `group:${g.id}`,

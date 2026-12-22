@@ -78,7 +78,6 @@ import {
 import { acpPlugin } from "./acp/plugin";
 import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
-import { ensureHome } from "./agents/home";
 import { agentsPlugin } from "./agents/plugin";
 import { agentHome, AgentStore } from "./agents/store";
 import { approvalMiddleware } from "./approval-middleware";
@@ -120,7 +119,6 @@ import {
   RESTART_TEXT,
 } from "./conversations/engine";
 import { groupPolicy } from "./conversations/group-policy";
-import { createGroup, groupNamed } from "./conversations/groups";
 import { conversationsPlugin } from "./conversations/plugin";
 import { ConversationPolicies } from "./conversations/policy";
 import { ConversationStore } from "./conversations/store";
@@ -1861,6 +1859,9 @@ export function createProduct(options: {
     store: captainStore,
     captainAcceptance: () =>
       boardSettings(taskSettings).captainAcceptance === true,
+    captainEnabled: () => captainOn,
+    crossGroupMode: () =>
+      boardSettings(taskSettings).crossGroupMode ?? "steward",
     audit: captainAudit,
     agents,
     machines,
@@ -1903,6 +1904,13 @@ export function createProduct(options: {
   });
   made.captain = captain;
   made.engine = engine;
+  engine.setGroupCoordinator({
+    coordinate: (input) => captain.coordinateFromGroup(input),
+    openInboundHint: (conversationId) =>
+      captain.openInboundCoordinationHint(conversationId),
+    describeOpenRequests: (conversationId) =>
+      captain.describeConversationRequests(conversationId),
+  });
   captainConversation = () => captain.identity()?.conversationId;
   inbox.onOpened((interaction) => captain.inboxOpened(interaction));
   inbox.onSettled((interaction, sourceInteractionId) =>
@@ -1976,27 +1984,6 @@ export function createProduct(options: {
     },
     captain: async () =>
       captainOn ? (await captain.conversation()).conversationId : undefined,
-    // The group of a channel nobody gave a target: Captain alone, in Captain's own project, which
-    // always exists. With Captain the only member it is the steward, so what is written there wakes it.
-    makeGroup: async ({ name }) => {
-      if (!captainOn)
-        throw new Error(
-          "Captain is off, so a group for the channel cannot be made; choose a group",
-        );
-      const { agent } = await captain.conversation();
-      const project = ensureHome({ dataDir, machines, projects }, agent);
-      if (groupNamed(conversations, project.id, name) !== undefined)
-        throw new Error(
-          `a group named "${name}" already exists; choose it as the target, or give the channel another name`,
-        );
-      const group = createGroup(
-        { agents, machines, projects, conversations },
-        { projectId: project.id, agentIds: [agent.id], name },
-      );
-      created(group.id);
-      changed([group.id]);
-      return group.id;
-    },
     members: (groupId) =>
       conversations.participants(groupId).flatMap((participant) => {
         const agent = agents.get(participant.agentId);

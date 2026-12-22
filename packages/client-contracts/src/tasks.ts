@@ -362,6 +362,9 @@ export interface TaskDraftTimeout {
   action: TaskDraftTimeoutAction;
 }
 
+export const CROSS_GROUP_MODES = ["steward", "captain"] as const;
+export type CrossGroupMode = (typeof CROSS_GROUP_MODES)[number];
+
 /** The board's own settings, on `tasks`. */
 export interface TaskBoardSettings {
   /** Days a done or cancelled task stays quiet before the host archives it; null never does. */
@@ -374,6 +377,8 @@ export interface TaskBoardSettings {
   autoAnswerAsks: boolean;
   /** What happens to a draft nobody confirmed or discarded in time. Absent from a host that predates it. */
   draftTimeout?: TaskDraftTimeout | undefined;
+  /** How `coordinate_group` routes requests across groups: direct to target steward or via Captain. */
+  crossGroupMode?: CrossGroupMode | undefined;
 }
 
 /** The newest version of an artifact published for a task. */

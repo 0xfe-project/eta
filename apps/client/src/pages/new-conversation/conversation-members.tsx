@@ -68,7 +68,7 @@ export function ConversationMembers(props: {
           "谁来参与这次对话？",
         )}
       </Label>
-      <Each of={host.agents()} key={(agent) => agent.id}>
+      <Each of={host.people()} key={(agent) => agent.id}>
         {(agent, index) => {
           const note = () =>
             onlyOnMachineNote(agent(), props.directory.machineId, machines());
@@ -157,7 +157,7 @@ export function ConversationMembers(props: {
           );
         }}
       </Each>
-      <If when={!host.agents().length}>
+      <If when={!host.people().length}>
         <EmptyState
           size="row"
           status={load.shown()}

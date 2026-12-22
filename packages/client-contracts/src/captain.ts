@@ -78,6 +78,38 @@ export interface CaptainIdentitySection extends CaptainIdentityView {
   conversation: ConversationSummary | null;
 }
 
+export const COORDINATION_MODES = ["steward", "captain"] as const;
+export type CoordinationMode = (typeof COORDINATION_MODES)[number];
+
+export const COORDINATION_REQUEST_STATUSES = [
+  "open",
+  "resolved",
+  "declined",
+] as const;
+export type CoordinationRequestStatus =
+  (typeof COORDINATION_REQUEST_STATUSES)[number];
+
+export interface CoordinationRequestView {
+  id: string;
+  mode: CoordinationMode;
+  fromConversationId: string;
+  fromAgentId: string;
+  fromMessageId: string | null;
+  toConversationId: string | null;
+  toAgentId: string | null;
+  targetHint: string | null;
+  rootMessageId: string | null;
+  hopDepth: number;
+  requestText: string;
+  contextText: string | null;
+  status: CoordinationRequestStatus;
+  resolvedByAgentId: string | null;
+  resolutionMessageId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  resolvedAt: number | null;
+}
+
 export interface CaptainAssignmentTargetView {
   id: string;
   agentId: string;
@@ -91,6 +123,7 @@ export interface CaptainAssignmentView {
   conversationId: string;
   messageId: string;
   rootMessageId: string | null;
+  requestId?: string | null;
   captainAgentId: string;
   round: number;
   status: CaptainAssignmentStatus;
@@ -386,6 +419,7 @@ export interface CaptainAssignInput {
   agentIds: string[];
   mode?: "queue" | "steer";
   rootMessageId?: string | null;
+  requestId?: string | null;
 }
 
 export interface CaptainArgs {
@@ -471,6 +505,216 @@ export interface CaptainTaskControl {
   status?: BoardTaskStatus;
 }
 
+/** Metadata carried by a group agent's outbound `coordinate_group` message row. */
+export interface GroupCoordinationOutboundData {
+  requestId: string;
+  mode: CoordinationMode;
+  toConversationId?: string | null;
+  toConversationName?: string | null;
+  toAgentId?: string | null;
+  toAgentName?: string | null;
+  targetHint?: string | null;
+  hopDepth?: number;
+}
+
+/** Read outbound `coordinate_group` label metadata from a group message row. */
+export function groupCoordinationOutboundOf(
+  message: Pick<MessageView, "author" | "kind" | "data">,
+): GroupCoordinationOutboundData | undefined {
+  if (message.author !== "agent" || message.kind !== "message")
+    return undefined;
+  const raw = message.data?.groupCoordinationOutbound;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.requestId !== "string" || record.requestId === "")
+    return undefined;
+  const mode: CoordinationMode =
+    record.mode === "captain" ? "captain" : "steward";
+  return {
+    requestId: record.requestId,
+    mode,
+    ...(typeof record.toConversationId === "string" &&
+    record.toConversationId !== ""
+      ? { toConversationId: record.toConversationId }
+      : {}),
+    ...(typeof record.toConversationName === "string" &&
+    record.toConversationName !== ""
+      ? { toConversationName: record.toConversationName }
+      : {}),
+    ...(typeof record.toAgentId === "string" && record.toAgentId !== ""
+      ? { toAgentId: record.toAgentId }
+      : {}),
+    ...(typeof record.toAgentName === "string" && record.toAgentName !== ""
+      ? { toAgentName: record.toAgentName }
+      : {}),
+    ...(typeof record.targetHint === "string"
+      ? { targetHint: record.targetHint }
+      : {}),
+    ...(typeof record.hopDepth === "number"
+      ? { hopDepth: record.hopDepth }
+      : {}),
+  };
+}
+
+/** Metadata carried by Captain's `resolve_group_request` reply row in the requesting group. */
+export interface CaptainRequestResolutionData {
+  requestId: string;
+  status: "resolved" | "declined";
+  toAgentId: string;
+  toAgentName?: string;
+}
+
+/** Read Captain request-resolution label metadata from a group message row. */
+export function captainRequestResolutionOf(
+  message: Pick<MessageView, "author" | "kind" | "data">,
+): CaptainRequestResolutionData | undefined {
+  if (message.author !== "captain" || message.kind !== "message")
+    return undefined;
+  const raw = message.data?.captainRequestResolution;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.requestId !== "string" ||
+    record.requestId === "" ||
+    typeof record.toAgentId !== "string" ||
+    record.toAgentId === ""
+  )
+    return undefined;
+  const status = record.status === "declined" ? "declined" : "resolved";
+  return {
+    requestId: record.requestId,
+    status,
+    toAgentId: record.toAgentId,
+    ...(typeof record.toAgentName === "string" && record.toAgentName !== ""
+      ? { toAgentName: record.toAgentName }
+      : {}),
+  };
+}
+
+/** Metadata carried by inbound `coordinate_group` wake rows (in target group or Captain's singleton chat). */
+export interface GroupCoordinationInboundData {
+  requestId: string;
+  mode: CoordinationMode;
+  fromConversationId: string;
+  fromConversationName: string;
+  fromAgentId: string;
+  fromAgentName: string;
+  toConversationId?: string | null;
+  toAgentId?: string | null;
+  hopDepth: number;
+  requestText: string;
+  targetHint?: string | null;
+  contextText?: string | null;
+}
+
+/** Read inbound cross-group coordination metadata from a `system` message row. */
+export function groupCoordinationInboundOf(
+  message: Pick<MessageView, "author" | "kind" | "data">,
+): GroupCoordinationInboundData | undefined {
+  if (message.author !== "system" || message.kind !== "message")
+    return undefined;
+  const raw = message.data?.groupCoordinationInbound;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.requestId !== "string" ||
+    record.requestId === "" ||
+    typeof record.fromConversationId !== "string" ||
+    typeof record.fromConversationName !== "string" ||
+    typeof record.fromAgentId !== "string" ||
+    typeof record.fromAgentName !== "string" ||
+    typeof record.requestText !== "string"
+  )
+    return undefined;
+  const mode: CoordinationMode =
+    record.mode === "captain" ? "captain" : "steward";
+  return {
+    requestId: record.requestId,
+    mode,
+    fromConversationId: record.fromConversationId,
+    fromConversationName: record.fromConversationName,
+    fromAgentId: record.fromAgentId,
+    fromAgentName: record.fromAgentName,
+    ...(typeof record.toConversationId === "string" &&
+    record.toConversationId !== ""
+      ? { toConversationId: record.toConversationId }
+      : {}),
+    ...(typeof record.toAgentId === "string" && record.toAgentId !== ""
+      ? { toAgentId: record.toAgentId }
+      : {}),
+    hopDepth: typeof record.hopDepth === "number" ? record.hopDepth : 1,
+    requestText: record.requestText,
+    ...(typeof record.targetHint === "string" && record.targetHint !== ""
+      ? { targetHint: record.targetHint }
+      : {}),
+    ...(typeof record.contextText === "string" && record.contextText !== ""
+      ? { contextText: record.contextText }
+      : {}),
+  };
+}
+
+/** Whether a row is an inbound cross-group `coordinate_group` wake row. */
+export function isGroupCoordinationInbound(
+  message: Pick<MessageView, "author" | "kind" | "data">,
+): boolean {
+  return groupCoordinationInboundOf(message) !== undefined;
+}
+
+/** Metadata carried by a steward-mode `coordinate_group({ replyTo })` resolution row posted into the requesting group. */
+export interface GroupCoordinationResolutionData {
+  requestId: string;
+  mode: "steward";
+  status: "resolved" | "declined";
+  fromConversationId: string;
+  fromConversationName: string;
+  fromAgentId: string;
+  fromAgentName: string;
+  toAgentId: string;
+  toAgentName?: string;
+}
+
+/** Read steward-mode resolution label metadata from a `system` message row. */
+export function groupCoordinationResolutionOf(
+  message: Pick<MessageView, "author" | "kind" | "data">,
+): GroupCoordinationResolutionData | undefined {
+  if (message.author !== "system" || message.kind !== "message")
+    return undefined;
+  const raw = message.data?.groupCoordinationResolution;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.requestId !== "string" ||
+    record.requestId === "" ||
+    typeof record.fromConversationId !== "string" ||
+    typeof record.fromConversationName !== "string" ||
+    typeof record.fromAgentId !== "string" ||
+    typeof record.fromAgentName !== "string" ||
+    typeof record.toAgentId !== "string" ||
+    record.toAgentId === ""
+  )
+    return undefined;
+  return {
+    requestId: record.requestId,
+    mode: "steward",
+    status: record.status === "declined" ? "declined" : "resolved",
+    fromConversationId: record.fromConversationId,
+    fromConversationName: record.fromConversationName,
+    fromAgentId: record.fromAgentId,
+    fromAgentName: record.fromAgentName,
+    toAgentId: record.toAgentId,
+    ...(typeof record.toAgentName === "string" && record.toAgentName !== ""
+      ? { toAgentName: record.toAgentName }
+      : {}),
+  };
+}
+
+/** Whether a row is a steward-mode cross-group coordination resolution row. */
+export function isGroupCoordinationResolution(
+  message: Pick<MessageView, "author" | "kind" | "data">,
+): boolean {
+  return groupCoordinationResolutionOf(message) !== undefined;
+}
+
 /** Whether a row is an internal non-blocking external-watch wake trigger; clients skip it. */
 export function isWatchWake(
   message: Pick<MessageView, "author" | "kind" | "data">,
@@ -484,9 +728,9 @@ export function isWatchWake(
 
 /**
  * Whether a held message is a notice the host queued for an agent rather than one somebody wrote:
- * a proposal's outcome, a review prompt, or an internal watch wake. It is context for the agent's
- * next turn, so the queue above the composer leaves it out; a channel's message is `system` too
- * but comes from a person, so it stays.
+ * a proposal's outcome, a review prompt, a cross-group `coordinate_group` wake/resolution, or an
+ * internal watch wake. It is context for the agent's next turn, so the queue above the composer
+ * leaves it out; a channel's message is `system` too but comes from a person, so it stays.
  */
 export function isAgentNotice(
   message: Pick<MessageView, "author" | "kind" | "text" | "data">,
@@ -494,6 +738,8 @@ export function isAgentNotice(
   return (
     isCaptainOutcome(message) ||
     isCaptainReview(message) ||
+    isGroupCoordinationInbound(message) ||
+    isGroupCoordinationResolution(message) ||
     isWatchWake(message)
   );
 }

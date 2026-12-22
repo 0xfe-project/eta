@@ -94,6 +94,12 @@ export function captainSessionTools(
   return ({ meta }) => {
     const captain = deps.service.identity();
     if (captain === undefined || meta.agentId !== captain.agentId) return [];
+    if (
+      meta.conversationId !== undefined &&
+      heldIn(meta.conversationId) === "conversation" &&
+      deps.conversations.get(meta.conversationId)?.kind === "group"
+    )
+      return [];
 
     const listAgents = defineTool({
       name: "list_agents",
@@ -468,6 +474,12 @@ export function captainSessionTools(
         mode: Type.Optional(
           Type.Union([Type.Literal("queue"), Type.Literal("steer")]),
         ),
+        requestId: Type.Optional(
+          Type.String({
+            description:
+              "Optional open Captain-mode coordination request id (from coordinate_group / list_group_requests) to attach to this assignment so reviews carry its return ticket.",
+          }),
+        ),
       }),
       execute: async (args) => {
         try {
@@ -555,6 +567,12 @@ export function captainSessionTools(
             Type.String({
               description:
                 "Optional visible note to post in the group chat announcing the dispatched task.",
+            }),
+          ),
+          requestId: Type.Optional(
+            Type.String({
+              description:
+                "Optional open Captain-mode coordination request id (from coordinate_group / list_group_requests) to attach to this task assignment so task reviews carry its return ticket.",
             }),
           ),
         },
@@ -1928,6 +1946,77 @@ export function captainSessionTools(
       },
     });
 
+    const listGroupRequests = defineTool({
+      name: "list_group_requests",
+      description:
+        "List durable `coordination_request` tickets sent by group agents via `coordinate_group` (open tickets by default), including mode (`steward` | `captain`), origin/target names, hopDepth, and linked assignmentIds.",
+      parameters: Type.Object({
+        status: Type.Optional(
+          Type.Union([
+            Type.Literal("open"),
+            Type.Literal("resolved"),
+            Type.Literal("declined"),
+            Type.Literal("all"),
+          ]),
+        ),
+        mode: Type.Optional(
+          Type.Union([
+            Type.Literal("steward"),
+            Type.Literal("captain"),
+            Type.Literal("all"),
+          ]),
+        ),
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+      }),
+      execute(args) {
+        return text(json(deps.service.listGroupRequests(args)));
+      },
+    });
+
+    const resolveGroupRequest = defineTool({
+      name: "resolve_group_request",
+      description:
+        "Resolve or decline an open Captain-mode `coordination_request` ticket: posts Captain's response back to the requesting group and wakes the requesting agent (unless wakeRequester is false or it left) without creating a reverse captain_assignment.",
+      parameters: Type.Object({
+        requestId: Type.String({
+          description: "The open group request id to resolve or decline.",
+        }),
+        message: Type.String({
+          minLength: 1,
+          description:
+            "Your answer, decision, or explanation posted back to the requesting group.",
+        }),
+        status: Type.Optional(
+          Type.Union([Type.Literal("resolved"), Type.Literal("declined")], {
+            description: "resolved (default) or declined.",
+          }),
+        ),
+        wakeRequester: Type.Optional(
+          Type.Boolean({
+            description:
+              "Wake the requesting agent in that group (default: true when still a member).",
+          }),
+        ),
+      }),
+      execute: async (args) => {
+        try {
+          const result = await deps.service.resolveGroupRequest(args);
+          return text(
+            `Group request ${result.request.id} marked ${result.request.status}; posted message ${result.messageId}${
+              result.wokeAgentId === null
+                ? " (nobody woken)."
+                : ` and woke ${result.wokeAgentId}.`
+            }`,
+            result,
+          );
+        } catch (error) {
+          return toolError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      },
+    });
+
     return [
       listAgents,
       readAgent,
@@ -1941,6 +2030,8 @@ export function captainSessionTools(
       readAttachment,
       assign,
       dispatchTask,
+      listGroupRequests,
+      resolveGroupRequest,
       proposeGroup,
       addGroupMembers,
       removeGroupMember,

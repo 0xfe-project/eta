@@ -352,6 +352,7 @@ describe("the setting", () => {
       captainAcceptance: false,
       autoAnswerAsks: false,
       draftTimeout: { enabled: false, minutes: 10, action: "discard" },
+      crossGroupMode: "steward",
     });
     expect(
       await r.w.client.call("tasks", "setSettings", { archiveAfterDays: 30 }),
@@ -362,6 +363,7 @@ describe("the setting", () => {
         captainAcceptance: false,
         autoAnswerAsks: false,
         draftTimeout: { enabled: false, minutes: 10, action: "discard" },
+        crossGroupMode: "steward",
       },
     });
     expect(
@@ -373,6 +375,7 @@ describe("the setting", () => {
         captainAcceptance: false,
         autoAnswerAsks: false,
         draftTimeout: { enabled: false, minutes: 10, action: "discard" },
+        crossGroupMode: "steward",
       },
     });
     await expect(

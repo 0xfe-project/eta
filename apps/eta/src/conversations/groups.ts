@@ -37,7 +37,10 @@ export function createGroup(
 ): ConversationRecord {
   const { agents, projects, conversations } = deps;
   const agent = (id: string): string => {
-    if (agents.get(id) === undefined) throw new Error(`no such agent: ${id}`);
+    const found = agents.get(id);
+    if (found === undefined) throw new Error(`no such agent: ${id}`);
+    if (found.systemRole === "captain")
+      throw new Error("Captain cannot be a member of a group conversation");
     return id;
   };
   const project = projects.get(input.projectId);
@@ -110,6 +113,8 @@ export function inviteGroupMembers(
   for (const id of agentIds) {
     const found = agents.get(id);
     if (found === undefined) throw new Error(`no such agent: ${id}`);
+    if (found.systemRole === "captain")
+      throw new Error("Captain cannot be added to a group conversation");
     if (project !== undefined)
       checkExternalAgentProject(found, project, machines);
   }
@@ -167,8 +172,10 @@ export function setGroupSteward(
   const { agents, conversations, timeline, changed } = deps;
   const { conversation, agentId } = input;
   if (agentId !== null) {
-    if (agents.get(agentId) === undefined)
-      throw new Error(`no such agent: ${agentId}`);
+    const found = agents.get(agentId);
+    if (found === undefined) throw new Error(`no such agent: ${agentId}`);
+    if (found.systemRole === "captain")
+      throw new Error("Captain cannot be the steward of a group conversation");
     if (
       !conversations
         .participants(conversation.id)
