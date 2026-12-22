@@ -12,6 +12,9 @@ import type {
   ResetView,
 } from "@eta/client-contracts";
 import { cleanup, Clipboard, effect, signal, untracked, View } from "nsh";
+import { dataApi } from "../../../api/domains/data";
+import { queryErrorText } from "../../../api/eta-query";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -132,37 +135,46 @@ export function DataTab(props: {
   const maintenance = () =>
     host.section<MaintenanceStatus | null>("data", "maintenance");
 
+  const inline = { errorPolicy: "inline" } as const;
+  const checking = useSubmit(dataApi.mutations.check, inline);
+  const backingUp = useSubmit(dataApi.mutations.backupNow, inline);
+  const changing = useSubmit(dataApi.mutations.setSettings, inline);
+  const removing = useSubmit(dataApi.mutations.remove, inline);
+  const maintaining = useSubmit(dataApi.mutations.maintain, inline);
+  const measuringSpace = useSubmit(dataApi.mutations.space, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const worktreeLock = createSubmitLock();
+  const worktreeWalk = { errorPolicy: "inline", lock: worktreeLock } as const;
+  const startingWalk = useSubmit(
+    dataApi.mutations.measureWorktrees,
+    worktreeWalk,
+  );
+  const stoppingWalk = useSubmit(dataApi.mutations.stopWorktrees, worktreeWalk);
+
   // Database check state
-  const checking = signal(false);
   const checkResult = signal<CheckResult | undefined>(undefined);
-  const checkError = signal<string | undefined>(undefined);
 
   // Backups UI state
-  const backingUp = signal(false);
-  const backupError = signal<string | undefined>(undefined);
   const showAllBackups = signal(false);
   const settingsOpen = signal(false);
-  const settingsSaving = signal(false);
   const settingsError = signal<string | undefined>(undefined);
   const copyToDraft = signal("");
   const copyToError = signal<string | undefined>(undefined);
   const deletingName = signal<string | undefined>(undefined);
-  const deletingBusy = signal(false);
-  const deleteError = signal<string | undefined>(undefined);
 
   // Sync copyTo draft with live section when untouched
   effect(() => {
     const serverCopyTo = settings()?.copyTo ?? "";
     untracked(() => {
-      if (!settingsSaving()) copyToDraft.set(serverCopyTo);
+      if (!changing.pending()) copyToDraft.set(serverCopyTo);
     });
   });
 
   // Space & worktrees state
-  const measuringSpace = signal(false);
   const spaceError = signal<string | undefined>(undefined);
   const worktreesOpen = signal(false);
-  const worktreesBusy = signal(false);
 
   // Location copy state
   const copiedPlace = signal<string | undefined>(undefined);
@@ -172,8 +184,6 @@ export function DataTab(props: {
   // Restore / Reset command dialog state
   const commandDialog = signal<CommandDialogState | undefined>(undefined);
   const confirmWord = signal("");
-  const runningMaintain = signal(false);
-  const maintainError = signal<string | undefined>(undefined);
   const commandCopied = signal(false);
 
   const recentMaintain = (): MaintenanceStatus | undefined => {
@@ -195,72 +205,43 @@ export function DataTab(props: {
     return undefined;
   };
 
-  const runIntegrityCheck = async () => {
-    checking.set(true);
-    checkError.set(undefined);
-    try {
-      const res = await host.call<CheckResult>("data", "check", {});
-      checkResult.set(res);
-    } catch (err) {
-      checkError.set(problemText(err));
-    } finally {
-      checking.set(false);
-    }
-  };
+  const runIntegrityCheck = () =>
+    void checking.run({}, { onSuccess: checkResult.set });
 
-  const triggerBackupNow = async () => {
-    backingUp.set(true);
-    backupError.set(undefined);
-    try {
-      await host.call("data", "backupNow", {});
-    } catch (err) {
-      backupError.set(problemText(err));
-    } finally {
-      backingUp.set(false);
-    }
-  };
+  const triggerBackupNow = () => void backingUp.run({});
 
-  const updateSettings = async (patch: Partial<BackupSettings>) => {
-    settingsSaving.set(true);
+  const updateSettings = (patch: Partial<BackupSettings>) => {
     settingsError.set(undefined);
     copyToError.set(undefined);
-    try {
-      await host.call("data", "setSettings", patch);
-    } catch (err) {
-      const msg = problemText(err);
-      if ("copyTo" in patch) {
-        copyToError.set(
-          msg.toLowerCase().includes("copy") ||
-            msg.toLowerCase().includes("path")
-            ? uiText("dataCopyToRefused")
-            : msg,
-        );
-      } else {
-        settingsError.set(msg);
-      }
-    } finally {
-      settingsSaving.set(false);
-    }
+    void changing.run(patch, {
+      onError: (err) => {
+        const msg = problemText(err);
+        if ("copyTo" in patch) {
+          copyToError.set(
+            msg.toLowerCase().includes("copy") ||
+              msg.toLowerCase().includes("path")
+              ? uiText("dataCopyToRefused")
+              : msg,
+          );
+        } else {
+          settingsError.set(msg);
+        }
+      },
+    });
   };
 
-  const confirmDelete = async () => {
+  const confirmDelete = () => {
     const name = deletingName();
     if (!name) return;
-    deletingBusy.set(true);
-    deleteError.set(undefined);
-    try {
-      await host.call("data", "delete", { name });
-      deletingName.set(undefined);
-    } catch (err) {
-      deleteError.set(problemText(err));
-    } finally {
-      deletingBusy.set(false);
-    }
+    void removing.run(
+      { name },
+      { onSuccess: () => deletingName.set(undefined) },
+    );
   };
 
   const openRestoreBackup = (one: BackupView) => {
     confirmWord.set("");
-    maintainError.set(undefined);
+    maintaining.clearError();
     commandCopied.set(false);
     const blocked = isDamaged(one)
       ? uiText("dataDamagedBlocked")
@@ -279,7 +260,7 @@ export function DataTab(props: {
 
   const openRestoreReset = (one: ResetView) => {
     confirmWord.set("");
-    maintainError.set(undefined);
+    maintaining.clearError();
     commandCopied.set(false);
     commandDialog.set({
       title: uiText("dataPutBackTitle"),
@@ -293,7 +274,7 @@ export function DataTab(props: {
 
   const openResetModal = (factory: boolean) => {
     confirmWord.set("");
-    maintainError.set(undefined);
+    maintaining.clearError();
     commandCopied.set(false);
     const localDesktop = isDesktopPlatform && Boolean(host.address()?.local);
     const blocked =
@@ -311,48 +292,27 @@ export function DataTab(props: {
     });
   };
 
-  const runMaintenance = async () => {
+  const runMaintenance = () => {
     const dlg = commandDialog();
     if (!dlg || dlg.blocked) return;
     if (dlg.typed && confirmWord().trim() !== dlg.typed) return;
-    runningMaintain.set(true);
-    maintainError.set(undefined);
-    try {
-      await host.call("data", "maintain", dlg.action);
-      commandDialog.set(undefined);
-    } catch (err) {
-      maintainError.set(problemText(err));
-    } finally {
-      runningMaintain.set(false);
-    }
+    void maintaining.run(dlg.action, {
+      onSuccess: () => commandDialog.set(undefined),
+    });
   };
 
-  const measureDiskSpace = async () => {
-    measuringSpace.set(true);
+  const measureDiskSpace = () => {
     spaceError.set(undefined);
-    try {
-      await host.call("data", "space", {});
-    } catch (err) {
-      spaceError.set(problemText(err));
-    } finally {
-      measuringSpace.set(false);
-    }
+    void measuringSpace.run(undefined, {
+      onError: (err) => spaceError.set(problemText(err)),
+    });
   };
 
-  const toggleWorktreesScan = async () => {
-    worktreesBusy.set(true);
-    try {
-      if (walking()) {
-        await host.call("data", "stopWorktrees", {});
-      } else {
-        await host.call("data", "measureWorktrees", {});
-      }
-    } catch (err) {
-      spaceError.set(problemText(err));
-    } finally {
-      worktreesBusy.set(false);
-    }
-  };
+  const toggleWorktreesScan = () =>
+    void (walking() ? stoppingWalk : startingWalk).run(
+      {},
+      { onError: (err) => spaceError.set(problemText(err)) },
+    );
 
   const copyPlacePath = async (place: DataPlace) => {
     try {
@@ -451,9 +411,9 @@ export function DataTab(props: {
             <SetButton
               testID="next-data-check-btn"
               label={uiText("dataCheckNow")}
-              busy={checking()}
+              busy={checking.pending()}
               disabled={!host.can("data.check")}
-              onPress={() => void runIntegrityCheck()}
+              onPress={runIntegrityCheck}
             />
           }
         />
@@ -468,7 +428,7 @@ export function DataTab(props: {
             />
           </View>
         </If>
-        <If when={checkError()}>
+        <If when={queryErrorText(checking.error())}>
           {(err) => (
             <View
               style={{ paddingHorizontal: space[16], paddingBottom: space[12] }}
@@ -501,15 +461,21 @@ export function DataTab(props: {
           <SetButton
             testID="next-data-backup-now-btn"
             label={uiText("dataBackupNow")}
-            busy={backingUp()}
+            busy={backingUp.pending()}
             disabled={!host.can("data.backupNow")}
-            onPress={() => void triggerBackupNow()}
+            onPress={triggerBackupNow}
           />
         }
       >
-        <If when={backupError() || backups()?.failed || backups()?.copyFailed}>
+        <If
+          when={
+            queryErrorText(backingUp.error()) ||
+            backups()?.failed ||
+            backups()?.copyFailed
+          }
+        >
           <View style={{ padding: space[12], gap: space[8] }}>
-            <If when={backupError()}>
+            <If when={queryErrorText(backingUp.error())}>
               {(err) => <SetStatusBanner tone="red" text={err()} />}
             </If>
             <If when={backups()?.failed}>
@@ -572,7 +538,7 @@ export function DataTab(props: {
                       label={uiText("dataDelete")}
                       tone="danger"
                       onPress={() => {
-                        deleteError.set(undefined);
+                        removing.clearError();
                         deletingName.set(b().name);
                       }}
                     />
@@ -613,7 +579,7 @@ export function DataTab(props: {
                       label={uiText("dataDelete")}
                       tone="danger"
                       onPress={() => {
-                        deleteError.set(undefined);
+                        removing.clearError();
                         deletingName.set(r().name);
                       }}
                     />
@@ -650,8 +616,8 @@ export function DataTab(props: {
                     <SetToggle
                       label={uiText("dataAuto")}
                       checked={s().auto}
-                      disabled={settingsSaving()}
-                      onChange={(auto) => void updateSettings({ auto })}
+                      disabled={changing.pending()}
+                      onChange={(auto) => updateSettings({ auto })}
                     />
                   }
                 />
@@ -671,10 +637,8 @@ export function DataTab(props: {
                       label={uiText("dataKeep")}
                       value={String(s().keepDaily)}
                       options={keepOptions()}
-                      disabled={settingsSaving()}
-                      onChange={(v) =>
-                        void updateSettings({ keepDaily: Number(v) })
-                      }
+                      disabled={changing.pending()}
+                      onChange={(v) => updateSettings({ keepDaily: Number(v) })}
                     />
                   </View>
                 </View>
@@ -696,9 +660,9 @@ export function DataTab(props: {
                         s().maxBytes === null ? "none" : String(s().maxBytes)
                       }
                       options={limitOptions()}
-                      disabled={settingsSaving()}
+                      disabled={changing.pending()}
                       onChange={(v) =>
-                        void updateSettings({
+                        updateSettings({
                           maxBytes: v === "none" ? null : Number(v),
                         })
                       }
@@ -723,9 +687,9 @@ export function DataTab(props: {
                     </View>
                     <SetButton
                       label={uiText("save")}
-                      busy={settingsSaving()}
+                      busy={changing.pending()}
                       onPress={() =>
-                        void updateSettings({
+                        updateSettings({
                           copyTo: copyToDraft().trim() || null,
                         })
                       }
@@ -745,11 +709,13 @@ export function DataTab(props: {
           <SetButton
             testID="next-data-measure-space-btn"
             label={
-              measuringSpace() ? uiText("dataMeasuring") : uiText("dataMeasure")
+              measuringSpace.pending()
+                ? uiText("dataMeasuring")
+                : uiText("dataMeasure")
             }
-            busy={measuringSpace()}
+            busy={measuringSpace.pending()}
             disabled={!host.can("data.space")}
-            onPress={() => void measureDiskSpace()}
+            onPress={measureDiskSpace}
           />
         }
       >
@@ -767,7 +733,7 @@ export function DataTab(props: {
             <SetRow
               title={uiText("dataSpace")}
               description={uiText("dataMeasure")}
-              onPress={() => void measureDiskSpace()}
+              onPress={measureDiskSpace}
             />
           }
         >
@@ -829,8 +795,8 @@ export function DataTab(props: {
                     ? uiText("dataStop")
                     : uiText("dataMeasureWorktrees")
                 }
-                busy={worktreesBusy()}
-                onPress={() => void toggleWorktreesScan()}
+                busy={worktreeLock.pending()}
+                onPress={toggleWorktreesScan}
               />
               <If when={(worktrees()?.entries.length ?? 0) > 0}>
                 <SetButton
@@ -957,8 +923,8 @@ export function DataTab(props: {
                 <SetButton
                   label={uiText("dataDeleteConfirm")}
                   tone="danger"
-                  busy={deletingBusy()}
-                  onPress={() => void confirmDelete()}
+                  busy={removing.pending()}
+                  onPress={confirmDelete}
                 />
               </>
             }
@@ -972,7 +938,7 @@ export function DataTab(props: {
               <NextText variant="caption" tone="muted" mono>
                 {name()}
               </NextText>
-              <If when={deleteError()}>
+              <If when={queryErrorText(removing.error())}>
                 {(err) => <SetStatusBanner tone="red" text={err()} />}
               </If>
             </View>
@@ -1011,8 +977,8 @@ export function DataTab(props: {
                       label={dlg().runLabel}
                       tone="danger"
                       disabled={!confirmed()}
-                      busy={runningMaintain()}
-                      onPress={() => void runMaintenance()}
+                      busy={maintaining.pending()}
+                      onPress={runMaintenance}
                     />
                   </If>
                 </>
@@ -1092,7 +1058,7 @@ export function DataTab(props: {
                   </View>
                 </View>
 
-                <If when={maintainError()}>
+                <If when={queryErrorText(maintaining.error())}>
                   {(err) => <SetStatusBanner tone="red" text={err()} />}
                 </If>
               </View>
