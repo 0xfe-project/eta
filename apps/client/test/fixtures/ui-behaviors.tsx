@@ -2,45 +2,12 @@ import type { KeyEvent } from "nsh";
 import { mount, signal, Text, View } from "nsh";
 import {
   createAdjustable,
-  createDisclosure,
   createDismissable,
   createPressable,
   createRovingFocus,
-  createSelection,
   createTypeahead,
-  definePrimitive,
-  dismissStackSize,
-  dismissTop,
 } from "../../src/ui/behaviors";
-
-const DemoPrimitive = definePrimitive({
-  name: "DemoDisclosure",
-  setup: (options: { defaultOpen?: boolean }) =>
-    createDisclosure({ defaultOpen: options.defaultOpen }),
-  parts: (useState) => ({
-    Trigger: (props: { label: string }) => {
-      const state = useState();
-      const press = createPressable({
-        label: () => props.label,
-        expanded: state.open,
-        onPress: state.toggle,
-      });
-      return (
-        <View {...press.viewProps()} testID="primitive-trigger">
-          <Text>{props.label}</Text>
-        </View>
-      );
-    },
-    Content: (props: { text: string }) => {
-      const state = useState();
-      return (
-        <If when={state.open()}>
-          <Text testID="primitive-content">{props.text}</Text>
-        </If>
-      );
-    },
-  }),
-});
+import { layerStack } from "../../src/shared/dismissable";
 
 function keyEvent(key: string, shift = false): KeyEvent {
   return {
@@ -75,7 +42,7 @@ function App() {
   const dismissLog = signal<string[]>([]);
   const topEnabled = signal(true);
   const showSecond = signal(true);
-  createDismissable({
+  const first = createDismissable({
     onDismiss: () => dismissLog.update((all) => [...all, "first"]),
   });
 
@@ -88,10 +55,6 @@ function App() {
   const roving = createRovingFocus({
     orientation: "horizontal",
     items: () => items,
-  });
-  const selection = createSelection<string>({
-    mode: "multiple",
-    defaultValue: ["alpha"],
   });
   const matched = signal("");
   const typeahead = createTypeahead({
@@ -133,13 +96,14 @@ function App() {
           }}
         />
       </If>
-      <View onPress={() => dismissTop()}>
+      <View onPress={() => layerStack.dismissTop("escape-key")}>
         <Text>Dismiss top</Text>
       </View>
       <View onPress={() => topEnabled.set(!topEnabled())}>
         <Text>Toggle top enabled</Text>
       </View>
-      <Text testID="dismiss-state">{`stack:${dismissStackSize()} log:${dismissLog().join(",")}`}</Text>
+      <Text>{`first on top: ${first.isTop()}`}</Text>
+      <Text testID="dismiss-state">{`stack:${layerStack.size()} log:${dismissLog().join(",")}`}</Text>
 
       <View onPress={() => roving.onKeyDown(keyEvent("ArrowRight"))}>
         <Text>Rove right</Text>
@@ -152,14 +116,6 @@ function App() {
       </View>
       <Text testID="roving-state">{`active:${roving.activeId()} match:${matched()}`}</Text>
 
-      <View onPress={() => selection.toggle("gamma")}>
-        <Text>Toggle gamma</Text>
-      </View>
-      <View onPress={() => selection.clear()}>
-        <Text>Clear selection</Text>
-      </View>
-      <Text testID="selection-state">{`sel:${selection.selected().join(",")}`}</Text>
-
       <View onPress={() => adjustable.onKeyDown(keyEvent("ArrowRight"))}>
         <Text>Step up</Text>
       </View>
@@ -170,11 +126,6 @@ function App() {
         <Text>Adj min</Text>
       </View>
       <Text testID="adj-state">{`width:${width()}`}</Text>
-
-      <DemoPrimitive.Root>
-        <DemoPrimitive.Trigger label="Open details" />
-        <DemoPrimitive.Content text="Hidden body" />
-      </DemoPrimitive.Root>
     </View>
   );
 }

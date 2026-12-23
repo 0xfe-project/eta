@@ -1,11 +1,5 @@
 import type { Easing, KeyframeValue, MotionSpec, ViewStyle } from "nsh";
-import {
-  cleanup,
-  createMotion,
-  LayoutAnimation,
-  reduceMotion,
-  signal,
-} from "nsh";
+import { cleanup, createMotion, reduceMotion, signal } from "nsh";
 import { space } from "./tokens";
 
 export const motion = {
@@ -29,7 +23,6 @@ export const motion = {
   menuScale: 0.96,
   toastIn: 240,
   toastOut: 160,
-  fold: 260,
   shift: space[16],
   open: [0.32, 0.72, 0, 1] as Easing,
   close: [0.23, 1, 0.32, 1] as Easing,
@@ -138,25 +131,6 @@ export function menuEnter(
 
 function curve(points: Easing) {
   return `cubic-bezier(${(points as number[]).join(", ")})` as const;
-}
-
-export function foldNext() {
-  if (reduceMotion()) return;
-  LayoutAnimation.configureNext({
-    duration: motion.fold,
-    update: { type: "easeInEaseOut" },
-    create: {
-      type: "easeInEaseOut",
-      property: "opacity",
-      duration: motion.fold / 2,
-      delay: motion.fold / 2,
-    },
-    delete: {
-      type: "easeInEaseOut",
-      property: "opacity",
-      duration: motion.fold * 0.3,
-    },
-  });
 }
 
 function fade(to: 0 | 1, duration: number): MotionSpec {
