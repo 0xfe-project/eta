@@ -215,6 +215,10 @@ export const tasksMessages = {
     "removed prerequisite “{{title}}”",
     "移除了前置任务「{{title}}」",
   ],
+  activityPrerequisiteRequired: [
+    "changed whether “{{title}}” has to be done first",
+    "更改了是否必须先完成「{{title}}」",
+  ],
   activityBlocked: [
     "was blocked: “{{title}}” was cancelled",
     "被阻塞：「{{title}}」已取消",
@@ -521,6 +525,9 @@ export const tasksMessages = {
   ],
   taskRunDone: ["Done", "已完成"],
   taskRunStopped: ["Stopped", "已停止"],
+  checkPassed: ["Passed", "通过"],
+  checkPending: ["Pending", "等待中"],
+  checkSkipped: ["Skipped", "已跳过"],
   taskRunFailed: ["Run failed", "运行失败"],
   taskRunFailedBy: ["{{name}}'s run failed", "{{name}} 的运行失败"],
   taskBlockedBy: ["Blocked · {{name}}", "卡住 · {{name}}"],
@@ -702,6 +709,7 @@ export const tasksMessages = {
     "Send as a note that wakes nobody",
     "作为记录发送，不叫醒任何人",
   ],
+  taskExternalWaiting: ["Waiting externally", "等待外部"],
   taskExternalWait: ["Waiting externally · {{phase}}", "等待外部 · {{phase}}"],
   cancelWait: ["Cancel wait", "取消等待"],
   watchStateTrail: ["State trail", "状态跃迁"],

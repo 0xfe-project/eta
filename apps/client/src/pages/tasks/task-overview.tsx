@@ -33,6 +33,7 @@ import { uiText } from "../../i18n";
 import { useAgentMentions } from "../../services/agent-mentions";
 import { relativeTime, useHost } from "../../services/host";
 import { taskExecutorId } from "../../shared/chat-helpers";
+import { runState } from "../../shared/task-runs";
 import { TaskActivity } from "./activity";
 import { actorLabel, CreatorChip } from "./creator";
 import {
@@ -882,7 +883,7 @@ export function TaskOverview(props: {
                               lines={1}
                               style={{ flex: 1 }}
                             >
-                              {`${runTitle(item().runs, run(), runName(run()))} · ${run().status}`}
+                              {`${runTitle(item().runs, run(), runName(run()))} · ${runState(run())}`}
                             </Label>
                             <Button
                               label={uiText("runLog")}

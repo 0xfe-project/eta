@@ -3,8 +3,7 @@ import { View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { dotSize } from "../../components/status-dot";
 import { space } from "../../components/tokens";
-import { uiText } from "../../i18n";
-import { externalWaitPhase } from "./facts";
+import { externalWaitText } from "./facts";
 
 /**
  * A task's external wait state beside its status: "Waiting externally · <phaseLabel>" while its
@@ -26,7 +25,7 @@ export function RunExternalWait(props: { watch: TaskWatchSummaryView }) {
         }}
       />
       <Label variant="small" tone="blue" lines={1} style={{ flexShrink: 1 }}>
-        {uiText("taskExternalWait", { phase: externalWaitPhase(props.watch) })}
+        {externalWaitText(props.watch)}
       </Label>
     </View>
   );

@@ -177,6 +177,65 @@ export const modelSourcesMessages = {
     "The model service is unavailable right now. Try again later.",
     "模型服务暂时不可用，请稍后再试。",
   ],
+  llmProblemQuotaExhausted: [
+    "The account's quota is used up. It comes back by itself.",
+    "账号额度已用完，会自动恢复。",
+  ],
+  llmProblemRateLimited: [
+    "Too many requests. The account recovers by itself.",
+    "请求过多，账号会自动恢复。",
+  ],
+  llmProblemUpstreamError: [
+    "The provider refused the account. Check its subscription or payment.",
+    "提供方拒绝了这个账号，请检查订阅或付款。",
+  ],
+  llmProblemUpstreamUnstable: [
+    "The provider is failing for now. The account recovers by itself.",
+    "提供方暂时出错，账号会自动恢复。",
+  ],
+  llmProblemUpstreamUnreachable: [
+    "Couldn't reach the provider.",
+    "无法连接提供方。",
+  ],
+  llmProblemAccountDisabled: ["The account is turned off.", "这个账号已停用。"],
+  llmProblemModelDisabled: ["The model is turned off.", "这个模型已停用。"],
+  llmProblemModelQuotaExhausted: [
+    "The account's quota for this model is used up.",
+    "账号在这个模型上的额度已用完。",
+  ],
+  llmProblemModelForbidden: [
+    "The account may not use this model.",
+    "这个账号不能使用这个模型。",
+  ],
+  llmProblemModelNotFound: [
+    "The provider does not offer this model.",
+    "提供方没有这个模型。",
+  ],
+  llmProblemNoConnection: [
+    "No account is connected for this provider.",
+    "还没有连接这个提供方的账号。",
+  ],
+  llmProblemCheckFailed: [
+    "Couldn't check the account. Its state has not changed.",
+    "没能检查账号，状态没有变化。",
+  ],
+  llmProblemUsageUnavailable: [
+    "Couldn't read the account's quota.",
+    "无法读取账号额度。",
+  ],
+  llmProblemNoToken: [
+    "The account has no usable credentials. Sign in again.",
+    "账号没有可用的凭据，请重新登录。",
+  ],
+  llmProblemNotFound: ["It is no longer there.", "它已不存在。"],
+  llmProblemInvalidRequest: [
+    "The request was not understood.",
+    "请求无法识别。",
+  ],
+  llmProblemUnsupported: [
+    "This account does not support that.",
+    "这个账号不支持该操作。",
+  ],
   llmProblemUnknown: [
     "Unknown error ({{code}}): {{message}}",
     "未知错误（{{code}}）：{{message}}",

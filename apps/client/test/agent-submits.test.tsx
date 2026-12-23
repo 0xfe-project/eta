@@ -598,8 +598,8 @@ test("colorful external test blocks no save, and a save blocks a test", async ()
   await app.press(test_);
   await sent(app, 4);
   await app.host.send("unwell");
-  await app.waitFor("text:Fake Agent: error");
-  expect(app.spanStyle("text:Fake Agent: error")?.color).not.toBe(succeeded);
+  await app.waitFor("text:Fake Agent: Error");
+  expect(app.spanStyle("text:Fake Agent: Error")?.color).not.toBe(succeeded);
   await app.press(save);
   await sent(app, 5);
   await app.host.send("ok");

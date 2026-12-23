@@ -115,8 +115,14 @@ export function activeExternalWait(
   return task.activeWatch;
 }
 
-export function externalWaitPhase(watch: TaskWatchSummaryView): string {
-  return watch.phaseLabel?.trim() || watch.currentState;
+/** What a parked task waits for: its phase, or a state its agent named; a timer's own is no news. */
+export function externalWaitText(watch: TaskWatchSummaryView): string {
+  const phase =
+    watch.phaseLabel?.trim() ||
+    (watch.currentState === "waiting" ? "" : watch.currentState);
+  return phase
+    ? uiText("taskExternalWait", { phase })
+    : uiText("taskExternalWaiting");
 }
 
 export function watchFutureTime(at: number, expired?: boolean): string {

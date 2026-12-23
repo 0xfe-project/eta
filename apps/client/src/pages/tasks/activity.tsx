@@ -540,7 +540,9 @@ export function TaskActivity(props: {
             <Label variant="caption" tone="muted">
               {uiText("commentImagesUnseen", {
                 names: unseenBy()
-                  .map((id) => host.agent(id)?.name ?? id)
+                  .map(
+                    (id) => host.agent(id)?.name ?? uiText("taskDeletedAgent"),
+                  )
                   .join(", "),
               })}
             </Label>

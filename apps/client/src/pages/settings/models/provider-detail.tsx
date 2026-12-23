@@ -52,6 +52,7 @@ import {
   buildProviderHeaders,
   draftsFromHeaders,
   formatHeadersSummary,
+  headerErrorText,
   MAX_PROVIDER_HEADERS,
   validateProviderUrl,
 } from "./provider-connection";
@@ -351,35 +352,36 @@ export function ProviderDetail(props: {
     message: string;
     target?: { rowId: number; field: "name" | "value" };
   } {
+    const message = headerErrorText(error);
     switch (error.kind) {
       case "name_required":
         return {
-          message: uiText("sourceHeaderNameRequired"),
+          message,
           target: { rowId: error.rowId, field: "name" },
         };
       case "invalid_name":
         return {
-          message: uiText("sourceHeaderInvalidName", { name: error.name }),
+          message,
           target: { rowId: error.rowId, field: "name" },
         };
       case "duplicate_name":
         return {
-          message: uiText("sourceHeaderDuplicate", { name: error.name }),
+          message,
           target: { rowId: error.rowId, field: "name" },
         };
       case "value_newline":
         return {
-          message: uiText("sourceHeaderValueNewline", { name: error.name }),
+          message,
           target: { rowId: error.rowId, field: "value" },
         };
       case "value_too_long":
         return {
-          message: uiText("sourceHeaderValueTooLong", { name: error.name }),
+          message,
           target: { rowId: error.rowId, field: "value" },
         };
       case "too_many":
         return {
-          message: uiText("sourceHeadersTooMany", { max: error.max }),
+          message,
         };
     }
   }

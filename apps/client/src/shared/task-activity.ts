@@ -222,6 +222,8 @@ export function taskActivitySentence(
         return uiText("activityPrerequisiteAdded", { title });
       if (edge.action === "removed" || edge.action === "deleted")
         return uiText("activityPrerequisiteRemoved", { title });
+      if (edge.action === "required")
+        return uiText("activityPrerequisiteRequired", { title });
       if (edge.action === "blocked")
         return uiText("activityBlocked", { title });
       if (edge.action === "unblocked") return uiText("activityUnblocked");

@@ -39,7 +39,7 @@ import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { useCommentRoute } from "./comment-route";
 import { ActorName } from "./creator";
-import { activeExternalWait, externalWaitPhase, taskMoment } from "./facts";
+import { activeExternalWait, externalWaitText, taskMoment } from "./facts";
 import { confirmRerun } from "./run-confirm";
 import { activeTaskRun, latestExecutorRun } from "./run-log";
 import { statusName, TaskGlyph } from "./status";
@@ -309,9 +309,9 @@ export function TaskFields(detail: {
     host.agent(item().assigneeAgentId ?? item().createdBy.agentId);
   const fields = () =>
     [
-      ["Executor", executor()?.name ?? "Unassigned"],
+      [uiText("executor"), executor()?.name ?? uiText("unassigned")],
       [
-        "Belongs to",
+        uiText("taskBelongsTo"),
         item().ancestors?.at(-1)
           ? `#${item().ancestors!.at(-1)!.number} ${
               item().ancestors!.at(-1)!.title
@@ -319,13 +319,13 @@ export function TaskFields(detail: {
           : "",
       ],
       [
-        "Workspace",
+        uiText("workspace"),
         item().workspace.mode === "worktree"
-          ? "Own git worktree"
-          : (item().workspace.path ?? "Project directory"),
+          ? uiText("draftWorktree")
+          : (item().workspace.path ?? uiText("draftLocal")),
       ],
-      ["Run", latestExecutorRun(item())?.status ?? ""],
-      ["Updated", relativeTime(item().updatedAt)],
+      [uiText("taskRun"), taskRunText(item(), executor()?.name)],
+      [uiText("taskUpdated"), relativeTime(item().updatedAt)],
     ].filter(([, value]) => value);
   return (
     <View style={{ gap: space[8] }}>
@@ -374,8 +374,7 @@ export function TaskFields(detail: {
  */
 export function taskRunText(item: BoardTaskDetail, executorName?: string) {
   const extWait = activeExternalWait(item);
-  if (extWait)
-    return uiText("taskExternalWait", { phase: externalWaitPhase(extWait) });
+  if (extWait) return externalWaitText(extWait);
   const last = latestExecutorRun(item);
   if (!last) return uiText("taskNeverRun");
   if (last.status === "queued") return uiText("taskRunQueued");
@@ -389,8 +388,10 @@ export function taskRunText(item: BoardTaskDetail, executorName?: string) {
         ),
       }),
     });
-  if (last.status === "failed" && executorName)
-    return uiText("taskRunFailedBy", { name: executorName });
+  if (last.status === "failed")
+    return executorName
+      ? uiText("taskRunFailedBy", { name: executorName })
+      : uiText("taskRunFailed");
   return uiText(
     last.status === "completed" ? "taskCompleted" : "taskRunStopped",
   );

@@ -225,6 +225,7 @@ function runText(task: BoardTaskView) {
     case "completed":
       return uiText("taskRunDone");
     case "failed":
+      return uiText("taskRunFailed");
     case "interrupted":
       return uiText("taskRunStopped");
     case "running":
