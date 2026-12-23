@@ -60,6 +60,7 @@ import {
   parseSkillFrontmatter,
   splitMarkdownFrontmatter,
 } from "./skill-helpers";
+import { SkillSwitchRow } from "./skill-switch-row";
 
 export type NextSkillCall = <T>(
   action: string,
@@ -73,9 +74,6 @@ const confirmModalWidth = 432;
 const factLabelWidth = 104;
 const menuWidth = 188;
 const editorMinHeight = 280;
-const toggleWidth = 30; // design-value: concept v73 .toggle is 30x17
-const toggleHeight = 17; // design-value: concept v73 .toggle is 30x17
-const toggleKnobSize = 13; // design-value: concept v73 .toggle-knob is 13px
 
 function useCopyFlag() {
   const flag = signal(false);
@@ -1222,49 +1220,11 @@ export function NextSkillDetail(props: {
                   </View>
                 </View>
 
-                <View
-                  role="switch"
-                  focusable
-                  accessibilityLabel={uiText("skillDisableModelInvocation")}
-                  accessibilityState={{ checked: editManualOnly() }}
-                  onPress={() => editManualOnly.set(!editManualOnly())}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    paddingVertical: space[4],
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="small" tone="mutedInk">
-                    {uiText("skillDisableModelInvocation")}
-                  </NextText>
-                  <View
-                    style={{
-                      width: toggleWidth,
-                      height: toggleHeight,
-                      borderRadius: radius.pill,
-                      backgroundColor: editManualOnly()
-                        ? c().button
-                        : c().selected,
-                      padding: space[2],
-                      alignItems: editManualOnly() ? "flex-end" : "flex-start",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <View
-                      style={{
-                        width: toggleKnobSize,
-                        height: toggleKnobSize,
-                        borderRadius: radius.pill,
-                        backgroundColor: editManualOnly()
-                          ? c().buttonInk
-                          : c().canvas,
-                      }}
-                    />
-                  </View>
-                </View>
+                <SkillSwitchRow
+                  label={uiText("skillDisableModelInvocation")}
+                  checked={editManualOnly()}
+                  onChange={(next) => editManualOnly.set(next)}
+                />
 
                 <If when={editExtraMeta()}>
                   <View style={{ gap: space[4] }}>
