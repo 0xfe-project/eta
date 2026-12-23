@@ -60,6 +60,7 @@ export function MemorySettings(props: { phone?: boolean }) {
     topicList,
     topicEntriesFor,
     expandedTopic,
+    emptyText,
     loadingTopic,
     journalMonths,
     journalEntriesFor,
@@ -291,7 +292,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyPinned")}
+                            {emptyText("memoryEmptyPinned")}
                           </Label>
                         </View>
                       }
@@ -312,7 +313,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyCore")}
+                            {emptyText("memoryEmptyCore")}
                           </Label>
                         </View>
                       }
@@ -345,7 +346,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyTopics")}
+                            {emptyText("memoryEmptyTopics")}
                           </Label>
                         </View>
                       }
@@ -431,7 +432,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyJournal")}
+                            {emptyText("memoryEmptyJournal")}
                           </Label>
                         </View>
                       }
@@ -507,7 +508,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyArchive")}
+                            {emptyText("memoryEmptyArchive")}
                           </Label>
                         </View>
                       }
@@ -541,7 +542,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                 else={
                   <View style={rowStyle}>
                     <Label variant="small" tone="muted">
-                      {uiText("memorySearchEmpty")}
+                      {emptyText("memorySearchEmpty")}
                     </Label>
                   </View>
                 }

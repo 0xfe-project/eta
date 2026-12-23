@@ -39,3 +39,12 @@ test("lists core notes, pinned rules, topics, and supports consolidate + archive
   await app.press("label:Restore");
   await app.waitUntil(() => app.shows("Trash is empty."));
 });
+
+test("notes that could not be read are not shown as none", async () => {
+  const app = await open("./fixtures/memory-settings.tsx", {
+    ...OPEN,
+    storage: { inspect: "refused" },
+  });
+  await app.waitFor("text:Could not read these notes.");
+  expect(app.shows("text:No core notes yet.")).toBe(false);
+});

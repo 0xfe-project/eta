@@ -217,3 +217,15 @@ test("maximum automatic wake-ups defaults to 10, validates bounds, and saves upw
   await app.waitFor('text:tasks.setSettings {"maxAutoWakeLimit":20}');
   expect(app.value(input)).toBe("20");
 });
+
+test("an MCP file that could not be read is not shown as one without servers", async () => {
+  const app = await open("./fixtures/next-settings.tsx", {
+    width: 1280,
+    height: 900,
+    locale: "en-US",
+    storage: { mcp: "broken" },
+  });
+  await app.press("id:next-settings-nav-mcp");
+  await app.waitFor("text:MCP servers didn't load");
+  expect(app.shows("text:No MCP servers configured in this scope")).toBe(false);
+});

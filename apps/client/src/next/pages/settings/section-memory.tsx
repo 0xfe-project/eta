@@ -52,6 +52,7 @@ export function MemorySection() {
     topicList,
     topicEntriesFor,
     expandedTopic,
+    emptyText,
     loadingTopic,
     journalMonths,
     journalEntriesFor,
@@ -255,7 +256,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyPinned")}
+                          description={emptyText("memoryEmptyPinned")}
                         />
                       }
                     >
@@ -271,7 +272,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyCore")}
+                          description={emptyText("memoryEmptyCore")}
                         />
                       }
                     >
@@ -301,7 +302,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyTopics")}
+                          description={emptyText("memoryEmptyTopics")}
                         />
                       }
                     >
@@ -366,7 +367,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyJournal")}
+                          description={emptyText("memoryEmptyJournal")}
                         />
                       }
                     >
@@ -430,7 +431,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyArchive")}
+                          description={emptyText("memoryEmptyArchive")}
                         />
                       }
                     >
@@ -458,7 +459,10 @@ export function MemorySection() {
               <If
                 when={searchHits().length > 0}
                 else={
-                  <SetRow divider description={uiText("memorySearchEmpty")} />
+                  <SetRow
+                    divider
+                    description={emptyText("memorySearchEmpty")}
+                  />
                 }
               >
                 <Each of={searchHits()} key={(hit) => hit.entry.id}>

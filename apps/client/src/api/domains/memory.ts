@@ -10,7 +10,6 @@ import type { ApiTransport } from "../transport";
 import { MEMORY_TRASH_DAYS } from "@eta/client-contracts";
 import { computed, effect, signal } from "nsh";
 import {
-  keepPreviousData,
   queryOptions,
   skipToken,
   useMutation,
@@ -55,6 +54,17 @@ function memoryTargetArgs(
     : { scope: "agent", agentId: id };
 }
 
+/** Keeps the last answer on screen while the next one is read, but only for the same target. */
+const keepSameTarget =
+  (target: MemoryScopeVars | undefined) =>
+  <TData>(
+    previous: TData | undefined,
+    query: { queryKey: readonly unknown[] } | undefined,
+  ): TData | undefined =>
+    query?.queryKey[1] === target?.scope && query?.queryKey[2] === target?.id
+      ? previous
+      : undefined;
+
 const memoryApi = {
   subscriptions: {
     settings: () => ({
@@ -86,7 +96,7 @@ const memoryApi = {
                   includeArchived,
                 })
             : skipToken,
-        placeholderData: keepPreviousData,
+        placeholderData: keepSameTarget(target),
         meta: { errorPolicy },
       }),
 
@@ -110,7 +120,7 @@ const memoryApi = {
                   includeArchived: true,
                 })
             : skipToken,
-        placeholderData: keepPreviousData,
+        placeholderData: keepSameTarget(target),
         meta: { errorPolicy },
       });
     },
@@ -134,7 +144,6 @@ const memoryApi = {
                   topic: slug,
                 })
             : skipToken,
-        placeholderData: keepPreviousData,
         meta: { errorPolicy },
       }),
 
@@ -157,7 +166,6 @@ const memoryApi = {
                   month,
                 })
             : skipToken,
-        placeholderData: keepPreviousData,
         meta: { errorPolicy },
       }),
   },
@@ -448,6 +456,24 @@ export function useMemoryGovernance(options: {
     expandedTopic() === slug ? (topicQuery.data()?.topicEntries ?? []) : [];
   const journalEntriesFor = (month: string) =>
     expandedMonth() === month ? (monthQuery.data()?.journalEntries ?? []) : [];
+  /** What an empty list says: that it is still being read, or could not be, before "nothing yet". */
+  const emptyText = (
+    empty:
+      | "memoryEmptyPinned"
+      | "memoryEmptyCore"
+      | "memoryEmptyTopics"
+      | "memoryEmptyJournal"
+      | "memoryEmptyArchive"
+      | "memorySearchEmpty",
+  ): string => {
+    const query = empty === "memorySearchEmpty" ? searchQuery : overviewQuery;
+    if (query.isError()) return uiText("memoryReadFailed");
+    return uiText(
+      query.data() === undefined || query.isPlaceholderData()
+        ? "loadingEllipsis"
+        : empty,
+    );
+  };
   const loadingTopic = () =>
     topicQuery.isLoading() ? expandedTopic() : undefined;
   const loadingMonth = () =>
@@ -541,6 +567,7 @@ export function useMemoryGovernance(options: {
     topicList,
     topicEntriesFor,
     expandedTopic,
+    emptyText,
     loadingTopic,
     journalMonths,
     journalEntriesFor,

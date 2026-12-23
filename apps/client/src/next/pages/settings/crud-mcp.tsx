@@ -471,7 +471,11 @@ export function McpServersSection() {
 
       <SetSection
         searchRowId="mcp-servers"
-        title={`${scopeLabel(selectedScopeKey())} · ${configuredServers().length}`}
+        title={
+          fileQuery.data()
+            ? `${scopeLabel(selectedScopeKey())} · ${configuredServers().length}`
+            : scopeLabel(selectedScopeKey())
+        }
         trailing={
           <SetSelect
             testID="next-mcp-scope-select"
@@ -489,7 +493,23 @@ export function McpServersSection() {
               testID="next-settings-mcp-empty"
               size="card"
               load={mcpSub}
-              status={reading() ? "loading" : mcpSub.shown()}
+              status={
+                fileQuery.isError()
+                  ? "error"
+                  : reading()
+                    ? "loading"
+                    : mcpSub.shown()
+              }
+              error={
+                fileQuery.isError()
+                  ? {
+                      title: uiText("mcpDidNotLoad"),
+                      description: problemText(fileQuery.error()),
+                      retry: () => void fileQuery.refetch(),
+                      retrying: fileQuery.isFetching(),
+                    }
+                  : undefined
+              }
               loading={
                 <NextListSkeleton
                   label={uiText("loadingEllipsis")}

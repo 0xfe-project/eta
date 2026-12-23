@@ -782,6 +782,7 @@ export const settingsMessages = {
   ],
   memorySearchButton: ["Search", "搜索"],
   memorySearchClear: ["Clear", "清除"],
+  memoryReadFailed: ["Could not read these notes.", "无法读取这些记忆。"],
   memorySearchEmpty: ["No matching notes found.", "没有找到匹配的记忆条目。"],
   memoryHotUsage: [
     "Hot: {{used}} / {{cap}} chars · {{topics}} topics · {{archived}} in trash",
