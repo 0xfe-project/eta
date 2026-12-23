@@ -159,6 +159,13 @@ export function NextFilesTab(props: {
     },
   );
 
+  const notRead = (problem: unknown) =>
+    showToast({
+      title: text("nextFilesLoadFailed"),
+      body: problemText(problem),
+      tone: "red",
+    });
+
   function loadSubdirectory(id: string, dirPath: string) {
     if (!id || !dirPath || subDirCache()[dirPath]) return;
     void untracked(getClient)
@@ -170,7 +177,11 @@ export function NextFilesTab(props: {
           [dirPath]: sortEntries(res.entries),
         }));
       })
-      .catch(() => {});
+      .catch((problem: unknown) => {
+        if (projectId() !== id) return;
+        expanded.update(({ [dirPath]: _closed, ...rest }) => rest);
+        notRead(problem);
+      });
   }
 
   let lastProjectId = "";
@@ -337,9 +348,8 @@ export function NextFilesTab(props: {
   function refresh() {
     const id = projectId();
     if (!id) return;
-    void rootQuery.refetch();
-    for (const dirPath of Object.keys(untracked(subDirCache))) {
-      void untracked(getClient)
+    const folders = Object.keys(untracked(subDirCache)).map((dirPath) =>
+      untracked(getClient)
         .fetchQuery(projectsApi.queries.directory(transport, id, dirPath))
         .then((res) => {
           if (projectId() !== id) return;
@@ -347,9 +357,15 @@ export function NextFilesTab(props: {
             ...prev,
             [dirPath]: sortEntries(res.entries),
           }));
-        })
-        .catch(() => {});
-    }
+        }),
+    );
+    // The tree stays as it was where a folder could not be read again: said once for all of them.
+    void Promise.all([
+      rootQuery.refetch({ throwOnError: true }),
+      ...folders,
+    ]).catch((problem: unknown) => {
+      if (projectId() === id) notRead(problem);
+    });
   }
 
   const visibleNodes = computed<VisibleFileNode[]>(() => {

@@ -150,6 +150,19 @@ export function MemberInspectModal(props: {
     return t ? host.section<TranscriptSection>(t, "transcript") : undefined;
   };
   const running = () => working() || core()?.running === true;
+  /** Why no step is shown: only a session that was read can be said to have none. */
+  const emptyNotice = () => {
+    const target = sessionTarget();
+    if (target && !transcript()) {
+      if (host.state().missing[target]) return uiText("sessionUnavailable");
+      return uiText(
+        host.state().status === "open"
+          ? "loadingEllipsis"
+          : "offlineRunTranscript",
+      );
+    }
+    return uiText(running() ? "waitingForAgent" : "noRunTranscript");
+  };
   const stream = () => (running() ? core()?.streaming : undefined);
 
   effect(() => {
@@ -753,9 +766,7 @@ export function MemberInspectModal(props: {
                 }}
               >
                 <NextText variant="small" tone="muted" mono>
-                  {running()
-                    ? uiText("waitingForAgent")
-                    : uiText("noRunTranscript")}
+                  {emptyNotice()}
                 </NextText>
               </View>
             }

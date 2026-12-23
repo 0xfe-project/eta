@@ -307,7 +307,7 @@ export function UpdatesSection(props: UpdatesSectionProps) {
   async function runClientCheck() {
     if (!appCanCheck() || app.checking()) return;
     await app.check();
-    if (app.checked()) {
+    if (app.checked() && !app.failure()) {
       const now = Date.now();
       clientCheckedAt.set(now);
       nowClock.set(now);
