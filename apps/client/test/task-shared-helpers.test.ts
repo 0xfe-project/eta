@@ -21,7 +21,12 @@ import {
   taskActivitySentence,
   taskThread,
 } from "../src/shared/task-activity";
-import { failedRunAgentId, taskRunTag } from "../src/shared/task-facts";
+import {
+  eligibleTaskExecutors,
+  failedRunAgentId,
+  reachableStatuses,
+  taskRunTag,
+} from "../src/shared/task-facts";
 import {
   activeTaskRun,
   liveRuns,
@@ -29,6 +34,7 @@ import {
   runDoingText,
   runElapsed,
   startedTaskRun,
+  tasksRunningUnder,
 } from "../src/shared/task-runs";
 import { stepRows } from "../src/shared/task-steps";
 
@@ -575,4 +581,55 @@ test("a failed run's chip and block name the agent that ran it", () => {
     runs: [{ ...detail.runs[0]!, workingAgentId: undefined }],
   } as unknown as BoardTaskDetail;
   expect(failedRunAgentId(task, older)).toBe("bo");
+});
+
+const team = [
+  { id: "captain", name: "Captain", systemRole: "captain" },
+  { id: "ada", name: "Ada" },
+  { id: "bo", name: "Bo" },
+] as unknown as AgentView[];
+const groupOf = (...ids: string[]) => ({
+  kind: "group",
+  participants: ids.map((agentId) => ({ agentId })),
+});
+const everywhere = () => true;
+
+test("a group's task goes to its members only, and never to Captain", () => {
+  const ids = (list: AgentView[]) => list.map((agent) => agent.id);
+  const pick = (conversation: Parameters<typeof eligibleTaskExecutors>[1]) =>
+    ids(eligibleTaskExecutors(team, conversation, undefined, everywhere));
+  expect(pick(groupOf("captain", "bo"))).toEqual(["bo"]);
+  expect(pick(groupOf("captain"))).toEqual([]);
+  expect(pick({ kind: "agent", participants: [] })).toEqual(["ada", "bo"]);
+});
+
+test("a comment on a group's task can only name the group's members", () => {
+  const members = taskMentionMembers({
+    task: { assigneeAgentId: "ada", runs: [] } as unknown as BoardTaskDetail,
+    activity: [],
+    agents: team,
+    projects: [],
+    conversation: groupOf("bo"),
+  });
+  expect(members.map((member) => member.id)).toEqual(["bo"]);
+});
+
+test("a task with subtasks can only be cancelled", () => {
+  const parent = { status: "in_review", subtasks: { total: 2, done: 1 } };
+  expect(
+    reachableStatuses(parent as Parameters<typeof reachableStatuses>[0]),
+  ).toEqual(["in_review", "cancelled"]);
+});
+
+test("the runs an archive stops are the task's own and those under it", () => {
+  const board = [
+    { id: "t1", runStatus: null },
+    { id: "t2", parentId: "t1", runStatus: "running" },
+    { id: "t3", parentId: "t2", runStatus: "queued" },
+    { id: "t4", runStatus: "running" },
+  ] as unknown as Parameters<typeof tasksRunningUnder>[0];
+  expect(tasksRunningUnder(board, "t1").map((task) => task.id)).toEqual([
+    "t2",
+    "t3",
+  ]);
 });

@@ -437,6 +437,20 @@ export function taskWaitingLabel(task: BoardTaskView): string | null {
 
 export const ALL_TASK_STATUSES: readonly BoardTaskStatus[] = TASK_STATUSES;
 
+/** Whether a task's status follows from its subtasks: it is not run, sent back or moved itself. */
+export const followsSubtasks = (task: Pick<BoardTaskView, "subtasks">) =>
+  !!task.subtasks?.total;
+
+/** The statuses a task can be moved to. One with subtasks can only be cancelled, with all of them. */
+export const reachableStatuses = (
+  task: Pick<BoardTaskView, "subtasks" | "status">,
+): readonly BoardTaskStatus[] =>
+  followsSubtasks(task) && task.status !== "cancelled"
+    ? ALL_TASK_STATUSES.filter(
+        (status) => status === task.status || status === "cancelled",
+      )
+    : ALL_TASK_STATUSES;
+
 /** Filters board tasks by archived state, tab, showDone, agentId, and search query. */
 export function filterBoardTasks(
   tasks: readonly BoardTaskView[],

@@ -1,6 +1,5 @@
-import type { BoardTaskStatus } from "@eta/client-contracts";
+import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
 import type { JSX, ViewStyle } from "nsh";
-import { TASK_STATUSES } from "@eta/client-contracts";
 import { View } from "nsh";
 import { Caption, colors, Icon, Label, row } from "../../components";
 import {
@@ -13,6 +12,7 @@ import {
   touchScreen,
 } from "../../components/menu";
 import { control, icon, space, weight } from "../../components/tokens";
+import { reachableStatuses } from "../../shared/task-facts";
 import { statusHint, statusName, TaskGlyph } from "./status";
 
 /**
@@ -230,13 +230,20 @@ export function FilterTrigger(props: {
  */
 export function StatusOptions(props: {
   current: BoardTaskStatus;
+  /** Its subtasks, when it has any: they decide its status. */
+  subtasks: BoardTaskView["subtasks"];
   /** The tasks that wait for this one, which cancelling it blocks. */
   waiting: number;
   dense?: boolean;
   onChange: (status: BoardTaskStatus) => void;
 }) {
   return (
-    <Each of={TASK_STATUSES}>
+    <Each
+      of={reachableStatuses({
+        status: props.current,
+        subtasks: props.subtasks,
+      })}
+    >
       {(entry) => (
         <>
           <If when={entry() === "blocked"}>

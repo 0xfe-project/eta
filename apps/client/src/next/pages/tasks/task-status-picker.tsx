@@ -1,7 +1,7 @@
-import type { BoardTaskStatus } from "@eta/client-contracts";
+import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { taskStatusLabel } from "../../../shared/chat-helpers";
-import { ALL_TASK_STATUSES } from "../../../shared/task-facts";
+import { reachableStatuses } from "../../../shared/task-facts";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
@@ -16,6 +16,8 @@ const minPopoverWidth = 176;
 
 export interface NextTaskStatusPickerProps {
   status: BoardTaskStatus;
+  /** Its subtasks, when it has any: they decide its status. */
+  subtasks: BoardTaskView["subtasks"];
   onSelectStatus: (status: BoardTaskStatus) => unknown;
   buttonTestID: string;
   popoverTestID?: string;
@@ -120,7 +122,7 @@ export function NextTaskStatusPicker(props: NextTaskStatusPickerProps) {
         }
       >
         <View testID={props.popoverTestID} style={{ gap: space[2] }}>
-          <Each of={ALL_TASK_STATUSES}>
+          <Each of={reachableStatuses(props)}>
             {(st) => {
               const active = () => props.status === st();
               return (
