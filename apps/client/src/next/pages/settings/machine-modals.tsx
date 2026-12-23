@@ -7,6 +7,9 @@ import type {
   TailscaleServeStatusView,
 } from "@eta/client-contracts";
 import { cleanup, Clipboard, effect, Image, signal, View } from "nsh";
+import { machinesApi } from "../../../api/domains/machines";
+import { queryErrorText } from "../../../api/eta-query";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -23,12 +26,10 @@ import {
   qrCodeSvgDataUri,
   retrySameTailscalePort,
   routeChipLabel,
-  setTailscaleServeArgs,
-  syncLocalSessionAuth,
-  TAILSCALE_SERVE_CALL_TIMEOUT_MS,
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
 } from "../../../shared/remote-access";
+import { useTailscaleServe } from "../../../shared/tailscale-serve";
 import { colors, nextElevation, row } from "../../../shared/theme";
 import { border, radius, space } from "../../../shared/tokens";
 import { Modal, NextText, SegControl } from "../../ui";
@@ -79,7 +80,8 @@ export function NextPhonePairingModal(props: {
   );
   const qrError = signal("");
   const qrBusy = signal(false);
-  const tailscaleBusy = signal<"" | "enabling" | "disabling">("");
+  const serve = useTailscaleServe();
+  const tailscaleBusy = serve.toggling;
   const copied = signal(false);
   let qrSeq = 0;
 
@@ -161,25 +163,16 @@ export function NextPhonePairingModal(props: {
     }
   }
 
-  async function setTailscaleServe(enabled: boolean, port?: number) {
+  function setTailscaleServe(enabled: boolean, port?: number) {
     if (tailscaleBusy()) return;
-    tailscaleBusy.set(enabled ? "enabling" : "disabling");
     qrError.set("");
-    try {
-      const result = await host.call<MachineResults["setTailscaleServe"]>(
-        "machines",
-        "setTailscaleServe",
-        setTailscaleServeArgs(enabled, port),
-        { timeoutMs: TAILSCALE_SERVE_CALL_TIMEOUT_MS },
-      );
-      if (result.accessToken) {
-        void syncLocalSessionAuth(host, result.accessToken);
-      }
-      const merged = mergeTailscaleServeResult(addresses(), result);
-      addresses.set(merged);
-      tailscale.set(result.tailscaleServe);
-      props.onAddressesChange?.(merged);
-      if (enabled && result.ok) {
+    serve.toggle(enabled, port, {
+      onSuccess: (result) => {
+        const merged = mergeTailscaleServeResult(addresses(), result);
+        addresses.set(merged);
+        tailscale.set(result.tailscaleServe);
+        props.onAddressesChange?.(merged);
+        if (!enabled || !result.ok) return;
         const nextUrl =
           result.tailscaleServe.activeUrl ??
           result.preferredUrl ??
@@ -190,12 +183,9 @@ export function NextPhonePairingModal(props: {
           selectedUrl.set(nextUrl);
           void generate(nextUrl);
         }
-      }
-    } catch (err) {
-      qrError.set(problemText(err));
-    } finally {
-      tailscaleBusy.set("");
-    }
+      },
+      onError: (error) => qrError.set(problemText(error)),
+    });
   }
 
   function submitCustomUrl() {
@@ -292,9 +282,7 @@ export function NextPhonePairingModal(props: {
                       tone="primary"
                       busy={tailscaleBusy() === "enabling"}
                       disabled={tailscaleBusy() === "disabling"}
-                      onPress={() =>
-                        void setTailscaleServe(true, retrySamePort())
-                      }
+                      onPress={() => setTailscaleServe(true, retrySamePort())}
                     />
                     <If when={ts()?.magicDnsName && !tsDiagnostic()}>
                       <NextText variant="caption" mono tone="muted" lines={1}>
@@ -324,9 +312,7 @@ export function NextPhonePairingModal(props: {
                               })}
                               busy={tailscaleBusy() === "enabling"}
                               disabled={tailscaleBusy() === "disabling"}
-                              onPress={() =>
-                                void setTailscaleServe(true, port())
-                              }
+                              onPress={() => setTailscaleServe(true, port())}
                             />
                           )}
                         </If>
@@ -344,9 +330,7 @@ export function NextPhonePairingModal(props: {
                             }
                             busy={tailscaleBusy() === "disabling"}
                             disabled={tailscaleBusy() === "enabling"}
-                            onPress={() =>
-                              void setTailscaleServe(false, ts()?.port)
-                            }
+                            onPress={() => setTailscaleServe(false, ts()?.port)}
                           />
                         </If>
                       </View>
@@ -517,7 +501,16 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
   const password = signal("");
   const enrollment = signal<MachineResults["enroll"] | undefined>(undefined);
   const installId = signal("");
-  const busy = signal(false);
+  const lock = createSubmitLock();
+  const enroll = useSubmit(machinesApi.mutations.enroll, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const sshInstall = useSubmit(machinesApi.mutations.install, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const busy = lock.pending;
   const copied = signal(false);
   const error = signal("");
 
@@ -542,50 +535,42 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
   const sshReady = () =>
     Boolean(destination().trim()) && (keyless() || password() !== "");
 
-  async function generatePairing() {
+  const onError = (cause: unknown) => error.set(problemText(cause));
+
+  function generatePairing() {
     if (busy() || installing()) return;
-    busy.set(true);
     error.set("");
-    try {
-      const res = await host.call<MachineResults["enroll"]>(
-        "machines",
-        "enroll",
-        {
-          name: name().trim() || undefined,
-          url: hostUrl().trim() || host.address()?.origin,
+    void enroll.run(
+      {
+        name: name().trim() || undefined,
+        url: hostUrl().trim() || host.address()?.origin,
+      },
+      {
+        onSuccess: (result) => {
+          enrollment.set(result);
+          copied.set(false);
         },
-      );
-      enrollment.set(res);
-      copied.set(false);
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
+        onError,
+      },
+    );
   }
 
-  async function installOverSsh() {
+  function installOverSsh() {
     if (busy() || installing() || !sshReady()) return;
-    busy.set(true);
     error.set("");
-    try {
-      const res = await host.call<MachineResults["install"]>(
-        "machines",
-        "install",
-        {
-          name: name().trim() || undefined,
-          url: hostUrl().trim() || host.address()?.origin,
-          host: destination().trim(),
-          password: keyless() ? undefined : password() || undefined,
-        },
-      );
-      installId.set(res.installId);
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      password.set("");
-      busy.set(false);
-    }
+    void sshInstall.run(
+      {
+        name: name().trim() || undefined,
+        url: hostUrl().trim() || host.address()?.origin,
+        host: destination().trim(),
+        password: keyless() ? undefined : password() || undefined,
+      },
+      {
+        onSuccess: (result) => installId.set(result.installId),
+        onError,
+        onSettled: () => password.set(""),
+      },
+    );
   }
 
   const canSsh = () => host.can("machines.install");
@@ -647,7 +632,7 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
                 tone="primary"
                 busy={busy()}
                 disabled={busy()}
-                onPress={() => void generatePairing()}
+                onPress={generatePairing}
               />
             </If>
             <If when={mode() === "ssh"}>
@@ -657,7 +642,7 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
                 tone="primary"
                 busy={busy() || installing()}
                 disabled={busy() || installing() || !sshReady()}
-                onPress={() => void installOverSsh()}
+                onPress={installOverSsh}
               />
             </If>
           </View>
@@ -835,8 +820,11 @@ export function NextMachineDetailModal(props: {
 }) {
   const host = useHost();
   const fingerprint = signal("");
-  const busy = signal(false);
-  const error = signal("");
+  const approval = useSubmit(machinesApi.mutations.approve, {
+    errorPolicy: "inline",
+  });
+  const busy = () => approval.pending();
+  const error = () => queryErrorText(approval.error());
   const machineUpdate = useMachineUpdate(() => props.item);
 
   const pending = () => props.item.status === "pending";
@@ -877,22 +865,17 @@ export function NextMachineDetailModal(props: {
   const canUpgrade = () =>
     isMachineUpdatable(props.item) || machineUpdate.state() === "updating";
 
-  async function approve() {
-    if (busy() || !fingerprint().trim()) return;
-    busy.set(true);
-    error.set("");
-    try {
-      await host.call("machines", "approve", {
-        machineId: props.item.id,
-        fingerprint: fingerprint().trim(),
-      });
-      fingerprint.set("");
-      props.onClose();
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
+  function approve() {
+    if (!fingerprint().trim()) return;
+    void approval.run(
+      { machineId: props.item.id, fingerprint: fingerprint().trim() },
+      {
+        onSuccess: () => {
+          fingerprint.set("");
+          props.onClose();
+        },
+      },
+    );
   }
 
   return (
@@ -966,7 +949,7 @@ export function NextMachineDetailModal(props: {
                   !fingerprint().trim() ||
                   !host.can("machines.approve")
                 }
-                onPress={() => void approve()}
+                onPress={approve}
               />
             </If>
             <SetButton
@@ -1095,7 +1078,7 @@ export function NextMachineDetailModal(props: {
                 placeholder={uiText("pasteTheFingerprintFromTheTerminal")}
                 mono
                 onChange={fingerprint.set}
-                onSubmit={() => void approve()}
+                onSubmit={approve}
               />
             </SetFormField>
           </View>
