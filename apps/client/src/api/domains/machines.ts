@@ -1,6 +1,7 @@
 import type { MachineArgs, MachineResults } from "@eta/client-contracts";
 import type { ApiTransport } from "../transport";
 import {
+  LAN_ACCESS_CALL_TIMEOUT_MS,
   syncLocalSessionAuth,
   TAILSCALE_SERVE_CALL_TIMEOUT_MS,
 } from "../../shared/remote-access";
@@ -70,8 +71,10 @@ export const machinesApi = {
     setLanAccess: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: async (vars: MachineArgs["setLanAccess"]) => {
-          const result =
-            await transport.trpc.machines.setLanAccess.mutate(vars);
+          const result = await transport.trpc.machines.setLanAccess.mutate(
+            vars,
+            { context: { timeoutMs: LAN_ACCESS_CALL_TIMEOUT_MS } },
+          );
           if (result.accessToken)
             await syncLocalSessionAuth(transport.host, result.accessToken);
           return result;

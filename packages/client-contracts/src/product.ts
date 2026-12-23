@@ -602,6 +602,17 @@ export type MachineRouteKind =
   | "lan"
   | "loopback";
 
+/**
+ * What a Windows host's firewall does with other devices: `open` lets them in; `blocked` does not,
+ * and turning LAN access on asks on the computer's screen to change that; `no-desktop` does not,
+ * and the host runs as a service, which cannot ask; `public-network` keeps this network closed.
+ */
+export type LanFirewallState =
+  | "open"
+  | "blocked"
+  | "no-desktop"
+  | "public-network";
+
 /** Whether a host on this computer alone also listens on the local network (`machines.setLanAccess`). */
 export interface LanAccessView {
   /** False for a host started on an address beyond this computer: there is nothing to switch. */
@@ -611,6 +622,8 @@ export interface LanAccessView {
   port: number | null;
   /** Why the port could not be opened, when it could not. */
   error?: string;
+  /** Windows hosts only, once their firewall was read. */
+  firewall?: LanFirewallState;
 }
 
 /** One address that points at this host. */

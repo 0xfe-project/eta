@@ -19,6 +19,7 @@ import { useMachineUpdate } from "../../../shared/machine-update";
 import {
   alternateTailscalePort,
   isMachineUpdatable,
+  lanFirewallNotice,
   lanUrls,
   machineStatus,
   machineSystem,
@@ -67,21 +68,32 @@ function LanAccessSection(props: {
     errorPolicy: "inline",
   });
   const toggling = () => submit.pending();
+  const turningOn = signal(false);
+  const refused = signal(false);
   const lan = () => props.addresses.lan;
+  const firewall = () =>
+    lanFirewallNotice(lan(), { asking: turningOn(), refused: refused() });
   const url = () => lanUrls(props.addresses)[0];
   const on = () => Boolean(lan()?.enabled && !lan()?.error);
   const error = () => queryErrorText(submit.error()) || lan()?.error || "";
 
-  const toggle = (enabled: boolean) =>
+  const toggle = (enabled: boolean) => {
+    if (toggling()) return;
+    turningOn.set(enabled);
+    refused.set(false);
     void submit.run(
       { enabled },
       {
-        onSuccess: (result) =>
+        onSuccess: (result) => {
+          refused.set(enabled && !result.lan.enabled);
           props.onChange((current) =>
             mergeLanAccessResult(current ?? props.addresses, result),
-          ),
+          );
+        },
+        onSettled: () => turningOn.set(false),
       },
     );
+  };
 
   return (
     <SetSection
@@ -124,6 +136,33 @@ function LanAccessSection(props: {
           <SetRow divider>
             <NextText variant="small" tone="warningInk">
               {message()}
+            </NextText>
+          </SetRow>
+        )}
+      </If>
+      <If when={firewall()}>
+        {(notice) => (
+          <SetRow
+            divider
+            testID="next-lan-firewall"
+            trailing={
+              <If when={notice().canAllow}>
+                <SetButton
+                  testID="next-lan-firewall-allow"
+                  label={uiText("lanFirewallAllow")}
+                  size="sm"
+                  disabled={toggling()}
+                  onPress={() => void toggle(true)}
+                />
+              </If>
+            }
+          >
+            <NextText
+              variant="small"
+              tone="warningInk"
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {notice().text}
             </NextText>
           </SetRow>
         )}
