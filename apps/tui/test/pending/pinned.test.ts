@@ -4,8 +4,10 @@
  * on the screen.
  */
 import { describe, expect, it, vi } from "vitest";
-import { KEYS, plain } from "../ui-support/render";
+import { KEYS, plain, realDelay } from "../ui-support/render";
 import { PENDING_KEYS, probe, screenShows, tabBar, twoRooms } from "./world";
+
+const READ_MS = 650;
 
 vi.hoisted(() => {
   globalThis.process.env.FORCE_COLOR = "3";
@@ -57,7 +59,7 @@ describe("the pending entry", () => {
     // Terminal notifications: OSC 9 and OSC 777.
     expect(written).not.toContain("\u001B]9;");
     expect(written).not.toContain("\u001B]777;");
-  }, 60_000);
+  });
 
   it("opens the panel when selected, and selecting it again with the panel open opens no second one", async () => {
     const w = await twoRooms();
@@ -70,9 +72,10 @@ describe("the pending entry", () => {
     watch.ctx().selectPinnedTab("pending");
     await screenShows(r, PANEL);
 
+    await realDelay(READ_MS);
     await r.press(KEYS.escape);
     await screenShows(r, (s) => !s.includes(PANEL));
-  }, 60_000);
+  });
 });
 
 describe("the pending entry after the panel closed", () => {
@@ -88,10 +91,12 @@ describe("the pending entry after the panel closed", () => {
     // Closed with Esc: the entry and Left both open it again.
     watch.ctx().selectPinnedTab("pending");
     await screenShows(r, PANEL);
+    await realDelay(READ_MS);
     await r.press(KEYS.escape);
     await screenShows(r, (s) => !s.includes(PANEL));
     watch.ctx().selectPinnedTab("pending");
     await screenShows(r, PANEL);
+    await realDelay(READ_MS);
     await r.press(KEYS.escape);
     await screenShows(r, (s) => !s.includes(PANEL));
     await r.press(KEYS.left);
@@ -107,12 +112,13 @@ describe("the pending entry after the panel closed", () => {
     await screenShows(r, PANEL);
 
     // Closed by opening a conversation from it.
+    await realDelay(READ_MS);
     await r.press(KEYS.down);
     await r.press(KEYS.enter);
     await screenShows(r, (s) => !s.includes(PANEL));
     watch.ctx().selectPinnedTab("pending");
     await screenShows(r, PANEL);
-  }, 90_000);
+  });
 });
 
 describe("the pending entry's colour", () => {

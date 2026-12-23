@@ -28,7 +28,7 @@ describe("the /tasks command", () => {
     await r.press(KEYS.enter);
     await screenShows(r, "No tasks yet");
     expect(plain(r)).not.toContain("more done or cancelled");
-  }, 60_000);
+  });
 
   it("lists waiting tasks first, oldest first, then the rest newest first, and counts the closed ones", async () => {
     const w = await twoRooms();
@@ -125,7 +125,7 @@ describe("the /tasks command", () => {
     expect(askedFor(w.wire, "tasks.update")).toEqual([
       { taskId: task.id, status: "done" },
     ]);
-  }, 90_000);
+  });
 
   it("opens any other task to read and comment on, and goes to its conversation", async () => {
     const w = await twoRooms();
@@ -161,5 +161,5 @@ describe("the /tasks command", () => {
     await r.press(PENDING_KEYS.openConversation);
     await screenShows(r, () => tabBar(r).includes("1:Ada room"));
     await screenShows(r, (s) => !s.includes("#1 Plan it"));
-  }, 90_000);
+  });
 });

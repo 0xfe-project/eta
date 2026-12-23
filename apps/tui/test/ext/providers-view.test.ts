@@ -4,7 +4,9 @@ import type { LayerHarness } from "../ext-support/layer-ctx";
 import { describe, expect, it, vi } from "vitest";
 import providers from "../../src/ext/providers";
 import { layerHarness, refused, target } from "../ext-support/layer-ctx";
-import { KEYS } from "../ui-support/render";
+import { KEYS, realDelay } from "../ui-support/render";
+
+const read = () => realDelay(700);
 
 const command = providers.commands![0]!;
 const END = "\u001B[F";
@@ -128,7 +130,10 @@ describe("/providers view", () => {
       await h.press(KEYS.enter);
       await mark(h, action);
       await h.press(KEYS.enter);
-      if (action === "Remove") await h.press(KEYS.enter);
+      if (action === "Remove") {
+        await read();
+        await h.press(KEYS.enter);
+      }
       await h.press(KEYS.escape);
       expect(h.text()).toContain("Connect Codex");
       expect(h.calls.map((c) => c.op)).toEqual(ops);
@@ -146,6 +151,7 @@ describe("/providers view", () => {
     await h.press(KEYS.enter);
     expect(h.calls).toEqual([]);
     expect(h.text()).toContain("Remove two?");
+    await read();
     await h.press(KEYS.enter);
     expect(h.calls.map((c) => [c.op, c.args])).toEqual([
       ["llm.remove", { id: "a2" }],
@@ -206,7 +212,9 @@ describe("/providers view", () => {
       const h = await opened(accounts(account("a1", "one")));
       await h.press(KEYS.enter);
       await mark(h, action);
-      await h.press(KEYS.enter, ...confirm);
+      await h.press(KEYS.enter);
+      if (confirm.length > 0) await read();
+      await h.press(...confirm);
       await h.closeFromOutside();
       await h.calls[0]!.fail(refused("locked"));
       expect(h.errors).toEqual([notice]);

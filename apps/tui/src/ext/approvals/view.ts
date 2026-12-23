@@ -7,6 +7,7 @@ import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
 import { Prompt } from "../../ui/components/prompt";
 import { Spinner } from "../../ui/components/spinner";
+import { decisionGuard } from "../../ui/decision-guard";
 import { createHostCall } from "../kit/host-call";
 import { targetSource } from "../kit/wire-sources";
 import { approvalsMessages } from "./messages";
@@ -82,10 +83,15 @@ export function approvalsView(
   const onListKey = (data: string) => {
     if (matchesKey(data, "escape")) handle.close();
     else if (matchesKey(data, "a")) {
+      decisionGuard(ctx.tui).claim();
       if (tools !== undefined && !call.busy) startAdding();
     } else if (matchesKey(data, "d") || matchesKey(data, "delete")) {
       const marked = list.selectedKey;
-      if (tools !== undefined && marked !== undefined)
+      if (
+        tools !== undefined &&
+        marked !== undefined &&
+        decisionGuard(ctx.tui).takes()
+      )
         save(tools.filter((tool) => tool !== marked));
     } else list.handleInput(data);
   };
@@ -103,7 +109,10 @@ export function approvalsView(
   view.own(() => spinner.dispose());
   view.own(() => call.leave());
   view.watch(targetSource(wire, "inbox"), (target) => {
-    tools = (target?.sections.approvals as ApprovalList | undefined)?.tools;
+    const now = (target?.sections.approvals as ApprovalList | undefined)?.tools;
+    if (JSON.stringify(now) !== JSON.stringify(tools))
+      decisionGuard(ctx.tui).appeared();
+    tools = now;
   });
   return view;
 }

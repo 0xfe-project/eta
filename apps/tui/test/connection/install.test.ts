@@ -45,7 +45,7 @@ describe("installService", () => {
     });
     await late;
     expect(result.ok).toBe(true);
-  }, 60_000);
+  });
 });
 
 describe("what install-service printed", () => {

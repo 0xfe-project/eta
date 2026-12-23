@@ -1,12 +1,13 @@
 import type { TUI } from "@earendil-works/pi-tui";
 import type { TuiConfig } from "../../../config/types";
 import type { Styles } from "../../../ui/styles";
-import type { RenderItem } from "../contract";
+import type { RenderItem, TranscriptItem } from "../contract";
 import type { ColumnContent } from "./column";
 import type { TranscriptUi } from "./ui";
 import type { Unit, UnitRef } from "./units";
 import { getKeybindings, matchesKey } from "@earendil-works/pi-tui";
 import { matchesAction } from "../../../ui/keys";
+import { rowOfKey } from "../model/items";
 import { TranscriptColumn } from "./column";
 import { blockAt } from "./index-rows";
 import { TranscriptScroll } from "./scroll";
@@ -30,12 +31,17 @@ export interface PaneHost {
 
 const DRAW_BUDGET_MS = 8;
 const PROGRESS_MS = 100;
+const FOUND_SCREEN_ROW = 2;
+
+const textOf = (item: TranscriptItem): string =>
+  "text" in item ? item.text : "";
 
 export class TranscriptPane {
   readonly scroll: TranscriptScroll;
   private readonly column: TranscriptColumn;
   private readonly host: PaneHost;
   private selected: (UnitRef & { source: string }) | undefined;
+  private found: string | undefined;
   private reveal = false;
   private wasFollowing = true;
   private olderAfterDrag = false;
@@ -83,7 +89,36 @@ export class TranscriptPane {
     return this.column.unframed(text);
   }
 
+  revealRow(rowId: string, needle: string): boolean {
+    const wanted = needle.toLowerCase();
+    const holds = (item: TranscriptItem) =>
+      wanted !== "" && textOf(item).toLowerCase().includes(wanted);
+    const own = this.host
+      .content()
+      .items.flatMap<TranscriptItem>((item) =>
+        item.kind === "steps" ? [item, ...item.steps] : [item],
+      )
+      .filter((item) => rowOfKey(item.key) === rowId);
+    const item = own.find(holds) ?? own[0];
+    if (item === undefined) return false;
+    this.unfoldTo(item);
+    this.scroll.reveal({
+      key: item.key,
+      offset: 0,
+      screenRow: FOUND_SCREEN_ROW,
+    });
+    this.selected = undefined;
+    this.found = item.key;
+    this.column.highlight = {
+      key: item.key,
+      from: 0,
+      to: Number.POSITIVE_INFINITY,
+    };
+    return true;
+  }
+
   handleKey(data: string): boolean {
+    this.forgetFound();
     const keys = this.host.keybindings();
     if (this.selected !== undefined) {
       this.selectionKey(data, this.selected);
@@ -108,6 +143,27 @@ export class TranscriptPane {
     this.save();
     this.disposed = true;
     clearTimeout(this.idle);
+  }
+
+  private unfoldTo(target: TranscriptItem): void {
+    const { items, isExpanded } = this.host.content();
+    const around = items.find(
+      (item) =>
+        item.kind === "steps" &&
+        item.steps.some((step) => step.key === target.key),
+    );
+    const folded = target.kind === "thinking" || target.kind === "summary";
+    for (const key of [around?.key, folded ? target.key : undefined])
+      if (key !== undefined && !isExpanded(key)) this.toggle(key);
+  }
+
+  private forgetFound(): void {
+    if (this.found === undefined) return;
+    if (this.column.highlight?.key === this.found) {
+      this.column.highlight = undefined;
+      this.host.tui.requestRender();
+    }
+    this.found = undefined;
   }
 
   private shownItems(): number[] {

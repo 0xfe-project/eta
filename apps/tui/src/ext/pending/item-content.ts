@@ -1,8 +1,8 @@
-import type { TaskActivityView } from "@eta/client-contracts";
 import type { ShellContext } from "../../extensions/types";
 import type { Part } from "../../ui/components/layer-view";
-import type { ItemRef } from "./model";
-import type { Action, ItemMode } from "./rules";
+import type { Block, Card, Line, Row } from "./kinds/types";
+import type { ItemRef } from "./queue";
+import type { ItemMode } from "./rules";
 import {
   matchesKey,
   truncateToWidth,
@@ -12,35 +12,22 @@ import { formatKeyBinding } from "../../config/keys";
 import { areaRows } from "../../ui/components/area";
 import { Lines } from "../../ui/components/lines";
 import { Spinner } from "../../ui/components/spinner";
+import { decisionGuard } from "../../ui/decision-guard";
 import { matchesAction } from "../../ui/keys";
 import { oneLine } from "../../ui/text-width";
 import { ActionRows } from "./action-rows";
 import { createItemFlow } from "./item-flow";
-import { graphText, statusPaint, statusText } from "./labels";
+import { lineText } from "./labels";
 import { pendingMessages } from "./messages";
-import { agentName, lastComment, questionTitle } from "./model";
 
-const QUESTION_LINES = 12;
-const DESCRIPTION_LINES = 8;
-const COMMENT_LINES = 4;
-const ID_PREFIX = 8;
 const TITLE_CHROME = 5;
 const ROOMY_ROWS = 12;
-
-const CAUSE_TEXT = {
-  run_going: "causeRunGoing",
-  run_queued: "causeRunQueued",
-  background: "causeBackground",
-  waiting: "causeWaiting",
-  run_would_start: "wouldStart",
-  run_would_continue: "wouldContinue",
-} as const;
 
 export interface ItemContentOptions {
   item: ItemRef;
   mode: ItemMode;
   frameTitle?: () => string;
-  onFinished: () => void;
+  onFinished: (reason?: string) => void;
   onLeave: () => void;
   onOpenConversation: (conversationId: string) => void;
   onSkip?: () => void;
@@ -56,218 +43,179 @@ export interface ItemContent {
   dispose: () => void;
 }
 
-const lines = (text: string) => text.split(/\r?\n/);
-
 export function createItemContent(
   ctx: ShellContext,
   options: ItemContentOptions,
 ): ItemContent {
   const t = ctx.messages(pendingMessages);
   const { styles, tui } = ctx;
+  const guard = decisionGuard(tui);
+  let settled: (reason?: string) => void = () => {};
   const flow = createItemFlow(ctx, {
     item: options.item,
     mode: options.mode,
-    onFinished: options.onFinished,
+    onFinished: (reason) => settled(reason),
   });
 
   const conversationKey = () => {
     const binding = ctx.config.keybindings["pending.openConversation"][0];
-    return flow.conversationId() !== undefined && binding !== undefined
+    return flow.card()?.conversationId !== undefined && binding !== undefined
       ? formatKeyBinding(binding)
       : undefined;
   };
 
-  const multi = () => {
-    const facts = flow.facts();
-    return facts?.kind === "question" && facts.interaction.multi;
-  };
-
-  const label = (action: Action): string => {
-    switch (action.kind) {
-      case "option":
-        return action.label;
-      case "decline":
-        return t("decline");
-      case "accept":
-        return t("accept");
-      case "move":
-        return t("move");
-      case "status":
-        return t(statusText(action.status));
-      case "choice":
-        return t(action.choice, { agent: flow.executor() });
-      case "back":
-        return t("back");
-      case "text":
-        if (action.send === "freeform") return "";
-        return `${t(action.reply ? "reply" : action.send)} `;
-    }
-  };
-
   const rows = new ActionRows(ctx, {
-    actions: flow.actions,
-    label,
-    multi,
+    rows: () => flow.card()?.rows ?? [],
     sending: flow.sending,
     onAct: flow.act,
   });
 
-  const commentRole = () => {
-    const selected = rows.selected;
-    return selected?.kind === "text" ? selected.send : undefined;
+  let stranded: { title: string; reason: string; typed: string } | undefined;
+  const finish = (reason?: string) => {
+    guard.replaced();
+    options.onFinished(reason);
   };
-
-  const redraw = () => {
-    flow.followRoute(commentRole());
+  settled = (reason) => {
+    if (reason === undefined) {
+      finish();
+      return;
+    }
+    const card = flow.card();
+    stranded = {
+      title: card === undefined ? "" : oneLine(card.title.name),
+      reason,
+      typed: rows.typed.trim(),
+    };
+    guard.replaced();
     tui.requestRender();
   };
 
-  let asked: string | undefined;
+  const redraw = () => {
+    flow.focus(rows.selected);
+    tui.requestRender();
+  };
+
+  let step = "";
+  let shown = "";
   const changed = () => {
-    if (flow.asking()?.kind !== asked) {
-      asked = flow.asking()?.kind;
+    const card = flow.card();
+    const next = card?.step ?? "";
+    const now = JSON.stringify(
+      card && [
+        card.loading,
+        card.title,
+        card.blocks,
+        card.rows.map((row) => [row.key, row.label]),
+      ],
+    );
+    if (next !== step) {
+      step = next;
       rows.reset();
-    }
+      guard.stepped();
+    } else if (now !== shown) guard.appeared();
+    shown = now;
     redraw();
   };
 
-  const itemTitle = (width: number): string => {
-    const facts = flow.facts();
-    if (facts === undefined) return "";
-    const state = ctx.wire.store.getState();
-    if (facts.kind === "question")
-      return questionTitle(state, facts.interaction);
-    const { task } = facts;
-    const after = ` · ${statusPaint(task.status, styles)(t(statusText(task.status)))}${graphText(task, t)}`;
+  const titleText = (line: Line, width: number): string => {
+    const after = lineText({ ...line, name: "" }, t, styles);
     const name = truncateToWidth(
-      `#${task.number} ${oneLine(task.title)}`,
+      oneLine(line.name),
       Math.max(1, width - visibleWidth(after)),
       "…",
     );
     return `${name}${after}`;
   };
 
-  const questionBody = (prompt: string) => {
-    const all = lines(prompt);
-    const [first = "", ...rest] = all.slice(0, QUESTION_LINES);
-    const moreKey = conversationKey();
-    const more =
-      moreKey === undefined ? t("more") : t("moreWithKey", { key: moreKey });
+  const paint = (block: Block): string => {
+    const { muted, error, bold } = styles;
+    const text =
+      block.tone === "muted"
+        ? muted(block.text)
+        : block.tone === "error"
+          ? error(block.text)
+          : block.tone === "bold"
+            ? bold(block.text)
+            : block.text;
     return [
-      styles.bold(first),
-      ...rest,
-      ...(all.length > QUESTION_LINES ? [more] : []),
+      ...(block.heading === undefined ? [] : [bold(block.heading)]),
+      ...(block.text === "" ? [] : [text]),
     ].join("\n");
   };
 
-  const author = (comment: TaskActivityView) => {
-    const { actor } = comment;
-    if (actor.kind === "user") return t("authorYou");
-    if (actor.kind === "system") return t("authorSystem");
-    return (
-      agentName(ctx.wire.store.getState(), actor.agentId) ??
-      (actor.agentId ?? "").slice(0, ID_PREFIX)
-    );
+  const more = () => {
+    const key = conversationKey();
+    return key === undefined ? t("more") : t("moreWithKey", { key });
   };
 
-  const taskBody = () => {
-    const facts = flow.facts();
-    const detail = flow.detail();
-    if (facts?.kind !== "task" || detail === undefined) return "";
-    const comment = lastComment(detail.activity);
-    const blocked =
-      options.mode === "pending" && facts.task.status === "blocked";
-    const description = lines(detail.task.description)
-      .slice(0, DESCRIPTION_LINES)
-      .join("\n")
-      .trimEnd();
-    const parts: string[] = [];
-    if ((!blocked || comment === undefined) && description !== "")
-      parts.push(description);
-    if (comment !== undefined)
-      parts.push(
-        [
-          styles.bold(author(comment)),
-          ...lines(comment.body ?? "").slice(0, COMMENT_LINES),
-        ].join("\n"),
-      );
-    if (
-      facts.task.subtasks != null &&
-      !["queued", "starting", "running"].includes(facts.task.runStatus ?? "")
-    )
-      parts.push(styles.muted(t("parentCommentHint")));
-    return parts.join("\n\n");
-  };
-
-  const moveAsk = () => {
-    const facts = flow.facts();
-    const asking = flow.asking();
-    if (facts?.kind !== "task" || asking === undefined) return "";
-    const { number } = facts.task;
-    const head =
-      asking.kind === "status"
-        ? t("moveTo", { number })
-        : t("moveAsk", { number, status: t(statusText(asking.status)) });
-    const causes =
-      asking.kind === "confirm"
-        ? [
-            ...(asking.answer.stopsRuns ? [t("stops")] : []),
-            ...asking.answer.causes.map((cause) =>
-              styles.muted(
-                `${asking.answer.stopsRuns ? "· " : ""}${t(CAUSE_TEXT[cause], { agent: flow.executor() })}`,
-              ),
-            ),
-          ]
-        : [];
-    return [styles.bold(head), ...causes].join("\n");
-  };
-
-  const heading = new Lines((width) =>
-    options.frameTitle === undefined ? [] : styles.bold(itemTitle(width)),
-  );
+  const heading = new Lines((width) => {
+    const card = flow.card();
+    const crowded = card?.asksInBlocks === true && areaRows(tui) < ROOMY_ROWS;
+    return options.frameTitle === undefined || card === undefined || crowded
+      ? []
+      : styles.bold(titleText(card.title, width));
+  });
   const content = new Lines(() => {
-    const facts = flow.facts();
-    if (flow.asking() !== undefined) return moveAsk();
-    if (facts?.kind === "question")
-      return questionBody(facts.interaction.prompt);
-    return taskBody() === "" ? [] : taskBody();
+    const card = flow.card();
+    if (card === undefined) return [];
+    const blocks = card.blocks.map(paint).filter((text) => text !== "");
+    if (card.cut) blocks.push(more());
+    return blocks.length === 0 ? [] : blocks.join("\n\n");
   });
   const loading = new Spinner(ctx, () =>
-    flow.facts()?.kind === "task" && flow.detail() === undefined
-      ? t("loading")
-      : undefined,
+    flow.card()?.loading ? t("loading") : undefined,
   );
-
-  const wakeText = () => {
-    const wake = flow.wake(commentRole());
-    if (wake === undefined) return "";
-    const state = ctx.wire.store.getState();
-    const name = (id: string) => agentName(state, id);
-    const { wakes, intoTurn } = wake;
-    const said =
-      wakes === undefined
-        ? ""
-        : wakes.kind === "executor"
-          ? t("wakesExecutor", {
-              agent: name(wakes.agentId) ?? flow.executor(),
-            })
-          : wakes.kind === "mention"
-            ? t("wakesMentioned", {
-                agents: wakes.agentIds.map((id) => name(id) ?? "?").join(", "),
-              })
-            : t(wakes.message);
-    return [said, intoTurn ? t("intoTurn", { agent: flow.executor() }) : ""]
-      .filter(Boolean)
-      .join(" · ");
-  };
-
   const route = new Lines(() => {
-    const text = flow.sending() ? "" : wakeText();
-    return text === "" ? [] : styles.muted(text);
+    const text = flow.sending() ? undefined : flow.hint(rows.selected);
+    return text ? styles.muted(text) : [];
   });
   const busy = new Spinner(ctx, () =>
     flow.sending() ? t("sending") : undefined,
   );
+  const strandedWords = new Lines(() =>
+    stranded === undefined
+      ? []
+      : [stranded.title, styles.bold(stranded.reason), stranded.typed]
+          .filter((part) => part !== "")
+          .join("\n\n"),
+  );
+  let unsentSaid: string | undefined;
+  const unsent = new Lines(() =>
+    unsentSaid === undefined ? [] : styles.error(t("unsentWords")),
+  );
+  const leavesWordsUnsaid = (row: Row | undefined) => {
+    if (row?.leavesWords !== true || rows.typed.trim() === "") return false;
+    const said = `${row.key}\n${rows.typed}`;
+    if (unsentSaid === said) return false;
+    unsentSaid = said;
+    tui.requestRender();
+    return true;
+  };
+  let heardKey: string | undefined;
+  const heard = new Lines(() =>
+    heardKey === undefined ? [] : styles.muted(t("heard", { key: heardKey })),
+  );
+  const ready = (row: Row | undefined) =>
+    flow.card()?.loading !== true && !leavesWordsUnsaid(row);
+  const pressLetter = (hot: Row) => {
+    if (flow.card()?.loading === true) {
+      guard.decline();
+      return;
+    }
+    const waits = guard.takesLetter(
+      () => {
+        if (ready(hot)) rows.press(hot);
+        tui.requestRender();
+      },
+      () => {
+        heardKey = undefined;
+        tui.requestRender();
+      },
+    );
+    if (!waits) return;
+    heardKey = hot.hotkey?.key;
+    tui.requestRender();
+  };
   const failure = new Lines(() => {
     const error = flow.sending() ? undefined : flow.error();
     return error === undefined ? [] : styles.error(error);
@@ -278,35 +226,74 @@ export function createItemContent(
     busy.dispose();
   });
 
-  const footer = () => {
-    const facts = flow.facts();
+  const rowKeys = (card: Card, roomy: boolean) => {
+    const hotkeys = card.rows
+      .flatMap((row) => row.hotkey ?? [])
+      .sort((a, b) => b.key.localeCompare(a.key));
+    return [
+      ...(roomy || (hotkeys.length === 0 && card.rows.length > 0)
+        ? [t(card.verb)]
+        : []),
+      ...hotkeys.map((hotkey) => t(hotkey.hint)),
+      ...(rows.selected?.check === undefined ? [] : [t("keyCheck")]),
+    ];
+  };
+
+  const leaveHint = () =>
+    t(options.onSkip === undefined ? "keyClose" : "keyLeaveReview");
+
+  const footerKeys = (card: Card | undefined) => {
+    if (stranded !== undefined)
+      return [t("keyContinue"), leaveHint()].join(t("footerSeparator"));
     const key = conversationKey();
     const roomy = areaRows(tui) >= ROOMY_ROWS;
+    const idle = !flow.sending();
     return [
       ...(roomy ? [t("keyMove")] : []),
-      t(facts?.kind === "question" ? "keyAnswer" : "keyChoose"),
-      ...(multi() ? [t("keyCheck")] : []),
+      ...(card && idle ? rowKeys(card, roomy) : []),
       ...(roomy && key !== undefined ? [t("keyConversation", { key })] : []),
-      ...(roomy && options.onSkip !== undefined ? [t("keySkip")] : []),
-      t(
-        flow.asking() !== undefined
-          ? "keyBack"
-          : options.onSkip === undefined
-            ? "keyClose"
-            : "keyLeaveReview",
-      ),
+      ...(roomy && idle && options.onSkip !== undefined ? [t("keySkip")] : []),
+      card?.step ? t("keyBack") : leaveHint(),
     ].join(t("footerSeparator"));
   };
 
+  const hotkeyRow = (data: string) =>
+    rows.selected?.input === undefined && !flow.sending()
+      ? flow
+          .card()
+          ?.rows.find(
+            (row) =>
+              row.hotkey !== undefined && matchesKey(data, row.hotkey.key),
+          )
+      : undefined;
+
   return {
-    title: () =>
-      options.frameTitle?.() ?? itemTitle(tui.terminal.columns - TITLE_CHROME),
-    footer,
-    body: () => (flow.facts() === undefined ? [] : [heading, loading, content]),
-    pinned: () =>
-      flow.facts() === undefined ? [] : [rows, route, busy, failure],
+    title: () => {
+      if (options.frameTitle !== undefined) return options.frameTitle();
+      const card = flow.card();
+      return card
+        ? titleText(card.title, tui.terminal.columns - TITLE_CHROME)
+        : "";
+    },
+    footer: () => footerKeys(flow.card()),
+    body: () => (flow.card() === undefined ? [] : [heading, loading, content]),
+    pinned: () => {
+      if (stranded !== undefined) return [strandedWords];
+      return flow.card() === undefined
+        ? []
+        : [rows, route, heard, busy, unsent, failure];
+    },
     onKey: (data) => {
-      const conversationId = flow.conversationId();
+      if (stranded !== undefined) {
+        if (matchesKey(data, "escape")) options.onLeave();
+        else if (matchesKey(data, "enter")) {
+          if (guard.takes()) finish(stranded.reason);
+        } else guard.unheard(data);
+        return;
+      }
+      const conversationId = flow.card()?.conversationId;
+      const hot = hotkeyRow(data);
+      const decides = hot !== undefined || matchesKey(data, "enter");
       if (matchesKey(data, "escape")) {
         if (!flow.back()) options.onLeave();
       } else if (matchesKey(data, "tab")) {
@@ -316,14 +303,21 @@ export function createItemContent(
         matchesAction(data, "pending.openConversation", ctx.config.keybindings)
       )
         options.onOpenConversation(conversationId);
-      else {
-        rows.handleInput(data);
-        redraw();
+      else if (hot !== undefined) pressLetter(hot);
+      else if (!decides || guard.takes()) {
+        if (decides && flow.card()?.loading === true) guard.decline();
+        else if (!decides || ready(rows.selected)) {
+          if (!decides) unsentSaid = undefined;
+          rows.handleInput(data);
+          guard.unheard(data);
+          redraw();
+        }
       }
     },
     start: () => {
       flow.start(changed);
-      redraw();
+      guard.appeared();
+      changed();
     },
     dispose: flow.dispose,
   };

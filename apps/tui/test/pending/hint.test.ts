@@ -28,7 +28,7 @@ describe("the waiting line in a conversation", () => {
     expect(waitingLine(r)).toBe(
       "Waiting for your answer: Which colour? (ctrl+r to answer)",
     );
-  }, 60_000);
+  });
 
   it("has no key part when the key is unbound", async () => {
     const w = await twoRooms();
@@ -41,5 +41,5 @@ describe("the waiting line in a conversation", () => {
     });
     await screenShows(r, "Waiting for your answer: Which colour?");
     expect(waitingLine(r)).toBe("Waiting for your answer: Which colour?");
-  }, 60_000);
+  });
 });

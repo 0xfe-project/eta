@@ -42,7 +42,7 @@ describe("a reply that calls tools", () => {
     await r.press(KEYS.alt("e"));
     await screenShows(r, "▸ Used 2 tools, 2 failed");
     expect(plain(r)).not.toContain("not_a_tool");
-  }, 60_000);
+  });
 
   it("names the tool call that is running, by its card's title, while it waits", async () => {
     // `ask_user` runs until the user answers, so the reply stays on it.
@@ -59,5 +59,5 @@ describe("a reply that calls tools", () => {
 
     await screenShows(r, "▸ Running: ask_user Which colour? (2 so far)");
     expect(plain(r)).not.toContain("not_a_tool");
-  }, 60_000);
+  });
 });

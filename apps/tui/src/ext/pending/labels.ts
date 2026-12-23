@@ -1,5 +1,7 @@
 import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
+import type { Translate } from "../../i18n/messages";
 import type { Paint, Styles } from "../../ui/styles";
+import type { Line } from "./kinds/types";
 import type { PendingMessageKey } from "./messages";
 
 type StatusColour =
@@ -62,4 +64,16 @@ export function graphText(
   if (named("waiting") !== "")
     parts.push(t("waitingFor", { tasks: named("waiting") }));
   return parts.map((part) => ` · ${part}`).join("");
+}
+
+export function lineText(
+  line: Line,
+  t: Translate<PendingMessageKey>,
+  styles: Pick<Styles, StatusColour>,
+): string {
+  const status =
+    line.status === undefined
+      ? ""
+      : ` · ${statusPaint(line.status, styles)(t(statusText(line.status)))}`;
+  return `${line.name}${status}${line.after ?? ""}`;
 }

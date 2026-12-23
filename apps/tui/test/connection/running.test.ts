@@ -326,7 +326,7 @@ setInterval(() => undefined, 1_000);
     } finally {
       await launched.host.stop(10_000);
     }
-  }, 90_000);
+  });
 });
 
 describe("parseRunning", () => {

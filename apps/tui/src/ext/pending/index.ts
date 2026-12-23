@@ -5,11 +5,9 @@ import type {
 } from "../../extensions/types";
 import { select } from "../../extensions/source";
 import { pendingMessages } from "./messages";
-import { pendingCount } from "./model";
 import { openPanel, openReview } from "./open";
+import { pendingCount, QUEUE_TARGETS } from "./queue";
 import { tasksCommand } from "./tasks-command";
-
-const FOLLOWED = ["inbox", "tasks", "agents"] as const;
 
 const pendingTab: PinnedTab = {
   id: "pending",
@@ -26,7 +24,9 @@ const pendingTab: PinnedTab = {
 
 function activate(ctx: ShellContext): () => void {
   const releases = [
-    ...FOLLOWED.map((target) => ctx.wire.subscribe(target)),
+    ...QUEUE_TARGETS.filter((target) => target !== "conversations").map(
+      (target) => ctx.wire.subscribe(target),
+    ),
     ctx.bindAction("review.open", () => openReview(ctx)),
   ];
   return () => {

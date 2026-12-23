@@ -2,6 +2,7 @@ import type { Registry } from "./registry";
 import type { ShellContext } from "./types";
 import { missingOps } from "../connection/ops";
 import { defineMessages, translatorFor } from "../i18n/messages";
+import { decisionGuard } from "../ui/decision-guard";
 
 export const commandLineMessages = defineMessages({
   en: {
@@ -55,6 +56,7 @@ export async function runCommandLine(
     );
     return;
   }
+  decisionGuard(ctx.tui).navigated();
   try {
     await command.run(ctx, parsed.argText);
   } catch (error) {

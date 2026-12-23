@@ -11,7 +11,9 @@ import { LayerView } from "../../ui/components/layer-view";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
 import { Spinner } from "../../ui/components/spinner";
+import { decisionGuard } from "../../ui/decision-guard";
 import { shellMessages } from "../../ui/shell/messages";
+import { callErrorText } from "../kit/errors";
 import { targetSource } from "../kit/wire-sources";
 import { artifactMessages } from "./messages";
 import { relativeTime } from "./relative-time";
@@ -78,7 +80,7 @@ export function artifactsView(
         (error: unknown) =>
           settle({
             kind: "failed",
-            error: error instanceof Error ? error.message : String(error),
+            error: callErrorText(error, ctx.locale),
           }),
       );
   };
@@ -141,6 +143,7 @@ export function artifactsView(
       opened = undefined;
       layer.rewind();
     } else if (matchesKey(data, "y") && opened?.state.kind === "preview") {
+      decisionGuard(ctx.tui).claim();
       void copyToClipboard(opened.state.url).then((copied) => {
         if (copied) ctx.notify(t("copied"), "info");
         else ctx.notify(ctx.messages(shellMessages)("copyFailed"), "error");

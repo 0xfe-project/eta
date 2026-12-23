@@ -48,7 +48,7 @@ describe("done and failed marks", () => {
       (screen) => !/2:Behind ✓/.test(screen.split("\n").at(-1) ?? ""),
     );
     expect(tabBar(r)).toContain("2:Behind");
-  }, 60_000);
+  });
 
   it("marks a tab behind the front one failed when its reply fails", async () => {
     const { w, r, behind } = await twoTabs(() => {
@@ -63,5 +63,5 @@ describe("done and failed marks", () => {
       "the failure",
     );
     await screenShows(r, (screen) => /2:Behind ✗/.test(screen));
-  }, 60_000);
+  });
 });

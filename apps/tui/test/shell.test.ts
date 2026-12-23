@@ -3,10 +3,13 @@ import type { TuiState } from "../src/config/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderApp, TEST_URL } from "./ui-support/app";
 import { testConfig } from "./ui-support/config";
-import { flush, KEYS, plain } from "./ui-support/render";
+import { flush, KEYS, plain, realDelay } from "./ui-support/render";
 import { hasBackground } from "./ui-support/sgr";
 import { testFeature } from "./ui-support/test-extension";
 import { TextView } from "./ui-support/text-view";
+
+const READ_MS = 650;
+const PAUSE_MS = 1_100;
 
 vi.hoisted(() => {
   globalThis.process.env.FORCE_COLOR = "3";
@@ -297,10 +300,12 @@ describe("layers", () => {
     await flush();
     expect(plain(r)).toContain("Layer two");
     expect(plain(r)).not.toContain("Layer one");
+    await realDelay(PAUSE_MS);
     await r.press("q");
     expect(feature.keys).toEqual(["layer-one:p", "layer-two:q"]);
     feature.layers.at(-1)?.close();
     await flush();
+    await realDelay(PAUSE_MS);
     await r.press("s");
     expect(feature.keys).toEqual(["layer-one:p", "layer-two:q", "layer-one:s"]);
   });
@@ -328,6 +333,7 @@ describe("layers", () => {
     first.close();
     await flush();
     expect(plain(r)).toContain("/help");
+    await realDelay(READ_MS);
     await r.type("ab");
     expect(plain(r)).toContain("ab");
   });
@@ -348,6 +354,7 @@ describe("layers", () => {
     expect(feature.keys).toEqual([]);
     layer.close();
     await flush();
+    await realDelay(PAUSE_MS);
     await r.press("k");
     expect(feature.keys).toEqual(["chat-a:k"]);
   });

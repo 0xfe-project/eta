@@ -1,6 +1,6 @@
 import type { Component } from "@earendil-works/pi-tui";
 import type { Look } from "../../ui/components/look";
-import type { Action } from "./rules";
+import type { Entered, Row } from "./kinds/types";
 import {
   Input,
   matchesKey,
@@ -9,20 +9,13 @@ import {
 } from "@earendil-works/pi-tui";
 import { windowStart } from "../../ui/components/list-window";
 import { keptIndex } from "../../ui/components/selection";
+import { decisionGuard } from "../../ui/decision-guard";
 import { oneLine } from "../../ui/text-width";
-import { actionKey } from "./rules";
-
-export interface Entered {
-  checked: ReadonlySet<number>;
-  text: string;
-}
 
 export interface ActionRowsOptions {
-  actions: () => readonly Action[];
-  label: (action: Action) => string;
-  multi: () => boolean;
+  rows: () => readonly Row[];
   sending: () => boolean;
-  onAct: (action: Action, entered: Entered) => void;
+  onAct: (row: Row, entered: Entered) => void;
 }
 
 const MARKER = "❯ ";
@@ -36,19 +29,27 @@ export class ActionRows implements Component {
   private readonly checked = new Set<number>();
   private key: string | undefined;
   private index = 0;
-  private rows = Number.POSITIVE_INFINITY;
+  private height = Number.POSITIVE_INFINITY;
 
   constructor(look: Look, options: ActionRowsOptions) {
     this.look = look;
     this.options = options;
   }
 
-  get selected(): Action | undefined {
-    const actions = this.options.actions();
-    this.index = keptIndex(actions.map(actionKey), this.key, this.index);
-    const action = actions[this.index];
-    this.key = action && actionKey(action);
-    return action;
+  get selected(): Row | undefined {
+    const rows = this.options.rows();
+    this.index = keptIndex(
+      rows.map((row) => row.key),
+      this.key,
+      this.index,
+    );
+    const row = rows[this.index];
+    this.key = row?.key;
+    return row;
+  }
+
+  get typed(): string {
+    return this.input.getValue();
   }
 
   reset(): void {
@@ -56,48 +57,60 @@ export class ActionRows implements Component {
     this.index = 0;
   }
 
+  press(row: Row): void {
+    this.options.onAct(row, {
+      checked: this.checked,
+      text: this.input.getValue(),
+    });
+  }
+
   fit(rows: number): void {
-    this.rows = rows;
+    this.height = rows;
   }
 
   invalidate(): void {}
 
   handleInput(data: string): void {
     const selected = this.selected;
-    const actions = this.options.actions();
-    if (matchesKey(data, "up")) this.move(actions, -1);
-    else if (matchesKey(data, "down")) this.move(actions, 1);
+    const rows = this.options.rows();
+    if (matchesKey(data, "up")) this.move(rows, -1);
+    else if (matchesKey(data, "down")) this.move(rows, 1);
     else if (selected === undefined) return;
-    else if (matchesKey(data, "enter"))
-      this.options.onAct(selected, {
-        checked: this.checked,
-        text: this.input.getValue(),
-      });
-    else if (selected.kind === "option" && this.options.multi()) {
-      if (matchesKey(data, "space") && !this.checked.delete(selected.index))
-        this.checked.add(selected.index);
-    } else if (selected.kind === "text" && !this.options.sending())
-      this.input.handleInput(
-        data.startsWith(PASTE_START) ? data.replaceAll("\n", " ") : data,
-      );
+    else if (matchesKey(data, "enter")) this.press(selected);
+    else if (selected.check !== undefined) {
+      if (matchesKey(data, "space")) this.toggle(selected.check);
+    } else if (selected.input !== undefined && !this.options.sending())
+      this.type(data);
     this.look.tui.requestRender();
+  }
+
+  private toggle(check: number): void {
+    decisionGuard(this.look.tui).claim();
+    if (!this.checked.delete(check)) this.checked.add(check);
+  }
+
+  private type(data: string): void {
+    decisionGuard(this.look.tui).claim();
+    this.input.handleInput(
+      data.startsWith(PASTE_START) ? data.replaceAll("\n", " ") : data,
+    );
   }
 
   render(width: number): string[] {
     const selected = this.selected;
-    const actions = this.options.actions();
-    const fits = actions.length <= this.rows;
-    const shown = fits ? actions.length : Math.max(1, this.rows - 1);
-    const start = windowStart(this.index, actions.length, shown);
+    const rows = this.options.rows();
+    const fits = rows.length <= this.height;
+    const shown = fits ? rows.length : Math.max(1, this.height - 1);
+    const start = windowStart(this.index, rows.length, shown);
     const typing =
-      selected?.kind === "text"
-        ? this.index
-        : actions.findIndex((action) => action.kind === "text");
-    const lines = actions
+      selected?.input === undefined
+        ? rows.findIndex((row) => row.input !== undefined)
+        : this.index;
+    const lines = rows
       .slice(start, start + shown)
-      .map((action, offset) =>
-        this.row(
-          action,
+      .map((row, offset) =>
+        this.line(
+          row,
           width,
           start + offset === this.index,
           start + offset === typing,
@@ -107,29 +120,28 @@ export class ActionRows implements Component {
       ? lines
       : [
           ...lines,
-          this.look.styles.muted(`  (${this.index + 1}/${actions.length})`),
+          this.look.styles.muted(`  (${this.index + 1}/${rows.length})`),
         ];
   }
 
-  private move(actions: readonly Action[], step: -1 | 1): void {
-    this.index = Math.max(0, Math.min(actions.length - 1, this.index + step));
-    const action = actions[this.index];
-    this.key = action && actionKey(action);
+  private move(rows: readonly Row[], step: -1 | 1): void {
+    this.index = Math.max(0, Math.min(rows.length - 1, this.index + step));
+    this.key = rows[this.index]?.key;
   }
 
-  private row(
-    action: Action,
+  private line(
+    row: Row,
     width: number,
     here: boolean,
     typing: boolean,
   ): string {
     const box =
-      action.kind === "option" && this.options.multi()
-        ? `[${this.checked.has(action.index) ? "x" : " "}] `
-        : "";
-    const head = `${here ? MARKER : "  "}${box}${oneLine(this.options.label(action))}`;
+      row.check === undefined
+        ? ""
+        : `[${this.checked.has(row.check) ? "x" : " "}] `;
+    const head = `${here ? MARKER : "  "}${box}${oneLine(row.label)}`;
     let line = head;
-    if (action.kind === "text" && typing) {
+    if (row.input !== undefined && typing) {
       this.input.focused = here && this.focused && !this.options.sending();
       const room = Math.max(1, width - visibleWidth(head));
       line += this.input.render(room)[0]?.trimEnd() ?? "";

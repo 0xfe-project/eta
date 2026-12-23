@@ -19,7 +19,9 @@ import { recordCalls } from "../ext-support/host-wire";
 import { LIST_KEYS } from "../ext-support/keys";
 import { renderWithHost } from "../ext-support/render-with-host";
 import { until } from "../support/temp";
-import { KEYS } from "../ui-support/render";
+import { KEYS, realDelay } from "../ui-support/render";
+
+const read = () => realDelay(700);
 
 const GATEWAY_MS = 60_000;
 const SLOW = 120_000;
@@ -293,6 +295,7 @@ describe("/providers with the gateway", () => {
       await r.waitFor("Remove …0001?");
       // Nothing is removed before the second Enter.
       expect(await connections(r.host)).toHaveLength(1);
+      await read();
       await r.press(KEYS.enter);
       await r.waitFor("Removed …0001", GATEWAY_MS);
       expect(await connections(r.host)).toEqual([]);
@@ -356,6 +359,7 @@ describe("/providers with the gateway", () => {
       await markLine(r, "Remove");
       await r.press(KEYS.enter);
       await r.waitFor("Remove …0001?");
+      await read();
       await r.press(KEYS.enter);
       await r.waitFor("Not found.", GATEWAY_MS);
       expect(r.screen()).toContain("Remove …0001?");
@@ -394,6 +398,7 @@ describe("/providers with the gateway", () => {
       await markLine(r, "Remove");
       await r.press(KEYS.enter);
       await r.waitFor("Remove …0001?");
+      await read();
       await Promise.all([r.press(KEYS.enter), r.press(KEYS.enter)]);
       await r.waitFor("Removed …0001", GATEWAY_MS);
       await r.settle(300);

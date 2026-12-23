@@ -19,7 +19,9 @@ vi.hoisted(() => {
   globalThis.process.env.FORCE_COLOR = "3";
 });
 
-const REPLYING = "Ada is replying · escape to stop · tab to steer";
+const REPLYING =
+  /Ada is replying \d+s(?: · .+?)? · escape to stop · tab to steer/;
+const isReplying = (screen: string) => REPLYING.test(screen);
 const HINT = "Write a message";
 
 /** The rows of the screen above the input and its hint, the transcript's and the status line's. */
@@ -48,7 +50,7 @@ describe("opening a conversation", () => {
     await screenShows(r, "hello from Ada");
     expect(plain(r)).toContain("first words");
     expect(screenLines(r).at(-1)).toContain("1:Release notes");
-  }, 60_000);
+  });
 });
 
 describe("sending", () => {
@@ -71,7 +73,7 @@ describe("sending", () => {
       clientId: expect.any(String),
     });
     expect(plain(r)).toContain("ping");
-  }, 60_000);
+  });
 
   it("names the members it mentions and gives every message its own client id", async () => {
     const world = await withAda(() => say("ok"));
@@ -95,7 +97,7 @@ describe("sending", () => {
     expect(first).toMatchObject({ text: "@Ada one", mentions: [world.ada.id] });
     expect(second).toMatchObject({ text: "two", mentions: [] });
     expect(first!.clientId).not.toBe(second!.clientId);
-  }, 60_000);
+  });
 
   it("warns when nobody took the message", async () => {
     const world = await quietGroup();
@@ -112,7 +114,7 @@ describe("sending", () => {
     );
     const bar = r.lastFrame().split("\n").at(-2)!;
     expect(bar).toContain("\u001B[33m"); // warning, yellow in the test theme
-  }, 60_000);
+  });
 
   it("puts the words back in an empty input when the send fails, and says so", async () => {
     const world = await withAda(() => say("ok"));
@@ -129,7 +131,7 @@ describe("sending", () => {
     await screenShows(r, (s) => /^lost words/m.test(s));
     expect(askedFor(world.wire, "conversations.send")).toHaveLength(1);
     expect(screenLines(r).at(-2)).toMatch(/^Failed: /);
-  }, 60_000);
+  });
 
   it("sends a folded paste with its place, and draws it folded", async () => {
     const world = await withAda(() => say("got it"));
@@ -158,7 +160,7 @@ describe("sending", () => {
     expect(stored?.data.blocks).toEqual([[4, text.length]]);
     expect(plain(r)).toContain("see [Pasted text +12 lines]");
     expect(plain(r)).not.toContain("paste line 5");
-  }, 60_000);
+  });
 
   it("sends a folded paste after Chinese, an emoji and spaces at both ends, and draws it folded", async () => {
     const world = await withAda(() => say("got it"));
@@ -191,7 +193,7 @@ describe("sending", () => {
     expect(stored?.data.blocks).toEqual(blocks);
     expect(plain(r)).toContain("看 👍🏽 [Pasted text +12 lines]");
     expect(plain(r)).not.toContain("粘贴 5");
-  }, 60_000);
+  });
 
   it("sends no blocks when nothing was folded", async () => {
     const world = await withAda(() => say("fine"));
@@ -203,7 +205,7 @@ describe("sending", () => {
     expect(askedFor(world.wire, "conversations.send")[0]).not.toHaveProperty(
       "blocks",
     );
-  }, 60_000);
+  });
 });
 
 /** Ada's first reply says nothing until it is stopped; any later one answers. */
@@ -222,7 +224,7 @@ async function hangingReply() {
     "the reply to run",
   );
   const r = await world.showConversation(world.group.id);
-  await screenShows(r, REPLYING);
+  await screenShows(r, isReplying);
   const replyStatus = async () =>
     (await world.rowWhere(world.group.id, (row) => row.id === reply))?.status;
   return { world, r, reply, replyStatus };
@@ -231,9 +233,7 @@ async function hangingReply() {
 describe("a reply in flight", () => {
   it("shows the status line, steers with Tab, and stops with Esc", async () => {
     const { world, r, replyStatus } = await hangingReply();
-    const status = screenLines(r).findIndex((line) =>
-      line.startsWith(REPLYING),
-    );
+    const status = screenLines(r).findIndex((line) => REPLYING.test(line));
     const input = screenLines(r).findIndex((line) => line.startsWith(HINT));
     // The input's upper rule sits between the status line and the input.
     expect(screenLines(r)[status + 1]).toMatch(/^─+ *$/);
@@ -263,7 +263,7 @@ describe("a reply in flight", () => {
     ]);
     await screenShows(r, "■ Stopped");
     await screenShows(r, (s) => !s.includes("is replying"));
-  }, 60_000);
+  });
 
   it("closes the search bar first on Esc, then the selection, then the menu, and only then stops the reply", async () => {
     const { world, r, replyStatus } = await hangingReply();
@@ -275,7 +275,7 @@ describe("a reply in flight", () => {
     await r.press(KEYS.escape);
     await screenShows(r, (s) => !searchBar(s));
     expect(stops()).toEqual([]);
-    expect(plain(r)).toContain(REPLYING);
+    expect(plain(r)).toMatch(REPLYING);
 
     await r.press(KEY.select);
     await screenShows(r, "Esc");
@@ -301,21 +301,21 @@ describe("a reply in flight", () => {
       "stopped",
     );
     expect(stops()).toEqual([{ conversationId: world.group.id }]);
-  }, 60_000);
+  });
 
   it("closes an open layer first on Esc and leaves the reply running", async () => {
     const { world, r, replyStatus } = await hangingReply();
     await r.type("/help");
     await r.press(KEYS.enter);
-    await screenShows(r, (s) => !s.includes(REPLYING));
+    await screenShows(r, (s) => !isReplying(s));
     const layer = plain(r);
     await r.press(KEYS.escape);
-    await screenShows(r, REPLYING);
+    await screenShows(r, isReplying);
     expect(plain(r)).not.toBe(layer);
     await realDelay(200);
     expect(askedFor(world.wire, "conversations.stop")).toEqual([]);
     expect(await replyStatus()).toBe("working");
-  }, 60_000);
+  });
 });
 
 describe("coming back to a tab", () => {
@@ -360,7 +360,7 @@ describe("coming back to a tab", () => {
     await screenShows(r, "to go to the bottom");
     expect(plain(r).split("\n")[0]).toBe(firstLine);
     expect(holders(world.group.id)).toBe(2);
-  }, 60_000);
+  });
 });
 
 describe("the read mark", () => {
@@ -405,5 +405,5 @@ describe("the read mark", () => {
       { conversationId: world.group.id, seq: 30 },
       { conversationId: world.group.id, seq: 31 },
     ]);
-  }, 60_000);
+  });
 });

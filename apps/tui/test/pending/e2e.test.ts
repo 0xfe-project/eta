@@ -22,7 +22,16 @@ import { dataDirWith } from "../ext-support/host-data";
 import { baseUrl, childEnv, closedPort, testHost } from "../support/host";
 import { tempDir, until } from "../support/temp";
 import { loaded, testConfig } from "../ui-support/config";
-import { flush, KEYS, plain, renderRoot } from "../ui-support/render";
+import { afterReading } from "../ui-support/frame";
+import {
+  flush,
+  KEYS,
+  plain,
+  realDelay,
+  renderRoot,
+} from "../ui-support/render";
+
+const READ_MS = 650;
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -93,7 +102,7 @@ it("answers a question from another conversation without leaving the one in fron
   cleanups.push(() => controller.stop());
   const saved: SavedState[] = [];
   const config = testConfig({ connection: setting });
-  const r = renderRoot(
+  const rendered = renderRoot(
     {
       controller,
       registry: createRegistry(extensions),
@@ -117,6 +126,7 @@ it("answers a question from another conversation without leaving the one in fron
     },
     { columns: 100, rows: 30 },
   );
+  const r = afterReading(rendered);
   cleanups.push(() => r.unmount());
   const screenShows = (holds: (screen: string) => boolean, what: string) =>
     until(
@@ -131,6 +141,7 @@ it("answers a question from another conversation without leaving the one in fron
 
   await controller.start();
   await screenShows(() => tabBar().endsWith("Pending 0"), "the pending entry");
+  await realDelay(READ_MS);
 
   await r.type("/open First room");
   await r.press(KEYS.enter);

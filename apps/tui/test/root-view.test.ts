@@ -9,6 +9,8 @@ import { fakeWire } from "./ui-support/fake-wire";
 import { probeFeature } from "./ui-support/probe";
 import { flush, KEYS, plain, realDelay } from "./ui-support/render";
 
+const READ_MS = 650;
+
 const open: { unmount: () => void }[] = [];
 afterEach(() => {
   for (const r of open.splice(0)) r.unmount();
@@ -100,9 +102,11 @@ describe("a view in a layer", () => {
     expect(layerOf(probe).inputs).toEqual([KEYS.escape, KEYS.escape]);
     probe.handles[0]!.close();
     await settle();
+    await realDelay(READ_MS);
     await run(r, "/view esc1");
     probe.stack("esc2");
     await settle();
+    await realDelay(READ_MS);
     await r.press(KEYS.escape + KEYS.escape);
     await settle();
     expect(probe.layers.slice(1).map((v) => v.disposals)).toEqual([1, 1]);
@@ -149,6 +153,7 @@ describe("a view in a layer", () => {
     await settle();
     expect(plain(r)).toContain("probe b");
     expect(plain(r)).not.toContain("probe a");
+    await realDelay(READ_MS);
     await r.press("q");
     await settle();
     expect(probe.layers.map((v) => v.disposals)).toEqual([0, 1]);
@@ -284,6 +289,7 @@ describe("a view in a tab", () => {
     await settle();
     await r.press(KEYS.ctrlW);
     await r.press(CTRL_R);
+    await realDelay(READ_MS);
     await r.press("k");
     await settle();
     expect(probe.bound).toEqual(["review"]);

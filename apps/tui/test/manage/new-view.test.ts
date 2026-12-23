@@ -1,5 +1,6 @@
 import type { StubShell } from "./stub-shell";
 import { describe, expect, it } from "vitest";
+import { WireError } from "../../src/connection/wire";
 import { manageCommands } from "../../src/ext/manage/commands";
 import { realDelay } from "../ui-support/render";
 import { held, marked, stubShell, target } from "./stub-shell";
@@ -94,6 +95,21 @@ async function typedPath(shell: StubShell) {
   expect(marked(shell)).toContain("Open ~/lib");
 }
 
+describe("/new, the step that asks who", () => {
+  it("makes no conversation with an Enter that comes before it could be read", async () => {
+    const shell = world([agent("a", "Ada"), agent("b", "Ben")]);
+    await newCommand(shell, "~/lib");
+    expect(shell.text()).toContain("Space add or drop");
+    await shell.screen.press(ENTER);
+    await shell.settle();
+    expect(count(shell, "conversations.create")).toBe(0);
+    await realDelay(650);
+    await shell.screen.press(ENTER);
+    await shell.settle();
+    expect(count(shell, "conversations.create")).toBe(1);
+  });
+});
+
 describe("/new, replies that are waited for", () => {
   it("leaves a path check on Esc and ignores its late answer", async () => {
     const shell = world();
@@ -171,7 +187,7 @@ describe("/new, replies that are waited for", () => {
   it("shows why the ways cannot be asked", async () => {
     const shell = world();
     shell.handlers.set("places.capabilities", () => {
-      throw new Error("no route");
+      throw new WireError("server", "no route");
     });
     await newCommand(shell);
     expect(shell.text()).toContain("Something went wrong: no route");

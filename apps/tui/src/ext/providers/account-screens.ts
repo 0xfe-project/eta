@@ -5,6 +5,7 @@ import type { PanelFrame } from "./frame";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
+import { decisionGuard } from "../../ui/decision-guard";
 import { llmProblemText } from "../kit/errors";
 import { createHostCall } from "../kit/host-call";
 import { needsSignIn, stateLabel } from "./accounts";
@@ -88,6 +89,7 @@ export function accountScreen(
     failure: () => call.error,
     key: (data) => {
       if (matchesKey(data, "escape")) frame.toList();
+      else if (call.busy) decisionGuard(ctx.tui).unheard(data);
       else list.handleInput(data);
     },
   });
@@ -111,7 +113,11 @@ export function removeScreen(frame: PanelFrame, picked: LlmConnection): Screen {
       if (matchesKey(data, "escape")) {
         if (call.busy) frame.toList();
         else frame.toAccount(picked);
-      } else if (!call.busy && matchesKey(data, "enter"))
+      } else if (
+        !call.busy &&
+        matchesKey(data, "enter") &&
+        decisionGuard(ctx.tui).takes()
+      )
         call.run(
           async () => wire.call("llm", "remove", { id: picked.id }),
           () => {

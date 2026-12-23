@@ -1,6 +1,30 @@
 import type { PasteRange } from "../contract";
 
 const MARKER = /\[paste #(\d+)(?: (?:\+\d+ lines|\d+ chars))?\]/g;
+const LINES_SHOWN_AS_CHARS = 10;
+
+export function folded(
+  text: string,
+  ranges: readonly PasteRange[],
+  lastId: number,
+): { text: string; pastes: Map<number, string> } {
+  const pastes = new Map<number, string>();
+  let written = "";
+  let copied = 0;
+  for (const [start, end] of ranges) {
+    const content = text.slice(start, end);
+    const id = lastId + pastes.size + 1;
+    pastes.set(id, content);
+    const lines = content.split("\n").length;
+    const size =
+      lines > LINES_SHOWN_AS_CHARS
+        ? `+${lines} lines`
+        : `${content.length} chars`;
+    written += `${text.slice(copied, start)}[paste #${id} ${size}]`;
+    copied = end;
+  }
+  return { text: written + text.slice(copied), pastes };
+}
 
 export function outgoing(
   text: string,

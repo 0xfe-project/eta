@@ -99,7 +99,7 @@ describe("/artifacts", () => {
     expect(rowOf(r, "Dashboard")).toMatch(/^Dashboard\s+v1\s+Ada\s+just now$/);
     const screen = plain(r);
     expect(screen.indexOf("Report")).toBeLessThan(screen.indexOf("Dashboard"));
-  }, 90_000);
+  });
 
   it("follows the list while the layer is open", async () => {
     const p = await publishing();
@@ -111,7 +111,7 @@ describe("/artifacts", () => {
     await p.publish("Report").catch(() => {});
     await screenShows(r, "Report");
     expect(rowOf(r, "Report")).toMatch(/^Report\s+v1\s+Ada/);
-  }, 90_000);
+  });
 
   it("shows the whole preview address, which the host serves, and copies it with y", async () => {
     const p = await publishing();
@@ -150,7 +150,7 @@ describe("/artifacts", () => {
     const base64 = Buffer.from(address!, "utf8").toString("base64");
     expect(written).toContain(`\u001B]52;c;${base64}\u0007`);
     await screenShows(r, "Address copied");
-  }, 90_000);
+  });
 
   it("adds the public address of a shared version", async () => {
     const p = await publishing();
@@ -176,7 +176,7 @@ describe("/artifacts", () => {
     const full = shareUrl.startsWith("/") ? `${origin}${shareUrl}` : shareUrl;
     expect(plain(r)).toContain(`Public: ${full}`);
     expect(shared.url).toBeTruthy();
-  }, 90_000);
+  });
 
   it("goes back to the list on Esc, and closes on a second Esc", async () => {
     const p = await publishing();
@@ -192,7 +192,7 @@ describe("/artifacts", () => {
     expect(plain(r)).toContain(TITLE);
     await r.press(KEYS.escape);
     await screenShows(r, (s) => !s.includes("Report"));
-  }, 90_000);
+  });
 
   it("shows the host's refusal of a preview in the layer", async () => {
     const p = await publishing();
@@ -206,5 +206,5 @@ describe("/artifacts", () => {
     await screenShows(r, "no such artifact");
     expect(plain(r)).toContain(TITLE);
     expect(plain(r)).not.toContain("Valid for an hour");
-  }, 90_000);
+  });
 });

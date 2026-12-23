@@ -182,6 +182,16 @@ describe("/mcp view", () => {
     expect(h.errors).toEqual(["Sign-in to remote failed: no oauth"]);
   });
 
+  it("tells a sign-in being sent that fails after the layer closed", async () => {
+    const h = await opened([server("remote")]);
+    await signIn(h);
+    await h.calls[0]!.answer(PENDING);
+    await h.press(KEYS.paste("https://back?code=1"), KEYS.enter);
+    await h.closeFromOutside();
+    await h.calls[1]!.fail(refused("state mismatch"));
+    expect(h.errors).toEqual(["Sign-in to remote failed: state mismatch"]);
+  });
+
   it("closes the sign-in when the list says signed in, and says so once", async () => {
     const h = await opened([server("remote")]);
     await signIn(h);

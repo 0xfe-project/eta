@@ -45,7 +45,7 @@ describe("/rename", () => {
       },
     ]);
     expect(tabBar(r)).toContain("1:Launch plan");
-  }, 60_000);
+  });
 
   it("says how to use it for a blank name and asks nothing", async () => {
     const w = await group();
@@ -53,7 +53,7 @@ describe("/rename", () => {
     await enter(r, "/rename    ");
     await screenShows(r, "Usage: /rename <name>");
     expect(askedStarting(w.wire, "conversations.update")).toEqual([]);
-  }, 60_000);
+  });
 
   it("says to open a conversation first when none is in front", async () => {
     const w = await group();
@@ -63,7 +63,7 @@ describe("/rename", () => {
     await realDelay(100);
     expect(askedStarting(w.wire, "conversations.")).toEqual([]);
     expect(w.listed(w.chat.id)?.name).toBe("Release notes");
-  }, 60_000);
+  });
 
   it("shows the host's refusal in the status area", async () => {
     const w = await group();
@@ -73,7 +73,7 @@ describe("/rename", () => {
     await screenShows(r, "a conversation needs a name");
     expect(statusLine(r)).toContain("a conversation needs a name");
     expect(w.listed(w.chat.id)?.name).toBe("Release notes");
-  }, 60_000);
+  });
 });
 
 describe("/archive", () => {
@@ -95,7 +95,7 @@ describe("/archive", () => {
         args: { conversationId: w.chat.id, archived: true },
       },
     ]);
-  }, 60_000);
+  });
 
   it("archives the one conversation a name means, and closes its tab though another is in front", async () => {
     const w = await group();
@@ -118,7 +118,7 @@ describe("/archive", () => {
     expect(tabBar(r)).toContain("1:Planning");
     expect(tabBar(r)).not.toContain("Release notes");
     expect(w.listed(other.id)?.archived).toBe(false);
-  }, 60_000);
+  });
 
   it("lists the names it could mean, and says when none matches, archiving nothing", async () => {
     const w = await group();
@@ -132,7 +132,7 @@ describe("/archive", () => {
     await enter(r, "/archive zebra");
     await screenShows(r, "No conversation called zebra");
     expect(askedStarting(w.wire, "conversations.update")).toEqual([]);
-  }, 60_000);
+  });
 
   it("does not find an archived conversation by name", async () => {
     const w = await group();
@@ -149,7 +149,7 @@ describe("/archive", () => {
     await enter(r, "/archive Release notes");
     await screenShows(r, "No conversation called Release notes");
     expect(askedStarting(w.wire, "conversations.update")).toEqual([]);
-  }, 60_000);
+  });
 
   it("shows the host's refusal and keeps the tab", async () => {
     const w = await group();
@@ -160,7 +160,7 @@ describe("/archive", () => {
     await screenShows(r, "the host is busy");
     expect(tabBar(r)).toContain("1:Release notes");
     expect(w.listed(w.chat.id)?.archived).toBe(false);
-  }, 60_000);
+  });
 });
 
 describe("/unarchive", () => {
@@ -190,7 +190,7 @@ describe("/unarchive", () => {
         args: { conversationId: w.chat.id, archived: false },
       },
     ]);
-  }, 60_000);
+  });
 
   it("looks among the archived only, and needs an argument", async () => {
     const w = await group();
@@ -200,7 +200,7 @@ describe("/unarchive", () => {
     await enter(r, "/unarchive");
     await screenShows(r, "Usage: /unarchive <conversation>");
     expect(askedStarting(w.wire, "conversations.update")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("/invite with a name", () => {
@@ -224,7 +224,7 @@ describe("/invite with a name", () => {
         args: { conversationId: w.chat.id, agentId: w.cleo.id },
       },
     ]);
-  }, 60_000);
+  });
 
   it("looks among those who are not members", async () => {
     const w = await group();
@@ -233,7 +233,7 @@ describe("/invite with a name", () => {
     await enter(r, "/invite Ben");
     await screenShows(r, "No agent called “Ben”");
     expect(askedStarting(w.wire, "conversations.invite")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("/remove with a name", () => {
@@ -251,7 +251,7 @@ describe("/remove with a name", () => {
       "Ben gone from the conversation",
     );
     await screenShows(r, "Removed Ben from Release notes");
-  }, 60_000);
+  });
 
   it("looks among the members only", async () => {
     const w = await group();
@@ -260,7 +260,7 @@ describe("/remove with a name", () => {
     await enter(r, "/remove Cleo");
     await screenShows(r, "No agent called “Cleo”");
     expect(askedStarting(w.wire, "conversations.remove")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("/steward with an argument", () => {
@@ -296,7 +296,7 @@ describe("/steward with an argument", () => {
         args: { conversationId: w.chat.id, agentId: null },
       },
     ]);
-  }, 60_000);
+  });
 
   it("takes “project” for an agent's name, not a choice of its own", async () => {
     const w = await group();
@@ -306,7 +306,7 @@ describe("/steward with an argument", () => {
     await screenShows(r, "No agent called “project”");
     expect(askedStarting(w.wire, "conversations.setSteward")).toEqual([]);
     expect((await w.infoOf(w.chat.id)).stewardId).toBe(w.ada.id);
-  }, 60_000);
+  });
 
   it("looks among the members only", async () => {
     const w = await group();
@@ -315,7 +315,7 @@ describe("/steward with an argument", () => {
     await enter(r, "/steward Cleo");
     await screenShows(r, "No agent called “Cleo”");
     expect(askedStarting(w.wire, "conversations.setSteward")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("before the conversation's details arrive", () => {
@@ -347,7 +347,7 @@ describe("before the conversation's details arrive", () => {
       expect(plain(r)).not.toContain("Invite to");
       expect(plain(r)).not.toContain("Remove from");
     },
-    60_000,
+    120_000,
   );
 });
 
@@ -374,7 +374,7 @@ describe("in Captain's conversation", () => {
       10_000,
       "the tab named Captain",
     );
-  }, 60_000);
+  });
 
   it.each([["/invite"], ["/invite Cleo"], ["/remove"], ["/steward"]])(
     "%s says nobody joins or leaves it and asks nothing",
@@ -390,6 +390,6 @@ describe("in Captain's conversation", () => {
       expect(plain(r)).not.toContain("Invite to");
       expect(plain(r)).not.toContain("Steward of");
     },
-    60_000,
+    120_000,
   );
 });

@@ -22,6 +22,7 @@ export const ACTION_NAMES = [
   /** The list panel at the right end of the tab bar; bound to a key only an empty input sees. */
   "panel.open",
   "review.open",
+  "palette.open",
   /** Closes the tab, not the conversation. */
   "tabs.close",
   /** Stops the reply of the conversation on screen, while one is running. */

@@ -10,8 +10,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { renderApp, TEST_URL } from "./ui-support/app";
 import { loaded, testConfig } from "./ui-support/config";
 import { fakeWire } from "./ui-support/fake-wire";
-import { flush, KEYS, plain } from "./ui-support/render";
+import { flush, KEYS, plain, realDelay } from "./ui-support/render";
 import { TextView } from "./ui-support/text-view";
+
+const READ_MS = 650;
 
 const open: { unmount: () => void }[] = [];
 async function app(...args: Parameters<typeof renderApp>) {
@@ -197,6 +199,7 @@ describe("a layer opened after its shell went away", () => {
     expect(plain(r)).not.toContain("STALE LAYER");
 
     // The context of the shell now showing opens layers, and the stale handle cannot close them.
+    await realDelay(READ_MS);
     await run(r, "/grab");
     grab.ctx().openLayer(() => new TextView(grab.ctx().tui, "CURRENT LAYER"));
     await flush();

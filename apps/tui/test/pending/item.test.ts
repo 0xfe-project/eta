@@ -13,7 +13,7 @@ import { until } from "../support/temp";
 import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
 import { fakeWire } from "../ui-support/fake-wire";
-import { waitingForFrames } from "../ui-support/frame";
+import { afterReading, waitingForFrames } from "../ui-support/frame";
 import { KEYS, plain, realDelay } from "../ui-support/render";
 import { askedFor, PENDING_KEYS, screenShows, tabBar, twoRooms } from "./world";
 
@@ -56,7 +56,7 @@ describe("answering a question", () => {
       selections: ["blue"],
     });
     expect(plain(r)).not.toContain("Which colour?");
-  }, 60_000);
+  });
 
   it("with several choices sends every checked one, and nothing while none is checked", async () => {
     const w = await twoRooms();
@@ -83,7 +83,7 @@ describe("answering a question", () => {
       { id: q.id, response: { kind: "selection", selections: ["mon", "wed"] } },
     ]);
     await until(() => w.interaction(q.id)?.status === "answered");
-  }, 60_000);
+  });
 
   it("without choices sends the text typed, trimmed, and nothing for blank text", async () => {
     const w = await twoRooms();
@@ -104,7 +104,7 @@ describe("answering a question", () => {
       { id: q.id, response: { kind: "freeform", text: "teal" } },
     ]);
     await until(() => w.interaction(q.id)?.status === "answered");
-  }, 60_000);
+  });
 
   it("declines on the last line, which every question has", async () => {
     const w = await twoRooms();
@@ -120,13 +120,14 @@ describe("answering a question", () => {
     expect(blue).toBeLessThan(decline);
     await r.press(KEYS.down);
     await r.press(KEYS.down);
+    await r.press(KEYS.down);
     await r.press(KEYS.enter);
     await closedBackToPanel(r);
     expect(askedFor(w.wire, "inbox.answer")).toEqual([
       { id: q.id, response: { kind: "none" } },
     ]);
     await until(() => w.interaction(q.id)?.status !== "pending");
-  }, 60_000);
+  });
 
   it("shows the question's first line in bold and at most 12 lines, then says where the rest is", async () => {
     const w = await twoRooms();
@@ -151,7 +152,7 @@ describe("answering a question", () => {
     expect(first.indexOf(bold)).toBeGreaterThan(-1);
     expect(first.indexOf(bold)).toBeLessThan(first.indexOf("Line 1"));
     expect(second).not.toContain("\u001B[1m");
-  }, 60_000);
+  });
 });
 
 describe("while an answer is on its way", () => {
@@ -173,7 +174,7 @@ describe("while an answer is on its way", () => {
     expect(askedFor(w.wire, "inbox.answer")).toEqual([
       { id: q.id, response: { kind: "selection", selections: ["red"] } },
     ]);
-  }, 60_000);
+  });
 
   it("keeps the item open with the error when the call fails, and a second try goes", async () => {
     const w = await twoRooms();
@@ -192,7 +193,7 @@ describe("while an answer is on its way", () => {
     await r.press(KEYS.enter);
     await closedBackToPanel(r);
     await until(() => w.interaction(q.id)?.status === "answered");
-  }, 60_000);
+  });
 
   it("says it was already answered elsewhere when the host says so, and closes", async () => {
     const w = await twoRooms();
@@ -206,14 +207,16 @@ describe("while an answer is on its way", () => {
     // The item went from the list while the call was on its way: that is not "handled elsewhere".
     expect(plain(r)).not.toContain("Handled elsewhere");
     w.wire.held[0]!.release();
-    await screenShows(r, "Already answered elsewhere");
+    await screenShows(r, "Enter continue");
+    expect(plain(r)).toContain("Already answered elsewhere");
+    await r.press(KEYS.enter);
     await closedBackToPanel(r);
     expect(plain(r)).not.toContain("Handled elsewhere");
     expect(w.interaction(q.id)?.answer).toEqual({
       kind: "selection",
       selections: ["blue"],
     });
-  }, 60_000);
+  });
 });
 
 describe("an item that goes away", () => {
@@ -224,10 +227,11 @@ describe("an item that goes away", () => {
     });
     const r = await openFirstItem(w, "Ben · Ben room");
     await w.answerElsewhere(q.id, "red");
-    await screenShows(r, "Handled elsewhere");
+    await screenShows(r, "Already answered elsewhere");
+    await r.press(KEYS.enter);
     await closedBackToPanel(r);
     expect(askedFor(w.wire, "inbox.answer")).toEqual([]);
-  }, 60_000);
+  });
 
   it("closes when its task moves on elsewhere, saying so", async () => {
     const w = await twoRooms();
@@ -239,12 +243,13 @@ describe("an item that goes away", () => {
     );
     const r = await openFirstItem(w, "#1 Ship it · in review");
     await w.moveTask(task.id, "done");
-    await screenShows(r, "Handled elsewhere");
+    await screenShows(r, "was moved to done by You");
+    await r.press(KEYS.enter);
     await screenShows(
       r,
       (s) => s.includes(PANEL) && !s.includes("· in review"),
     );
-  }, 90_000);
+  });
 });
 
 describe("going to the item's conversation", () => {
@@ -259,7 +264,7 @@ describe("going to the item's conversation", () => {
     await screenShows(r, () => tabBar(r).includes("1:Ben room"));
     await screenShows(r, (s) => !s.includes(PANEL) && !s.includes("Decline"));
     expect(askedFor(w.wire, "inbox.answer")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("leaving and keys", () => {
@@ -276,7 +281,7 @@ describe("leaving and keys", () => {
       "This host is too old for this (missing inbox.answer)",
     );
     expect(askedFor(w.wire, "inbox.answer")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("a task in review", () => {
@@ -309,7 +314,7 @@ describe("a task in review", () => {
       { taskId: task.id, status: "done" },
     ]);
     await until(() => w.taskView(task.id)?.status === "done");
-  }, 90_000);
+  });
 
   it("sends a comment typed on the comment line", async () => {
     const w = await twoRooms();
@@ -328,9 +333,9 @@ describe("a task in review", () => {
       expect.objectContaining({ taskId: task.id, body: "one more thing" }),
     ]);
     expect(askedFor(w.wire, "tasks.update")).toEqual([]);
-  }, 90_000);
+  });
 
-  it("says it is loading until the task's details come, and its lines work meanwhile", async () => {
+  it("says it is loading until the task's details come, and decides nothing meanwhile", async () => {
     const w = await twoRooms();
     const task = await w.reviewTask(
       "Ada",
@@ -344,11 +349,15 @@ describe("a task in review", () => {
     expect(plain(r)).not.toContain("Make the release");
     expect(w.wire.subscribed.get(`tasks.${task.id}`)).toBe(1);
     await r.press(KEYS.enter);
+    expect(askedFor(w.wire, "tasks.update")).toEqual([]);
+    w.wire.releaseSubscriptions();
+    await screenShows(r, "Make the release");
+    await r.press(KEYS.enter);
     await until(() => askedFor(w.wire, "tasks.update").length === 1);
     expect(askedFor(w.wire, "tasks.update")).toEqual([
       { taskId: task.id, status: "done" },
     ]);
-  }, 90_000);
+  });
 
   it("follows the task's own target only while it is open", async () => {
     const w = await twoRooms();
@@ -363,7 +372,7 @@ describe("a task in review", () => {
     await r.press(KEYS.escape);
     await screenShows(r, (s) => s.includes(PANEL) && !s.includes("Accept"));
     expect(w.wire.subscribed.has(`tasks.${task.id}`)).toBe(false);
-  }, 90_000);
+  });
 });
 
 describe("a blocked task", () => {
@@ -387,7 +396,7 @@ describe("a blocked task", () => {
     expect(askedFor(w.wire, "tasks.comment")).toEqual([
       expect.objectContaining({ taskId: task.id, body: "main" }),
     ]);
-  }, 90_000);
+  });
 });
 
 describe("the shell's subscriptions", () => {
@@ -400,7 +409,7 @@ describe("the shell's subscriptions", () => {
     r.unmount();
     for (const target of ["inbox", "tasks", "agents"])
       expect(w.wire.subscribed.has(target)).toBe(false);
-  }, 60_000);
+  });
 });
 
 describe("the conversation key as the settings bind it", () => {
@@ -432,7 +441,7 @@ describe("the conversation key as the settings bind it", () => {
     expect(plain(r)).not.toContain("alt+o");
     await r.press("\u001Bg");
     await screenShows(r, () => tabBar(r).includes("1:Ben room"));
-  }, 60_000);
+  });
 
   it("names no key in the footer or the line about the rest when it is unbound", async () => {
     const w = await twoRooms();
@@ -454,7 +463,7 @@ describe("the conversation key as the settings bind it", () => {
     expect(footer).not.toContain("conversation");
     expect(plain(r)).not.toContain("press");
     expect(plain(r)).toMatch(/^[^\w…]*…\W*$/m);
-  }, 60_000);
+  });
 });
 
 describe("how much of a task shows", () => {
@@ -484,7 +493,7 @@ describe("how much of a task shows", () => {
     expect(plain(r)).not.toContain("Description line 9");
     expect(plain(r)).toContain("Comment line 1");
     expect(plain(r)).not.toContain("Comment line 5");
-  }, 90_000);
+  });
 
   it("shows a blocked task's last comment and not its description", async () => {
     const w = await twoRooms();
@@ -506,7 +515,7 @@ describe("how much of a task shows", () => {
     await r.press(KEYS.enter);
     await screenShows(r, "Which branch should I use?");
     expect(plain(r)).not.toContain("The description says this.");
-  }, 90_000);
+  });
 });
 
 describe("an answer on its way when its layer closes", () => {
@@ -534,13 +543,15 @@ describe("an answer on its way when its layer closes", () => {
     const shown = r.stdout.frames.map((frame) =>
       stripVTControlCharacters(frame),
     );
-    expect(shown.some((frame) => frame.includes("Handled elsewhere"))).toBe(
-      false,
-    );
+    expect(
+      shown.some((frame) =>
+        /Handled elsewhere|answered elsewhere|was moved/.test(frame),
+      ),
+    ).toBe(false);
     expect(askedFor(w.wire, "inbox.answer")).toEqual([
       { id: q.id, response: { kind: "selection", selections: ["red"] } },
     ]);
-  }, 60_000);
+  });
 
   it("says in the status line when it fails after its layer closed", async () => {
     const w = await twoRooms();
@@ -555,7 +566,7 @@ describe("an answer on its way when its layer closes", () => {
     await screenShows(r, (s) => !s.includes(PANEL));
     w.wire.held[0]!.fail("the host broke");
     await screenShows(r, "the host broke");
-  }, 60_000);
+  });
 });
 
 describe("an answer the host settles otherwise", () => {
@@ -603,7 +614,9 @@ describe("an answer the host settles otherwise", () => {
           answered: false,
         }) as T,
     };
-    const r = waitingForFrames(await renderApp({ patch: { wire }, rows: 30 }));
+    const r = afterReading(
+      waitingForFrames(await renderApp({ patch: { wire }, rows: 30 })),
+    );
     await r.press(KEYS.left);
     await r.press(KEYS.enter);
     await screenShows(r, "Still there?");
@@ -643,9 +656,10 @@ describe("an item that goes away after a call of ours landed", () => {
     await r.press(KEYS.enter);
     await screenShows(r, "#1 Ship it · blocked");
     await w.moveTask(task.id, "in_progress");
-    await screenShows(r, "Handled elsewhere");
+    await screenShows(r, "was moved to in progress by You");
+    await r.press(KEYS.enter);
     await screenShows(r, (s) => s.includes(PANEL) && !s.includes("Reply…"));
-  }, 90_000);
+  });
 });
 
 describe("frames in the other order", () => {
@@ -702,8 +716,8 @@ describe("frames in the other order", () => {
 
   it("does not call the user's own answer handled elsewhere when the reply comes before the push", async () => {
     const w = heldWire();
-    const r = waitingForFrames(
-      await renderApp({ patch: { wire: w.wire }, rows: 30 }),
+    const r = afterReading(
+      waitingForFrames(await renderApp({ patch: { wire: w.wire }, rows: 30 })),
     );
     await r.press(KEYS.left);
     await screenShows(r, PANEL);
@@ -723,9 +737,11 @@ describe("frames in the other order", () => {
     const shown = r.stdout.frames.map((frame) =>
       stripVTControlCharacters(frame),
     );
-    expect(shown.some((frame) => frame.includes("Handled elsewhere"))).toBe(
-      false,
-    );
+    expect(
+      shown.some((frame) =>
+        /Handled elsewhere|answered elsewhere|was moved/.test(frame),
+      ),
+    ).toBe(false);
     expect(w.replies).toHaveLength(1);
     r.unmount();
   });
@@ -756,7 +772,7 @@ describe("where a failure is told", () => {
     expect(statusLines(r).some((l) => l.includes("the host broke"))).toBe(
       false,
     );
-  }, 60_000);
+  });
 
   it("belongs to the item that got it: opened again, the item shows no error", async () => {
     const w = await twoRooms();
@@ -774,7 +790,7 @@ describe("where a failure is told", () => {
     await screenShows(r, "Decline");
     await realDelay(100);
     expect(plain(r)).not.toContain("the host broke");
-  }, 60_000);
+  });
 
   it("says handled elsewhere in the status line when it fails after its item closed and went", async () => {
     const w = await twoRooms();
@@ -793,5 +809,5 @@ describe("where a failure is told", () => {
     expect(statusLines(r).some((l) => l.includes("the host broke"))).toBe(
       false,
     );
-  }, 60_000);
+  });
 });

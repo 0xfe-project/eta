@@ -12,6 +12,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { Lifecycle } from "../../extensions/view";
+import { decisionGuard } from "../decision-guard";
 import { oneLine } from "../text-width";
 import { areaRows } from "./area";
 import { layerMessages } from "./layer-messages";
@@ -37,6 +38,7 @@ export interface LayerViewOptions {
 }
 
 const FEWEST_FITTED_ROWS = 3;
+const FEWEST_PINNED_ROWS = 2;
 const RULED_BODY_ROWS = 2;
 const MOST_FOOTER_ROWS = 2;
 const SIDES = 4;
@@ -109,6 +111,7 @@ export class LayerView extends VStack implements View {
     this.look = look;
     this.options = options;
     this.lifecycle = new Lifecycle(look.tui);
+    this.lifecycle.own(decisionGuard(look.tui).layered());
     this.scroll = new FollowingScroll(
       { render: (width) => this.body(width), invalidate: () => {} },
       () => this.followed,
@@ -248,9 +251,12 @@ export class LayerView extends VStack implements View {
     const hasBody = this.options.body().length > 0;
     if (pinned.length === 0) return [];
     const room = this.roomFor(width) - (hasBody ? RULED_BODY_ROWS : 0);
-    const lines = this.compose(pinned, width, room).lines.map((line) =>
-      this.row(line, width),
-    );
+    const lines = this.compose(
+      pinned,
+      width,
+      room,
+      hasBody ? FEWEST_PINNED_ROWS : FEWEST_FITTED_ROWS,
+    ).lines.map((line) => this.row(line, width));
     const rule = `├${"─".repeat(Math.max(0, width - 2))}┤`;
     return hasBody ? [this.look.styles.border(rule), ...lines] : lines;
   }
@@ -266,6 +272,7 @@ export class LayerView extends VStack implements View {
       pinned,
       width,
       this.roomFor(width) - RULED_BODY_ROWS,
+      FEWEST_PINNED_ROWS,
     ).lines.length;
     return this.roomFor(width) - taken - 1;
   }
@@ -274,6 +281,7 @@ export class LayerView extends VStack implements View {
     parts: readonly Part[],
     width: number,
     room: number,
+    fewest = FEWEST_FITTED_ROWS,
   ): { lines: string[]; followed: Followed | undefined } {
     const inner = Math.max(1, width - SIDES);
     for (const part of parts)
@@ -290,7 +298,7 @@ export class LayerView extends VStack implements View {
     for (const [index, part] of parts.entries()) {
       let own = rendered[index];
       if (own === undefined) {
-        part.fit?.(Math.max(FEWEST_FITTED_ROWS, left));
+        part.fit?.(Math.max(fewest, left));
         own = [...part.render(inner)];
       }
       const marked = part.follow?.();

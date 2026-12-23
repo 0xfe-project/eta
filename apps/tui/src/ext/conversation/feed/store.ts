@@ -2,6 +2,7 @@ import type {
   AgentMessage,
   AgentView,
   ConversationInfo,
+  ConversationWatchView,
   HistoryResult,
   MemberStatus,
   MemberView,
@@ -40,6 +41,7 @@ export interface FeedState {
   rows: readonly MessageView[];
   /** Messages written but not in the conversation yet. */
   held: readonly MessageView[];
+  watches: readonly ConversationWatchView[];
   /** The live run of each member session watched now or before, by session id. */
   sessions: ReadonlyMap<string, SessionLive>;
   /**
@@ -142,6 +144,7 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     agents: [],
     rows: [],
     held: [],
+    watches: [],
     sessions: new Map(),
     hasOlder: false,
     restarted: 0,
@@ -184,7 +187,7 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
 
   const readConversation = (state: WireState) => {
     const sections = state.targets[target]?.sections as
-      | Partial<Record<"info" | "members" | "timeline", unknown>>
+      | Partial<Record<"info" | "members" | "timeline" | "watches", unknown>>
       | undefined;
     if (sections === undefined) return;
     const timeline = sections.timeline as TimelineSection | undefined;
@@ -199,8 +202,16 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
       (sections.info as ConversationInfo | undefined) ?? current.info;
     const members =
       (sections.members as MemberView[] | undefined) ?? current.members;
-    if (!current.loaded || info !== current.info || members !== current.members)
-      store.setState({ loaded: true, info, members });
+    const watches =
+      (sections.watches as ConversationWatchView[] | undefined) ??
+      current.watches;
+    if (
+      !current.loaded ||
+      info !== current.info ||
+      members !== current.members ||
+      watches !== current.watches
+    )
+      store.setState({ loaded: true, info, members, watches });
   };
 
   const readAgents = (state: WireState) => {

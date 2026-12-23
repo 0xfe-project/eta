@@ -263,7 +263,7 @@ describe("following the newest line while steps unfold", () => {
     reply.end();
     await screenShows(world.r, "▾ Used 2 tools");
     await following(world.r, "streamed C");
-  }, 60_000);
+  });
 
   it("keeps following when the steps and the reply's thought unfold under a long stream", async () => {
     const world = await liveWorld((index) => {
@@ -286,7 +286,7 @@ describe("following the newest line while steps unfold", () => {
     reply.end();
     await screenShows(world.r, (screen) => !screen.includes("is replying"));
     await following(world.r, "more 28");
-  }, 60_000);
+  });
 
   it("keeps following when one turn's steps unfold and fold while the reply streams", async () => {
     const world = await liveWorld((index) => {
@@ -311,7 +311,7 @@ describe("following the newest line while steps unfold", () => {
     reply.end();
     await screenShows(world.r, (screen) => !screen.includes("is replying"));
     await following(world.r, "streamed B");
-  }, 60_000);
+  });
 
   it("keeps following when the thoughts and tool output unfold with the calls drawn one by one", async () => {
     const world = await liveWorld(
@@ -336,7 +336,7 @@ describe("following the newest line while steps unfold", () => {
     reply.end();
     await screenShows(world.r, (screen) => !screen.includes("is replying"));
     await following(world.r, "streamed B");
-  }, 60_000);
+  });
 
   it("keeps following when everything unfolds after the reply ended", async () => {
     const world = await liveWorld((index) => {
@@ -352,7 +352,7 @@ describe("following the newest line while steps unfold", () => {
     await world.r.press(KEY.expandAll);
     await screenShows(world.r, "▾ Used 2 tools");
     await following(world.r, "all done");
-  }, 60_000);
+  });
 
   it("keeps following when the steps unfold between tool calls that take their time", async () => {
     // The script of the sandbox host the interface is tried on, with shorter waits: three tool
@@ -383,7 +383,7 @@ describe("following the newest line while steps unfold", () => {
     expect(plain(r)).not.toContain(AWAY_HINT);
     await screenShows(r, (screen) => !screen.includes("is replying"), 30_000);
     await following(r, "- four");
-  }, 60_000);
+  });
 });
 
 describe("coming back to the newest line without scrolling", () => {
@@ -417,7 +417,7 @@ describe("coming back to the newest line without scrolling", () => {
     const reply = await world.live();
     reply.write("streamed A\n");
     await following(world.r, "streamed A");
-  }, 60_000);
+  });
 
   it("stays scrolled away when everything unfolds and the last line is still below", async () => {
     // With no key back to the bottom the hint counts the lines below, so the unfolded steps, drawn
@@ -453,7 +453,7 @@ describe("coming back to the newest line without scrolling", () => {
     );
     expect(transcriptRows(world.r)[0]).toBe(top);
     expect(below()).toBeGreaterThan(folded);
-  }, 60_000);
+  });
 
   it("goes back to the bottom after everything unfolded while scrolled away, the unfolded steps on screen", async () => {
     const world = await liveWorld((index) => {
@@ -472,5 +472,5 @@ describe("coming back to the newest line without scrolling", () => {
     await world.r.press(KEY.bottom);
     await screenShows(world.r, "▾ Used 2 tools");
     await following(world.r, "all done");
-  }, 60_000);
+  });
 });

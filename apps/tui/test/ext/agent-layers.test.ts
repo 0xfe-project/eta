@@ -3,6 +3,9 @@ import { keptFilesView } from "../../src/ext/agent/kept-view";
 import { agentPickerView } from "../../src/ext/agent/picker-view";
 import { problemsView } from "../../src/ext/agent/problems-view";
 import { marked, stubShell, target } from "../manage/stub-shell";
+import { realDelay } from "../ui-support/render";
+
+const read = () => realDelay(700);
 
 const ENTER = "\r";
 const ESC = "\u001B";
@@ -37,6 +40,7 @@ describe("the problems layer", () => {
 
   it("answers discard on Esc", async () => {
     const { shell, answers } = open(["one"]);
+    await read();
     await shell.screen.press(ESC);
     expect(answers).toEqual(["discard"]);
   });

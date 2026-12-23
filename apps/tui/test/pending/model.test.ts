@@ -17,9 +17,8 @@ import {
   itemConversationId,
   openTasks,
   panelConversations,
-  pendingCount,
-  pendingItems,
 } from "../../src/ext/pending/model";
+import { pendingCount, pendingQueue } from "../../src/ext/pending/queue";
 
 function question(
   id: string,
@@ -125,19 +124,19 @@ const withRun = (
 
 describe("what is waiting", () => {
   it("is empty before the inbox and the board arrive", () => {
-    expect(pendingItems(state({}))).toEqual([]);
+    expect(pendingQueue(state({}))).toEqual([]);
   });
 
-  it("puts a task that runs before a queued one of its status, whatever their times", () => {
+  it("is by how long each has waited, whether or not a task runs", () => {
     const s = state({
       tasks: [
         withRun(task("t1", "in_review", 10), "queued"),
         withRun(task("t2", "in_review", 20), "running"),
       ],
     });
-    expect(pendingItems(s).map((item) => item.key)).toEqual([
-      "task:t2",
+    expect(pendingQueue(s).map((item) => item.key)).toEqual([
       "task:t1",
+      "task:t2",
     ]);
   });
 });
@@ -197,14 +196,10 @@ describe("the open tasks", () => {
 
 describe("an item's conversation", () => {
   it("is a task's linked conversation first, then the one it came from", () => {
-    const [linked, unlinked] = pendingItems(
-      state({
-        tasks: [
-          task("t1", "blocked", 1, "linked"),
-          task("t2", "blocked", 2, null),
-        ],
-      }),
-    );
+    const [linked, unlinked] = [
+      task("t1", "blocked", 1, "linked"),
+      task("t2", "blocked", 2, null),
+    ].map((view) => ({ kind: "task" as const, task: view }));
     const detail = (origin: string | null) =>
       ({ originConversationId: origin }) as BoardTaskDetail;
     expect(itemConversationId(linked!, detail("origin"))).toBe("linked");
@@ -232,6 +227,6 @@ describe("how many wait", () => {
     ).map((status, index) => task(`t${index + 1}`, status, 100 + index));
     const s = state({ inbox: questions, tasks });
     expect(pendingCount(s)).toBe(3);
-    expect(pendingCount(s)).toBe(pendingItems(s).length);
+    expect(pendingCount(s)).toBe(pendingQueue(s).length);
   });
 });

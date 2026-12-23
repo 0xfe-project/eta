@@ -5,6 +5,7 @@ import type { Screen } from "../kit/screens";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
+import { decisionGuard } from "../../ui/decision-guard";
 import { connectionUrl } from "../kit/connection";
 import { createHostCall } from "../kit/host-call";
 import { screenLayer } from "../kit/screens";
@@ -123,8 +124,10 @@ export function machinesView(
       body: () => [rows],
       key: (data) => {
         if (matchesKey(data, "escape")) handle.close();
-        else if (matchesKey(data, "a")) screens.show(addScreen());
-        else rows.handleInput(data);
+        else if (matchesKey(data, "a")) {
+          decisionGuard(ctx.tui).claim();
+          screens.show(addScreen());
+        } else rows.handleInput(data);
       },
     };
   }

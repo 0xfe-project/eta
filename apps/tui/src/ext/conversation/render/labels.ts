@@ -43,7 +43,9 @@ export function drawOutcome(
   context: DrawContext,
 ): DrawnItem {
   const { styles, t } = context;
-  const words = outcomeWords(item, t);
+  const words = item.retry
+    ? `${outcomeWords(item, t)} · ${t("retryHint")}`
+    : outcomeWords(item, t);
   const paint = item.outcome === "stopped" ? styles.warning : styles.error;
   return {
     lines: wrapped(words, context.width, paint),

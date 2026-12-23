@@ -39,6 +39,7 @@ const DEFAULT_WAIT_MS = process.platform === "win32" ? 20_000 : 10_000;
 // instead of vitest's bare timeout.
 const CONNECT_WAIT_MS = process.platform === "win32" ? 20_000 : 15_000;
 const POLL_MS = 10;
+const UNREAD_MS = 650;
 /** How long the command input may take to show a pasted line, and to clear it after Enter. */
 const INPUT_WAIT_MS = 2_000;
 
@@ -285,6 +286,7 @@ export async function renderWithHost(
   );
   const wire = controller.getState().wire;
   if (wire === undefined) throw new Error("connected without a wire");
+  await realDelay(UNREAD_MS);
 
   return {
     ...rendered,

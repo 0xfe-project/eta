@@ -56,5 +56,5 @@ describe("the slash menu in a conversation", () => {
       screen.split("\n").some((line) => line.trimEnd() === `/${names.at(-1)}`),
     );
     expect(plain(r)).not.toContain("❯");
-  }, 60_000);
+  });
 });

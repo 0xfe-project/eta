@@ -3,8 +3,10 @@ import type { ConnectionPhase } from "../src/connection/types";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderApp, TEST_URL } from "./ui-support/app";
 import { testConfig } from "./ui-support/config";
-import { flush, KEYS, plain } from "./ui-support/render";
+import { flush, KEYS, plain, realDelay } from "./ui-support/render";
 import { testFeature } from "./ui-support/test-extension";
+
+const READ_MS = 650;
 
 const open: { unmount: () => void }[] = [];
 async function app(...args: Parameters<typeof renderApp>) {
@@ -533,6 +535,7 @@ describe("reconnecting", () => {
     });
     await flush();
     expect(plain(r)).toContain("Chat view a");
+    await realDelay(READ_MS);
     await r.press("k");
     expect(feature.keys).toEqual(["chat-a:k"]);
   });

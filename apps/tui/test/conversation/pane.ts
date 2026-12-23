@@ -5,11 +5,16 @@
 import type {
   AgentView,
   ConversationInfo,
+  ConversationWatchView,
   MemberView,
   MessageView,
 } from "@eta/client-contracts";
 import type { WireClient, WireState } from "../../src/connection/types";
-import type { ShellContext, View } from "../../src/extensions/types";
+import type {
+  LayerHandle,
+  ShellContext,
+  View,
+} from "../../src/extensions/types";
 import type { ViewScreen } from "../ui-support/view";
 import { createStore } from "zustand/vanilla";
 import extension from "../../src/ext/conversation";
@@ -73,6 +78,8 @@ export interface Conversation {
   members?: MemberView[];
   agents?: AgentView[];
   info?: Partial<ConversationInfo>;
+  watches?: ConversationWatchView[];
+  ops?: string[];
 }
 
 type Answer = (args: Record<string, unknown>) => unknown;
@@ -95,18 +102,27 @@ export function scriptedWire(
     ...initial.info,
   });
   const members = initial.members ?? [];
+  let watches = initial.watches ?? [];
+  let participants = members;
   const sections = (messages: MessageView[], held: MessageView[]) => ({
     info: info(messages.at(-1)?.seq ?? 0),
-    members,
+    members: participants,
+    watches,
     timeline: { messages, held, hasMore: initial.hasMore ?? false },
   });
   const store = createStore<WireState>(() => ({
     status: "open",
-    ops: [
+    ops: initial.ops ?? [
       "conversations.send",
       "conversations.stop",
       "conversations.read",
       "conversations.history",
+      "conversations.recall",
+      "conversations.unattach",
+      "conversations.cancelWatch",
+      "conversations.resetContext",
+      "sessions.compact",
+      "sessions.stopTask",
     ],
     mounted: [],
     targets: {
@@ -149,13 +165,37 @@ export function scriptedWire(
       } as unknown as WireState["targets"],
     }));
   };
-  return { wire, calls, push };
+  const change = (next: {
+    watches?: ConversationWatchView[];
+    members?: MemberView[];
+  }) => {
+    watches = next.watches ?? watches;
+    participants = next.members ?? participants;
+    store.setState((state) => {
+      const held = state.targets[`conversations.${ID}`]!.sections;
+      return {
+        targets: {
+          ...state.targets,
+          [`conversations.${ID}`]: {
+            version: 3,
+            sections: { ...held, watches, members: participants },
+            revisions: {},
+          },
+        } as unknown as WireState["targets"],
+      };
+    });
+  };
+  const status = (value: WireState["status"]) =>
+    store.setState({ status: value });
+  return { wire, calls, push, change, status };
 }
 
 export interface Pane extends ViewScreen {
   view: View;
   calls: Call[];
   push: (messages: MessageView[], held?: MessageView[]) => void;
+  change: ReturnType<typeof scriptedWire>["change"];
+  status: ReturnType<typeof scriptedWire>["status"];
   notices: string[];
   panels: () => number;
   ctx: ShellContext;
@@ -178,9 +218,13 @@ export async function pane(options: PaneOptions): Promise<Pane> {
     locale: options.locale,
     config: testConfig(options.config),
   });
-  const { wire, calls, push } = scriptedWire(options, options.answers);
+  const { wire, calls, push, change, status } = scriptedWire(
+    options,
+    options.answers,
+  );
   const notices: string[] = [];
   let panels = 0;
+  let main: View | undefined;
   const ctx = {
     wire,
     get config() {
@@ -200,6 +244,17 @@ export async function pane(options: PaneOptions): Promise<Pane> {
     selectPinnedTab: () => {
       panels += 1;
     },
+    openLayer: (create: (handle: LayerHandle) => View) => {
+      const layer = create({
+        close: () => {
+          layer.dispose();
+          screen.show(main!);
+        },
+      });
+      screen.show(layer);
+      return { close: () => {} };
+    },
+    tabs: [{ kind: CONVERSATION_VIEW, id: ID }],
     reportFailure: (task: Promise<unknown>) => {
       task.catch((error: unknown) => {
         notices.push(error instanceof Error ? error.message : String(error));
@@ -214,6 +269,7 @@ export async function pane(options: PaneOptions): Promise<Pane> {
     await realDelay(ms);
     screen.draw();
   };
+  main = view;
   screen.show(view);
   await settle();
   return {
@@ -221,6 +277,8 @@ export async function pane(options: PaneOptions): Promise<Pane> {
     view,
     calls,
     push,
+    change,
+    status,
     notices,
     panels: () => panels,
     ctx,

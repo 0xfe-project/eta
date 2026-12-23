@@ -2,6 +2,7 @@ import type { LayerHandle, ShellContext } from "../../extensions/types";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { LayerView } from "../../ui/components/layer-view";
 import { Lines } from "../../ui/components/lines";
+import { decisionGuard } from "../../ui/decision-guard";
 import { agentMessages } from "./messages";
 
 export type ProblemsAnswer = "edit-again" | "discard";
@@ -23,7 +24,8 @@ export function problemsView(
     body: () => [problems],
     onKey: (data) => {
       if (matchesKey(data, "enter")) options.onAnswer("edit-again");
-      else if (matchesKey(data, "escape")) options.onAnswer("discard");
+      else if (matchesKey(data, "escape") && decisionGuard(ctx.tui).takes())
+        options.onAnswer("discard");
     },
   });
   view.own(() => options.onAnswer("discard"));

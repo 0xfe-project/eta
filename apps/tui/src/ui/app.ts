@@ -16,6 +16,7 @@ import type {
 import type { Registry } from "../extensions/registry";
 import type { ShellContext, View } from "../extensions/types";
 import type { Look } from "./components/look";
+import type { Refusal } from "./decision-guard";
 import type { ProcessLaunch } from "./editor";
 import type { EtaScreen } from "./screen";
 import type { PhaseContext } from "./screens/phases";
@@ -25,6 +26,7 @@ import { formatKeyBinding } from "../config/keys";
 import { chooseLocale } from "../i18n/locale";
 import { translatorFor } from "../i18n/messages";
 import { configProblemsView } from "./config-problems";
+import { decisionGuard } from "./decision-guard";
 import { editorLaunch } from "./editor";
 import { applyKeybindings, matchesAction } from "./keys";
 import { isReport } from "./reports";
@@ -66,6 +68,19 @@ const QUIT_WINDOW_MS = 2_000;
 const MIN_COLUMNS = 20;
 const MIN_ROWS = 6;
 const SHELL_CHROME_ROWS = 2;
+const HELD_KEY_NAMES: Partial<Record<string, string>> = {
+  enter: "Enter",
+  escape: "Esc",
+  delete: "Delete",
+  tab: "Tab",
+  up: "↑",
+  down: "↓",
+};
+const HELD_MESSAGES = {
+  again: "pressAgain",
+  wait: "waitFirst",
+  lost: "keysDropped",
+} as const satisfies Record<Refusal, string>;
 const FOOTER_ROWS = 1;
 
 const GO_TO_ACTIONS: ActionName[] = [
@@ -138,6 +153,20 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       translatorFor(catalog, locale)(key, params),
   };
   const shellText = look.messages(shellMessages);
+  const guard = decisionGuard(screen);
+  guard.alsoSends((data) =>
+    matchesAction(data, "message.steer", config.keybindings),
+  );
+  guard.onHeld((why, key) => {
+    const text = shellText(HELD_MESSAGES[why], {
+      key: HELD_KEY_NAMES[key] ?? key,
+    });
+    session.notify(text, why === "lost" ? "warning" : "info");
+    return () => session.store.getState().notice?.text === text;
+  });
+  const uncover = () => {
+    if (guard.uncovered()) session.notify(shellText("keysLost"), "warning");
+  };
   const releases: (() => void)[] = [];
   const slot = new VStack();
   let shown: Component | undefined;
@@ -325,6 +354,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     if (problems) return (shownView = problems);
     const { phase } = state;
     if (running && phase.name === "reconnecting") {
+      guard.covered();
       reconnecting ??= createReconnectingView(phaseContext, () => {
         const now = controller.getState().phase;
         return now.name === "reconnecting" ? now : phase;
@@ -348,6 +378,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
 
   const show = (view: Component) => {
     if (view === shown) return;
+    if (shown !== undefined) guard.replaced();
     screen.closeFloating();
     shown = view;
     slot.clear();
@@ -381,6 +412,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     if (state.phase.name !== "reconnecting" || !running) {
       reconnecting?.dispose();
       reconnecting = undefined;
+      uncover();
     }
     screen.chromeRows = barShown() ? SHELL_CHROME_ROWS : FOOTER_ROWS;
     show(content(state));
@@ -486,16 +518,28 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       quitKey();
       return true;
     }
+    const { columns: width, rows: height } = screen.terminal;
+    if (!fits({ width, height })) {
+      guard.missed(data);
+      return true;
+    }
+    if (!reconnecting) uncover();
     if (problems) {
       if (!isReport(data)) problems.handleInput?.(data);
       return true;
     }
     if (screen.hasOverlay()) return false;
-    if (reconnecting) return true;
+    if (reconnecting) {
+      guard.missed(data);
+      return true;
+    }
     if (running && session.store.getState().layers.length === 0) {
       const handlers = shellKeys(data);
-      for (const handler of handlers) handler();
-      if (handlers.length > 0) return true;
+      if (handlers.length > 0) {
+        guard.navigated();
+        for (const handler of handlers) handler();
+        return true;
+      }
     }
     if (!shownView?.takesKey?.(data)) return false;
     shownView.handleInput?.(data);

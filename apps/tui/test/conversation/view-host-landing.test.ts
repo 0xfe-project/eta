@@ -82,7 +82,7 @@ describe("a reply ending", () => {
       [],
     );
     expect(failing(frames, sentRow("ping"))).toEqual([]);
-  }, 90_000);
+  });
 
   it("keeps a queued message drawn in every frame, held or in the transcript, as the reply before it ends", async () => {
     const letGo = gate();
@@ -113,5 +113,5 @@ describe("a reply ending", () => {
     ).toEqual([]);
     const first = frames.findIndex((f) => f.includes("started"));
     expect(failing(frames, (f) => f.includes("started"), first)).toEqual([]);
-  }, 90_000);
+  });
 });

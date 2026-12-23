@@ -134,7 +134,7 @@ export async function readChoices(
     try {
       return await read;
     } catch (error) {
-      unlisted[name] = error instanceof Error ? error.message : String(error);
+      unlisted[name] = callErrorText(error, ctx.locale);
       return [];
     }
   };

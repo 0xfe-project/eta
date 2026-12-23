@@ -4,11 +4,10 @@ import type {
   TaskCommentRoute,
   TaskMoveAnswer,
   TaskRunChoices,
+  TaskRunStatus,
 } from "@eta/client-contracts";
-import type { WireState } from "../../connection/types";
 import type { PendingMessageKey } from "./messages";
-import type { ItemFacts, ItemRef } from "./model";
-import { inboxList, isWaitingTask, taskList } from "./model";
+import type { ItemFacts } from "./model";
 
 export type ItemMode = "pending" | "read";
 
@@ -28,6 +27,8 @@ export type Action =
   | { kind: "accept" }
   | { kind: "decline" }
   | { kind: "move" }
+  | { kind: "interrupt" }
+  | { kind: "rerun" }
   | { kind: "status"; status: BoardTaskStatus }
   | { kind: "choice"; choice: ChoiceKind; choices: TaskRunChoices }
   | { kind: "back" };
@@ -90,14 +91,33 @@ function text(send: TextRole, reply = false): Action {
   return { kind: "text", send, reply };
 }
 
+const APPROVAL_QUESTION = "approval:";
+
+const ACTIVE_RUNS: ReadonlySet<TaskRunStatus> = new Set([
+  "queued",
+  "starting",
+  "running",
+]);
+
+function runActions(task: BoardTaskView): Action[] {
+  if (task.runStatus == null) return [];
+  return [{ kind: ACTIVE_RUNS.has(task.runStatus) ? "interrupt" : "rerun" }];
+}
+
 function taskActions(task: BoardTaskView, mode: ItemMode): Action[] {
   if (mode === "pending" && task.status === "in_review")
-    return [{ kind: "accept" }, text("comment"), text("note")];
+    return [
+      { kind: "accept" },
+      text("comment"),
+      text("note"),
+      ...runActions(task),
+    ];
   if (mode === "pending" && task.status === "blocked")
-    return [text("comment", true), text("note")];
+    return [text("comment", true), text("note"), ...runActions(task)];
   return [
     text("comment"),
     text("note"),
+    ...runActions(task),
     ...(task.subtasks == null ? [{ kind: "move" } as const] : []),
   ];
 }
@@ -108,11 +128,14 @@ export function itemActions(
   asking: Asking | undefined,
 ): Action[] {
   if (facts.kind === "question") {
-    const { options } = facts.interaction;
-    const answers: Action[] =
-      options.length > 0
-        ? options.map((label, index) => ({ kind: "option", index, label }))
-        : [text("freeform")];
+    const { options, questionId } = facts.interaction;
+    const answers: Action[] = options.map((label, index) => ({
+      kind: "option",
+      index,
+      label,
+    }));
+    if (answers.length === 0 || !questionId.startsWith(APPROVAL_QUESTION))
+      answers.push(text("freeform"));
     return [...answers, { kind: "decline" }];
   }
   if (asking?.kind === "status")
@@ -166,21 +189,4 @@ export function wakeSummary(
     return { kind: "quiet", message };
   };
   return { wakes: wakes(), intoTurn: running };
-}
-
-export function liveFacts(
-  state: Pick<WireState, "targets">,
-  ref: ItemRef,
-  mode: ItemMode,
-): ItemFacts | undefined {
-  if (ref.kind === "question") {
-    const interaction = inboxList(state).find((i) => i.id === ref.id);
-    return interaction?.status === "pending"
-      ? { kind: "question", interaction }
-      : undefined;
-  }
-  const task = taskList(state).find((t) => t.id === ref.id);
-  if (task === undefined) return undefined;
-  if (mode === "pending" && !isWaitingTask(task)) return undefined;
-  return { kind: "task", task };
 }

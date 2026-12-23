@@ -1,7 +1,10 @@
 import type { StubShell } from "./stub-shell";
 import { describe, expect, it } from "vitest";
 import { manageCommands } from "../../src/ext/manage/commands";
+import { realDelay } from "../ui-support/render";
 import { held, marked, stubShell, target } from "./stub-shell";
+
+const READ_MS = 650;
 
 const ENTER = "\r";
 const ESC = "\u001B";
@@ -36,6 +39,7 @@ const world = (members: string[], agents = AGENTS) => ({
 async function run(shell: StubShell, name: string) {
   shell.ctx.openTab({ kind: "conversation", id: "chat" });
   await manageCommands.find((c) => c.name === name)!.run(shell.ctx, "");
+  await realDelay(READ_MS);
 }
 
 const invited = (shell: StubShell) =>
@@ -113,6 +117,7 @@ describe("the choice layers", () => {
     expect(shell.text()).toContain("the host is busy");
     expect(shell.layers()).toBe(1);
     refuse = false;
+    await realDelay(READ_MS);
     await shell.screen.press(ENTER);
     await shell.settle();
     expect(invited(shell)).toHaveLength(2);
@@ -158,6 +163,31 @@ describe("the choice layers", () => {
     expect(marked(shell)).toBe("Member12");
     expect(shell.text()).toContain("Esc close");
     expect(shell.text().split("\n").length).toBeLessThanOrEqual(10);
+  });
+
+  it("takes no member out with an Enter that comes before the list is read", async () => {
+    const shell = stubShell({ targets: world(["a", "b"]) });
+    shell.ctx.openTab({ kind: "conversation", id: "chat" });
+    await manageCommands.find((c) => c.name === "remove")!.run(shell.ctx, "");
+    await shell.screen.press(ENTER);
+    await shell.settle();
+    expect(shell.calls).toEqual([]);
+    expect(shell.layers()).toBe(1);
+  });
+
+  it("removes nobody else when the chosen member is gone under the Enter", async () => {
+    const shell = stubShell({ targets: world(["a", "b", "c"]) });
+    shell.ctx.openTab({ kind: "conversation", id: "chat" });
+    await manageCommands.find((c) => c.name === "remove")!.run(shell.ctx, "");
+    shell.text();
+    await realDelay(READ_MS);
+    const before = marked(shell);
+    shell.update(world(["b", "c"]));
+    expect(marked(shell)).not.toBe(before);
+    await shell.screen.press(ENTER);
+    await shell.settle();
+    expect(shell.ops()).toEqual([]);
+    expect(shell.layers()).toBe(1);
   });
 
   it("removes the member chosen", async () => {

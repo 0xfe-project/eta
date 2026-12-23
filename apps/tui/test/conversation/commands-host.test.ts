@@ -78,7 +78,7 @@ describe("with a conversation in front", () => {
       { conversationId: world.group.id },
     ]);
     await screenShows(r, "■ Stopped");
-  }, 60_000);
+  });
 
   it("/queue and /steer without a message say how to use them and send nothing", async () => {
     const world = await withAda(() => say("ok"));
@@ -89,7 +89,7 @@ describe("with a conversation in front", () => {
     await enter(r, "/steer");
     await screenShows(r, "Usage: /steer <message>");
     expect(askedFor(world.wire, "conversations.send")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("/open", () => {
@@ -110,7 +110,7 @@ describe("/open", () => {
     expect(statusLine(r)).toContain("Release notes");
     expect(statusLine(r)).toContain("Release planning");
     expect(plain(r).split("\n").at(-1)).not.toContain("1:");
-  }, 60_000);
+  });
 
   it("says when nothing matches, and how to use it without an argument", async () => {
     const world = await withAda(() => say("ok"), "Release notes");
@@ -120,5 +120,5 @@ describe("/open", () => {
     await enter(r, "/open");
     await screenShows(r, "Usage: /open <conversation>");
     expect(plain(r).split("\n").at(-1)).not.toContain("1:");
-  }, 60_000);
+  });
 });

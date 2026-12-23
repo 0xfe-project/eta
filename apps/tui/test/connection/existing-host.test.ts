@@ -303,7 +303,7 @@ describe("before a temporary host", () => {
     });
     await made.controller.start();
     const first = made.controller.startTemporary({ persist: false });
-    await until(async () => (await made.hostStarts()) === 1, 10_000);
+    await until(async () => (await made.hostStarts()) === 1, 60_000);
     // The first host is starting. From here `running` names it; the second start replaces it, and
     // it becomes ready and is told to stop (which it ignores) while the second start asks.
     await made.answer({

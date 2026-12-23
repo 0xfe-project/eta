@@ -3,6 +3,7 @@ import type { LayerHandle, ShellContext } from "../../extensions/types";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { LayerView } from "../../ui/components/layer-view";
 import { Lines } from "../../ui/components/lines";
+import { decisionGuard } from "../../ui/decision-guard";
 import { installServiceMessages } from "./messages";
 
 const KINDS = [
@@ -32,6 +33,7 @@ export function confirmHandoverView(
     body: () => [question],
     onKey: (data) => {
       if (matchesKey(data, "enter")) {
+        if (!decisionGuard(ctx.tui).takes()) return;
         handle.close();
         onConfirm();
       } else if (matchesKey(data, "escape")) handle.close();

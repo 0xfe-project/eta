@@ -17,7 +17,11 @@ import agentExtension from "../../src/ext/agent";
 import { renderWithHost } from "../ext-support/render-with-host";
 import { baseUrl, testHost } from "../support/host";
 import { tempDir } from "../support/temp";
-import { KEYS } from "../ui-support/render";
+import { KEYS, realDelay } from "../ui-support/render";
+
+const READ_MS = 650;
+
+const read = () => realDelay(700);
 
 const AGENT_FILE_PREFIX = "eta-agent-";
 const FRAME_MS = 40;
@@ -311,6 +315,7 @@ describe("/agent", () => {
     await r.runCommand("/agent Ada");
     await r.waitFor(/line \d+, column \d+/);
     expect(r.screen()).toMatch(/Enter/);
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await r.waitFor("Updated Ada");
     expect(files).toHaveLength(2);
@@ -361,6 +366,7 @@ describe("/agent", () => {
     ]);
     await r.runCommand("/agent Ada");
     await r.waitFor("no such machine: no-such-machine");
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await r.waitFor("Updated Ada");
     expect(updates()).toEqual([
@@ -411,6 +417,7 @@ describe("/agent", () => {
     ]);
     await r.runCommand("/agent Ada");
     await r.waitFor("hgh");
+    await read();
     await r.press(KEYS.escape);
     await r.waitFor("No changes to Ada");
     await r.waitForGone("hgh");
@@ -480,6 +487,7 @@ describe("/agent", () => {
     await r.waitFor("changed on the host");
     expect(userUpdates()).toEqual([]);
     expect((await onHost(r, agent.id))?.thinkingLevel).toBeNull();
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await r.waitFor("Updated Ada");
     expect(files).toHaveLength(2);
@@ -507,6 +515,7 @@ describe("/agent", () => {
     const { r, agent, files } = session;
     await r.runCommand("/agent Ada");
     await r.waitFor(`no such agent: ${agent.id}`);
+    await read();
     await r.press(KEYS.escape);
     await r.waitFor("No changes to Ada");
     await r.waitUntil(() => !existsSync(files[0] ?? ""), "the file to go");
@@ -693,6 +702,7 @@ describe("/agent when things go wrong around the edit", () => {
     const { r, files } = session;
     await r.runCommand("/agent Ada");
     await r.waitFor("changed on the host");
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await r.waitUntil(() => files.length === 2, "the second opening");
     await r.waitUntil(() => !existsSync(files[0] ?? ""), "the edit to end");
@@ -802,6 +812,7 @@ describe("/agent when things go wrong around the edit", () => {
     await r.waitFor("Enter to edit the file again");
     expect(existsSync(files[0] ?? "")).toBe(true);
     expect(updates()).toEqual([]);
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await r.waitUntil(() => files.length === 2, "the second opening");
     expect(files[1]).toBe(files[0]);

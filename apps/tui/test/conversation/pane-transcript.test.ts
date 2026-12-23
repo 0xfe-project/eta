@@ -3,6 +3,8 @@ import { Buffer } from "node:buffer";
 import process from "node:process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import extension from "../../src/ext/conversation";
+import { jumpToMessage } from "../../src/ext/conversation/jump";
+import { until } from "../support/temp";
 import { KEYS, realDelay } from "../ui-support/render";
 import { ID, pane, reply, row, rows } from "./pane";
 
@@ -42,14 +44,14 @@ describe("drawing on demand", () => {
     await p.settle(1500);
     expect(new Set(drawn).size).toBe(3000);
     expect(drawn.length).toBe(3000);
-  }, 20_000);
+  });
 
   it("draws the first screen before most items are drawn", async () => {
     const opening = pane({ messages: rows(1, 3000), rows: 20 });
     await Promise.resolve();
     expect(drawn.length).toBeLessThan(400);
     await opening;
-  }, 20_000);
+  });
 
   it("redraws only the item that changed while a reply streams", async () => {
     const running = (text: string) => [
@@ -246,6 +248,42 @@ describe("selecting with the keyboard", () => {
   });
 });
 
+describe("jumping to a message", () => {
+  it("shows where it landed while selecting", async () => {
+    const p = await pane({ messages: rows(1, 30), rows: 14 });
+    const [colour] = p.look.styles.selection("|").split("|");
+    const marked = () =>
+      p
+        .raw()
+        .filter((line) => line.includes(colour!))
+        .flatMap((line) => shown(line));
+    await p.press(SELECT);
+    jumpToMessage(p.ctx.wire, ID, { messageId: "m5", seq: 5, needle: "" });
+    await p.settle();
+    expect(marked()).toEqual([5]);
+  });
+
+  it("asks once and says once when the older page cannot be loaded", async () => {
+    const p = await pane({
+      messages: rows(101, 160),
+      hasMore: true,
+      answers: {
+        "conversations.history": () => {
+          throw new Error("the host broke");
+        },
+      },
+      rows: 14,
+    });
+    jumpToMessage(p.ctx.wire, ID, { messageId: "m1", seq: 1, needle: "" });
+    await p.settle(200);
+    expect(
+      p.calls.filter((call) => call.op === "conversations.history"),
+    ).toHaveLength(1);
+    expect(p.notices).toHaveLength(1);
+    expect(p.notices[0]).toContain("the host broke");
+  });
+});
+
 describe("search", () => {
   it("finds a line far above and says what it searches", async () => {
     const p = await pane({ messages: rows(1, 300), rows: 20, columns: 100 });
@@ -357,7 +395,7 @@ describe("the hint and the edges", () => {
     await p.press(BOTTOM);
     await p.settle();
     expect(shown(p.text()).at(-1)).toBe(2000);
-  }, 20_000);
+  });
 
   it("stays on the line when an item above, on screen or below is unfolded and folded", async () => {
     const long = Array.from({ length: 8 }, (_, i) => `thought ${i}`).join("\n");
@@ -491,7 +529,15 @@ describe("a mouse drag to the top", () => {
     const picked = shown(p.lines()[start]!)[0]!;
     await p.press(`\u001B[<0;40;${start + 1}M`);
     await p.press("\u001B[<32;1;1M");
-    await p.settle(3000);
+    await until(
+      async () => {
+        await p.settle(20);
+        return shown(p.text())[0] === 101;
+      },
+      20_000,
+      "the drag to reach the top",
+    );
+    await p.settle(1000);
     expect(shown(p.text())[0]).toBe(101);
     expect(asked()).toBe(0);
     await p.press("\u001B[<0;1;1m");

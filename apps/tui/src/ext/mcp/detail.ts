@@ -11,6 +11,7 @@ import { matchesKey } from "@earendil-works/pi-tui";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
 import { Prompt } from "../../ui/components/prompt";
+import { decisionGuard } from "../../ui/decision-guard";
 import { connectionOrigin } from "../kit/connection";
 import { createHostCall } from "../kit/host-call";
 import { mcpMessages } from "./messages";
@@ -114,6 +115,7 @@ export function detailScreen(
       ({ pendingId, authorizationUrl }) => {
         if (left) return;
         login = pendingLogin(pendingId, authorizationUrl);
+        decisionGuard(ctx.tui).stepped();
         finishLogin();
         redraw();
       },

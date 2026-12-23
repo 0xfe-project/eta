@@ -1,16 +1,16 @@
 import type { LayerHandle, ShellContext } from "../../extensions/types";
 import type { ItemContent } from "./item-content";
-import type { PendingItem } from "./model";
+import type { QueueEntry } from "./queue";
 import { LayerView } from "../../ui/components/layer-view";
 import { createItemContent } from "./item-content";
 import { pendingMessages } from "./messages";
-import { pendingItems } from "./model";
-import { goToConversation, refOf } from "./open";
+import { goToConversation } from "./open";
+import { pendingQueue } from "./queue";
 
 export function reviewView(
   ctx: ShellContext,
   handle: LayerHandle,
-  first: PendingItem,
+  first: QueueEntry,
 ): LayerView {
   const t = ctx.messages(pendingMessages);
   const skipped = new Set<string>();
@@ -18,7 +18,7 @@ export function reviewView(
   let shown = first;
 
   const left = () =>
-    pendingItems(ctx.wire.store.getState()).filter(
+    pendingQueue(ctx.wire.store.getState()).filter(
       (item) => !handled.has(item.key),
     );
   const count = () => left().filter((item) => !skipped.has(item.key)).length;
@@ -33,14 +33,14 @@ export function reviewView(
     onKey: (data) => content.onKey(data),
   });
 
-  function contentFor(item: PendingItem): ItemContent {
+  function contentFor(item: QueueEntry): ItemContent {
     return createItemContent(ctx, {
-      item: refOf(item),
+      item,
       mode: "pending",
       frameTitle: () => t("reviewTitle", { count: Math.max(1, count()) }),
-      onFinished: () => {
+      onFinished: (reason) => {
         handled.add(shown.key);
-        goOn();
+        goOn(reason);
       },
       onLeave: handle.close,
       onSkip: () => {
@@ -51,14 +51,19 @@ export function reviewView(
     });
   }
 
-  function goOn() {
+  function goOn(reason?: string) {
     const now = left();
     const next = now.find((item) => !skipped.has(item.key));
     if (next === undefined) {
       handle.close();
-      ctx.notify(t(now.length > 0 ? "skippedRest" : "allCaughtUp"), "info");
+      const done = t(now.length > 0 ? "skippedRest" : "allCaughtUp");
+      ctx.notify(
+        reason === undefined ? done : `${reason}${t("footerSeparator")}${done}`,
+        "info",
+      );
       return;
     }
+    if (reason !== undefined) ctx.notify(reason, "info");
     content.dispose();
     shown = next;
     content = contentFor(next);

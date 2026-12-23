@@ -25,8 +25,10 @@ import { LayerView } from "../../../ui/components/layer-view";
 import { Lines } from "../../../ui/components/lines";
 import { List } from "../../../ui/components/list";
 import { Spinner } from "../../../ui/components/spinner";
+import { decisionGuard } from "../../../ui/decision-guard";
 import { CONVERSATION_VIEW } from "../../conversation/kind";
 import { ordinaryAgents } from "../../kit/captain";
+import { callErrorText } from "../../kit/errors";
 import { primaryMachine, startableProjects } from "../facts";
 import {
   chooseSteward,
@@ -69,9 +71,6 @@ function workspaceAt(
 }
 
 class NotStartable extends Error {}
-
-const errorText = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
 
 function keepEnd(text: string, width: number): string {
   const over = visibleWidth(text) - width;
@@ -179,7 +178,9 @@ export function newConversationView(
     };
     const failed = (error: unknown) => {
       const text =
-        error instanceof NotStartable ? t("agentWorkspace") : errorText(error);
+        error instanceof NotStartable
+          ? t("agentWorkspace")
+          : callErrorText(error, ctx.locale);
       if (closed) ctx.notify(text, "error");
       else startError = text;
     };
@@ -210,6 +211,7 @@ export function newConversationView(
     pick = initialPick(ids);
     startError = undefined;
     step = "who";
+    decisionGuard(ctx.tui).stepped();
     whoList = createWhoList();
     redraw();
   };
@@ -224,6 +226,7 @@ export function newConversationView(
   };
 
   const flow = createPlaceFlow({
+    locale: () => ctx.locale,
     wire,
     t,
     onChoose: (choice) => chooseDirectory(choice.machineId, choice.path),
@@ -344,14 +347,18 @@ export function newConversationView(
     const marked = whoList.selectedKey;
     const ids = agents().map((agent) => agent.id);
     const agent = ids.find((id) => id === marked);
+    const guard = decisionGuard(ctx.tui);
     if (matchesKey(data, "space")) {
+      guard.claim();
       pick =
         agent === undefined
           ? chooseSteward(pick, null)
           : toggleMember(pick, ids, agent);
-    } else if (data === "s") pick = chooseSteward(pick, agent ?? null);
-    else if (matchesKey(data, "enter")) {
-      if (place === undefined) return;
+    } else if (data === "s") {
+      guard.claim();
+      pick = chooseSteward(pick, agent ?? null);
+    } else if (matchesKey(data, "enter")) {
+      if (place === undefined || !guard.takes()) return;
       if (pick.checked.length === 0) startError = t("needMember");
       else start(place, pick);
     } else whoList.handleInput(data);
@@ -364,6 +371,7 @@ export function newConversationView(
     else if (matchesKey(data, "tab")) flow.key("tab");
     else {
       if (matchesKey(data, "left")) flow.key("left");
+      decisionGuard(ctx.tui).claim();
       box.handleInput(data);
     }
   };
@@ -373,7 +381,8 @@ export function newConversationView(
     const busy = flow.read().page.busy;
     if (matchesKey(data, "escape")) {
       if (!flow.key("escape")) handle.close();
-    } else if (!busy) pageKey(data, keys);
+    } else if (busy) decisionGuard(ctx.tui).unheard(data);
+    else pageKey(data, keys);
   };
 
   const view: LayerView = new LayerView(ctx, {
@@ -392,6 +401,7 @@ export function newConversationView(
     onKey: (data) => {
       if (starting) {
         if (matchesKey(data, "escape")) handle.close();
+        else decisionGuard(ctx.tui).unheard(data);
       } else if (step === "who") whoKey(data);
       else whereKey(data);
       redraw();
@@ -446,7 +456,7 @@ export function newConversationView(
         (error: unknown) => {
           checkingPath = false;
           if (closed) return;
-          startError = problemText(failureOf(error));
+          startError = problemText(failureOf(error, ctx.locale));
           redraw();
         },
       );

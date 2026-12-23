@@ -117,7 +117,7 @@ describe("the panel's lines", () => {
     await screenShows(r, PANEL);
     expect(plain(r)).toContain("No conversations yet. Start one with /new");
     expect(plain(r)).not.toContain("Waiting\n");
-  }, 60_000);
+  });
 });
 
 describe("enter and Esc in the panel", () => {
@@ -134,7 +134,7 @@ describe("enter and Esc in the panel", () => {
     await r.press(KEYS.enter);
     await screenShows(r, (s) => !s.includes(PANEL));
     await screenShows(r, () => tabBar(r).includes("1:Ben room"));
-  }, 60_000);
+  });
 
   it("opens a waiting item over the panel; Esc goes back to the panel, and Esc again closes it", async () => {
     const w = await twoRooms();
@@ -157,7 +157,7 @@ describe("enter and Esc in the panel", () => {
     expect(askedFor(w.wire, "inbox.answer")).toEqual([]);
     // Nothing opened as a tab.
     expect(tabBar(r).startsWith("1:")).toBe(false);
-  }, 60_000);
+  });
 });
 
 describe("a long panel", () => {
@@ -219,5 +219,5 @@ describe("lines that come while the panel is open", () => {
     await r.press(KEYS.enter);
     await screenShows(r, (s) => !s.includes(PANEL));
     await screenShows(r, () => tabBar(r).includes("1:Ben room"));
-  }, 60_000);
+  });
 });

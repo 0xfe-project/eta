@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { until } from "../support/temp";
 import { KEYS, plain, realDelay } from "../ui-support/render";
-import { askedFor, screenShows, twoRooms } from "./world";
+import { askedFor, PENDING_KEYS, screenShows, tabBar, twoRooms } from "./world";
 
 async function openPlanned(
   before: (
@@ -54,7 +54,7 @@ describe("a task's status moved from the TUI", () => {
     expect(askedFor(w.wire, "tasks.update")).toEqual([
       { taskId: task.id, status: "todo" },
     ]);
-  }, 90_000);
+  });
 
   it("leaves the question on Esc without moving the task", async () => {
     const { w, r } = await openPlanned();
@@ -66,7 +66,7 @@ describe("a task's status moved from the TUI", () => {
     await r.press(KEYS.escape);
     await screenShows(r, "Move to…");
     expect(askedFor(w.wire, "tasks.update")).toEqual([]);
-  }, 90_000);
+  });
 
   it("moves at once where nothing is to choose", async () => {
     const { w, r, task } = await openPlanned();
@@ -83,10 +83,45 @@ describe("a task's status moved from the TUI", () => {
     expect(askedFor(w.wire, "tasks.update")).toEqual([
       { taskId: task.id, status: "in_review" },
     ]);
-  }, 90_000);
+  });
 });
 
 describe("an answer about a move that comes late", () => {
+  it("leaves the task where it is, and says why, when the question fails", async () => {
+    const { w, r } = await openPlanned((wire) =>
+      wire.holding.add("tasks.moveAnswer"),
+    );
+    await r.press(KEYS.down);
+    await r.press(KEYS.down);
+    await r.press(KEYS.enter);
+    await screenShows(r, "Move #1 to:");
+    await r.press(KEYS.enter);
+    await until(() => w.wire.held.length === 1);
+    w.wire.held[0]?.fail("the host is busy");
+    await screenShows(r, "the host is busy");
+    expect(askedFor(w.wire, "tasks.update")).toEqual([]);
+  });
+
+  it("is not decided by keys still being typed when the choices appear", async () => {
+    const { w, r } = await openPlanned((wire) =>
+      wire.holding.add("tasks.moveAnswer"),
+    );
+    await r.press(KEYS.down);
+    await r.press(KEYS.down);
+    await r.press(KEYS.enter);
+    await screenShows(r, "Move #1 to:");
+    await r.press(KEYS.enter);
+    await until(() => w.wire.held.length === 1);
+    await r.type("wait");
+    w.wire.held[0]?.release();
+    await screenShows(r, "Move #1 to to do?");
+    await realDelay(700);
+    await r.hasty(KEYS.enter);
+    await realDelay(200);
+    expect(askedFor(w.wire, "tasks.update")).toEqual([]);
+    expect(plain(r)).toContain("Move #1 to to do?");
+  });
+
   it("does not move the task when the question fails after the item was closed", async () => {
     const { w, r } = await openPlanned();
     w.wire.holding.add("tasks.moveAnswer");
@@ -100,9 +135,67 @@ describe("an answer about a move that comes late", () => {
     await r.press(KEYS.escape);
     await screenShows(r, (s) => !s.includes("#1 Plan it · backlog"));
     w.wire.held[0]!.fail("the host broke");
-    await realDelay(200);
+    await screenShows(r, "#1 was not moved");
     expect(askedFor(w.wire, "tasks.update")).toEqual([]);
-  }, 90_000);
+  });
+});
+
+describe("accepting while the host is asked about the move first", () => {
+  async function accepting() {
+    const w = await twoRooms();
+    const task = await w.reviewTask(
+      "Ada",
+      w.ada.group.id,
+      "Ship it",
+      "Make the release",
+    );
+    w.wire.holding.add("tasks.moveAnswer");
+    const r = await w.show();
+    await screenShows(r, () => tabBar(r).endsWith("Pending 1"));
+    await r.press(PENDING_KEYS.review);
+    await screenShows(r, "#1 Ship it · in review");
+    await r.press(KEYS.enter);
+    await until(() => w.wire.held.length === 1);
+    return { w, r, task };
+  }
+
+  it("shows it is waiting, holds Tab, and does not ask twice", async () => {
+    const { w, r, task } = await accepting();
+    await screenShows(r, "Sending…");
+    await r.press(KEYS.tab);
+    await r.press(KEYS.enter);
+    expect(plain(r)).toContain("#1 Ship it · in review");
+    expect(w.wire.held).toHaveLength(1);
+    w.wire.held[0]!.release();
+    await until(() => w.taskView(task.id)?.status === "done");
+  });
+
+  it("still sends the move when the user left with Esc meanwhile", async () => {
+    const { w, r, task } = await accepting();
+    await r.press(KEYS.escape);
+    await screenShows(r, (s) => !s.includes("Review ·"));
+    w.wire.held[0]!.release();
+    await until(() => w.taskView(task.id)?.status === "done");
+    expect(askedFor(w.wire, "tasks.update")).toEqual([
+      { taskId: task.id, status: "done" },
+    ]);
+  });
+
+  it("says the task was not moved when the answer needs the user and they left", async () => {
+    const { w, r } = await openPlanned();
+    w.wire.holding.add("tasks.moveAnswer");
+    await r.press(KEYS.down);
+    await r.press(KEYS.down);
+    await r.press(KEYS.enter);
+    await screenShows(r, "Move #1 to:");
+    await r.press(KEYS.enter);
+    await until(() => w.wire.held.length === 1);
+    await r.press(KEYS.escape);
+    await screenShows(r, (s) => !s.includes("#1 Plan it · backlog"));
+    w.wire.held[0]!.release();
+    await screenShows(r, "#1 was not moved");
+    expect(askedFor(w.wire, "tasks.update")).toEqual([]);
+  });
 });
 
 describe("the comment line", () => {
@@ -118,7 +211,7 @@ describe("the comment line", () => {
     w.wire.held[0]!.release();
     await realDelay(200);
     expect(plain(r)).toContain("Note: wakes nobody");
-  }, 90_000);
+  });
 
   it("says whom a comment wakes, and sends a note that wakes nobody", async () => {
     const { w, r, task } = await openPlanned();
@@ -132,11 +225,11 @@ describe("the comment line", () => {
     expect(askedFor(w.wire, "tasks.comment")).toEqual([
       { taskId: task.id, body: "for the record", wake: false },
     ]);
-  }, 90_000);
+  });
 
   it("names the executor a comment wakes on a task it works", async () => {
     const { w, r, task } = await openPlanned();
     await w.moveTask(task.id, "todo");
     await screenShows(r, "Wakes Ada (executor) when sent");
-  }, 90_000);
+  });
 });

@@ -18,7 +18,7 @@ describe("review mode", () => {
     await r.press(PENDING_KEYS.review);
     await screenShows(r, "Nothing is waiting");
     expect(plain(r)).not.toContain("Review ·");
-  }, 60_000);
+  });
 
   it("goes through the items oldest first, one after another, and says when all are done", async () => {
     const w = await twoRooms();
@@ -77,7 +77,26 @@ describe("review mode", () => {
     await r.press(PENDING_KEYS.review);
     await screenShows(r, "Review · 2 left");
     expect(plain(r)).toContain("First?");
-  }, 90_000);
+  });
+
+  it("does not skip on Tab while the answer is on its way", async () => {
+    const w = await twoRooms();
+    const options = { choices: ["yes", "no"] };
+    await w.askIn("Ben", w.ben.group.id, "First?", options);
+    await w.askIn("Ada", w.ada.group.id, "Second?", options);
+    w.wire.holding.add("inbox.answer");
+    const r = await w.show();
+    await screenShows(r, () => tabBar(r).endsWith("Pending 2"));
+    await r.press(PENDING_KEYS.review);
+    await screenShows(r, "First?");
+    await r.press(KEYS.enter);
+    await until(() => w.wire.held.length === 1);
+    await r.press(KEYS.tab);
+    expect(plain(r)).toContain("First?");
+    expect(plain(r)).not.toContain("Second?");
+    w.wire.held[0]!.release();
+    await screenShows(r, "Second?");
+  });
 
   it("leaves with Esc without answering", async () => {
     const w = await twoRooms();
@@ -90,7 +109,7 @@ describe("review mode", () => {
     await screenShows(r, noReview);
     expect(askedFor(w.wire, "inbox.answer")).toEqual([]);
     expect(tabBar(r).endsWith("Pending 1")).toBe(true);
-  }, 60_000);
+  });
 
   it("takes in an item that comes meanwhile, in its turn", async () => {
     const w = await twoRooms();
@@ -105,7 +124,7 @@ describe("review mode", () => {
     await r.press(KEYS.enter);
     await screenShows(r, "Second?");
     expect(plain(r)).toContain("Review · 1 left");
-  }, 90_000);
+  });
 
   it("keeps a half typed answer and the cursor while other items come and go", async () => {
     const w = await twoRooms();
@@ -128,7 +147,7 @@ describe("review mode", () => {
     expect(askedFor(w.wire, "inbox.answer")[0]).toMatchObject({
       response: { kind: "freeform", text: "half written" },
     });
-  }, 90_000);
+  });
 
   it("moves on when the current item is handled elsewhere, saying so", async () => {
     const w = await twoRooms();
@@ -139,10 +158,11 @@ describe("review mode", () => {
     await r.press(PENDING_KEYS.review);
     await screenShows(r, "First?");
     await w.answerElsewhere(first.id);
+    await screenShows(r, "Already answered elsewhere");
+    await r.press(KEYS.enter);
     await screenShows(r, "Second?");
-    await screenShows(r, "Handled elsewhere");
     expect(plain(r)).toContain("Review · 1 left");
-  }, 90_000);
+  });
 
   it("goes to the current item's conversation and leaves review mode", async () => {
     const w = await twoRooms();
@@ -155,7 +175,7 @@ describe("review mode", () => {
     await screenShows(r, () => tabBar(r).includes("1:Ben room"));
     await screenShows(r, noReview);
     await until(() => !plain(r).includes("Decline"));
-  }, 60_000);
+  });
 });
 
 describe("an answer that lands after review mode was left", () => {
@@ -180,7 +200,7 @@ describe("an answer that lands after review mode was left", () => {
       stripVTControlCharacters(frame),
     );
     expect(shown.some((frame) => frame.includes("All caught up"))).toBe(false);
-  }, 60_000);
+  });
 
   it("says nothing about review mode ending, left for the conversation", async () => {
     const w = await twoRooms();
@@ -202,7 +222,7 @@ describe("an answer that lands after review mode was left", () => {
       stripVTControlCharacters(frame),
     );
     expect(shown.some((frame) => frame.includes("All caught up"))).toBe(false);
-  }, 60_000);
+  });
 });
 
 describe("a task title or an option that holds a line break", () => {
@@ -219,5 +239,27 @@ describe("a task title or an option that holds a line break", () => {
     expect(plain(r)).toContain("deep red");
     await r.press(KEYS.enter);
     await screenShows(r, "#1 Ship it · in review");
+  }, 120_000);
+
+  it("says why a task left again after the user had accepted it once", async () => {
+    const w = await twoRooms();
+    const task = await w.reviewTask(
+      "Ada",
+      w.ada.group.id,
+      "Ship it",
+      "Make the release",
+    );
+    const r = await w.show();
+    await screenShows(r, () => tabBar(r).endsWith("Pending 1"));
+    await r.press(PENDING_KEYS.review);
+    await screenShows(r, "#1 Ship it · in review");
+    await r.press(KEYS.enter);
+    await screenShows(r, noReview);
+    await w.moveTask(task.id, "in_review");
+    await screenShows(r, () => tabBar(r).endsWith("Pending 1"));
+    await r.press(PENDING_KEYS.review);
+    await screenShows(r, "#1 Ship it · in review");
+    await w.moveTask(task.id, "done");
+    await screenShows(r, "#1 was moved to done by You");
   }, 120_000);
 });

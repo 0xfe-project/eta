@@ -13,12 +13,14 @@ import { LayerView } from "../../ui/components/layer-view";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
 import { Spinner } from "../../ui/components/spinner";
+import { decisionGuard } from "../../ui/decision-guard";
 import { findAgent } from "../kit/agents";
+import { captainInFront } from "../kit/captain";
 import { callErrorText } from "../kit/errors";
 import { createHostCall } from "../kit/host-call";
 import { kitMessages } from "../kit/messages";
 import { usableModels } from "../kit/models";
-import { agentsSource, modelsSource } from "../kit/wire-sources";
+import { agentSource, agentsSource, modelsSource } from "../kit/wire-sources";
 import {
   choicesOfModels,
   choicesOfRuntime,
@@ -62,7 +64,12 @@ export function modelView(
   const t = ctx.messages(modelMessages);
   const kit = ctx.messages(kitMessages);
   const { wire } = ctx;
-  const agentList = agentsSource(wire);
+  const captain = query === "" ? captainInFront(ctx) : undefined;
+  const sought = captain?.agentId ?? query;
+  const agentList =
+    captain === undefined
+      ? agentsSource(wire)
+      : agentSource(wire, captain.agentId);
   const modelList = modelsSource(wire, () => ctx.locale);
 
   let closed = false;
@@ -103,7 +110,7 @@ export function modelView(
     );
   };
 
-  const resolved = () => resolveQuery(agentList.get() ?? [], query);
+  const resolved = () => resolveQuery(agentList.get() ?? [], sought);
   const liveAgent = (): AgentView | undefined => {
     const agents = agentList.get();
     if (picked !== undefined)
@@ -172,11 +179,16 @@ export function modelView(
     const target = chosen;
     if (target === undefined) return;
     call.run(async () => {
-      await wire.call("agents", "update", {
-        agentId: target.agent.id,
-        model: target.model,
-        thinkingLevel: level,
-      });
+      await (captain === undefined
+        ? wire.call("agents", "update", {
+            agentId: target.agent.id,
+            model: target.model,
+            thinkingLevel: level,
+          })
+        : wire.call("captain", "setModel", {
+            model: target.model ?? "",
+            thinkingLevel: level,
+          }));
       ctx.notify(
         t("saved", {
           name: target.agent.name,
@@ -316,7 +328,8 @@ export function modelView(
     if (matchesKey(data, "escape")) escape();
     else if (stage() === "agent") agentStep.handleInput(data);
     else if (stage() === "model") modelListFor(liveAgent()!).handleInput(data);
-    else if (!call.busy) levelStep?.handleInput(data);
+    else if (call.busy) decisionGuard(ctx.tui).unheard(data);
+    else levelStep?.handleInput(data);
     redraw();
   };
 

@@ -1,21 +1,17 @@
 import type { ConversationSummary } from "@eta/client-contracts";
 import type { LayerHandle, ShellContext } from "../../extensions/types";
 import type { ListItem } from "../../ui/components/list";
-import type { PendingItem } from "./model";
+import type { QueueEntry } from "./queue";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { LayerView } from "../../ui/components/layer-view";
 import { List } from "../../ui/components/list";
 import { participantsStatus } from "../conversation/facts";
 import { CONVERSATION_VIEW } from "../conversation/kind";
-import { graphText, statusPaint, statusText } from "./labels";
+import { lineText } from "./labels";
 import { pendingMessages } from "./messages";
-import {
-  firstLine,
-  panelConversations,
-  pendingItems,
-  questionTitle,
-} from "./model";
-import { openItemLayer, refOf } from "./open";
+import { panelConversations } from "./model";
+import { openItemLayer } from "./open";
+import { kindOf, pendingQueue, QUEUE_TARGETS } from "./queue";
 import { targetsSource } from "./sources";
 
 const STATUS_MARK = {
@@ -30,12 +26,9 @@ export function panelView(ctx: ShellContext, handle: LayerHandle): LayerView {
   const { styles } = ctx;
   const state = () => ctx.wire.store.getState();
 
-  const pendingLine = (item: PendingItem) => {
-    if (item.kind === "question")
-      return `? ${questionTitle(state(), item.interaction)}  ${firstLine(item.interaction.prompt)}`;
-    const { task } = item;
-    const status = statusPaint(task.status, styles)(t(statusText(task.status)));
-    return `#${task.number} ${task.title}  ${status}${graphText(task, t)}`;
+  const pendingLine = ({ kind, id }: QueueEntry) => {
+    const line = kindOf(kind).line(id, state(), t);
+    return line === undefined ? "" : lineText(line, t, styles);
   };
 
   const conversationLine = (conversation: ConversationSummary) => {
@@ -58,7 +51,7 @@ export function panelView(ctx: ShellContext, handle: LayerHandle): LayerView {
   };
 
   const items = (): ListItem[] => {
-    const waiting = pendingItems(state());
+    const waiting = pendingQueue(state());
     const conversations = panelConversations(state());
     return [
       ...(waiting.length > 0
@@ -91,9 +84,8 @@ export function panelView(ctx: ShellContext, handle: LayerHandle): LayerView {
       });
       return;
     }
-    const item = pendingItems(state()).find((one) => one.key === key);
-    if (item !== undefined)
-      openItemLayer(ctx, refOf(item), "pending", [handle]);
+    const item = pendingQueue(state()).find((one) => one.key === key);
+    if (item !== undefined) openItemLayer(ctx, item, "pending", [handle]);
   };
 
   const list = new List(ctx, {
@@ -113,9 +105,6 @@ export function panelView(ctx: ShellContext, handle: LayerHandle): LayerView {
       else list.handleInput(data);
     },
   });
-  view.watch(
-    targetsSource(ctx.wire, ["inbox", "tasks", "agents", "conversations"]),
-    () => view.redraw(),
-  );
+  view.watch(targetsSource(ctx.wire, QUEUE_TARGETS), () => view.redraw());
   return view;
 }

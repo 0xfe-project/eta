@@ -4,6 +4,7 @@ import { LayerView } from "../../ui/components/layer-view";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
 import { Spinner } from "../../ui/components/spinner";
+import { decisionGuard } from "../../ui/decision-guard";
 import { createHostCall } from "../kit/host-call";
 import { manageMessages } from "./messages";
 
@@ -54,8 +55,11 @@ export function pickView(
     footer: () => t(call.busy ? "closeFooter" : "pickFooter"),
     body: () => [list, waiting, failure],
     onKey: (data) => {
+      const guard = decisionGuard(ctx.tui);
       if (matchesKey(data, "escape")) handle.close();
-      else if (!call.busy) list.handleInput(data);
+      else if (call.busy) guard.unheard(data);
+      else if (!matchesKey(data, "enter") || guard.takes())
+        list.handleInput(data);
     },
   });
   redraw = () => view.redraw();

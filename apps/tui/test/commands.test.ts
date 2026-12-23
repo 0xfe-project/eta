@@ -3,7 +3,11 @@ import type { LoadedConfig } from "../src/config/types";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderApp, TEST_PATHS, TEST_URL } from "./ui-support/app";
 import { loaded, testConfig } from "./ui-support/config";
-import { flush, KEYS, plain } from "./ui-support/render";
+import { flush, KEYS, plain, realDelay } from "./ui-support/render";
+
+const READ_MS = 650;
+
+const read = () => realDelay(700);
 
 const open: { unmount: () => void }[] = [];
 async function app(...args: Parameters<typeof renderApp>) {
@@ -136,6 +140,7 @@ describe("/config", () => {
     await run(r, "/config");
     expect(plain(r)).toContain("layout.tabBar");
     expect(plain(r)).toContain('"middle"');
+    await realDelay(READ_MS);
     await r.press("x");
     expect(plain(r)).not.toContain("layout.tabBar");
   });
@@ -241,6 +246,7 @@ describe("/install-service", () => {
     expect(text).toContain("Routines: 1");
     expect(text).toMatch(/interrupt/);
     expect(r.controller.calls).toEqual(["handoverBusy"]);
+    await read();
     await r.press(KEYS.enter);
     await flush();
     expect(r.controller.calls).toEqual(["handoverBusy", "handover"]);
@@ -250,6 +256,7 @@ describe("/install-service", () => {
     const r = await app({ phase: temporary, columns: 160 });
     r.controller.busy = [{ kind: "task", name: "Build", number: 4 }];
     await run(r, "/install-service");
+    await read();
     await r.press(KEYS.escape);
     await flush();
     expect(r.controller.calls).toEqual(["handoverBusy"]);
@@ -262,6 +269,7 @@ describe("/install-service", () => {
     await run(r, "/install-service");
     expect(plain(r)).toContain("may be interrupted");
     expect(r.controller.calls).toEqual(["handoverBusy"]);
+    await read();
     await r.press(KEYS.enter);
     await flush();
     expect(r.controller.calls).toEqual(["handoverBusy", "handover"]);

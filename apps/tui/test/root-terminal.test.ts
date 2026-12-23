@@ -17,6 +17,7 @@ import { fakeTty } from "./ui-support/tty";
 
 const MOUSE_ON = "\u001B[?1000h";
 const LEAVE_SCREEN = "\u001B[?1049l";
+const READ_MS = 650;
 
 class FakeProcess extends EventEmitter {
   readonly exits: number[] = [];
@@ -232,6 +233,7 @@ describe("the terminal while eta draws", () => {
     const r = await start();
     r.ctx().openLayer(() => new Breaking(r.ctx().tui));
     await flush();
+    await realDelay(READ_MS);
     try {
       r.tty.type("x");
       r.screen.renderNow();

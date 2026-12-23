@@ -110,6 +110,7 @@ export type TranscriptItem =
       outcome: "stopped" | "failed" | "run-error";
       code: string | undefined;
       text: string;
+      retry?: boolean;
     }
   /** Where a session folded its history into a summary; folded unless unfolded. */
   | {

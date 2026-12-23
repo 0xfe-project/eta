@@ -8,7 +8,9 @@ import approvals from "../../src/ext/approvals";
 import { observeHost } from "../ext-support/host-observer";
 import { recordCalls } from "../ext-support/record-calls";
 import { renderWithHost } from "../ext-support/render-with-host";
-import { KEYS } from "../ui-support/render";
+import { KEYS, realDelay } from "../ui-support/render";
+
+const read = () => realDelay(700);
 
 const DELETE_KEY = "\u001B[3~";
 const SET = "inbox.setApprovals";
@@ -75,10 +77,12 @@ describe("/approvals", () => {
     const { r, host, hostTools } = await opened(["alpha", "beta", "gamma"]);
     await r.waitFor("gamma");
     await r.press(KEYS.down);
+    await read();
     await r.press("d");
     await host.until(() => hostTools()?.join(",") === "alpha,gamma");
     await r.waitForGone("beta");
     // The marker stays where beta was, which is gamma now.
+    await read();
     await r.press(DELETE_KEY);
     await host.until(() => hostTools()?.join(",") === "alpha");
     await r.waitForGone("gamma");

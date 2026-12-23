@@ -11,8 +11,10 @@ import type {
 import { afterEach, describe, expect, it } from "vitest";
 import { constant } from "../src/extensions/source";
 import { renderApp, TEST_URL } from "./ui-support/app";
-import { flush, KEYS, plain } from "./ui-support/render";
+import { flush, KEYS, plain, realDelay } from "./ui-support/render";
 import { TextView } from "./ui-support/text-view";
+
+const read = () => realDelay(700);
 
 const open: { unmount: () => void }[] = [];
 async function app(...args: Parameters<typeof renderApp>) {
@@ -163,6 +165,7 @@ describe("failures of actions started outside a command's run", () => {
       "the host in use is not a temporary host",
     );
     await run(r, "/install-service");
+    await read();
     await r.press(KEYS.enter);
     await flush();
     expect(r.controller.calls).toContain("handover");

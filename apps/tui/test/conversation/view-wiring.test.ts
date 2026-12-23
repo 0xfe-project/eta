@@ -15,6 +15,7 @@ import { Buffer } from "node:buffer";
 import process from "node:process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
+import { WireError } from "../../src/connection/wire";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
@@ -268,7 +269,7 @@ describe("a send that fails while the user types on", () => {
     await r.press(KEYS.enter);
     expect(asked(wire, "conversations.send")).toHaveLength(1);
     await r.type("second");
-    fail(new Error("the host said no"));
+    fail(new WireError("server", "the host said no"));
     await flush();
     const screen = plain(r);
     expect(screen).toContain("second");

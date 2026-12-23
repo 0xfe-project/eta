@@ -73,6 +73,23 @@ export function agentsSource(
   );
 }
 
+export function agentSource(
+  wire: WireClient,
+  agentId: string,
+): Source<AgentView[] | undefined> {
+  const target = targetSource(wire, "agents");
+  return select(
+    { getState: target.get, subscribe: target.subscribe },
+    (state) => {
+      const own = (state?.sections.list as AgentView[] | undefined)?.filter(
+        (agent) => agent.id === agentId,
+      );
+      return own === undefined || own.length === 0 ? undefined : own;
+    },
+    sameList,
+  );
+}
+
 export function modelsSource(
   wire: WireClient,
   locale: () => Locale,

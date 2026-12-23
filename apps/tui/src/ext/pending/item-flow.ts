@@ -1,312 +1,158 @@
-import type {
-  BoardTaskStatus,
-  InboxResponse,
-  TaskCommentRoute,
-  TaskMoveAnswer,
-  TaskRunChoices,
-} from "@eta/client-contracts";
 import type { ShellContext } from "../../extensions/types";
-import type { Entered } from "./action-rows";
-import type { ItemFacts, ItemRef } from "./model";
-import type { Action, Asking, ItemMode, TextRole } from "./rules";
+import type { Entered, ItemEnv, Row } from "./kinds/types";
+import type { ItemRef } from "./queue";
+import type { ItemMode } from "./rules";
 import { select } from "../../extensions/source";
 import { Lifecycle } from "../../extensions/view";
-import { callsFor, showItem, startCall } from "./calls";
+import { callErrorText } from "../kit/errors";
+import { callsFor, showItem, startAsk, startCall } from "./calls";
 import { pendingMessages } from "./messages";
-import { agentName, itemConversationId, keyOf, taskDetail } from "./model";
-import {
-  commentArgs,
-  itemActions,
-  liveFacts,
-  needsAsking,
-  wakeSummary,
-} from "./rules";
+import { keyOf, kindOf } from "./queue";
 import { targetsSource } from "./sources";
+
+const REASON_WAIT_MS = 1_000;
 
 export interface ItemFlowOptions {
   item: ItemRef;
   mode: ItemMode;
-  onFinished: () => void;
+  onFinished: (reason?: string) => void;
+}
+
+function webAddress(ctx: ShellContext): string {
+  const { phase } = ctx.connection.getState();
+  const url = "url" in phase ? (phase.url ?? "") : "";
+  return url.replace(/\/+$/, "");
 }
 
 export function createItemFlow(ctx: ShellContext, options: ItemFlowOptions) {
-  const { item, mode } = options;
   const wire = ctx.wire;
   const t = ctx.messages(pendingMessages);
-  const key = keyOf(item);
+  const key = keyOf(options.item);
   const calls = callsFor(wire);
   const lifecycle = new Lifecycle(ctx.tui);
   const landedBefore = calls.getState().landed[key] ?? 0;
   const failuresBefore = calls.getState().failures;
-  const state = () => wire.store.getState();
-  const live = () => liveFacts(state(), item, mode);
-  let lastSeen: ItemFacts | undefined = live();
-  let asking: Asking | undefined;
-  let route: { note: boolean; route: TaskCommentRoute } | undefined;
-  let routeKey = "";
-  let finished = false;
   let changed = () => {};
+  let finished = false;
+  let reasonAwaited = false;
 
-  const facts = () => {
-    lastSeen = live() ?? lastSeen;
-    return lastSeen;
-  };
-  const task = () => {
-    const known = facts();
-    return known?.kind === "task" ? known.task : undefined;
-  };
-  const detail = () =>
-    item.kind === "task" ? taskDetail(state(), item.id) : undefined;
-  const executorId = () =>
-    task()?.assigneeAgentId ?? task()?.createdBy.agentId ?? null;
-  const executor = () => agentName(state(), executorId()) ?? t("theExecutor");
   const sending = () => calls.getState().sending[key] === true;
-  const actions = (): Action[] => {
-    const known = facts();
-    return known === undefined ? [] : itemActions(known, mode, asking);
-  };
+  const since = () =>
+    kindOf(options.item.kind)
+      .waiting(wire.store.getState())
+      .find((one) => one.id === options.item.id)?.since;
+  const sinceAtOpen = since();
 
-  const finish = () => {
-    if (finished || lifecycle.disposed) return;
-    finished = true;
-    options.onFinished();
+  let send: ItemEnv["send"] = () => {};
+  const env: ItemEnv = {
+    t,
+    state: () => wire.store.getState(),
+    can: (op) => wire.can(op),
+    send: (op, args, sendOptions) => send(op, args, sendOptions),
+    call: <T>(op: string, args: unknown) => {
+      const [target = "", action = ""] = op.split(".");
+      return wire.call<T>(target, action, args);
+    },
+    ask: (op, args, answered) => {
+      const [target = "", action = ""] = op.split(".");
+      startAsk({ wire, key, target, action, args }, answered);
+    },
+    notify: (text, tone) => ctx.notify(text, tone),
+    changed: () => changed(),
+    alive: () => !lifecycle.disposed,
+    webAddress: () => webAddress(ctx),
   };
+  const item = kindOf(options.item.kind).open(
+    options.item.id,
+    env,
+    options.mode,
+  );
 
-  const settle = () => {
-    if (finished) return;
-    const { landed, ours } = calls.getState();
-    if ((landed[key] ?? 0) > landedBefore) {
-      finish();
+  send = (op, args, sendOptions) => {
+    if (sending() || !item.waiting()) return;
+    if (!wire.can(op)) {
+      ctx.notify(t("tooOld", { ops: op }), "error");
       return;
     }
-    if (live() !== undefined || sending()) return;
-    if (ours[key] !== true) ctx.notify(t("handledElsewhere"), "info");
-    finish();
-  };
-
-  const send = (
-    op: string,
-    action: string,
-    args: unknown,
-    leaves: boolean,
-    onLanded: (result: unknown) => void = () => {},
-  ) => {
-    if (sending()) return;
-    const name = `${op}.${action}`;
-    if (!wire.can(name)) {
-      ctx.notify(t("tooOld", { ops: name }), "error");
-      return;
-    }
+    const [target = "", action = ""] = op.split(".");
     startCall({
       wire,
       key,
-      target: op,
+      target,
       action,
       args,
-      leaves,
-      onLanded,
-      onFailed: (message, shown) => {
+      since: since(),
+      leaves: sendOptions.leaves,
+      refusal: sendOptions.refusal ?? (() => undefined),
+      onLanded: sendOptions.onLanded ?? (() => {}),
+      onFailed: (error, shown) => {
         if (shown) return;
-        const gone = live() === undefined;
+        const gone = !item.waiting();
         ctx.notify(
-          gone ? t("handledElsewhere") : message,
+          gone ? t("handledElsewhere") : callErrorText(error, ctx.locale),
           gone ? "info" : "error",
         );
       },
     });
   };
 
-  const answer = (response: InboxResponse) =>
-    send("inbox", "answer", { id: item.id, response }, true, (result) => {
-      const reply = result as
-        | { answered?: boolean; interaction?: { status?: string } }
-        | undefined;
-      if (reply?.answered !== false) return;
-      ctx.notify(
-        t(
-          reply.interaction?.status === "expired"
-            ? "expired"
-            : "alreadyAnswered",
-        ),
-        "info",
-      );
-    });
-
-  const ask = (next: Asking | undefined) => {
-    asking = next;
-    changed();
+  const finish = (reason?: string) => {
+    if (finished || lifecycle.disposed) return;
+    finished = true;
+    options.onFinished(reason);
   };
 
-  const moveTo = (status: BoardTaskStatus, choices: TaskRunChoices) => {
-    ask(undefined);
-    send(
-      "tasks",
-      "update",
-      { taskId: item.id, status, ...choices },
-      mode === "pending",
-    );
-  };
-
-  const tryMove = (status: BoardTaskStatus) => {
-    if (!wire.can("tasks.moveAnswer")) {
-      moveTo(status, {});
+  const settle = () => {
+    if (finished) return;
+    const { landed, ours } = calls.getState();
+    if ((landed[key] ?? 0) > landedBefore) {
+      finish(calls.getState().refusals[key]);
       return;
     }
-    wire
-      .call<{ answer: TaskMoveAnswer }>("tasks", "moveAnswer", {
-        taskId: item.id,
-        status,
-      })
-      .then(
-        (result) => {
-          if (lifecycle.disposed) return;
-          if (needsAsking(result.answer))
-            ask({ kind: "confirm", status, answer: result.answer });
-          else moveTo(status, {});
-        },
-        () => {
-          if (!lifecycle.disposed) moveTo(status, {});
-        },
-      );
-  };
-
-  const act = (action: Action, { checked, text }: Entered) => {
-    const known = facts();
-    if (known === undefined) return;
-    switch (action.kind) {
-      case "move":
-        ask({ kind: "status" });
-        return;
-      case "status":
-        tryMove(action.status);
-        return;
-      case "choice":
-        if (asking?.kind === "confirm") moveTo(asking.status, action.choices);
-        return;
-      case "back":
-        ask(undefined);
-        return;
-      case "option": {
-        if (known.kind !== "question") return;
-        const { multi, options: offered } = known.interaction;
-        if (!multi) {
-          answer({ kind: "selection", selections: [action.label] });
-          return;
-        }
-        const selections = offered.filter((_, index) => checked.has(index));
-        if (selections.length > 0) answer({ kind: "selection", selections });
-        return;
-      }
-      case "decline":
-        answer({ kind: "none" });
-        return;
-      case "accept":
-        tryMove("done");
-        return;
-      case "text": {
-        const typed = text.trim();
-        if (typed === "") return;
-        if (action.send === "freeform")
-          answer({ kind: "freeform", text: typed });
-        else
-          send(
-            "tasks",
-            "comment",
-            commentArgs(item.id, typed, action.send),
-            false,
-          );
-      }
+    if (item.waiting() || sending()) return;
+    if (ours[key] !== undefined && ours[key] === sinceAtOpen) {
+      finish();
+      return;
     }
-  };
-
-  const followRoute = (role: TextRole | undefined) => {
-    const known = task();
-    const commenting = role === "freeform" ? undefined : role;
-    const next =
-      known === undefined || commenting === undefined
-        ? ""
-        : JSON.stringify([known.id, known.status, executorId(), commenting]);
-    if (next === routeKey) return;
-    routeKey = next;
-    if (next === "" || known === undefined) return;
-    if (!wire.can("tasks.commentRoute")) return;
-    const note = commenting === "note";
-    wire
-      .call<{ route: TaskCommentRoute }>("tasks", "commentRoute", {
-        taskId: known.id,
-        ...(note ? { wake: false } : {}),
-      })
-      .then(
-        (result) => {
-          if (lifecycle.disposed || routeKey !== next) return;
-          route = { note, route: result.route };
-          changed();
-        },
-        () => {},
-      );
+    const reason = item.gone();
+    if (reason !== undefined) {
+      finish(reason);
+      return;
+    }
+    if (reasonAwaited) return;
+    reasonAwaited = true;
+    const timer = setTimeout(
+      () => finish(item.gone() ?? t("handledElsewhere")),
+      REASON_WAIT_MS,
+    );
+    lifecycle.own(() => clearTimeout(timer));
   };
 
   return {
-    facts,
-    actions,
-    detail,
-    executor,
+    card: item.card,
     sending,
-    asking: () => asking,
     error: () => {
       const failure = calls.getState().errors[key];
       return failure !== undefined && failure.number > failuresBefore
-        ? failure.message
+        ? callErrorText(failure.error, ctx.locale)
         : undefined;
     },
-    conversationId: () => {
-      const known = facts();
-      return known && itemConversationId(known, detail()?.task);
-    },
-    followRoute,
-    wake: (role: TextRole | undefined) => {
-      if (
-        role === undefined ||
-        role === "freeform" ||
-        route === undefined ||
-        route.note !== (role === "note")
-      )
-        return undefined;
-      const running =
-        detail()?.task.runs.some(
-          (run) =>
-            run.agentId === null &&
-            (run.status === "starting" || run.status === "running"),
-        ) ?? false;
-      return wakeSummary(route.route, running);
-    },
-    act,
-    back: () => {
-      if (asking === undefined) return false;
-      ask(undefined);
-      return true;
-    },
+    back: item.back,
+    focus: (row: Row | undefined) => item.focus?.(row),
+    hint: (row: Row | undefined) => item.hint?.(row),
+    act: (row: Row, entered: Entered) => row.run(entered),
     own: (release: () => void) => lifecycle.own(release),
     start: (onChange: () => void) => {
       changed = onChange;
       lifecycle.own(showItem(calls, key));
-      if (item.kind === "task")
-        lifecycle.own(wire.subscribe(`tasks.${item.id}`));
+      for (const target of item.targets.filter((name) => name.includes(".")))
+        lifecycle.own(wire.subscribe(target));
       const refresh = () => {
-        facts();
+        item.card();
         settle();
         changed();
       };
-      lifecycle.watch(
-        targetsSource(wire, [
-          "inbox",
-          "tasks",
-          "agents",
-          "conversations",
-          `tasks.${item.id}`,
-        ]),
-        refresh,
-      );
+      lifecycle.watch(targetsSource(wire, item.targets), refresh);
       lifecycle.watch(
         select(calls, (s) => s),
         refresh,

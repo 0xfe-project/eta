@@ -14,6 +14,7 @@ import type {
   RepoChoice,
   ReposResult,
 } from "@eta/client-contracts";
+import type { Locale } from "../../../config/types";
 import type { WireClient } from "../../../connection/types";
 import type { Translate as TranslateOf } from "../../../i18n/messages";
 import type { manageMessages } from "../messages";
@@ -45,6 +46,7 @@ import {
   setShowHidden,
 } from "@eta/client-contracts";
 import { machinesOf } from "../../../extensions/eager-lists";
+import { callErrorText } from "../../kit/errors";
 
 type Translate = TranslateOf<keyof (typeof manageMessages)["en"]>;
 
@@ -106,7 +108,7 @@ const flowMachines = (machines: readonly MachineView[]): FlowMachine[] =>
     .map(({ id, name, kind, status }) => ({ id, name, kind, status }));
 
 /** A failure as the host said it: its `problem.code`, or what went wrong on the way. */
-export function failureOf(error: unknown): PlaceFailure {
+export function failureOf(error: unknown, locale: Locale): PlaceFailure {
   const problem = (
     error as {
       problem?: { code?: unknown; params?: { detail?: unknown } };
@@ -119,7 +121,7 @@ export function failureOf(error: unknown): PlaceFailure {
   }
   return {
     code: "other",
-    detail: error instanceof Error ? error.message : String(error),
+    detail: callErrorText(error, locale),
   };
 }
 
@@ -173,11 +175,12 @@ export type PlaceKey = "up" | "down" | "enter" | "escape" | "tab" | "left";
 export function createPlaceFlow(options: {
   wire: WireClient;
   t: Translate;
+  locale: () => Locale;
   onChoose: (choice: PlaceChoice) => void;
   changed: () => void;
   notify: (text: string) => void;
 }) {
-  const { wire, t } = options;
+  const { wire, t, locale } = options;
   const call = <T>(action: string, args: unknown, timeoutMs = 25_000) => {
     try {
       return wire.call<T>("places", action, args, { timeoutMs });
@@ -318,7 +321,8 @@ export function createPlaceFlow(options: {
         else abandoned?.(value);
       },
       (error: unknown) => {
-        if (current()) update((now) => setError(now, failureOf(error)));
+        if (current())
+          update((now) => setError(now, failureOf(error, locale())));
         else if (failedAfterLeave !== undefined)
           options.notify(failedAfterLeave(problemOf(error)));
       },
@@ -327,13 +331,13 @@ export function createPlaceFlow(options: {
 
   const cancelClone = (id: string) => {
     call("cancelClone", { cloneId: id }).catch((error: unknown) => {
-      if (!disposed) update((now) => setError(now, failureOf(error)));
+      if (!disposed) update((now) => setError(now, failureOf(error, locale())));
       else options.notify(t("cloneNotCancelled", { error: problemOf(error) }));
     });
   };
 
   function problemOf(error: unknown): string {
-    const failure = failureOf(error);
+    const failure = failureOf(error, locale());
     return t(PROBLEM_KEYS[failure.code], { detail: failure.detail ?? "" });
   }
 
@@ -654,10 +658,10 @@ export function createPlaceFlow(options: {
       const problem: PlaceFailure | null =
         page.error ??
         (page.kind === "browse" && listed.error !== undefined
-          ? failureOf(listed.error)
+          ? failureOf(listed.error, locale())
           : null) ??
         (page.kind === "method" && caps.error !== undefined
-          ? failureOf(caps.error)
+          ? failureOf(caps.error, locale())
           : null);
       return {
         page,

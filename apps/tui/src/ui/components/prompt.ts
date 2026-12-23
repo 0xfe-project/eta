@@ -5,6 +5,7 @@ import {
   Input,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import { decisionGuard } from "../decision-guard";
 
 export interface PromptOptions {
   label: () => string;
@@ -52,10 +53,12 @@ export class Prompt implements Part {
     const keys = getKeybindings();
     if (this.options.busy?.() !== undefined) {
       if (keys.matches(data, "tui.select.cancel")) this.options.onCancel();
+      else decisionGuard(this.look.tui).unheard(data);
       return;
     }
     if (this.options.masked && CURSOR_MOVES.some((m) => keys.matches(data, m)))
       return;
+    decisionGuard(this.look.tui).claim();
     this.input.handleInput(data);
     this.look.tui.requestRender();
   }

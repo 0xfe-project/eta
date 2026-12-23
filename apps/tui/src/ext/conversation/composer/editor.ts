@@ -4,6 +4,7 @@ import type {
   TuiMouseEvent,
   TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
+import type { AttachmentView } from "@eta/client-contracts";
 import type { TuiConfig } from "../../../config/types";
 import type { Styles } from "../../../ui/styles";
 import type { PasteRange } from "../contract";
@@ -15,21 +16,30 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import { areaRows } from "../../../ui/components/area";
+import { decisionGuard } from "../../../ui/decision-guard";
 import { matchesAction } from "../../../ui/keys";
 import { truncateToWidth } from "../../../ui/text-width";
-import { outgoing } from "./paste";
+import { folded, outgoing } from "./paste";
 import { CompletionProvider } from "./provider";
 
 export interface Written {
   text: string;
   pastes: ReadonlyMap<number, string>;
+  files: readonly AttachmentView[];
 }
 
 export interface Submitted {
   text: string;
   pastes: readonly PasteRange[];
   written: Written;
+  attachments: readonly string[];
   mode: "queue" | "steer";
+}
+
+export interface Returned {
+  text: string;
+  pastes: readonly PasteRange[];
+  files: readonly AttachmentView[];
 }
 
 export interface ComposerHost extends Omit<CompletionContext, "refresh"> {
@@ -40,6 +50,9 @@ export interface ComposerHost extends Omit<CompletionContext, "refresh"> {
   command: (line: string) => void;
   stop: () => void;
   panel: () => void;
+  recall: () => boolean;
+  dropFile: (file: AttachmentView) => void;
+  filesLine: (names: string) => string;
 }
 
 const MENU_ROWS = 8;
@@ -64,8 +77,10 @@ export class ComposerEditor extends Editor {
   private taken: Written & { counter: number } = {
     text: "",
     pastes: new Map(),
+    files: [],
     counter: 0,
   };
+  private files: readonly AttachmentView[] = [];
   private mode: "queue" | "steer" = "queue";
   private dismissed: string | undefined;
   private readonly kept = new Map<string, ReadonlyMap<number, string>>();
@@ -91,6 +106,10 @@ export class ComposerEditor extends Editor {
       this.walked(() => navigate(direction));
   }
 
+  get hasDraft(): boolean {
+    return this.getText() !== "" || this.files.length > 0;
+  }
+
   get capturesViewportInput(): boolean {
     return this.isShowingAutocomplete();
   }
@@ -101,6 +120,7 @@ export class ComposerEditor extends Editor {
   }
 
   override handleInput(data: string): void {
+    decisionGuard(this.tui).claim();
     this.fitMenu();
     const keys = this.host.keybindings();
     const menu = this.isShowingAutocomplete();
@@ -113,6 +133,7 @@ export class ComposerEditor extends Editor {
       }
       if (matchesAction(data, "panel.open", keys) && text === "")
         return this.host.panel();
+      if (this.takesBack(data)) return;
       if (this.wouldRecallOverDraft(data)) return;
     }
     if (getKeybindings().matches(data, "tui.input.submit")) {
@@ -134,6 +155,14 @@ export class ComposerEditor extends Editor {
   }
 
   override render(width: number): string[] {
+    const drawn = this.drawn(width);
+    if (this.files.length === 0) return drawn;
+    const names = this.files.map((file) => file.name).join(", ");
+    const line = truncateToWidth(this.host.filesLine(names), width);
+    return [this.styles.muted(line), ...drawn];
+  }
+
+  private drawn(width: number): string[] {
     const lines = super.render(width);
     if (this.isShowingAutocomplete()) return this.markedMenu(lines, width);
     if (this.getText() !== "" || lines.length < 3) return lines;
@@ -148,8 +177,31 @@ export class ComposerEditor extends Editor {
     return [lines[0]!, shown + pad, ...lines.slice(2)];
   }
 
+  restore(message: Returned): void {
+    const { text, pastes } = folded(
+      message.text,
+      message.pastes,
+      this.internal.pasteCounter,
+    );
+    const registry = new Map([...this.internal.pastes, ...pastes]);
+    const typed = this.getText();
+    if (text !== "") this.remember(text, pastes);
+    this.setText([text, typed].filter((part) => part !== "").join("\n"));
+    this.use(registry);
+    this.files = [...message.files, ...this.files];
+    if (text !== "" && typed === "") {
+      this.draftPastes = new Map();
+      this.internal.historyIndex = 0;
+    }
+  }
+
+  attach(files: readonly AttachmentView[]): void {
+    this.files = [...this.files, ...files];
+  }
+
   giveBack(sent: Written): boolean {
     this.remember(sent.text, sent.pastes);
+    this.files = [...sent.files, ...this.files];
     if (this.getText() !== "") return false;
     this.setText(sent.text);
     this.use(sent.pastes);
@@ -204,6 +256,22 @@ export class ComposerEditor extends Editor {
     return chosen != null && text.startsWith("/") && text !== chosen.value;
   }
 
+  private takesBack(data: string): boolean {
+    const keys = getKeybindings();
+    if (this.getText() !== "") return false;
+    const last = this.files.at(-1);
+    if (last === undefined)
+      return (
+        keys.matches(data, "tui.editor.cursorUp") &&
+        this.internal.historyIndex === -1 &&
+        this.host.recall()
+      );
+    if (!keys.matches(data, "tui.editor.deleteCharBackward")) return false;
+    this.files = this.files.slice(0, -1);
+    this.host.dropFile(last);
+    return true;
+  }
+
   private wouldRecallOverDraft(data: string): boolean {
     const { line, col } = this.getCursor();
     return (
@@ -220,13 +288,15 @@ export class ComposerEditor extends Editor {
     this.taken = {
       text: this.getText(),
       pastes: new Map(this.internal.pastes),
+      files: this.files,
       counter: this.internal.pasteCounter,
     };
   }
 
   private steer(): void {
     const text = this.getText().trim();
-    if (!this.host.replying() || text === "" || text.startsWith("/")) return;
+    const empty = text === "" && this.files.length === 0;
+    if (!this.host.replying() || empty || text.startsWith("/")) return;
     this.take("steer");
     this.internal.submitValue();
   }
@@ -235,14 +305,17 @@ export class ComposerEditor extends Editor {
     const { taken, mode } = this;
     this.internal.pastes = new Map(taken.pastes);
     this.internal.pasteCounter = taken.counter;
-    if (expanded === "") return;
+    if (expanded === "" && taken.files.length === 0) return;
     this.remember(taken.text, taken.pastes);
     if (expanded.startsWith("/")) return this.host.command(expanded);
     const { text, pastes } = outgoing(taken.text, taken.pastes);
+    const { files } = taken;
+    this.files = this.files.filter((file) => !files.includes(file));
     this.host.send({
       text,
       pastes,
-      written: { text: taken.text, pastes: taken.pastes },
+      written: { text: taken.text, pastes: taken.pastes, files },
+      attachments: files.map((file) => file.id),
       mode,
     });
   }

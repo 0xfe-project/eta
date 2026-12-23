@@ -132,6 +132,9 @@ export class Home implements View {
       command: (line) => void runCommandLine(line, registry, ctx),
       stop: () => {},
       panel: () => ctx.selectPinnedTab(),
+      recall: () => false,
+      dropFile: () => {},
+      filesLine: () => "",
     };
     this.editor = new CommandInput(ctx.tui, ctx.styles, host);
   }

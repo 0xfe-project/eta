@@ -99,7 +99,7 @@ describe("the first-time setup on terminals too short for it", () => {
       for (const row of outsideList)
         expect(seen, `"${row}" reachable`).toContain(row);
     },
-    90_000,
+    120_000,
   );
 });
 

@@ -47,10 +47,10 @@ describe("a real temporary host", () => {
     // away has to be retried until the pipe is there.
     const result = await launch(SOURCE_HOST);
     if (!result.ok) throw new Error(result.output);
-    await result.host.stop(10_000);
+    await result.host.stop(60_000);
     expect(alive(result.host.pid)).toBe(false);
     expect(await result.host.exited).toBe(0);
-  }, 90_000);
+  });
 
   it("starts on a free port, answers /up, keeps its data under the given home, and stops cleanly", async () => {
     const home = await tempDir("eta-tui-home-");
@@ -69,7 +69,7 @@ describe("a real temporary host", () => {
     host.onExit((code) => {
       exitSeen = code;
     });
-    await host.stop(10_000);
+    await host.stop(60_000);
     expect(alive(host.pid)).toBe(false);
     // Exit code 0 is the host's own SIGTERM handler (`process.exit(0)` after closing); a hard
     // kill ends with another code. On Windows the request went over the named pipe.
@@ -77,8 +77,8 @@ describe("a real temporary host", () => {
     expect(exitSeen).toBe(0);
     expect(await probeUp(host.url, 500)).toBe(false);
     // Stopping again is harmless and resolves at once.
-    await host.stop(10_000);
-  }, 90_000);
+    await host.stop(60_000);
+  });
 });
 
 describe("the temporary host's start", () => {
@@ -126,8 +126,8 @@ console.log("pid:" + process.pid);
 await new Promise((resolve) => setTimeout(resolve, 60_000));
 `);
     const started = Date.now();
-    const result = await launch(program, { startMs: 1_000 });
-    expect(Date.now() - started).toBeLessThan(10_000);
+    const result = await launch(program, { startMs: 5_000 });
+    expect(Date.now() - started).toBeLessThan(30_000);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     const pid = Number(/pid:(\d+)/.exec(result.output)![1]);

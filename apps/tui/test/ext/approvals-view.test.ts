@@ -2,7 +2,7 @@ import type { LayerHarness } from "../ext-support/layer-ctx";
 import { describe, expect, it } from "vitest";
 import approvals from "../../src/ext/approvals";
 import { layerHarness, refused, target } from "../ext-support/layer-ctx";
-import { KEYS } from "../ui-support/render";
+import { KEYS, realDelay } from "../ui-support/render";
 
 const command = approvals.commands![0]!;
 
@@ -44,6 +44,22 @@ describe("/approvals left while a tool is being saved", () => {
     ]);
     expect(h.text()).not.toContain("the list is locked");
     expect(h.text()).toContain("alpha");
+  });
+
+  it("tells a refusal of a removal that arrives after Esc", async () => {
+    const h = layerHarness({
+      state: {
+        targets: { inbox: target({ approvals: { tools: ["alpha"] } }) },
+      },
+    });
+    await h.open(command);
+    await realDelay(700);
+    await h.press("d", KEYS.escape);
+    expect(h.closed()).toBe(1);
+    await h.calls[0]!.fail(refused("the list is locked"));
+    expect(h.errors).toEqual([
+      "The list of tools was not saved: the list is locked",
+    ]);
   });
 
   it("tells a refusal that arrives after the layer closed", async () => {

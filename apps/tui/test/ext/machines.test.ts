@@ -14,7 +14,9 @@ import { observeHost } from "../ext-support/host-observer";
 import { recordCalls, squash } from "../ext-support/record-calls";
 import { renderWithHost } from "../ext-support/render-with-host";
 import { baseUrl } from "../support/host";
-import { KEYS } from "../ui-support/render";
+import { KEYS, realDelay } from "../ui-support/render";
+
+const read = () => realDelay(700);
 
 const FINGERPRINT = "ab".repeat(32);
 const WRONG_FINGERPRINT = "cd".repeat(32);
@@ -230,6 +232,7 @@ describe("/machines", () => {
       calls.filter((call) => call.op === "machines.removePreview"),
     ).toHaveLength(1);
     expect(calls.filter((call) => call.op === "machines.remove")).toEqual([]);
+    await read();
     await r.press(KEYS.enter);
     await host.until(() => machine(host, "laptop") === undefined);
     await r.waitForGone("Remove laptop?");

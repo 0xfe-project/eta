@@ -6,8 +6,10 @@ import type { RenderedApp } from "../ui-support/app";
 import { describe, expect, it } from "vitest";
 import { screenShows } from "../conversation/view-host-world";
 import { until } from "../support/temp";
-import { KEYS, plain } from "../ui-support/render";
+import { KEYS, plain, realDelay } from "../ui-support/render";
 import { askedStarting, enter, manageWorld } from "./world";
+
+const READ_MS = 650;
 
 async function group() {
   const world = await manageWorld();
@@ -55,6 +57,7 @@ describe("/invite without a name", () => {
     expect(lines).not.toMatch(/\bAda\b/);
     expect(lines).not.toMatch(/\bBen\b/);
     await r.press(KEYS.down);
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await until(
       () =>
@@ -72,7 +75,7 @@ describe("/invite without a name", () => {
         args: { conversationId: w.chat.id, agentId: w.dora.id },
       },
     ]);
-  }, 60_000);
+  });
 
   it("keeps the host's refusal on the layer", async () => {
     const w = await group();
@@ -81,9 +84,10 @@ describe("/invite without a name", () => {
     w.failOn("conversations.invite", "the host is busy");
     await enter(r, "/invite");
     await screenShows(r, "Invite to Release notes");
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await screenShows(r, "the host is busy");
-  }, 60_000);
+  });
 });
 
 describe("/remove without a name", () => {
@@ -98,6 +102,7 @@ describe("/remove without a name", () => {
     expect(lines).toContain("Ben");
     expect(lines).not.toContain("Cleo");
     await r.press(KEYS.down);
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await until(
       () =>
@@ -108,7 +113,7 @@ describe("/remove without a name", () => {
       "Ben gone",
     );
     await screenShows(r, "Removed Ben from Release notes");
-  }, 60_000);
+  });
 });
 
 describe("/steward without an argument", () => {
@@ -137,7 +142,7 @@ describe("/steward without an argument", () => {
       "No steward",
       "↑↓ move · Enter choose · Esc close",
     ]);
-  }, 60_000);
+  });
 
   it("marks the group's steward as current, and makes the one chosen steward", async () => {
     const w = await group();
@@ -152,6 +157,7 @@ describe("/steward without an argument", () => {
     expect(lineWith(r, "Ben")).toContain("(current)");
     expect(lineWith(r, "Ada")).not.toContain("(current)");
     // Ada is the first line.
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await until(
       async () => (await w.infoOf(w.chat.id)).stewardId === w.ada.id,
@@ -165,7 +171,7 @@ describe("/steward without an argument", () => {
         args: { conversationId: w.chat.id, agentId: w.ada.id },
       },
     ]);
-  }, 60_000);
+  });
 
   it("marks no steward as current, and makes a member steward again", async () => {
     const w = await group();
@@ -180,6 +186,7 @@ describe("/steward without an argument", () => {
     expect(lineWith(r, "No steward")).toContain("(current)");
     expect(lineWith(r, "Ada")).not.toContain("(current)");
     await r.press(KEYS.down);
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await screenShows(r, "Ben is the steward of Release notes now");
     await until(
@@ -193,7 +200,7 @@ describe("/steward without an argument", () => {
         args: { conversationId: w.chat.id, agentId: w.ben.id },
       },
     ]);
-  }, 60_000);
+  });
 
   it("sets no steward from the last line", async () => {
     const w = await group();
@@ -202,6 +209,7 @@ describe("/steward without an argument", () => {
     await enter(r, "/steward");
     await screenShows(r, "Steward of Release notes");
     for (let i = 0; i < 2; i += 1) await r.press(KEYS.down);
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await screenShows(r, "Release notes has no steward now");
     await until(
@@ -215,5 +223,5 @@ describe("/steward without an argument", () => {
         args: { conversationId: w.chat.id, agentId: null },
       },
     ]);
-  }, 60_000);
+  });
 });

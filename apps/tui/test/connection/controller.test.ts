@@ -239,7 +239,7 @@ describe("start", () => {
     await made.controller.stop();
     expect(phaseOf(made)).toEqual({ name: "stopped" });
     expect(await probeUp(phase.url, 500)).toBe(false);
-  }, 90_000);
+  });
 });
 
 describe("tokens", () => {

@@ -1,5 +1,6 @@
 /** The input box of the conversation view: its keys, pastes, history, drafts and menu. */
 import { describe, expect, it, onTestFinished } from "vitest";
+import { WireError } from "../../src/connection/wire";
 import { applyKeybindings } from "../../src/ui/keys";
 import { testConfig } from "../ui-support/config";
 import { KEYS } from "../ui-support/render";
@@ -185,7 +186,7 @@ describe("the input box", () => {
     });
     await p.press(KEYS.paste(lines(12)));
     await p.press(KEYS.enter);
-    fail(new Error("offline"));
+    fail(new WireError("server", "offline"));
     await p.settle();
     expect(p.text()).toContain("[paste #1 +12 lines]");
     expect(p.notices).toContain("offline");
@@ -215,7 +216,7 @@ describe("the input box", () => {
     await typed(p, "second");
     await p.press(KEYS.enter);
     await typed(p, "newer");
-    failFirst(new Error("offline"));
+    failFirst(new WireError("server", "offline"));
     await p.settle();
     expect(p.text()).toContain("newer");
     expect(p.notices.join("\n")).toMatch(/history/i);
@@ -429,7 +430,7 @@ describe("a failed send after the view is gone", () => {
     await p.press(KEYS.enter);
     p.view.setVisible?.(false);
     p.view.dispose();
-    fail(new Error("offline"));
+    fail(new WireError("server", "offline"));
     const { default: extension } = await import("../../src/ext/conversation");
     const kind = extension.views![0]!;
     if (!("create" in kind)) throw new Error("not a pi view");

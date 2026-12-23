@@ -5,7 +5,14 @@ export interface Anchor {
   place?: { width: number; chars: number; sample: string; blanks: number };
 }
 
+export interface FindTarget {
+  messageId: string;
+  seq: number;
+  needle: string;
+}
+
 export interface TranscriptUi {
+  find?: FindTarget | undefined;
   anchor: Anchor | undefined;
   expanded: ReadonlySet<string>;
   expandAll: boolean;

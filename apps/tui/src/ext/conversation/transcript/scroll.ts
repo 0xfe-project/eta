@@ -32,6 +32,11 @@ export class TranscriptScroll extends ScrollView {
     this.restoring = anchor;
   }
 
+  reveal(anchor: Anchor): void {
+    this.restoring = anchor;
+    this.hooks.redraw();
+  }
+
   get anchor(): Anchor | undefined {
     if (this.restoring !== undefined) return this.restoring;
     return this.isFollowingEnd ? undefined : this.reading();

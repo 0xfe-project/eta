@@ -7,6 +7,7 @@ import { matchesKey } from "@earendil-works/pi-tui";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
 import { Prompt } from "../../ui/components/prompt";
+import { decisionGuard } from "../../ui/decision-guard";
 import { createHostCall } from "../kit/host-call";
 import { KIND_KEYS, STATUS_KEYS } from "./facts";
 import { machinesMessages } from "./messages";
@@ -71,6 +72,7 @@ export function detailScreen(
       (result) => {
         if (previewCall !== asked) return;
         preview = result;
+        decisionGuard(ctx.tui).appeared();
         redraw();
       },
     );
@@ -225,7 +227,8 @@ export function detailScreen(
         else if (
           matchesKey(data, "enter") &&
           !removal.busy &&
-          preview !== undefined
+          preview !== undefined &&
+          decisionGuard(ctx.tui).takes()
         )
           remove(machine);
       } else if (escape) options.onBack();

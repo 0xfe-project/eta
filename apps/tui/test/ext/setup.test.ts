@@ -99,7 +99,7 @@ describe("the first-time setup opening by itself", () => {
     await r.settle(2_000);
     expect(r.screen()).not.toContain(TITLE);
     await r.close();
-  }, 90_000);
+  });
 
   it("starts on the second step when a model is usable, and creates the ticked cards' agents with the first usable model", async () => {
     // A `defaultModel` left in config.json from before is ignored: it neither stops the host nor
@@ -144,7 +144,7 @@ describe("the first-time setup opening by itself", () => {
       ["Thinker", "Thinker", "local:m1"],
     ]);
     await r.close();
-  }, 60_000);
+  });
 
   it("does not open when there are both a usable model and an agent; /setup opens it, and a card with an agent is marked and skipped", async () => {
     const dataDir = await dataDirWith({ providers: [LOCAL] });
@@ -186,7 +186,7 @@ describe("the first-time setup opening by itself", () => {
     // The model last used: the TUI remembers none, so it is the newest eta agent's.
     expect(grouped.Thinker?.[0]?.model).toBe("local:m2");
     await r.close();
-  }, 60_000);
+  });
 
   it("stops at a card the host refuses, says why, skips the created ones on a retry, and finishes without that card", async () => {
     // A card whose name is a space: the host refuses an agent without a name. Card files come
@@ -236,7 +236,7 @@ describe("the first-time setup opening by itself", () => {
       [...BUILTIN, "zed"].sort(),
     );
     await r.close();
-  }, 60_000);
+  });
 });
 
 describe("readSetupFacts on a connection that has been open a while", () => {
@@ -276,7 +276,7 @@ describe("the first-time setup: when it opens", () => {
     expect(r.screen()).toContain(STEP_ONE);
     expect(r.screen()).toContain("Usable models: 0");
     await r.close();
-  }, 60_000);
+  });
 
   it("checks again on connecting to another host address in the same process", async () => {
     const r = await renderWithHost({ extensions: [createSetupExtension()] });
@@ -296,7 +296,7 @@ describe("the first-time setup: when it opens", () => {
     );
     await r.waitFor(TITLE, 15_000);
     await r.close();
-  }, 90_000);
+  });
 });
 
 describe("the first-time setup on a host with the model gateway", () => {
@@ -383,5 +383,5 @@ describe("the first-time setup under keys that come in one read", () => {
       ),
     ).toEqual({ Thinker: 1, Insighter: 1, Executor: 1, Artist: 1 });
     await r.close();
-  }, 60_000);
+  });
 });

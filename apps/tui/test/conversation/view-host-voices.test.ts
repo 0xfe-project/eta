@@ -63,7 +63,7 @@ describe("a chat platform's message", () => {
     expect(screen).toContain("  ship it today?");
     expect(screen).toContain("  second line");
     expect(screen).not.toContain("account My bot");
-  }, 60_000);
+  });
 });
 
 describe("a file an agent sends", () => {
@@ -95,5 +95,5 @@ describe("a file an agent sends", () => {
     const r = await world.showConversation(group.id);
     await screenShows(r, "sent it");
     expect(plain(r)).toContain("[file] chart.txt · 2 KB");
-  }, 60_000);
+  });
 });

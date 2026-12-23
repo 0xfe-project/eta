@@ -10,6 +10,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import { decisionGuard } from "../decision-guard";
 import { oneLine } from "../text-width";
 import { keptIndex } from "./selection";
 
@@ -97,7 +98,11 @@ export class List implements Part {
   handleInput(data: string): boolean {
     const keys = getKeybindings();
     const items = this.options.items();
-    this.resolve(items);
+    const swapped = this.resolve(items);
+    if (swapped && keys.matches(data, "tui.select.confirm")) {
+      decisionGuard(this.look.tui).decline();
+      return true;
+    }
     const last = items.length - 1;
     if (keys.matches(data, "tui.select.up"))
       this.select(items, this.index > 0 ? this.index - 1 : last, -1);
@@ -112,6 +117,7 @@ export class List implements Part {
     else if (this.options.numbered && /^[1-9]$/.test(data))
       this.pickNumber(items, Number(data));
     else return false;
+    decisionGuard(this.look.tui).claim();
     this.look.tui.requestRender();
     return true;
   }
@@ -183,7 +189,7 @@ export class List implements Part {
     return count <= this.rows ? count : Math.max(1, this.rows - 1);
   }
 
-  private resolve(items: readonly ListItem[]): void {
+  private resolve(items: readonly ListItem[]): boolean {
     const keys = items.map(keyOfItem);
     const initial = this.options.initialKey;
     const wanted = this.options.cursor
@@ -193,7 +199,12 @@ export class List implements Part {
         : this.selected;
     const kept = keptIndex(keys, wanted, this.index);
     this.index = this.selectable(items, kept, 1) ?? 0;
+    const before = this.selected;
     this.selected = keys[this.index];
+    const swapped =
+      !this.options.cursor && before !== undefined && before !== this.selected;
+    if (swapped) decisionGuard(this.look.tui).appeared();
+    return swapped;
   }
 
   private selectable(

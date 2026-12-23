@@ -310,8 +310,8 @@ describe("reply status line", () => {
   it("names who is replying and the keys that stop and steer, muted, right above the input", async () => {
     const { r } = await show(replying("working"));
     const lines = frameLines(r);
-    const status = lines.indexOf(
-      "Ada is replying · escape to stop · tab to steer",
+    const status = lines.findIndex((line) =>
+      /^Ada is replying \S.* · escape to stop · tab to steer$/.test(line),
     );
     const input = lines.findIndex((line) => line.startsWith(COMPOSER_HINT));
     expect(status).toBeGreaterThan(-1);
@@ -321,13 +321,13 @@ describe("reply status line", () => {
     expect(r.lastFrame().split("\n")[status]).toContain("\u001B[90m");
   });
 
-  it.each(["waiting_for_input", "stopping"] as const)(
-    "shows while the reply is %s",
-    async (status) => {
-      const { r } = await show(replying(status));
-      expect(plain(r)).toContain("Ada is replying");
-    },
-  );
+  it.each([
+    ["waiting_for_input", "Ada waits for your answer"],
+    ["stopping", "Ada is stopping"],
+  ] as const)("says so while the reply is %s", async (status, words) => {
+    const { r } = await show(replying(status));
+    expect(plain(r)).toContain(words);
+  });
 
   it.each(["queued", "done", "stopped", "failed"] as const)(
     "takes no row while the reply is %s",

@@ -46,7 +46,7 @@ describe("conversation tabs of the same name", () => {
     await ask("update", { conversationId: second.id, name: "other" });
     await screenShows(r, bar("1:demo  2:other"));
     expect(tabBar(r)).not.toContain("(");
-  }, 60_000);
+  });
 
   it("goes by id for a conversation without a steward", async () => {
     const { r, second, ask } = await twoNamedAlike();
@@ -55,5 +55,5 @@ describe("conversation tabs of the same name", () => {
       r,
       bar(`1:demo (Ada)  2:demo (${second.id.slice(0, 6)})`),
     );
-  }, 60_000);
+  });
 });

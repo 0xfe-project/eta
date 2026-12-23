@@ -3,6 +3,7 @@ import type { Part } from "../../ui/components/layer-view";
 import { LayerView } from "../../ui/components/layer-view";
 import { Lines } from "../../ui/components/lines";
 import { Spinner } from "../../ui/components/spinner";
+import { decisionGuard } from "../../ui/decision-guard";
 
 export interface Screen {
   title: () => string;
@@ -50,6 +51,7 @@ export function screenLayer(ctx: ShellContext): Screens {
     show: (screen) => {
       current.leave?.();
       current = screen;
+      decisionGuard(ctx.tui).stepped();
       view.rewind();
       view.redraw();
     },

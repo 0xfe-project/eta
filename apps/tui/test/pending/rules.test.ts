@@ -10,7 +10,6 @@ import {
   actionKey,
   commentArgs,
   itemActions,
-  liveFacts,
   needsAsking,
   wakeSummary,
 } from "../../src/ext/pending/rules";
@@ -45,10 +44,10 @@ const asTask = (status: BoardTaskStatus, extra?: Partial<BoardTaskView>) =>
   ({ kind: "task", task: task(status, extra) }) as const;
 
 describe("what can be done with a waiting item", () => {
-  it("is each choice of a question and then declining it", () => {
+  it("is each choice of a question, a typed answer and then declining it", () => {
     expect(
       keys({ kind: "question", interaction: question(["x", "y"]) }),
-    ).toEqual(["option:0", "option:1", "decline"]);
+    ).toEqual(["option:0", "option:1", "text:freeform", "decline"]);
   });
 
   it("is a text answer and declining when a question has no choices", () => {
@@ -79,6 +78,28 @@ describe("what can be done with a waiting item", () => {
     expect(
       keys(asTask("todo", { subtasks: { done: 0, total: 1 } }), "read"),
     ).toEqual(["text:comment", "text:note"]);
+  });
+
+  it.each(["queued", "starting", "running"] as const)(
+    "can interrupt a task whose run is %s",
+    (runStatus) => {
+      expect(keys(asTask("in_review", { runStatus }))).toContain("interrupt");
+      expect(keys(asTask("in_review", { runStatus }))).not.toContain("rerun");
+    },
+  );
+
+  it.each(["completed", "failed", "interrupted"] as const)(
+    "can rerun a task whose run is %s",
+    (runStatus) => {
+      expect(keys(asTask("blocked", { runStatus }))).toContain("rerun");
+      expect(keys(asTask("blocked", { runStatus }))).not.toContain("interrupt");
+    },
+  );
+
+  it("offers neither for a task that never ran", () => {
+    expect(keys(asTask("in_review", { runStatus: null }))).not.toContain(
+      "rerun",
+    );
   });
 
   it("offers every status but the current one, then back, while picking one", () => {
@@ -201,34 +222,5 @@ describe("a comment", () => {
       kind: "quiet",
       message: key,
     });
-  });
-});
-
-describe("whether an item still waits", () => {
-  const state = (inbox: InteractionView[], tasks: BoardTaskView[]) => ({
-    targets: {
-      inbox: { sections: { list: inbox }, revisions: {}, version: 1 },
-      tasks: { sections: { list: tasks }, revisions: {}, version: 1 },
-    },
-  });
-
-  it("is so for a pending question only", () => {
-    const ref = { kind: "question", id: "q" } as const;
-    expect(liveFacts(state([question([])], []), ref, "pending")).toBeDefined();
-    expect(
-      liveFacts(
-        state([{ ...question([]), status: "answered" }], []),
-        ref,
-        "pending",
-      ),
-    ).toBeUndefined();
-  });
-
-  it("is so for any listed task when it is only read", () => {
-    const ref = { kind: "task", id: "t" } as const;
-    const listed = state([], [task("todo")]);
-    expect(liveFacts(listed, ref, "read")).toBeDefined();
-    expect(liveFacts(listed, ref, "pending")).toBeUndefined();
-    expect(liveFacts(state([], []), ref, "read")).toBeUndefined();
   });
 });

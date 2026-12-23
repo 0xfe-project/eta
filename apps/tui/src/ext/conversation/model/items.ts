@@ -1,6 +1,7 @@
 import type {
   AgentMessage,
   AgentView,
+  CaptainOutcomeData,
   ConversationKind,
   LogBlock,
   MemberView,
@@ -26,6 +27,7 @@ import { translatorFor } from "../../../i18n/messages";
 import { feedMessages } from "../feed/messages";
 import { attachmentsOf } from "./attachments";
 import { pasteBlocksOf } from "./paste-blocks";
+import { retryTarget } from "./retry";
 import { foldSteps } from "./steps";
 import { RUNNING_STATUSES } from "./timeline";
 import { voiceOf } from "./voices";
@@ -73,6 +75,46 @@ type Texts = Translate<keyof (typeof feedMessages)["en"]>;
 interface Context {
   input: ItemsInput;
   t: Texts;
+  decisions: Decisions;
+  retryId: string | undefined;
+}
+
+interface Decisions {
+  drafts: ReadonlyMap<string, "confirmed" | "confirmedTimeout">;
+  proposals: ReadonlyMap<string, string>;
+}
+
+const PROPOSAL_TEXT = {
+  create_group: "proposedGroup",
+  create_agent: "proposedAgent",
+  create_routine: "proposedRoutine",
+} as const;
+
+const PROPOSAL_STATE = {
+  applied: "stateConfirmed",
+  approved: "stateConfirmed",
+  rejected: "stateDiscarded",
+  failed: "stateFailed",
+} as const;
+
+function decisionsIn(rows: readonly MessageView[]): Decisions {
+  const drafts = new Map<string, "confirmed" | "confirmedTimeout">();
+  const proposals = new Map<string, string>();
+  for (const row of rows) {
+    const { event, draftId, outcome, decidedBy, captainOutcome } = row.data;
+    if (
+      (event === "task_draft_decided" || event === "routine_draft_decided") &&
+      typeof draftId === "string" &&
+      outcome === "created"
+    )
+      drafts.set(
+        draftId,
+        decidedBy === "timeout" ? "confirmedTimeout" : "confirmed",
+      );
+    const ended = captainOutcome as CaptainOutcomeData | null | undefined;
+    if (ended) proposals.set(ended.operationId, ended.status);
+  }
+  return { drafts, proposals };
 }
 
 /** What an agent is called; one the list does not have is the start of its id. */
@@ -100,6 +142,8 @@ export function transcriptItems(input: ItemsInput): TranscriptItem[] {
   const context: Context = {
     input,
     t: translatorFor(feedMessages, input.locale),
+    decisions: decisionsIn(input.rows),
+    retryId: retryTarget(input.rows)?.id,
   };
   const { rows, additions } = indexInserts(input.rows);
   return rows.flatMap((row) => {
@@ -210,19 +254,72 @@ function isHidden(row: MessageView): boolean {
   );
 }
 
+function inState(
+  context: Context,
+  line: string,
+  state: keyof (typeof feedMessages)["en"],
+): string {
+  return context.t("decisionState", { line, state: context.t(state) });
+}
+
+function waiting(context: Context, line: string): string {
+  const key = context.input.reviewKey;
+  return context.t("decisionState", {
+    line,
+    state:
+      key === undefined
+        ? context.t("stateWaiting")
+        : context.t("stateWaitingKey", { key }),
+  });
+}
+
+function cardText(context: Context, row: MessageView, line: string): string {
+  const decided = context.decisions.drafts.get(row.id);
+  return decided === undefined
+    ? line
+    : inState(
+        context,
+        line,
+        decided === "confirmed" ? "stateConfirmed" : "stateConfirmedTimeout",
+      );
+}
+
+function proposalText(context: Context, row: MessageView): string | undefined {
+  const proposal = captainProposalOf<{ name?: unknown }>(row);
+  if (proposal === undefined) return undefined;
+  const kind = proposal.kind as keyof typeof PROPOSAL_TEXT;
+  const name = proposal.proposal.name;
+  if (!(kind in PROPOSAL_TEXT) || typeof name !== "string") return undefined;
+  const line = context.t(PROPOSAL_TEXT[kind], { name });
+  const status = context.decisions.proposals.get(proposal.operationId);
+  return status !== undefined && status in PROPOSAL_STATE
+    ? inState(
+        context,
+        line,
+        PROPOSAL_STATE[status as keyof typeof PROPOSAL_STATE],
+      )
+    : waiting(context, line);
+}
+
 function rowItems(context: Context, row: MessageView): TranscriptItem[] {
   if (isHidden(row)) return [];
   switch (row.kind) {
     case "system":
-      return [notice(row.id, systemText(context, row))];
+      return [
+        notice(row.id, proposalText(context, row) ?? systemText(context, row)),
+      ];
     case "task_draft":
       return [notice(row.id, taskDraftText(context, row))];
     case "task_card":
-      return [notice(row.id, taskCardText(context, row))];
+      return [
+        notice(row.id, cardText(context, row, taskCardText(context, row))),
+      ];
     case "routine_draft":
       return [notice(row.id, routineDraftText(context, row))];
     case "routine_card":
-      return [notice(row.id, routineCardText(context, row))];
+      return [
+        notice(row.id, cardText(context, row, routineCardText(context, row))),
+      ];
     case "message":
     case "mention":
       if (row.author === "user") return userItems(context, row);
@@ -311,7 +408,8 @@ function foldedBody(context: Context, row: MessageView): TranscriptItem[] {
 function replyBody(context: Context, row: MessageView): TranscriptItem[] {
   const { t } = context;
   if (row.status === "queued") return [notice(`${row.id}:queued`, t("queued"))];
-  if (!RUNNING_STATUSES.has(row.status)) return finishedItems(row);
+  if (!RUNNING_STATUSES.has(row.status))
+    return finishedItems(row, context.retryId);
   const session = sessionOf(context.input, row);
   const live =
     session?.rows === undefined ? undefined : liveItems(row, session);
@@ -339,7 +437,7 @@ function replyBody(context: Context, row: MessageView): TranscriptItem[] {
 }
 
 function sessionOf(
-  input: ItemsInput,
+  input: Pick<ItemsInput, "members" | "sessions">,
   row: MessageView,
 ): SessionLive | undefined {
   const sessionId = input.members.find(
@@ -350,7 +448,18 @@ function sessionOf(
     : input.sessions.get(sessionId);
 }
 
-function finishedItems(row: MessageView): TranscriptItem[] {
+export function liveStepsOf(
+  input: Pick<ItemsInput, "members" | "sessions">,
+  row: MessageView,
+): TranscriptItem[] {
+  const session = sessionOf(input, row);
+  return session?.rows === undefined ? [] : liveItems(row, session);
+}
+
+function finishedItems(
+  row: MessageView,
+  retryId: string | undefined,
+): TranscriptItem[] {
   // What it thought, said and did on the way, in the order the run showed it. Where it took a steer
   // is not drawn: the words are the user's row, drawn in the message whose turn they joined.
   const items = savedSteps(row)
@@ -381,6 +490,7 @@ function finishedItems(row: MessageView): TranscriptItem[] {
   const attachments = attachmentsOf(row.data);
   if (attachments.length > 0)
     items.push({ kind: "files", key: `${row.id}:files`, attachments });
+  const offered = row.id === retryId ? { retry: true } : {};
   if (row.status === "stopped")
     items.push({
       kind: "outcome",
@@ -389,6 +499,7 @@ function finishedItems(row: MessageView): TranscriptItem[] {
       // Why it was stopped without its run, when it was (`stop_unanswered`, `link_lost`, …).
       code: typeof row.data.code === "string" ? row.data.code : undefined,
       text: typeof row.data.stopError === "string" ? row.data.stopError : "",
+      ...offered,
     });
   else if (row.status === "failed")
     items.push({
@@ -397,6 +508,7 @@ function finishedItems(row: MessageView): TranscriptItem[] {
       outcome: "failed",
       code: typeof row.data.code === "string" ? row.data.code : undefined,
       text: row.text,
+      ...offered,
     });
   return items;
 }
@@ -497,15 +609,20 @@ function systemText(context: Context, row: MessageView): string {
 
 function taskDraftText(context: Context, row: MessageView): string {
   const title = typeof row.data.title === "string" ? row.data.title : "";
-  // Discarded by the user, it waits for nothing. A draft that does not say (an older one) starts
-  // when confirmed, as they all did.
-  return context.t(
-    row.data.discarded === true
-      ? "taskDraftDiscarded"
-      : row.data.status === "backlog"
-        ? "taskDraftBacklog"
-        : "taskDraft",
-    { title },
+  if (row.data.discarded === true)
+    return row.data.autoHandled === "timeout"
+      ? inState(
+          context,
+          context.t("taskDraft", { title }),
+          "stateDiscardedTimeout",
+        )
+      : context.t("taskDraftDiscarded", { title });
+  return waiting(
+    context,
+    context.t(
+      row.data.status === "backlog" ? "taskDraftBacklog" : "taskDraft",
+      { title },
+    ),
   );
 }
 
@@ -518,10 +635,10 @@ function routineName(context: Context, row: MessageView): string {
 }
 
 function routineDraftText(context: Context, row: MessageView): string {
-  return context.t(
-    row.data.discarded === true ? "routineDraftDiscarded" : "routineDraft",
-    { name: routineName(context, row) },
-  );
+  const name = routineName(context, row);
+  return row.data.discarded === true
+    ? context.t("routineDraftDiscarded", { name })
+    : waiting(context, context.t("routineDraft", { name }));
 }
 
 function routineCardText(context: Context, row: MessageView): string {

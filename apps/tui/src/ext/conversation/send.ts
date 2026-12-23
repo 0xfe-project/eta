@@ -13,6 +13,7 @@ export interface OutgoingMessage {
   /** Agent ids. */
   mentions: readonly string[];
   mode: "queue" | "steer";
+  attachments?: readonly string[];
 }
 
 /**
@@ -30,6 +31,9 @@ export async function sendMessage(
     mentions: message.mentions,
     mode: message.mode,
     ...(message.pastes.length > 0 ? { blocks: message.pastes } : {}),
+    ...(message.attachments?.length
+      ? { attachments: message.attachments }
+      : {}),
     clientId: crypto.randomUUID(),
   });
   if (result.nobody)

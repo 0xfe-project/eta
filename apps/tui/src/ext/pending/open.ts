@@ -1,13 +1,13 @@
 import type { LayerHandle, ShellContext } from "../../extensions/types";
 import type { ItemContentOptions } from "./item-content";
-import type { ItemRef, PendingItem } from "./model";
+import type { ItemRef } from "./queue";
 import type { ItemMode } from "./rules";
 import { LayerView } from "../../ui/components/layer-view";
 import { CONVERSATION_VIEW } from "../conversation/kind";
 import { createItemContent } from "./item-content";
 import { pendingMessages } from "./messages";
-import { pendingItems } from "./model";
 import { panelView } from "./panel";
+import { pendingQueue } from "./queue";
 import { reviewView } from "./review";
 import { taskListView } from "./task-list";
 
@@ -24,7 +24,7 @@ export function openPanel(ctx: ShellContext): void {
 }
 
 export function openReview(ctx: ShellContext): void {
-  const first = pendingItems(ctx.wire.store.getState())[0];
+  const first = pendingQueue(ctx.wire.store.getState())[0];
   if (first === undefined) {
     ctx.notify(ctx.messages(pendingMessages)("nothingWaiting"), "info");
     return;
@@ -55,7 +55,10 @@ export function openItemLayer(
     const options: ItemContentOptions = {
       item,
       mode,
-      onFinished: handle.close,
+      onFinished: (reason) => {
+        handle.close();
+        if (reason !== undefined) ctx.notify(reason, "info");
+      },
       onLeave: handle.close,
       onOpenConversation: (id) => goToConversation(ctx, [handle, ...below], id),
     };
@@ -66,8 +69,3 @@ export function openItemLayer(
     return view;
   });
 }
-
-export const refOf = (item: PendingItem): ItemRef => ({
-  kind: item.kind,
-  id: item.kind === "question" ? item.interaction.id : item.task.id,
-});

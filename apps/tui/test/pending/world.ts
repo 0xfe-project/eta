@@ -7,6 +7,7 @@
  * The interface's wire writes down every call, and a test can hold a call or a subscription back,
  * or make a call fail, to see the interface between asking and hearing back.
  */
+import type { HostOptions } from "@eta/app/src/host";
 import type {
   AgentView,
   BoardTaskDetail,
@@ -32,7 +33,7 @@ import { baseUrl, testHost } from "../support/host";
 import { tempDir, until } from "../support/temp";
 import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
-import { waitingForFrames } from "../ui-support/frame";
+import { afterReading, waitingForFrames } from "../ui-support/frame";
 import { flush, plain } from "../ui-support/render";
 
 const cleanups: (() => void)[] = [];
@@ -140,7 +141,7 @@ function testWire(wire: Wire): TestWire {
   };
 }
 
-export async function pendingWorld() {
+export async function pendingWorld(overrides: Partial<HostOptions> = {}) {
   const behaviours = new Map<string, Behaviour>();
   const { models, requests } = scriptedModels((request) => {
     const behaviour = behaviours.get(request.agent ?? "");
@@ -149,7 +150,11 @@ export async function pendingWorld() {
   // Task runs start a shell, which is not there on every machine these tests run on; the board
   // is what is tested, so a confirmed task waits where the test moves it.
   const host = await testHost({
-    overrides: { models: models as never, tasks: { runs: false } },
+    overrides: {
+      models: models as never,
+      tasks: { runs: false },
+      ...overrides,
+    },
   });
   const raw = new Wire({ url: wireUrl(baseUrl(host)) });
   cleanups.push(() => raw.close());
@@ -339,7 +344,7 @@ export async function pendingWorld() {
       config: options.config ?? testConfig(),
     });
     cleanups.push(() => r.unmount());
-    return waitingForFrames(r);
+    return afterReading(waitingForFrames(r));
   };
   const showConversations = (
     ids: string[],

@@ -27,6 +27,7 @@ const TEST_KEYBINDINGS: Record<ActionName, KeyBinding[]> = {
   "tabs.goTo9": bind("9", { alt: true }),
   "panel.open": bind("left"),
   "review.open": bind("r", { ctrl: true }),
+  "palette.open": bind("p", { ctrl: true }),
   "tabs.close": bind("w", { ctrl: true }),
   "reply.stop": bind("escape"),
   "app.quit": bind("c", { ctrl: true }),

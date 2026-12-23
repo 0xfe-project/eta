@@ -25,6 +25,7 @@ const keybindings: Record<ActionName, KeyBinding[]> = {
   ...goToTab,
   "panel.open": key("left"),
   "review.open": key("r", { alt: true }),
+  "palette.open": key("p", { ctrl: true }),
   "tabs.close": key("w", { alt: true }),
   "reply.stop": key("escape"),
   "app.quit": key("c", { ctrl: true }),

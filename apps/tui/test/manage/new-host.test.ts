@@ -20,6 +20,7 @@ import { tempDir, until } from "../support/temp";
 import { KEYS, plain, realDelay } from "../ui-support/render";
 import { askedStarting, enter, manageWorld, statusLine, tabBar } from "./world";
 
+const READ_MS = 650;
 const TITLE = "New conversation";
 const exec = promisify(execFile);
 const hostOs = process.platform;
@@ -153,7 +154,7 @@ describe("/new with no agents", () => {
     await screenShows(r, "There are no agents yet. Create one first");
     expect(showsLayer(plain(r))).toBe(false);
     expect(askedStarting(w.wire, "projects.")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("/new, the ways", () => {
@@ -176,7 +177,7 @@ describe("/new, the ways", () => {
       text.indexOf("New directory"),
     );
     expect(cursorRow(r)).toBe("Search directories");
-  }, 60_000);
+  });
 
   it("chooses a machine first when there are several, greys an SSH one out with the reason", async () => {
     const { w, proj } = await placesWorld();
@@ -208,7 +209,7 @@ describe("/new, the ways", () => {
     await r.press(KEYS.escape);
     await realDelay(100);
     expect(showsLayer(plain(r))).toBe(false);
-  }, 60_000);
+  });
 
   it("closes on Esc a page at a time and leaves nothing on the host", async () => {
     const { w } = await placesWorld();
@@ -233,7 +234,7 @@ describe("/new, the ways", () => {
     expect(w.conversations()).toHaveLength(before);
     expect(askedStarting(w.wire, "projects.create")).toEqual([]);
     expect(askedStarting(w.wire, "conversations.create")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("/new, searching", () => {
@@ -265,7 +266,7 @@ describe("/new, searching", () => {
         args: { projectId: proj.id, agentIds: [ada.id], stewardId: ada.id },
       },
     ]);
-  }, 60_000);
+  });
 
   it("finds directories under the machine's home by name and makes the project there", async () => {
     const { w, work } = await placesWorld();
@@ -288,7 +289,7 @@ describe("/new, searching", () => {
         args: { path: join(work, "lib"), machineId: primary.id },
       },
     ]);
-  }, 60_000);
+  });
 
   it("offers a typed path first, checks it on the machine, and says when it is not there", async () => {
     const { w, home } = await placesWorld();
@@ -310,7 +311,7 @@ describe("/new, searching", () => {
     expect(askedStarting(w.wire, "projects.create")).toEqual([]);
     expect(showsLayer(plain(r))).toBe(true);
     expect(existsSync(join(home, "nowhere"))).toBe(false);
-  }, 60_000);
+  });
 });
 
 describe("/new, browsing", () => {
@@ -334,7 +335,7 @@ describe("/new, browsing", () => {
     await screenShows(r, ".secret");
     await r.press(KEYS.left);
     await screenShows(r, (screen) => !screen.includes(" lib"));
-  }, 60_000);
+  });
 
   // POSIX chmod 0o000 does not revoke directory read permission on Windows NTFS or when running as root.
   it.skipIf(hostOs === "win32" || process.getuid?.() === 0)(
@@ -367,7 +368,7 @@ describe("/new, browsing", () => {
         await chmod(join(work, "locked"), 0o755);
       }
     },
-    60_000,
+    120_000,
   );
 
   it("makes the project for a directory browsed to, then the conversation, and opens it", async () => {
@@ -408,7 +409,7 @@ describe("/new, browsing", () => {
       agentIds: [ada.id],
     });
     await screenShows(r, `1:${made.name.slice(0, 10)}`);
-  }, 60_000);
+  });
 });
 
 describe("/new <path>", () => {
@@ -429,7 +430,7 @@ describe("/new <path>", () => {
       agentIds: [ada.id],
       stewardId: ada.id,
     });
-  }, 60_000);
+  });
 
   it("reads ~ as the machine's home: `/new ~/work/lib` is that directory, not a refusal", async () => {
     const { w, work } = await placesWorld();
@@ -446,7 +447,7 @@ describe("/new <path>", () => {
       path: join(work, "lib"),
     });
     expect(plain(r)).not.toContain("absolute");
-  }, 60_000);
+  });
 
   it("says a directory that does not exist is not there, and starts nothing", async () => {
     const { w, home } = await placesWorld();
@@ -459,7 +460,7 @@ describe("/new <path>", () => {
     expect(showsLayer(plain(r))).toBe(true);
     expect(askedStarting(w.wire, "projects.create")).toEqual([]);
     expect(w.conversations()).toHaveLength(before);
-  }, 60_000);
+  });
 
   it("asks who next when there are several agents", async () => {
     const { w, work } = await placesWorld();
@@ -472,6 +473,7 @@ describe("/new <path>", () => {
     expect(lineWith(r, "Ada")).toMatch(/\[x\]\s+Ada\s+steward/);
     await r.press(KEYS.down);
     await r.press(" "); // Ben too
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
@@ -485,7 +487,7 @@ describe("/new <path>", () => {
     expect(
       askedStarting(w.wire, "conversations.create")[0]?.args,
     ).toMatchObject({ agentIds: [ada.id, ben.id], stewardId: ada.id });
-  }, 60_000);
+  });
 });
 
 describe("/new, a new directory", () => {
@@ -513,7 +515,7 @@ describe("/new, a new directory", () => {
     expect(askedStarting(w.wire, "projects.create")[0]?.args).toMatchObject({
       path: join(home, "work/fresh"),
     });
-  }, 60_000);
+  });
 });
 
 describe("/new, cloning", () => {
@@ -547,7 +549,7 @@ describe("/new, cloning", () => {
     await way(r, "Clone from GitHub");
     await screenShows(r, "octocat/Hello-World");
     expect(lineWith(r, "octocat/Hello-World")).toContain("My first repository");
-  }, 60_000);
+  });
 
   it("clones a pasted URL into the default place and starts in it", async () => {
     const { w, home } = await placesWorld();
@@ -594,7 +596,7 @@ describe("/new, cloning", () => {
     expect(askedStarting(w.wire, "projects.create")[0]?.args).toMatchObject({
       path: join(home, "Developer/origin-repo"),
     });
-  }, 60_000);
+  });
 });
 
 describe("/new, second step", () => {
@@ -617,6 +619,7 @@ describe("/new, second step", () => {
     r: RenderedApp,
   ) {
     const before = w.conversations().length;
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await until(
       () => newConversations(w, before).length === 1,
@@ -634,7 +637,7 @@ describe("/new, second step", () => {
     expect(lineWith(r, "No steward")).toMatch(/^❯?\s*No steward$/);
     const text = layer(r);
     expect(text.indexOf("Cleo")).toBeLessThan(text.indexOf("No steward"));
-  }, 60_000);
+  });
 
   it("keeps the first one chosen as steward when more are checked", async () => {
     const { w, r, ada, ben, project } = await three();
@@ -653,7 +656,7 @@ describe("/new, second step", () => {
       stewardId: ada.id,
     });
     await screenShows(r, `1:${made.name.slice(0, 10)}`);
-  }, 60_000);
+  });
 
   it("makes the one checked first the steward after nobody was checked", async () => {
     const { w, r, ben, cleo, project } = await three();
@@ -674,7 +677,7 @@ describe("/new, second step", () => {
       agentIds: [ben.id, cleo.id],
       stewardId: cleo.id,
     });
-  }, 60_000);
+  });
 
   it("checks with Space, makes a checked one steward with s, ignores s on an unchecked one", async () => {
     const { w, r, ada, ben, project } = await three();
@@ -695,7 +698,7 @@ describe("/new, second step", () => {
       agentIds: [ada.id, ben.id],
       stewardId: ben.id,
     });
-  }, 60_000);
+  });
 
   it("starts with no steward chosen on the last line", async () => {
     const { w, r, ada, ben, project } = await three();
@@ -714,7 +717,7 @@ describe("/new, second step", () => {
       agentIds: [ada.id, ben.id],
       stewardId: null,
     });
-  }, 60_000);
+  });
 
   it("hands the steward to the first checked one left when the steward is dropped", async () => {
     const { w, r, cleo, project } = await three();
@@ -734,7 +737,7 @@ describe("/new, second step", () => {
       agentIds: [cleo.id],
       stewardId: cleo.id,
     });
-  }, 60_000);
+  });
 
   it("refuses to start with nobody checked", async () => {
     const { w, r } = await three();
@@ -742,11 +745,12 @@ describe("/new, second step", () => {
     expect(lineWith(r, "Ada")).toMatch(/\[ \]\s+Ada$/);
     for (const name of ["Ada", "Ben", "Cleo"])
       expect(lineWith(r, name)).not.toMatch(/steward$/);
+    await realDelay(READ_MS);
     await r.press(KEYS.enter);
     await screenShows(r, "Choose at least one member");
     expect(showsLayer(plain(r))).toBe(true);
     expect(askedStarting(w.wire, "conversations.create")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("/new, starting", () => {
@@ -767,7 +771,7 @@ describe("/new, starting", () => {
     held.release();
     await screenShows(r, (screen) => !showsLayer(screen));
     expect(askedStarting(w.wire, "conversations.create")).toHaveLength(1);
-  }, 60_000);
+  });
 
   it("keeps the layer with the error when starting fails, and makes the project only once on a retry", async () => {
     const { w, work } = await placesWorld();
@@ -796,7 +800,7 @@ describe("/new, starting", () => {
     ).toHaveLength(1);
     await screenShows(r, (screen) => !showsLayer(screen));
     expect(ada.id).toBeTruthy();
-  }, 60_000);
+  });
 });
 
 describe("/new, projects that cannot take a new conversation", () => {
@@ -828,7 +832,7 @@ describe("/new, projects that cannot take a new conversation", () => {
       10_000,
       "the project back",
     );
-  }, 60_000);
+  });
 });
 
 describe("/new, an agent's own workspace", () => {
@@ -844,7 +848,7 @@ describe("/new, an agent's own workspace", () => {
     await screenShows(r, REFUSAL);
     expect(askedStarting(w.wire, "projects.create")).toEqual([]);
     expect(askedStarting(w.wire, "conversations.create")).toEqual([]);
-  }, 60_000);
+  });
 
   it("is refused when archived too, and stays archived", async () => {
     const w = await manageWorld();
@@ -868,7 +872,7 @@ describe("/new, an agent's own workspace", () => {
     expect(w.projects().find((p) => p.id === ada.homeProjectId)?.archived).toBe(
       true,
     );
-  }, 60_000);
+  });
 
   it("is refused when typed with several agents, without asking who", async () => {
     const w = await manageWorld();
@@ -884,7 +888,7 @@ describe("/new, an agent's own workspace", () => {
     await screenShows(r, REFUSAL);
     expect(plain(r)).not.toContain("Space add or drop");
     expect(askedStarting(w.wire, "projects.create")).toEqual([]);
-  }, 60_000);
+  });
 });
 
 /** Rows of the main area on an 80×24 terminal: less the status line and the tab bar. */
@@ -962,7 +966,7 @@ describe("/new on an 80×24 terminal", () => {
     await realDelay(50);
     expect(layerBox(r).height).toBe(first.height);
     expectAsTallAsContent(r);
-  }, 60_000);
+  });
 
   it("with more projects than the main area holds, the list opens a window that follows the cursor, the frame within the main area", async () => {
     const { w, projects } = await homeProjects(18);

@@ -46,5 +46,5 @@ describe("the pending panel when the terminal gets shorter", () => {
     const after = panelRows(plain(r)).find((row) => row.startsWith("❯"));
     expect(after).toBeDefined();
     expect(after).not.toBe(before);
-  }, 90_000);
+  });
 });

@@ -50,29 +50,34 @@ const answered = (w: Awaited<ReturnType<typeof open>>["w"]) =>
   until(() => askedFor(w.wire, "inbox.answer").length > 0, 10_000, "answer");
 
 describe("a waiting question taller than its layer", () => {
-  it.each([
-    { columns: 80, rows: 24 },
-    { columns: 40, rows: 10 },
-  ])(
-    "keeps every answer on screen at $columns×$rows, and ↓ moves only the cursor",
-    async (size) => {
-      const { w, q, r } = await open(size);
-      for (const answer of ["red", "blue", "Decline"])
-        expect(plain(r)).toContain(answer);
-      expect(cursorRow(plain(r))).toBe("red");
-      const question = questionRows(plain(r));
-      expect(question.length).toBeGreaterThan(0);
-      await r.press(KEYS.down);
-      expect(cursorRow(plain(r))).toBe("blue");
+  const ANSWERS = ["red", "blue", "Type an answer…", "Decline"];
+
+  it("keeps every answer on screen at 80×24, and ↓ moves only the cursor", async () => {
+    const { w, q, r } = await open({ columns: 80, rows: 24 });
+    for (const answer of ANSWERS) expect(plain(r)).toContain(answer);
+    expect(cursorRow(plain(r))).toBe("red");
+    const question = questionRows(plain(r));
+    expect(question.length).toBeGreaterThan(0);
+    await r.press(KEYS.down);
+    expect(cursorRow(plain(r))).toBe("blue");
+    expect(questionRows(plain(r))).toEqual(question);
+    await r.press(KEYS.enter);
+    await answered(w);
+    expect(askedFor(w.wire, "inbox.answer")).toEqual([
+      { id: q.id, response: { kind: "selection", selections: ["blue"] } },
+    ]);
+  });
+
+  it("shows the answer under the cursor at 40×10 while the question keeps a line", async () => {
+    const { r } = await open({ columns: 40, rows: 10 });
+    const question = questionRows(plain(r));
+    expect(question.length).toBeGreaterThan(0);
+    for (const answer of ANSWERS) {
+      expect(cursorRow(plain(r))).toContain(answer);
       expect(questionRows(plain(r))).toEqual(question);
-      await r.press(KEYS.enter);
-      await answered(w);
-      expect(askedFor(w.wire, "inbox.answer")).toEqual([
-        { id: q.id, response: { kind: "selection", selections: ["blue"] } },
-      ]);
-    },
-    60_000,
-  );
+      await r.press(KEYS.down);
+    }
+  });
 
   it("scrolls the question with PageDown, keeps the answers, and Enter still sends", async () => {
     const { w, q, r } = await open({ columns: 80, rows: 16 });
@@ -86,5 +91,5 @@ describe("a waiting question taller than its layer", () => {
     expect(askedFor(w.wire, "inbox.answer")).toEqual([
       { id: q.id, response: { kind: "selection", selections: ["red"] } },
     ]);
-  }, 60_000);
+  });
 });

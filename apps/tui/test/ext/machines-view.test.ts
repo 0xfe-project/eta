@@ -3,7 +3,9 @@ import type { LayerHarness } from "../ext-support/layer-ctx";
 import { describe, expect, it } from "vitest";
 import machines from "../../src/ext/machines";
 import { layerHarness, refused, target } from "../ext-support/layer-ctx";
-import { KEYS } from "../ui-support/render";
+import { KEYS, realDelay } from "../ui-support/render";
+
+const read = () => realDelay(700);
 
 const command = machines.commands![0]!;
 const END = "\u001B[F";
@@ -142,6 +144,7 @@ describe("/machines view", () => {
     expect(h.text()).not.toContain("wrong fingerprint");
     expect(h.text()).not.toContain("Removing…");
     expect(h.text()).toContain("No pinned agents");
+    await read();
     await h.press(KEYS.enter);
     expect(h.calls[2]!.op).toBe("machines.remove");
   });
@@ -169,6 +172,7 @@ describe("/machines view", () => {
     expect(h.text()).not.toContain("Enter to remove");
     await h.calls[0]!.answer(PREVIEW);
     expect(h.text()).toContain("Enter to remove");
+    await read();
     await h.press(KEYS.enter);
     expect(h.text()).toContain("Removing…");
     expect(h.text()).toContain("Esc to go back");
@@ -213,12 +217,15 @@ describe("/machines view", () => {
     expect(h.calls.map((c) => c.op)).toEqual(["machines.removePreview"]);
     await h.calls[0]!.answer(PREVIEW);
     expect(h.text()).toContain("No pinned agents");
+    await read();
     await h.press(KEYS.enter);
     expect(h.text()).toContain("Removing…");
+    await read();
     await h.press(KEYS.enter);
     expect(h.calls).toHaveLength(2);
     await h.calls[1]!.fail(refused("it is busy"));
     expect(h.text()).toContain("it is busy");
+    await read();
     await h.press(KEYS.enter);
     await h.calls[2]!.answer();
     expect(h.text()).not.toContain("Remove box?");
@@ -252,6 +259,7 @@ describe("/machines view", () => {
     const h = await opened([machine("box"), machine("other")]);
     await h.press(KEYS.enter, KEYS.enter);
     await h.calls[0]!.answer(PREVIEW);
+    await read();
     await h.press(KEYS.enter, KEYS.escape, KEYS.escape);
     await h.press(KEYS.down, KEYS.enter);
     await h.calls[1]!.answer();
