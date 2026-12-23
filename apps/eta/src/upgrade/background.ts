@@ -64,8 +64,9 @@ const CARRIED_ENV = [
 /** A credential this host was given in its environment alone: a start at sign-in would lack it. */
 function heldCredential(): string | undefined {
   if (startEnv.ETA_TUNNEL_TOKEN !== undefined) return "ETA_TUNNEL_TOKEN";
-  return ["HTTP_PROXY", "HTTPS_PROXY"].find((name) =>
-    /^\w+:\/\/[^/]*@/.test(process.env[name] ?? ""),
+  // Any `@` in an address counts: proxies are written with and without a scheme. A path may have one.
+  return CARRIED_ENV.find(
+    (name) => name !== "ETA_DATA_DIR" && process.env[name]?.includes("@"),
   );
 }
 

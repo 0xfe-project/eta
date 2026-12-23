@@ -100,10 +100,17 @@ describe("asking for it", () => {
     expect(calls).toEqual([]);
   });
 
-  it("keeps a credential from the environment off the disk, and says so", async () => {
-    vi.stubEnv("HTTPS_PROXY", "http://me:secret@proxy.example:8080");
-    await expect(switching({})).rejects.toThrow(/HTTPS_PROXY/);
+  it.each([
+    ["HTTPS_PROXY", "http://me:secret@proxy.example:8080"],
+    ["HTTP_PROXY", "me:secret@proxy.example:8080"],
+    ["ETA_RELEASES_URL", "https://me:secret@releases.example"],
+  ])("keeps a credential in %s off the disk: %s", async (name, value) => {
+    vi.stubEnv(name, value);
+    await expect(switching({})).rejects.toThrow(name);
     expect(calls).toEqual([]);
+  });
+
+  it("takes a proxy without a credential along", async () => {
     vi.stubEnv("HTTPS_PROXY", "http://proxy.example:8080");
     await switching({});
     expect(calls).toContain("register");
