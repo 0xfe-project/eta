@@ -9,6 +9,7 @@ import { canHover, touchScreen } from "../components/menu";
 import { StatusDot } from "../components/status-dot";
 import { avatar, space } from "../components/tokens";
 import { relativeTime, useHost } from "../services/host";
+import { memberFaceState } from "../shared/avatar-state";
 import { RailEntry } from "./rail-controls";
 
 const groupRowHeight = { phone: 64, regular: 52 } as const;
@@ -86,7 +87,11 @@ export function GroupRow(props: {
           <Each of={people()}>
             {(person, index) => (
               <View style={{ marginLeft: index() ? -space[4] : 0 }}>
-                <AgentFace id={person().agentId} size={avatar.sm} />
+                <AgentFace
+                  id={person().agentId}
+                  size={avatar.sm}
+                  state={memberFaceState(person().status)}
+                />
               </View>
             )}
           </Each>
@@ -114,7 +119,13 @@ export function GroupRow(props: {
         <View style={{ ...row, gap: space[4] }}>
           <View style={{ ...row, flexShrink: 0 }}>
             <Each of={people()}>
-              {(person) => <AgentFace id={person().agentId} size={avatar.sm} />}
+              {(person) => (
+                <AgentFace
+                  id={person().agentId}
+                  size={avatar.sm}
+                  state={memberFaceState(person().status)}
+                />
+              )}
             </Each>
           </View>
           <Label variant="subtitle" lines={1} style={{ flex: 1, minWidth: 0 }}>
@@ -151,7 +162,11 @@ export function GroupRow(props: {
             <Each of={people()} key={(person) => person.agentId}>
               {(person, index) => (
                 <View style={{ marginLeft: index() ? -space[4] : 0 }}>
-                  <AgentFace id={person().agentId} size={avatar.sm} />
+                  <AgentFace
+                    id={person().agentId}
+                    size={avatar.sm}
+                    state={memberFaceState(person().status)}
+                  />
                 </View>
               )}
             </Each>

@@ -4,6 +4,7 @@ const fixture = "./fixtures/next-message-artifacts.tsx";
 
 test("NextMessageStream renders artifact cards for direct, esmrun, data.artifacts, and historical call_mcp_tool without duplicates or active leakage", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 3600,
     locale: "en-US",

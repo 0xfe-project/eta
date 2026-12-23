@@ -5,6 +5,8 @@ import type {
 } from "@eta/client-contracts";
 import { effect, signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useSubmit } from "../../../api/use-submit";
 import {
   createNextDescription,
   NextDescriptionBox,
@@ -82,7 +84,10 @@ export function CreateTaskModal(props: {
   const branchName = signal("");
   const baseBranch = signal("");
   const dependsOn = signal<string[]>(props.initialDependsOn ?? []);
-  const saving = signal(false);
+  const create = useSubmit(tasksApi.mutations.create, {
+    errorPolicy: "banner",
+  });
+  const saving = () => create.pending();
 
   const openPicker = signal<"conv" | "agent" | "parent" | "deps" | null>(null);
   const pickerWidth = signal<Record<string, number>>({});
@@ -174,10 +179,9 @@ export function CreateTaskModal(props: {
     const t = title().trim();
     const assignee = executorId();
     if (!t || !assignee || saving()) return;
-    saving.set(true);
     const deps = dependsOn().map((task) => ({ task }));
-    const created = await host.action(() =>
-      host.call<TaskResults["create"]>("tasks", "create", {
+    await create.run(
+      {
         parent: parentId() || undefined,
         tasks: [
           {
@@ -200,15 +204,14 @@ export function CreateTaskModal(props: {
         ...(workspaceTouched() || workspaceMode() === "local"
           ? { workspace: workspaceMode() }
           : {}),
-      }),
+      },
+      {
+        onSuccess: ({ tasks: [first] }) => {
+          if (first?.id) props.onCreated(first.id);
+          else props.onClose();
+        },
+      },
     );
-    saving.set(false);
-    const first = created?.tasks[0];
-    if (first?.id) {
-      props.onCreated(first.id);
-    } else if (created !== undefined) {
-      props.onClose();
-    }
   }
 
   return (

@@ -2,7 +2,6 @@ import type {
   ComposioToolkit,
   MarketCatalog,
   MarketEntry,
-  MarketPreview,
   PluginResults,
   PluginView,
 } from "@eta/client-contracts";
@@ -18,6 +17,9 @@ import {
   View,
   windowSize,
 } from "nsh";
+import { pluginsApi } from "../../../api/domains/plugins";
+import { useRead } from "../../../api/use-read";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -32,7 +34,6 @@ import {
   composioAuthLabel,
   filterMarketShelfItems,
   installedPluginStateMeta,
-  linkAndOpenComposio,
   marketCatalogDiagnostics,
   messageOfError,
   oldestCatalogUpdate,
@@ -109,12 +110,19 @@ export function MarketScene(props: {
   const connected = signal<string[]>([]);
   const added = signal<string[]>([]);
   const previewTarget = signal<MarketPreviewTarget | undefined>(undefined);
-  const previewData = signal<MarketPreview | undefined>(undefined);
-  const previewLoading = signal(false);
-  const previewError = signal("");
   const actionError = signal("");
   const installedModalName = signal("");
-  const busy = signal(false);
+  // One change at a time across the shelf, the preview and the disconnect question
+  const changing = createSubmitLock();
+  const changes = { errorPolicy: "inline", lock: changing } as const;
+  const connect = useSubmit(pluginsApi.mutations.connectComposio, changes);
+  const disconnect = useSubmit(
+    pluginsApi.mutations.composioDisconnect,
+    changes,
+  );
+  const add = useSubmit(pluginsApi.mutations.composioAdd, changes);
+  const remove = useSubmit(pluginsApi.mutations.composioRemove, changes);
+  const install = useSubmit(pluginsApi.mutations.marketInstall, changes);
   const disconnectingToolkit = signal<ComposioToolkit | undefined>(undefined);
 
   const installedPlugins = () => host.list<PluginView>("plugins");
@@ -201,170 +209,132 @@ export function MarketScene(props: {
     }
   });
 
-  // Load MarketPreview when a Git MarketEntry is opened; refresh Composio state when a toolkit is opened
   effect(() => {
     const target = previewTarget();
     untracked(() => {
-      previewData.set(undefined);
-      previewError.set("");
       actionError.set("");
       installedModalName.set("");
-      if (!target) {
-        previewLoading.set(false);
-        return;
-      }
-      if (target.kind === "composio") {
-        previewLoading.set(false);
-        void refreshComposioState();
-        return;
-      }
-      if (target.entry.unsupported !== null) {
-        previewLoading.set(false);
-        return;
-      }
-      const entry = target.entry;
-      previewLoading.set(true);
-      void host
-        .call<MarketPreview>("plugins", "marketPreview", {
-          name: entry.name,
-          source: entry.source,
-        })
-        .then((res) => {
-          if (
-            previewTarget()?.kind === "git" &&
-            (previewTarget() as { kind: "git"; entry: MarketEntry }).entry
-              .name === entry.name
-          ) {
-            previewData.set(res);
-          }
-        })
-        .catch((err: unknown) => {
-          previewError.set(messageOfError(err));
-        })
-        .finally(() => {
-          previewLoading.set(false);
-        });
+      if (target?.kind === "composio") void refreshComposioState();
     });
   });
 
+  // The git entry whose preview is open and can be read
+  const openEntry = () => {
+    const target = previewTarget();
+    return target?.kind === "git" && target.entry.unsupported === null
+      ? target.entry
+      : undefined;
+  };
+  const preview = useRead(pluginsApi.queries.marketPreview, {
+    errorPolicy: "inline",
+    vars: () => {
+      const entry = openEntry();
+      return entry && { name: entry.name, source: entry.source };
+    },
+  });
+  const previewError = () => {
+    const failure = preview.error();
+    return failure ? messageOfError(failure) : "";
+  };
+
+  const fail = (failure: unknown) => actionError.set(messageOfError(failure));
+
   async function connectComposio(toolkit: ComposioToolkit) {
-    if (busy()) return;
-    busy.set(true);
+    if (changing.pending()) return;
     actionError.set("");
-    try {
-      await linkAndOpenComposio(host, openExternalLink, toolkit.slug);
-      if (!isConnected(toolkit.slug)) startWaiting(toolkit.slug);
-      void refreshComposioState();
-    } catch (err) {
-      actionError.set(messageOfError(err));
-    } finally {
-      busy.set(false);
-    }
+    await connect.run(
+      { slug: toolkit.slug, open: openExternalLink },
+      {
+        onSuccess: () => {
+          if (!isConnected(toolkit.slug)) startWaiting(toolkit.slug);
+          void refreshComposioState();
+        },
+        onError: fail,
+      },
+    );
   }
 
   async function confirmDisconnectComposio(toolkit: ComposioToolkit) {
-    if (busy()) return;
-    busy.set(true);
+    if (changing.pending()) return;
     actionError.set("");
-    try {
-      const done = await host.call<PluginResults["composioDisconnect"]>(
-        "plugins",
-        "composioDisconnect",
-        { slug: toolkit.slug },
-      );
-      if (done.status === "ready") {
-        connected.update((all) => all.filter((s) => s !== toolkit.slug));
-        disconnectingToolkit.set(undefined);
-        previewTarget.set(undefined);
-        void refreshComposioState();
-      } else {
-        actionError.set(uiText("composioDisconnectFailed"));
-      }
-    } catch (err) {
-      actionError.set(messageOfError(err));
-    } finally {
-      busy.set(false);
-    }
+    await disconnect.run(
+      { slug: toolkit.slug },
+      {
+        onSuccess: (done) => {
+          if (done.status !== "ready") {
+            actionError.set(uiText("composioDisconnectFailed"));
+            return;
+          }
+          connected.update((all) => all.filter((s) => s !== toolkit.slug));
+          disconnectingToolkit.set(undefined);
+          previewTarget.set(undefined);
+          void refreshComposioState();
+        },
+        onError: fail,
+      },
+    );
   }
 
   async function addComposio(toolkit: ComposioToolkit) {
-    if (busy()) return;
-    busy.set(true);
+    if (changing.pending()) return;
     actionError.set("");
-    try {
-      const done = await host.call<PluginResults["composioAdd"]>(
-        "plugins",
-        "composioAdd",
-        { slug: toolkit.slug },
-      );
-      if (done.status === "ready") {
-        added.update((all) =>
-          all.includes(toolkit.slug) ? all : [...all, toolkit.slug],
-        );
-      } else {
-        actionError.set(composioAddErrorText(done.status));
-      }
-    } catch (err) {
-      actionError.set(messageOfError(err));
-    } finally {
-      busy.set(false);
-    }
+    await add.run(
+      { slug: toolkit.slug },
+      {
+        onSuccess: (done) => {
+          if (done.status !== "ready") {
+            actionError.set(composioAddErrorText(done.status));
+            return;
+          }
+          added.update((all) =>
+            all.includes(toolkit.slug) ? all : [...all, toolkit.slug],
+          );
+        },
+        onError: fail,
+      },
+    );
   }
 
   async function removeComposio(toolkit: ComposioToolkit) {
-    if (busy()) return;
-    busy.set(true);
+    if (changing.pending()) return;
     actionError.set("");
-    try {
-      await host.call<PluginResults["composioRemove"]>(
-        "plugins",
-        "composioRemove",
-        { slug: toolkit.slug },
-      );
-      added.update((all) => all.filter((s) => s !== toolkit.slug));
-      previewTarget.set(undefined);
-    } catch (err) {
-      actionError.set(messageOfError(err));
-    } finally {
-      busy.set(false);
-    }
+    await remove.run(
+      { slug: toolkit.slug },
+      {
+        onSuccess: () => {
+          added.update((all) => all.filter((s) => s !== toolkit.slug));
+          previewTarget.set(undefined);
+        },
+        onError: fail,
+      },
+    );
   }
 
   async function installGit(entry: MarketEntry) {
-    if (busy()) return;
-    busy.set(true);
+    if (changing.pending()) return;
     actionError.set("");
-    try {
-      const shown =
-        previewData() ??
-        (await host.call<MarketPreview>("plugins", "marketPreview", {
-          name: entry.name,
-          source: entry.source,
-        }));
-      const res = await host.call<{ name?: string }>(
-        "plugins",
-        "marketInstall",
-        {
-          name: shown.name,
-          source: entry.source,
-          sha: shown.sha,
+    await install.run(
+      {
+        name: entry.name,
+        source: entry.source,
+        shown: preview.data(),
+        installed: props.onReload,
+      },
+      {
+        onSuccess: ({ shown, result }) => {
+          const addedName = result?.name || shown.manifestName || shown.name;
+          const needsConfig =
+            shown.fields.some((f) => f.required) ||
+            shown.servers.some((s) => (s.missingEnv?.length ?? 0) > 0);
+          if (needsConfig && addedName) {
+            installedModalName.set(addedName);
+          } else {
+            previewTarget.set(undefined);
+          }
         },
-      );
-      const addedName = res?.name || shown.manifestName || shown.name;
-      const needsConfig =
-        shown.fields.some((f) => f.required) ||
-        shown.servers.some((s) => (s.missingEnv?.length ?? 0) > 0);
-      await props.onReload();
-      if (needsConfig && addedName) {
-        installedModalName.set(addedName);
-      } else {
-        previewTarget.set(undefined);
-      }
-    } catch (err) {
-      actionError.set(messageOfError(err));
-    } finally {
-      busy.set(false);
-    }
+        onError: fail,
+      },
+    );
   }
 
   const sourceNames = () => collectMarketSourceNames(props.catalog);
@@ -1505,11 +1475,11 @@ export function MarketScene(props: {
         {(target) => (
           <MarketPreviewModal
             target={target()}
-            preview={previewData()}
-            previewLoading={previewLoading()}
+            preview={preview.data()}
+            previewLoading={preview.loading()}
             previewError={previewError()}
             actionError={actionError()}
-            busy={busy()}
+            busy={changing.pending()}
             installedName={installedModalName() || undefined}
             composioConnected={
               target().kind === "composio" &&
@@ -1590,7 +1560,7 @@ export function MarketScene(props: {
                     paddingHorizontal: space[12],
                     borderRadius: radius.md,
                     backgroundColor: c().red,
-                    opacity: busy() ? opacity.disabled : 1,
+                    opacity: changing.pending() ? opacity.disabled : 1,
                     justifyContent: "center",
                     cursor: "pointer",
                   }}

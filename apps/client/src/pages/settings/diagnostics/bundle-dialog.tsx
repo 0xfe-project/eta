@@ -5,6 +5,8 @@ import type {
 } from "@eta/client-contracts";
 import { BUNDLE_REDACTIONS, DEFAULT_BUNDLE_PARTS } from "@eta/client-contracts";
 import { effect, signal, View } from "nsh";
+import { diagnosticsApi } from "../../../api/domains/diagnostics";
+import { useSubmit } from "../../../api/use-submit";
 import { colors, grow, Label, row, SmoothScroll } from "../../../components";
 import { icon, opacity, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
@@ -168,21 +170,12 @@ export function BundleDialog(props: {
   });
   /** The text shown, which is the text saved while it is shown. */
   const shown = signal<Bundle | undefined>(undefined);
-  const busy = signal(false);
-  const failed = signal<unknown>(undefined);
-  const made = async (): Promise<Bundle | undefined> => {
-    busy.set(true);
-    failed.set(undefined);
-    try {
-      return await host.call<Bundle>("diagnostics", "bundle", choice());
-    } catch (error) {
-      failed.set(error);
-      return undefined;
-    } finally {
-      busy.set(false);
-    }
-  };
-  const problem = () => failed() ?? size.problem();
+  const making = useSubmit(diagnosticsApi.mutations.bundle, {
+    errorPolicy: "inline",
+  });
+  const make = (use: (bundle: Bundle) => void) =>
+    void making.run(choice(), { onSuccess: use });
+  const problem = () => making.error() ?? size.problem();
   const toggle = <T,>(set: ReadonlySet<T>, item: T, on: boolean) => {
     const next = new Set(set);
     if (on) next.add(item);
@@ -388,15 +381,14 @@ export function BundleDialog(props: {
         </Label>
         <Button
           label={uiText(previewing() ? "bundleBack" : "bundlePreview")}
-          disabled={size.value() === undefined || busy()}
+          disabled={size.value() === undefined || making.pending()}
           onPress={() => {
             if (previewing()) {
               previewing.set(false);
               shown.set(undefined);
               return;
             }
-            void made().then((bundle) => {
-              if (bundle === undefined) return;
+            make((bundle) => {
               shown.set(bundle);
               previewing.set(true);
             });
@@ -405,14 +397,11 @@ export function BundleDialog(props: {
         <Button
           label={uiText("bundleSave")}
           tone="primary"
-          disabled={size.value() === undefined || busy()}
+          disabled={size.value() === undefined || making.pending()}
           onPress={() => {
             const ready = shown();
             if (ready !== undefined) props.onSave(ready);
-            else
-              void made().then((bundle) => {
-                if (bundle !== undefined) props.onSave(bundle);
-              });
+            else make((bundle) => props.onSave(bundle));
           }}
         />
       </View>

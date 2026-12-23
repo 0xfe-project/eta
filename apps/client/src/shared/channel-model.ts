@@ -13,7 +13,7 @@ import type {
   WeixinLoginView,
 } from "@eta/client-contracts";
 import { DIRECT_PLATFORMS, directPlatform } from "@eta/client-contracts";
-import { WireError } from "@eta/client-contracts/wire";
+import { wireErrorOf } from "@eta/client-contracts/wire";
 import { uiText } from "../i18n";
 import { clientMessages } from "../i18n/messages";
 import { useHost } from "../services/host";
@@ -190,9 +190,8 @@ export function needsAttention(channel: ChannelView): boolean {
  * timeout) is said as the app says it.
  */
 export function channelProblem(problem: unknown): string {
-  return problem instanceof WireError && problem.code === "server"
-    ? problem.message
-    : problemText(problem);
+  const wire = wireErrorOf(problem);
+  return wire?.code === "server" ? wire.message : problemText(problem);
 }
 
 /** The colour of a status's dot: a palette name. */

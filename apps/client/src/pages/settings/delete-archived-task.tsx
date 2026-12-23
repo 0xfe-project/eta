@@ -3,9 +3,9 @@
  * and the dialog says what that takes with it and what stays behind.
  */
 import type { BoardTaskView } from "@eta/client-contracts";
-import { signal } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
 import { ConfirmDialog } from "../../ui";
 
 export function DeleteArchivedTask(props: {
@@ -14,19 +14,13 @@ export function DeleteArchivedTask(props: {
   onClose: () => void;
   onDeleted: (id: string) => void;
 }) {
-  const host = useHost();
-  const busy = signal(false);
+  const deletion = useSubmit(tasksApi.mutations.remove, {
+    errorPolicy: "banner",
+  });
   // Deleting ends the dialog's task: hold on to which one it was.
   const id = props.task.id;
-  async function remove() {
-    if (busy()) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("tasks", "delete", { taskId: id }),
-    );
-    busy.set(false);
-    if (result !== undefined) props.onDeleted(id);
-  }
+  const remove = () =>
+    void deletion.run({ taskId: id }, { onSuccess: () => props.onDeleted(id) });
   return (
     <ConfirmDialog
       title={uiText("deleteArchivedTaskTitle", {
@@ -36,8 +30,8 @@ export function DeleteArchivedTask(props: {
       confirmLabel={uiText("delete")}
       tone="danger"
       phone={props.phone}
-      busy={busy()}
-      onConfirm={() => void remove()}
+      busy={deletion.pending()}
+      onConfirm={remove}
       onClose={props.onClose}
     />
   );

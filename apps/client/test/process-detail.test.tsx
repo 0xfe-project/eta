@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/process-detail.tsx";
-const size = { width: 1440, height: 900 };
+const size = { reducedMotion: true, width: 1440, height: 900 };
 const thought = "Look at the provider config.";
 const note = "I'll check config.json first.";
 const tally = "Process · 10 steps · bash ×3 · web_fetch ×2 · grep ×1 · +2 more";
@@ -55,7 +55,10 @@ test("the chosen detail is kept on the device", async () => {
   const saved = first.storage();
   first.dispose();
 
-  const again = await open(fixture, { ...size, storage: saved });
+  const again = await open(fixture, {
+    ...size,
+    storage: saved,
+  });
   await again.waitFor(thought);
   expect(again.shows("text:Detailed")).toBe(true);
 });
@@ -93,7 +96,11 @@ for (const [width, row] of [
   [720, "Process · 10 steps"],
 ] as const)
   test(`short of room, Brief names fewer kinds, then only the step count (${width}px)`, async () => {
-    const app = await open(fixture, { width, height: 900 });
+    const app = await open(fixture, {
+      reducedMotion: true,
+      width,
+      height: 900,
+    });
     await app.waitFor("Process · 10 steps");
     await brief(app);
     await app.waitFor(row);

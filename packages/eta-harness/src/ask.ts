@@ -218,6 +218,27 @@ export function normalizeAskOptions(
   });
 }
 
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/**
+ * The context the user reads under the question: the model's own, then what each option means.
+ * The descriptions travel here because a client is handed the options as titles only.
+ */
+function askContext(
+  context: string | undefined,
+  options: readonly { title: string; description?: string }[] = [],
+): string | undefined {
+  const meanings = options.flatMap((option) => {
+    const title = oneLine(option.title);
+    const description = oneLine(option.description ?? "");
+    return description === "" || description === title
+      ? []
+      : [`- ${title}: ${description}`];
+  });
+  if (meanings.length === 0) return context;
+  return [context?.trim(), meanings.join("\n")].filter(Boolean).join("\n\n");
+}
+
 /** What the model reads back from an ask. */
 export function askResponseText(response: AskResponse): string {
   switch (response.kind) {
@@ -275,10 +296,11 @@ export function createAskUserTool(
     parameters: askSchema,
     async execute(params, run): Promise<ToolResult<AskResponse | undefined>> {
       const options = normalizeAskOptions(params.options);
+      const context = askContext(params.context, options);
       const payload: AskPayload = {
         questionId: run.call.toolCallId,
         question: params.question,
-        ...(params.context === undefined ? {} : { context: params.context }),
+        ...(context === undefined ? {} : { context }),
         ...(options === undefined
           ? {}
           : { options: options.map((option) => option.title) }),

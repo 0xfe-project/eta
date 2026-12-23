@@ -20,6 +20,7 @@ function assertNoHoverJitter(
 
 test("NextComposer supports @mention and @file autocomplete popovers with keyboard navigation", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -60,6 +61,7 @@ test("NextComposer supports @mention and @file autocomplete popovers with keyboa
 
 test("NextComposer preserves drafts per conversation when switching chats", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -81,6 +83,7 @@ test("NextComposer preserves drafts per conversation when switching chats", asyn
 
 test("NextComposer folds long pastes into chips and sends blocks", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -100,6 +103,7 @@ test("NextComposer folds long pastes into chips and sends blocks", async () => {
 
 test("NextHeldMessages supports pull-back to edit and failed send retry", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -134,6 +138,7 @@ test("NextHeldMessages supports pull-back to edit and failed send retry", async 
 
 test("NextComposer shows blocked banner for archived and empty conversations with one-click action", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -157,6 +162,7 @@ test("NextComposer shows blocked banner for archived and empty conversations wit
 test("NextHeldMessages sits in-flow inside composer without overlapping chat stream and auto-collapses at 2+ items", async () => {
   const storageKey = 'eta.composer.v2.["http://example.invalid","conv-1"]';
   const app = await open(fixture, {
+    reducedMotion: true,
     platform: "macos",
     width: 1280,
     height: 800,
@@ -320,6 +326,7 @@ test("NextHeldMessages sits in-flow inside composer without overlapping chat str
 test("NextHeldMessages keeps failed outbox visible while auto-collapsed and allows @mention popover above queue", async () => {
   const storageKey = 'eta.composer.v2.["http://example.invalid","conv-1"]';
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -359,6 +366,7 @@ test("NextHeldMessages keeps failed outbox visible while auto-collapsed and allo
 
 test("NextHeldMessages collapse toggle uses localized Chinese strings in zh-CN", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",

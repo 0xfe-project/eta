@@ -522,12 +522,17 @@ describe("conversation & captain non-blocking watches", () => {
     expect(c72AfterTick.status).toBe("active");
     expect(c72AfterTick.lastError).toBeNull();
 
+    // Over the widest cap there is (72 h) is refused by the advertised schema itself, before the
+    // watch is checked: the schema is never more permissive than the validator.
     await settledReplies(
       w,
       await w.send(captainId, "captain-over-max"),
       captainId,
     );
-    expect(toolResults.at(-1)!.text).toContain("The watch was not kept");
+    expect(toolResults.at(-1)!.text).toContain(
+      "invalid arguments for wait_external",
+    );
+    expect(watchesForOwner(w, captainId)).toHaveLength(2);
   });
 
   it("atomically replaces matching dedupeKey watches and enforces per-conversation caps", async () => {
@@ -1141,10 +1146,10 @@ describe("conversation & captain non-blocking watches", () => {
       group.id,
     );
     expect(toolResults.at(-1)).toContain("exceeds maximum of 24 hours");
+    // Both at once is refused by the advertised schema itself ("exactly one of delaySeconds or
+    // wakeAt" is in its description), before the watch is checked.
     await settledReplies(w, await w.send(group.id, "timer-both"), group.id);
-    expect(toolResults.at(-1)).toContain(
-      "exactly one of delaySeconds or wakeAt",
-    );
+    expect(toolResults.at(-1)).toContain("invalid arguments for wait_external");
     await settledReplies(w, await w.send(group.id, "timer-past"), group.id);
     expect(toolResults.at(-1)).toContain("must be in the future");
     expect(watchesForOwner(w, group.id)).toHaveLength(0);
@@ -1238,7 +1243,9 @@ describe("conversation & captain non-blocking watches", () => {
       await w.send(captainId, "timer-captain-too-long"),
       captainId,
     );
-    expect(toolResults.at(-1)).toContain("exceeds maximum of 72 hours");
+    // Over 72 h is refused by the advertised schema itself, before the watch is checked.
+    expect(toolResults.at(-1)).toContain("invalid arguments for wait_external");
+    expect(watchesForOwner(w, captainId)).toHaveLength(1);
   });
 
   it("pushes live watches on watchStore.onChange (ignoring task watches) and supports conversations.cancelWatch RPC", async () => {

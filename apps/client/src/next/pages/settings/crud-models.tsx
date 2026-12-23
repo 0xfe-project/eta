@@ -6,10 +6,8 @@ import type {
   LlmModel,
   LlmQuota,
   ProviderCheck,
-  ProviderCheckResult,
   ProviderDiscoverResult,
   ProviderKind,
-  ProviderRefreshResult,
   ProviderSummary,
   ProvidersView,
 } from "@eta/client-contracts";
@@ -20,6 +18,12 @@ import {
   providerLabel,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { llmApi } from "../../../api/domains/llm";
+import {
+  providersApi,
+  reloadIfConfigChanged,
+} from "../../../api/domains/providers";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -44,6 +48,7 @@ import {
   parseHeaderLines,
   uniqueProviderId,
 } from "../../../shared/settings-builders";
+import { useAccountSwitches } from "../../../shared/source-accounts";
 import { logoKey, useSourceLogos } from "../../../shared/source-logos";
 import { useSourceSummaries } from "../../../shared/source-summaries";
 import { row } from "../../../shared/theme";
@@ -73,7 +78,6 @@ import {
 } from "./settings-primitives";
 
 const modalWidth = 560;
-const DISCOVER_TIMEOUT_MS = 60_000;
 
 const providerKinds: ProviderKind[] = Object.keys(
   MODEL_SOURCES,
@@ -97,24 +101,6 @@ export function ModelServicesSection() {
   const llmModels = () => host.list<LlmModel>("llm", "models");
   const llmQuota = () => host.section<LlmQuota[]>("llm", "quota") ?? [];
 
-  const pendingEnabled = signal<Record<string, boolean>>({});
-  const llmAccounts = (): LlmConnection[] => {
-    const overrides = pendingEnabled();
-    if (!Object.keys(overrides).length) return rawConnections();
-    return rawConnections().map((account) => {
-      if (!(account.id in overrides)) return account;
-      const enabled = overrides[account.id];
-      return {
-        ...account,
-        state: enabled
-          ? account.state === "disabled"
-            ? ("active" as const)
-            : account.state
-          : ("disabled" as const),
-      };
-    });
-  };
-
   const wizardOpen = signal(false);
   const wizardConnector = signal<string | undefined>(undefined);
   const inspectConnector = signal<string | undefined>(undefined);
@@ -132,15 +118,39 @@ export function ModelServicesSection() {
   /** What the provider's catalog offers, from refresh/discover; the toggles list draws on it. */
   const catalog = signal<EtaModelConfig[]>([]);
   const modelQuery = signal("");
-  const busy = signal(false);
-  const discovering = signal(false);
-  const refreshingSubs = signal(false);
-  const testing = signal(false);
+  const busy = createSubmitLock();
+  const save = useSubmit(providersApi.mutations.save, {
+    errorPolicy: "inline",
+    lock: busy,
+  });
+  const remove = useSubmit(providersApi.mutations.remove, {
+    errorPolicy: "inline",
+    lock: busy,
+  });
+  const discovering = createSubmitLock();
+  const refresh = useSubmit(providersApi.mutations.refresh, {
+    errorPolicy: "inline",
+    lock: discovering,
+  });
+  const discover = useSubmit(providersApi.mutations.discover, {
+    errorPolicy: "inline",
+    lock: discovering,
+  });
+  const check = useSubmit(providersApi.mutations.check, {
+    errorPolicy: "inline",
+  });
+  const refreshSubs = useSubmit(llmApi.mutations.refresh, {
+    errorPolicy: "inline",
+  });
   const testResult = signal<
     { tone: "green" | "red"; text: string } | undefined
   >(undefined);
   const error = signal("");
   const listError = signal("");
+  const switches = useAccountSwitches(rawConnections, (cause) =>
+    listError.set(problemText(cause)),
+  );
+  const llmAccounts = switches.accounts;
 
   const editingProvider = () =>
     editingId() ? providers().find((p) => p.id === editingId()) : undefined;
@@ -192,90 +202,74 @@ export function ModelServicesSection() {
     );
   }
 
-  async function testConnection() {
+  function testConnection() {
     const id = editingId();
-    if (!id || testing()) return;
-    testing.set(true);
+    if (!id || check.pending()) return;
     testResult.set(undefined);
-    try {
-      const res = await host.call<ProviderCheckResult>("providers", "check", {
-        id,
-      });
-      const check = res.checks[id];
-      if (check?.state === "ok") {
-        testResult.set({
-          tone: "green",
-          text: lang() === "zh" ? "连接测试通过" : "Connection verified",
-        });
-      } else {
-        testResult.set({
-          tone: "red",
-          text:
-            check?.error ||
-            (check?.state === "invalid_key"
-              ? uiText("sourceKeyRefused")
-              : uiText("sourceUnreachable")),
-        });
-      }
-    } catch (cause) {
-      testResult.set({ tone: "red", text: problemText(cause) });
-    } finally {
-      testing.set(false);
-    }
+    void check.run(
+      { id },
+      {
+        onSuccess: (res) => {
+          const found = res.checks[id];
+          if (found?.state === "ok") {
+            testResult.set({
+              tone: "green",
+              text: lang() === "zh" ? "连接测试通过" : "Connection verified",
+            });
+          } else {
+            testResult.set({
+              tone: "red",
+              text:
+                found?.error ||
+                (found?.state === "invalid_key"
+                  ? uiText("sourceKeyRefused")
+                  : uiText("sourceUnreachable")),
+            });
+          }
+        },
+        onError: (cause) =>
+          testResult.set({ tone: "red", text: problemText(cause) }),
+      },
+    );
   }
 
-  async function refreshOrDiscoverModels() {
+  function refreshOrDiscoverModels() {
     const id = editingId();
     const current = editingProvider();
-    if (!id || !current || discovering() || busy()) return;
-    discovering.set(true);
+    if (!id || !current || discovering.pending() || busy.pending()) return;
     error.set("");
-    try {
-      const urlCheck = validateProviderUrl(baseUrl());
-      const dirtyUrlOrKey =
-        (urlCheck.ok && urlCheck.url !== current.baseUrl) ||
-        apiKey().trim().length > 0;
-      if (dirtyUrlOrKey && urlCheck.ok && host.can("providers.discover")) {
-        const headersRes = buildProviderHeaders(
-          parseHeaderLines(headersText()),
-        );
-        const discovered = await host.call<ProviderDiscoverResult>(
-          "providers",
-          "discover",
-          {
-            id,
-            kind: kind(),
-            baseUrl: urlCheck.url,
-            ...(apiKey().trim() ? { apiKey: apiKey().trim() } : {}),
-            ...(headersRes.ok && headersRes.headers
-              ? { headers: headersRes.headers }
-              : {}),
-          },
-          { timeoutMs: DISCOVER_TIMEOUT_MS },
-        );
-        if (discovered.models.length > 0) {
-          catalog.set(discovered.models);
-        }
-      } else {
-        const res = await host.call<ProviderRefreshResult>(
-          "providers",
-          "refresh",
-          { id },
-        );
-        if (res.models.length > 0) {
-          catalog.set(res.models);
-        }
-      }
-    } catch (cause) {
-      error.set(discoveryErrorText(cause));
-    } finally {
-      discovering.set(false);
+    const urlCheck = validateProviderUrl(baseUrl());
+    const dirtyUrlOrKey =
+      (urlCheck.ok && urlCheck.url !== current.baseUrl) ||
+      apiKey().trim().length > 0;
+    const listed = {
+      onSuccess: (found: ProviderDiscoverResult) => {
+        if (found.models.length > 0) catalog.set(found.models);
+      },
+      onError: (cause: unknown) => error.set(discoveryErrorText(cause)),
+    };
+    if (dirtyUrlOrKey && urlCheck.ok && host.can("providers.discover")) {
+      const headersRes = buildProviderHeaders(parseHeaderLines(headersText()));
+      void discover.run(
+        {
+          id,
+          kind: kind(),
+          baseUrl: urlCheck.url,
+          ...(apiKey().trim() ? { apiKey: apiKey().trim() } : {}),
+          ...(headersRes.ok && headersRes.headers
+            ? { headers: headersRes.headers }
+            : {}),
+        },
+        listed,
+      );
+    } else {
+      void refresh.run({ id }, listed);
     }
   }
 
-  async function saveProvider() {
+  function saveProvider() {
     const state = config();
-    if (!state || busy() || !name().trim()) return;
+    if (!state || busy.pending() || !name().trim()) return;
     const urlCheck = validateProviderUrl(baseUrl());
     if (!urlCheck.ok) {
       error.set(uiText("sourceUrlInvalid"));
@@ -312,88 +306,55 @@ export function ModelServicesSection() {
       models,
     });
 
-    busy.set(true);
     error.set("");
-    try {
-      await host.call("providers", "save", {
-        revision: state.revision,
-        provider: payload,
-      });
-      editOpen.set(false);
-    } catch (cause) {
-      if (cause instanceof Error && cause.message === "config_changed") {
-        void host
-          .call("providers", "reload", undefined, { silent: true })
-          .catch(() => undefined);
-      }
-      error.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
+    void save.run(
+      { revision: state.revision, provider: payload },
+      {
+        onSuccess: () => editOpen.set(false),
+        onError: (cause) => {
+          reloadIfConfigChanged(host, cause);
+          error.set(problemText(cause));
+        },
+      },
+    );
   }
 
-  async function deleteProvider(id: string) {
+  function deleteProvider(id: string) {
     const state = config();
-    if (!state || busy()) return;
-    busy.set(true);
+    if (!state || busy.pending()) return;
     error.set("");
     listError.set("");
-    try {
-      await host.call("providers", "delete", {
-        revision: state.revision,
-        id,
-      });
-      if (editingId() === id) editOpen.set(false);
-    } catch (cause) {
-      if (cause instanceof Error && cause.message === "config_changed") {
-        void host
-          .call("providers", "reload", undefined, { silent: true })
-          .catch(() => undefined);
-      }
-      const msg = problemText(cause);
-      if (editOpen()) error.set(msg);
-      else listError.set(msg);
-    } finally {
-      busy.set(false);
-    }
+    void remove.run(
+      { revision: state.revision, id },
+      {
+        onSuccess: () => {
+          if (editingId() === id) editOpen.set(false);
+        },
+        onError: (cause) => {
+          reloadIfConfigChanged(host, cause);
+          const msg = problemText(cause);
+          if (editOpen()) error.set(msg);
+          else listError.set(msg);
+        },
+      },
+    );
   }
 
-  async function refreshSubscriptions() {
-    if (refreshingSubs() || !host.can("llm.refresh")) return;
-    refreshingSubs.set(true);
+  function refreshSubscriptions() {
+    if (refreshSubs.pending() || !host.can("llm.refresh")) return;
     listError.set("");
-    try {
-      await host.call("llm", "refresh", {});
-      showToast({ title: uiText("refreshList") });
-    } catch (cause) {
-      listError.set(problemText(cause));
-    } finally {
-      refreshingSubs.set(false);
-    }
+    void refreshSubs.run(
+      {},
+      {
+        onSuccess: () => showToast({ title: uiText("refreshList") }),
+        onError: (cause) => listError.set(problemText(cause)),
+      },
+    );
   }
 
   function toggleAccount(id: string, enabled: boolean) {
     if (!host.can("llm.setEnabled")) return;
-    pendingEnabled.update((all) => ({ ...all, [id]: enabled }));
-    void host
-      .call("llm", "setEnabled", { id, enabled })
-      .then(() => {
-        setTimeout(() => {
-          pendingEnabled.update((all) => {
-            if (all[id] !== enabled) return all;
-            const { [id]: _, ...rest } = all;
-            return rest;
-          });
-        }, 1500);
-      })
-      .catch((cause) => {
-        pendingEnabled.update((all) => {
-          if (all[id] !== enabled) return all;
-          const { [id]: _, ...rest } = all;
-          return rest;
-        });
-        listError.set(problemText(cause));
-      });
+    switches.toggle(id, enabled);
   }
 
   const connectorName = (id: string) =>
@@ -534,9 +495,9 @@ export function ModelServicesSection() {
                   testID="next-models-refresh-subs-btn"
                   label={uiText("refreshList")}
                   icon="refresh"
-                  busy={refreshingSubs()}
-                  disabled={refreshingSubs()}
-                  onPress={() => void refreshSubscriptions()}
+                  busy={refreshSubs.pending()}
+                  disabled={refreshSubs.pending()}
+                  onPress={refreshSubscriptions}
                 />
               </If>
             </View>
@@ -713,7 +674,7 @@ export function ModelServicesSection() {
                         testID={`next-model-delete-${m().id}`}
                         icon="close"
                         label={uiText("delete")}
-                        onPress={() => void deleteProvider(m().id)}
+                        onPress={() => deleteProvider(m().id)}
                       />
                     </View>
                   }
@@ -751,8 +712,8 @@ export function ModelServicesSection() {
               openAddWizard(target);
             }}
             onToggle={toggleAccount}
-            onRefresh={() => void refreshSubscriptions()}
-            refreshing={refreshingSubs()}
+            onRefresh={refreshSubscriptions}
+            refreshing={refreshSubs.pending()}
             onClose={() => inspectConnector.set(undefined)}
           />
         )}
@@ -764,7 +725,7 @@ export function ModelServicesSection() {
           testID="next-model-edit-modal"
           title={`${lang() === "zh" ? "模型来源" : "Model Source"} · ${name()}`}
           width={modalWidth}
-          dismissible={!busy() && !discovering()}
+          dismissible={!busy.pending() && !discovering.pending()}
           onClose={() => editOpen.set(false)}
           footer={
             <View
@@ -780,37 +741,39 @@ export function ModelServicesSection() {
                   <SetButton
                     testID="next-model-modal-test"
                     label={uiText("test")}
-                    busy={testing()}
-                    disabled={testing() || busy() || discovering()}
-                    onPress={() => void testConnection()}
+                    busy={check.pending()}
+                    disabled={
+                      check.pending() || busy.pending() || discovering.pending()
+                    }
+                    onPress={testConnection}
                   />
                   <SetButton
                     testID="next-model-modal-delete"
                     label={uiText("delete")}
                     tone="danger"
-                    disabled={busy() || discovering()}
-                    onPress={() => void deleteProvider(editingId()!)}
+                    disabled={busy.pending() || discovering.pending()}
+                    onPress={() => deleteProvider(editingId()!)}
                   />
                 </If>
               </View>
               <View style={{ ...row, gap: space[8] }}>
                 <SetButton
                   label={uiText("cancel")}
-                  disabled={busy() || discovering()}
+                  disabled={busy.pending() || discovering.pending()}
                   onPress={() => editOpen.set(false)}
                 />
                 <SetButton
                   testID="next-model-modal-save"
                   label={uiText("save")}
                   tone="primary"
-                  busy={busy()}
+                  busy={busy.pending()}
                   disabled={
-                    busy() ||
-                    discovering() ||
+                    busy.pending() ||
+                    discovering.pending() ||
                     !name().trim() ||
                     !baseUrl().trim()
                   }
-                  onPress={() => void saveProvider()}
+                  onPress={saveProvider}
                 />
               </View>
             </View>
@@ -914,9 +877,9 @@ export function ModelServicesSection() {
                   icon="refresh"
                   tone="quiet"
                   size="sm"
-                  busy={discovering()}
-                  disabled={busy() || discovering()}
-                  onPress={() => void refreshOrDiscoverModels()}
+                  busy={discovering.pending()}
+                  disabled={busy.pending() || discovering.pending()}
+                  onPress={refreshOrDiscoverModels}
                 />
               }
             >
@@ -1013,26 +976,28 @@ function NextSubscriptionDetailModal(props: {
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
   const tab = signal<"models" | "connection">("models");
   const removingId = signal<string | undefined>(undefined);
-  const busy = signal(false);
+  const remove = useSubmit(llmApi.mutations.remove, {
+    errorPolicy: "inline",
+  });
   const error = signal("");
 
   const connectorName = () =>
     props.connectors.find((cItem) => cItem.id === props.connectorId)?.name ??
     props.connectorId;
 
-  async function removeConnection(id: string) {
-    if (busy() || !host.can("llm.remove")) return;
-    busy.set(true);
+  function removeConnection(id: string) {
+    if (remove.pending() || !host.can("llm.remove")) return;
     error.set("");
-    try {
-      await host.call("llm", "remove", { id });
-      removingId.set(undefined);
-      if (props.connections.length <= 1) props.onClose();
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
+    void remove.run(
+      { id },
+      {
+        onSuccess: () => {
+          removingId.set(undefined);
+          if (props.connections.length <= 1) props.onClose();
+        },
+        onError: (cause) => error.set(problemText(cause)),
+      },
+    );
   }
 
   return (
@@ -1139,10 +1104,8 @@ function NextSubscriptionDetailModal(props: {
                                     testID={`next-model-sub-signout-confirm-${conn().id}`}
                                     label={uiText("confirmRemove")}
                                     tone="danger"
-                                    busy={busy()}
-                                    onPress={() =>
-                                      void removeConnection(conn().id)
-                                    }
+                                    busy={remove.pending()}
+                                    onPress={() => removeConnection(conn().id)}
                                   />
                                 </If>
                               </If>

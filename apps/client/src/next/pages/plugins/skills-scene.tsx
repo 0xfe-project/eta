@@ -19,6 +19,8 @@ import {
   windowSize,
 } from "nsh";
 import { Input } from "nsh/base";
+import { skillsApi } from "../../../api/domains/skills";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -105,6 +107,11 @@ export function NextSkillsScene(props: {
   const failure = signal<unknown>(undefined);
   const retry = signal(0);
   const rowRefs = new Map<string, ViewRef>();
+  // The detail that asked keeps its own guard against a second press.
+  const create = useSubmit(skillsApi.mutations.create, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
 
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => {
@@ -448,15 +455,15 @@ export function NextSkillsScene(props: {
           description: textOrDescription,
           body: `# ${slug}\n\n${textOrDescription}\n`,
         });
-    const reply = await host.call<{
-      target: SkillTarget;
-      result: { path: string };
-    }>("skills", "create", {
-      target,
-      input: { skill: slug, text },
-    });
-    selectedKey.set(`personal:${reply.result.path}`);
-    refresh();
+    await create.run(
+      { target, input: { skill: slug, text } },
+      {
+        onSuccess: (reply) => {
+          selectedKey.set(`personal:${reply.result.path}`);
+          refresh();
+        },
+      },
+    );
   }
 
   const activeFocusKey = () => {
@@ -1109,6 +1116,7 @@ export function NextSkillsScene(props: {
               <NextSkillDetail
                 skill={val.summary}
                 call={filesAt(val.target)}
+                target={val.target}
                 location={machineLabel()}
                 scope={val.scopeLabel}
                 rootPath={val.root}

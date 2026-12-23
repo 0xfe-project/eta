@@ -1,7 +1,11 @@
 import type { RoutineSummary } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
 import type { KubaiIconName } from "../../ui/kubai-icon";
-import { reduceMotion, signal, View } from "nsh";
+import { signal, View } from "nsh";
+import { createParts } from "nsh-ui-sdk";
+import { switchControl } from "nsh-ui-sdk/primitives";
+import { fromHeldKey } from "../../../shared/key-repeat";
+import { switchTransition } from "../../../shared/motion";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
@@ -29,6 +33,8 @@ const btnPadX = 11;
 const btnSecondaryPadX = 10;
 const btnQuietPadX = 7;
 
+const SwitchParts = createParts(switchControl);
+
 export function TogglePill(props: {
   on: boolean;
   label: string;
@@ -38,14 +44,15 @@ export function TogglePill(props: {
 }) {
   const c = colors();
   return (
-    <View
+    <SwitchParts.Root
       testID={props.testID}
-      role="switch"
       accessibilityLabel={props.label}
-      accessibilityState={{ checked: props.on, disabled: props.disabled }}
-      onPress={() => {
-        if (!props.disabled) props.onToggle();
+      checked={props.on}
+      disabled={props.disabled}
+      onCheckedChange={(_, details) => {
+        if (!fromHeldKey(details)) props.onToggle();
       }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
@@ -54,6 +61,7 @@ export function TogglePill(props: {
         borderRadius: radius.pill,
         padding: space[2],
         backgroundColor: props.on ? c().button : c().strong,
+        ...switchTransition("background-color"),
         justifyContent: "flex-start",
         flexShrink: 0,
         cursor: props.disabled ? "default" : "pointer",
@@ -73,16 +81,10 @@ export function TogglePill(props: {
                 : 0,
             },
           ],
-          ...(reduceMotion()
-            ? {}
-            : {
-                transitionProperty: "transform",
-                transitionDuration: 150,
-                transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
-              }),
+          ...switchTransition("transform"),
         }}
       />
-    </View>
+    </SwitchParts.Root>
   );
 }
 
@@ -280,6 +282,14 @@ export function AutoButton(props: {
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: props.disabled }}
+      activeStyle={
+        props.disabled
+          ? undefined
+          : {
+              opacity:
+                props.variant === "primary" ? opacity.muted : opacity.hover,
+            }
+      }
       onPress={() => {
         if (!props.disabled) props.onPress();
       }}
@@ -334,6 +344,7 @@ export function AutoIconButton(props: {
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={() => {
         props.onPress();
       }}

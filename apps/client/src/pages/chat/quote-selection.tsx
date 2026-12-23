@@ -21,8 +21,8 @@ export function QuoteSelectionOverlay(props: {
           align={"origin" in current().at ? "center" : "end"}
           offset={6}
           onTouchStartCapture={props.controller.pressStart}
-          onTouchEndCapture={props.controller.pressEnd}
-          onTouchCancelCapture={props.controller.pressEnd}
+          onTouchEndCapture={props.controller.touchEnd}
+          onTouchCancelCapture={props.controller.touchCancel}
         >
           <Button
             label={uiText("quoteSelection")}

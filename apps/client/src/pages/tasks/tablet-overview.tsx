@@ -1,6 +1,8 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { TaskDetailState } from "./task-detail-state";
 import { View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   colors,
   grow,
@@ -224,6 +226,10 @@ const fieldLabelWidth = { parent: 64, task: 76 } as const;
 const rerunHeight = 20;
 
 function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
+  const rerun = useSubmit(tasksApi.mutations.rerun, {
+    errorPolicy: "banner",
+    lock: props.state.lock,
+  });
   const c = colors();
   const host = useHost();
   const item = () => props.item;
@@ -351,11 +357,7 @@ function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
                         onPress={async () => {
                           // It forgets the old session: asked first (#790).
                           if (!(await confirmRerun(host, item().id))) return;
-                          void props.state.mutate(async () => {
-                            await host.call("tasks", "rerun", {
-                              taskId: item().id,
-                            });
-                          });
+                          void rerun.run({ taskId: item().id });
                         }}
                         hoverStyle={{ backgroundColor: c().selected }}
                         style={{

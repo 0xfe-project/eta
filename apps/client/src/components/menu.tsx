@@ -1,13 +1,31 @@
-import type { JSX, ViewStyle } from "nsh";
+import type { JSX, ViewRef, ViewStyle } from "nsh";
 import type { Placement } from "nsh/base";
+import type { MenuRows } from "./menu-rows";
 import type { Layout } from "./theme";
-import { context, platform, reduceMotion, safeArea, signal, View } from "nsh";
+import {
+  cleanup,
+  context,
+  effect,
+  inputModality,
+  platform,
+  reduceMotion,
+  safeArea,
+  signal,
+  untracked,
+  View,
+} from "nsh";
+import { createParts } from "nsh-ui-sdk";
+import { menu } from "nsh-ui-sdk/primitives";
 import { Menu, MenuItem, MenuSeparator, Popover, Sheet } from "nsh/base";
-import { registerBackHandler } from "../shared/back-handler";
-import { createDismissable } from "../shared/dismissable";
+import {
+  createCoveredCancel,
+  createTrackedLayer,
+} from "../shared/covered-layer";
+import { isActivation } from "../shared/key-repeat";
 import { canHover, touchScreen } from "../shared/pointer";
 import { Compact } from "./density";
 import { EmptyState } from "./empty-state";
+import { createMenuRows } from "./menu-rows";
 import { menuMotion } from "./motion";
 import { screenInsets } from "./safe-area";
 import { SmoothScroll } from "./smooth-scroll";
@@ -60,11 +78,20 @@ export { canHover, touchScreen };
 /** The least height of a menu row a finger presses, in a popup. */
 export const touchRow = 44;
 
+function Passthrough(props: { children?: JSX.Element }) {
+  return <>{props.children}</>;
+}
+
+const MenuParts = createParts(menu, { root: Passthrough });
+
+let rowCount = 0;
+
 /** The menu around a `MenuRow`: whether NSH's `Menu` draws it, how it shows, and how to close it. */
 const MenuHost = context<{
   native: boolean;
   sheet: boolean;
   close: () => void;
+  rows?: MenuRows;
 }>({ native: true, sheet: false, close: () => {} });
 
 /** Whether the menu around it is a sheet: rows take the sheet's padding. */
@@ -149,18 +176,24 @@ export function MenuFrame(props: {
     props.onOpenChange?.(next);
   };
   const close = () => change(false);
-  createDismissable({
-    active: () => engine() !== "menu" && opened(),
-    onDismiss: close,
+  effect(() => {
+    if (props.disabled && untracked(() => props.open ?? own())) close();
   });
-  registerBackHandler({
-    priority: "overlay",
-    enabled: () => engine() !== "menu" && opened(),
-    onBack: () => {
-      close();
-      return true;
-    },
+  const layer = createTrackedLayer();
+  const drawn = () => engine() !== "menu" && opened();
+  const receiveCancel = createCoveredCancel({
+    active: drawn,
+    isTop: layer.isTop,
+    cancel: close,
   });
+  const onNativeOpenChange = (event: { open: boolean; reason: string }) => {
+    if (event.reason === "cancel") receiveCancel();
+    else change(event.open);
+  };
+  const rows = createMenuRows();
+  const enter = () => {
+    if (scrollable() && inputModality() === "keyboard") void rows.focusStart();
+  };
   const surfaceInsets = screenInsets();
   const bottomInset = () => Math.max(safeArea().bottom, surfaceInsets().bottom);
   // At least `popupMargin` from the window, even when a caller asks for less.
@@ -239,14 +272,15 @@ export function MenuFrame(props: {
     </Menu>
   );
   const viaPopover = () => (
-    <MenuHost.Provider value={{ native: false, sheet: false, close }}>
+    <MenuHost.Provider value={{ native: false, sheet: false, close, rows }}>
       <Popover
         placement="bottom"
         align={props.align ?? "start"}
         offset={props.offset ?? 3}
         margin={edge()}
         open={opened()}
-        onOpenChange={(event) => change(event.open)}
+        onOpenChange={onNativeOpenChange}
+        onOpen={enter}
         onPosition={place}
         popupStyle={{ ...props.popupStyle, ...rise().style }}
         popupStartingStyle={rise().starting}
@@ -284,11 +318,13 @@ export function MenuFrame(props: {
         {props.trigger}
       </View>
       {/* The sheet renders children in a top layer, so provide its menu host around it. */}
-      <MenuHost.Provider value={{ native: false, sheet: true, close }}>
+      <MenuHost.Provider value={{ native: false, sheet: true, close, rows }}>
         <Sheet
           side="bottom"
           open={opened()}
-          onOpenChange={(event) => change(event.open)}
+          autoFocus={!scrollable()}
+          onOpenChange={onNativeOpenChange}
+          onOpen={enter}
           popupStyle={{ ...sheetStyle(), maxHeight: sheetMaxHeight }}
           backdropStyle={{ backgroundColor: c().sheetScrim }}
         >
@@ -315,16 +351,24 @@ export function MenuFrame(props: {
     </>
   );
   return (
-    <If
-      when={engine() === "menu"}
-      else={
-        <If when={engine() === "popover"} else={viaSheet()}>
-          {viaPopover()}
-        </If>
-      }
+    <MenuParts.Root
+      open={drawn()}
+      disabled={props.disabled}
+      closeOnSelect={false}
+      stack={layer.stack}
+      onOpenChange={change}
     >
-      {viaMenu()}
-    </If>
+      <If
+        when={engine() === "menu"}
+        else={
+          <If when={engine() === "popover"} else={viaSheet()}>
+            {viaPopover()}
+          </If>
+        }
+      >
+        {viaMenu()}
+      </If>
+    </MenuParts.Root>
   );
 }
 
@@ -368,32 +412,55 @@ export function MenuRow(props: {
   const c = colors();
   const host = MenuHost();
   const hover = canHover ? { backgroundColor: c().selected } : undefined;
+  const pressable = () => {
+    const id = `menu-row-${++rowCount}`;
+    const row = host.rows?.add({
+      checked: () => Boolean(props.checked),
+      disabled: () => Boolean(props.disabled),
+    });
+    cleanup(() => row?.remove());
+    let view: ViewRef | undefined;
+    const choose = () => {
+      host.close();
+      props.onSelect();
+    };
+    return (
+      <MenuParts.Item
+        value={id}
+        order={row?.order()}
+        ref={(node) => {
+          view = node;
+          row?.attach(node);
+        }}
+        onFocus={() =>
+          view?.reveal({ vertical: "nearest", horizontal: "nearest" })
+        }
+        onLayout={() => host.rows?.moved()}
+        role={props.role ?? "menuitem"}
+        label={props.label}
+        accessibilityDescription={props.description}
+        accessibilityState={{
+          checked: props.checked,
+          disabled: props.disabled,
+        }}
+        disabled={props.disabled}
+        focusable={!props.disabled}
+        captureKeys={["enter", "space"]}
+        onKeyDown={(event) => {
+          if (isActivation(event)) choose();
+        }}
+        onPress={choose}
+        hoverStyle={hover}
+        activeStyle={{ backgroundColor: c().selected }}
+        focusVisibleStyle={focusRing(c(), "inset")}
+        style={{ cursor: "pointer", ...props.style }}
+      >
+        {props.children}
+      </MenuParts.Item>
+    );
+  };
   return (
-    <If
-      when={host.native}
-      else={
-        <View
-          role={props.role ?? "menuitem"}
-          accessibilityLabel={props.label}
-          accessibilityDescription={props.description}
-          accessibilityState={{
-            checked: props.checked,
-            disabled: props.disabled,
-          }}
-          disabled={props.disabled}
-          onPress={() => {
-            host.close();
-            props.onSelect();
-          }}
-          hoverStyle={hover}
-          activeStyle={{ backgroundColor: c().selected }}
-          focusVisibleStyle={focusRing(c(), "inset")}
-          style={{ cursor: "pointer", ...props.style }}
-        >
-          {props.children}
-        </View>
-      }
-    >
+    <If when={host.native} else={pressable()}>
       <MenuItem
         disabled={props.disabled}
         role={props.role ?? "menuitem"}

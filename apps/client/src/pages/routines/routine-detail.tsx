@@ -1,14 +1,13 @@
 import type {
   BriefView,
   RoutineInfo,
-  RoutineResults,
   RoutineTriggerView,
   RunView,
   WebhookTriggerInfo,
 } from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import type { RailRunItemVM } from "../../shared/routines/spine";
-import { effect, signal, untracked, View, windowSize } from "nsh";
+import { signal, View, windowSize } from "nsh";
 import {
   Button,
   colors,
@@ -24,7 +23,6 @@ import {
 } from "../../components";
 import { UserFace } from "../../components/agent-face";
 import { chatText, shownMentions } from "../../components/eta-editor";
-import { showToast } from "../../components/toast";
 import {
   avatar,
   border,
@@ -34,7 +32,6 @@ import {
 } from "../../components/tokens";
 import { formatLocale, localizedText, uiText } from "../../i18n";
 import { useAgentMentions } from "../../services/agent-mentions";
-import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import {
   formatRunStamp,
@@ -48,6 +45,7 @@ import {
   groupRunsByDay,
   runDotToneOf,
 } from "../../shared/routines/spine";
+import { useInboundWebhook } from "../../shared/routines/use-inbound-webhook";
 import {
   Badge,
   Callout,
@@ -71,7 +69,6 @@ import {
   triggerStatusMeta,
   triggerTargetLabel,
   webhookCurlCommand,
-  webhookFullUrl,
 } from "./schedule";
 
 // design-value: Prototype v5 collapses run rail to .phone-run-picker below 768px
@@ -118,123 +115,28 @@ function runDay(at: number) {
 }
 
 function InboundWebhookPanel(props: { routine: RoutineInfo; phone: boolean }) {
-  const host = useHost();
   const c = colors();
   const type = textFaces();
 
-  const info = signal<WebhookTriggerInfo | null>(null);
-  const loading = signal(false);
-  const loadError = signal("");
-  const secretVisible = signal(false);
-  const customSecret = signal("");
-  const savingSecret = signal(false);
-  const rotating = signal(false);
-  const confirmRotate = signal(false);
-  let requestSeq = 0;
-
-  async function fetchInfo(routineId: string) {
-    const seq = ++requestSeq;
-    loading.set(true);
-    loadError.set("");
-    try {
-      const result = await host.call<RoutineResults["webhookInfo"]>(
-        "routines",
-        "webhookInfo",
-        { routineId },
-      );
-      if (seq !== requestSeq) return;
-      if (result && typeof result.path === "string" && result.path !== "") {
-        info.set(result);
-      } else {
-        info.set(null);
-      }
-    } catch (error) {
-      if (seq !== requestSeq) return;
-      loadError.set(problemText(error));
-    } finally {
-      if (seq === requestSeq) loading.set(false);
-    }
-  }
-
-  effect(() => {
-    const routineId = props.routine.id;
-    const provider = props.routine.trigger?.provider;
-    const configKey = JSON.stringify(props.routine.trigger?.config ?? {});
-    const updatedAt = props.routine.updatedAt;
-    void configKey;
-    void updatedAt;
-    untracked(() => {
-      secretVisible.set(false);
-      customSecret.set("");
-      confirmRotate.set(false);
-      savingSecret.set(false);
-      rotating.set(false);
-      if (provider !== "webhook") {
-        requestSeq++;
-        info.set(null);
-        loading.set(false);
-        loadError.set("");
-        return;
-      }
-      if (!host.can("routines.webhookInfo") && host.state().ops.length > 0) {
-        return;
-      }
-      void fetchInfo(routineId);
-    });
+  const {
+    info,
+    loading,
+    loadError,
+    retry,
+    fullUrl,
+    canRotate,
+    canSetSecret,
+    secretVisible,
+    customSecret,
+    savingSecret,
+    rotating,
+    confirmRotate,
+    saveSecret,
+    rotateCredentials,
+  } = useInboundWebhook(() => props.routine, {
+    errorPolicy: "banner",
+    releaseStale: true,
   });
-
-  const fullUrl = () => {
-    const current = info();
-    if (!current) return "";
-    return webhookFullUrl(current, host.address()?.origin);
-  };
-
-  const canRotate = () =>
-    host.can("routines.webhookRotate") || host.state().ops.length === 0;
-  const canSetSecret = () =>
-    host.can("routines.webhookSetSecret") || host.state().ops.length === 0;
-
-  async function saveSecret() {
-    const trimmed = customSecret().trim();
-    if (!trimmed || savingSecret()) return;
-    const targetId = props.routine.id;
-    const seq = ++requestSeq;
-    savingSecret.set(true);
-    const updated = await host.action(() =>
-      host.call<RoutineResults["webhookSetSecret"]>(
-        "routines",
-        "webhookSetSecret",
-        { routineId: targetId, secret: trimmed },
-      ),
-    );
-    savingSecret.set(false);
-    if (seq !== requestSeq || props.routine.id !== targetId) return;
-    if (updated && typeof updated.path === "string") {
-      info.set(updated);
-      customSecret.set("");
-      showToast({ title: uiText("webhookSecretSaved"), tone: "green" });
-    }
-  }
-
-  async function rotateCredentials() {
-    if (rotating()) return;
-    const targetId = props.routine.id;
-    const seq = ++requestSeq;
-    rotating.set(true);
-    const updated = await host.action(() =>
-      host.call<RoutineResults["webhookRotate"]>("routines", "webhookRotate", {
-        routineId: targetId,
-      }),
-    );
-    rotating.set(false);
-    if (seq !== requestSeq || props.routine.id !== targetId) return;
-    if (updated && typeof updated.path === "string") {
-      info.set(updated);
-      confirmRotate.set(false);
-      secretVisible.set(false);
-      showToast({ title: uiText("webhookRotated"), tone: "green" });
-    }
-  }
 
   return (
     <If when={info() || loading() || loadError()}>
@@ -294,7 +196,7 @@ function InboundWebhookPanel(props: { routine: RoutineInfo; phone: boolean }) {
               <Button
                 label={uiText("retry")}
                 size={control.sm}
-                onPress={() => void fetchInfo(props.routine.id)}
+                onPress={retry}
               />
             }
           />
@@ -383,7 +285,7 @@ function InboundWebhookPanel(props: { routine: RoutineInfo; phone: boolean }) {
                         masked
                         value={customSecret()}
                         onChange={customSecret.set}
-                        onSubmit={() => void saveSecret()}
+                        onSubmit={() => saveSecret()}
                         style={{
                           flex: 1,
                           minWidth: 0,
@@ -397,7 +299,7 @@ function InboundWebhookPanel(props: { routine: RoutineInfo; phone: boolean }) {
                         size={props.phone ? control.lg : control.md}
                         disabled={!customSecret().trim() || savingSecret()}
                         busy={savingSecret()}
-                        onPress={() => void saveSecret()}
+                        onPress={() => saveSecret()}
                       />
                     </View>
                   </If>
@@ -415,7 +317,7 @@ function InboundWebhookPanel(props: { routine: RoutineInfo; phone: boolean }) {
             tone="danger"
             phone={props.phone}
             busy={rotating()}
-            onConfirm={() => void rotateCredentials()}
+            onConfirm={() => rotateCredentials()}
             onClose={() => confirmRotate.set(false)}
           />
         </If>

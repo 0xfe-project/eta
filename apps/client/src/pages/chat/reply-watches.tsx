@@ -1,6 +1,8 @@
 import type { ConversationWatchView } from "@eta/client-contracts";
 import type { IconName } from "../../components/icons";
 import { effect, signal, untracked, View } from "nsh";
+import { conversationsApi } from "../../api/domains/conversations";
+import { useSubmit } from "../../api/use-submit";
 import {
   colors,
   focusRing,
@@ -18,7 +20,6 @@ import {
   weight,
 } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
 import {
   replyWatchesTriggerText,
   watchRowCountdownText,
@@ -164,13 +165,15 @@ export function ReplyWatches(props: {
   phone: boolean;
   watches: readonly ConversationWatchView[];
 }) {
-  const host = useHost();
   const c = colors();
   const open = signal(false);
   const triggerHovered = signal(false);
   const now = signal(Date.now());
-  const busyIds = signal<ReadonlySet<string>>(new Set());
-  const inFlight = new Set<string>();
+  const stop = useSubmit(conversationsApi.mutations.cancelWatch, {
+    errorPolicy: "banner",
+    lock: "each",
+    key: (vars) => vars.watchId,
+  });
 
   let previousMessageId = props.messageId;
   effect(() => {
@@ -196,27 +199,6 @@ export function ReplyWatches(props: {
     const timer = setInterval(() => now.set(Date.now()), 1000);
     return () => clearInterval(timer);
   });
-
-  async function stopWatch(watchId: string) {
-    if (inFlight.has(watchId)) return;
-    inFlight.add(watchId);
-    busyIds.update((prev) => new Set([...prev, watchId]));
-    try {
-      await host.action(() =>
-        host.call("conversations", "cancelWatch", {
-          conversationId: props.conversationId,
-          watchId,
-        }),
-      );
-    } finally {
-      inFlight.delete(watchId);
-      busyIds.update((prev) => {
-        const next = new Set(prev);
-        next.delete(watchId);
-        return next;
-      });
-    }
-  }
 
   return (
     <If when={props.watches.length > 0}>
@@ -304,8 +286,13 @@ export function ReplyWatches(props: {
                     watch={watch()}
                     now={now()}
                     phone={props.phone}
-                    busy={busyIds().has(watch().id)}
-                    onStop={(watchId) => void stopWatch(watchId)}
+                    busy={stop.pending(watch().id)}
+                    onStop={(watchId) =>
+                      void stop.run({
+                        conversationId: props.conversationId,
+                        watchId,
+                      })
+                    }
                   />
                 )}
               </Each>

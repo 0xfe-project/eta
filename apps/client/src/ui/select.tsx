@@ -1,7 +1,8 @@
 import type { TextStyle, ViewRef, ViewStyle } from "nsh";
 import type { SelectProps } from "nsh/base";
 import type { light } from "../components/theme";
-import { safeArea, signal, View, windowSize } from "nsh";
+import { cleanup, safeArea, signal, View, windowSize } from "nsh";
+import { createTypeahead } from "nsh-ui-sdk/behaviors";
 import { Select } from "nsh/base";
 import {
   canHover,
@@ -30,7 +31,6 @@ import { control, icon, space, weight } from "../components/tokens";
 import { uiText, useText } from "../i18n";
 import { useHost } from "../services/host";
 import { listAvailableEtaModels } from "../shared/captain-model";
-import { createTypeahead } from "./behaviors";
 import { Button } from "./button";
 import { Icon, Label } from "./text";
 
@@ -100,13 +100,14 @@ export function LayoutSelect(
   const typeahead = createTypeahead({
     items: () =>
       items().map((item) => ({
-        id: item.value,
+        key: item.value,
         label: item.title,
         disabled: item.disabled,
       })),
-    activeId: () => props.value ?? undefined,
+    activeKey: () => props.value ?? null,
     onMatch: choose,
   });
+  cleanup(typeahead.reset);
   return (
     <If
       when={native()}
@@ -172,73 +173,67 @@ export function LayoutSelect(
             </View>
           }
         >
-          <View
-            onKeyDown={(event) => {
-              typeahead.onKeyDown(event);
-            }}
-          >
-            <Each of={items()} key={(item) => item.value}>
-              {(item) => {
-                const chosen = () => item().value === props.value;
-                return (
-                  <MenuRow
-                    role="menuitemradio"
-                    label={item().title}
-                    checked={chosen()}
-                    disabled={item().disabled}
-                    style={{
-                      ...row,
-                      gap: inSheet() ? space[12] : space[8],
-                      minHeight: inSheet()
-                        ? sheetRowHeight
-                        : touchScreen
-                          ? touchRow
-                          : (itemStyle().minHeight ?? control.md),
-                      paddingHorizontal: inSheet()
-                        ? space[16]
-                        : (itemStyle().paddingHorizontal ?? space[8]),
-                      ...(inSheet()
-                        ? { borderTopWidth: 1, borderColor: c().border }
-                        : {}),
-                      backgroundColor: chosen() ? c().selected : undefined,
-                    }}
-                    onSelect={() => choose(item().value)}
+          <Each of={items()} key={(item) => item.value}>
+            {(item) => {
+              const chosen = () => item().value === props.value;
+              return (
+                <MenuRow
+                  role="menuitemradio"
+                  label={item().title}
+                  checked={chosen()}
+                  disabled={item().disabled}
+                  style={{
+                    ...row,
+                    gap: inSheet() ? space[12] : space[8],
+                    minHeight: inSheet()
+                      ? sheetRowHeight
+                      : touchScreen
+                        ? touchRow
+                        : (itemStyle().minHeight ?? control.md),
+                    paddingHorizontal: inSheet()
+                      ? space[16]
+                      : (itemStyle().paddingHorizontal ?? space[8]),
+                    ...(inSheet()
+                      ? { borderTopWidth: 1, borderColor: c().border }
+                      : {}),
+                    backgroundColor: chosen() ? c().selected : undefined,
+                  }}
+                  onSelect={() => choose(item().value)}
+                >
+                  <If
+                    when={props.renderItem}
+                    else={
+                      <>
+                        <Label
+                          variant="small"
+                          tone={item().disabled ? "muted" : undefined}
+                          lines={1}
+                          style={{ flex: 1, minWidth: 0 }}
+                        >
+                          {item().title}
+                        </Label>
+                        <View style={{ width: space[12], flexShrink: 0 }}>
+                          <If when={chosen()}>
+                            <Icon name="check" size={icon.sm} />
+                          </If>
+                        </View>
+                      </>
+                    }
                   >
-                    <If
-                      when={props.renderItem}
-                      else={
-                        <>
-                          <Label
-                            variant="small"
-                            tone={item().disabled ? "muted" : undefined}
-                            lines={1}
-                            style={{ flex: 1, minWidth: 0 }}
-                          >
-                            {item().title}
-                          </Label>
-                          <View style={{ width: space[12], flexShrink: 0 }}>
-                            <If when={chosen()}>
-                              <Icon name="check" size={icon.sm} />
-                            </If>
-                          </View>
-                        </>
-                      }
-                    >
-                      {(render) =>
-                        render()({
-                          value: item().value,
-                          title: item().title,
-                          disabled: !!item().disabled,
-                          index: items().indexOf(item()),
-                          group: item().group,
-                        })
-                      }
-                    </If>
-                  </MenuRow>
-                );
-              }}
-            </Each>
-          </View>
+                    {(render) =>
+                      render()({
+                        value: item().value,
+                        title: item().title,
+                        disabled: !!item().disabled,
+                        index: items().indexOf(item()),
+                        group: item().group,
+                      })
+                    }
+                  </If>
+                </MenuRow>
+              );
+            }}
+          </Each>
         </MenuFrame>
       }
     >

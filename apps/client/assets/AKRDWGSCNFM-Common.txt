@@ -4,9 +4,9 @@
 # `bun scripts/subset-fonts.ts`, checked by its `--check`.
 # Cut with fonttools==4.69.1, brotli==1.2.1: pyftsubset --flavor=woff2 --layout-features=* --name-IDs=* --name-languages=* --name-legacy --notdef-outline --no-recalc-timestamp
 # sha256 assets/AKRDWGSCNFM-Regular.woff2 6be1a538d421c29822c2b026bd3ff34b04d65cede21cb3b7faa2ad6e9f3d60e4
-# sha256 assets/AKRDWGSCNFM-Regular-Common.woff2 967d33ab1177b1888c10d029be4e32e30ca3c752d9d8870a78bf61552d220b6e
+# sha256 assets/AKRDWGSCNFM-Regular-Common.woff2 767ca65fb545b865353e9f58802f387e5a01c54b8f74389a1f093852733bc5a7
 # sha256 assets/AKRDWGSCNFM-Bold.woff2 1de1e80ffacb2e55ce05a9f4b26d9550eefb70808b198aa2afdcaa5100c2e33f
-# sha256 assets/AKRDWGSCNFM-Bold-Common.woff2 9a63216e4d4f3c6c10d3068f6ce89c8b9243535663fb913263ca7973dad0da1d
+# sha256 assets/AKRDWGSCNFM-Bold-Common.woff2 c4d6766ff78247f30da4b61ee47391857bf0b83f3ac19ee5ee924204920b09cb
 U+0000
 U+000D
 U+0020-007E
@@ -556,6 +556,7 @@ U+5458
 U+545B-545C
 U+5462
 U+5468
+U+5471
 U+5473
 U+5475
 U+5478
@@ -566,7 +567,7 @@ U+548B-548C
 U+548E-5490
 U+5492
 U+5495-5496
-U+5499
+U+5499-549A
 U+54A8
 U+54AC
 U+54AF
@@ -1282,7 +1283,7 @@ U+6696-6697
 U+66AE
 U+66B4
 U+66D9
-U+66DD
+U+66DC-66DD
 U+66F0
 U+66F2-66F4
 U+66F9
@@ -1409,7 +1410,7 @@ U+6A21
 U+6A2A
 U+6A31
 U+6A47
-U+6A59
+U+6A58-6A59
 U+6A61
 U+6A71
 U+6A80
@@ -2254,6 +2255,7 @@ U+8377
 U+8386
 U+8389
 U+838E
+U+8393
 U+83AB
 U+83B1-83B2
 U+83B7

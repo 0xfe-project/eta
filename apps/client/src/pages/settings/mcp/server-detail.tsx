@@ -22,8 +22,8 @@ import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { registerBackHandler } from "../../../shared/back-handler";
 import { openExternalLink } from "../../../shared/browsers";
+import { createDismissable } from "../../../shared/dismissable";
 import { CopyButton } from "../../../ui";
-import { createDismissable } from "../../../ui/behaviors";
 import {
   McpPhoneHeader,
   serverStatus,

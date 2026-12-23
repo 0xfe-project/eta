@@ -15,6 +15,7 @@ function recordedCalls(app: Awaited<ReturnType<typeof open>>) {
 
 test("NextTasksPage supports Plan DAG view, Board drag-and-drop -> TaskRunConfirm, Return modal, Usage section, and subtask Plan subgraph", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -148,6 +149,7 @@ test("NextTasksPage supports Plan DAG view, Board drag-and-drop -> TaskRunConfir
 
 test("NextInboxPage restores ↑↓/1-9/Cmd+Enter triage, modal key guard, and preserves Automation routineId + runId deep-link", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",

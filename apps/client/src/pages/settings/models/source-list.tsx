@@ -10,12 +10,13 @@ import type { ViewRef } from "nsh";
 import type { EntityStatus } from "../section";
 import type { DisplayedSourceSummary } from "./source-summaries";
 import { keyMissing, providerLabel } from "@eta/client-contracts";
-import { signal, View, windowSize } from "nsh";
+import { View, windowSize } from "nsh";
 import { ActionItem, colors, Label, row } from "../../../components";
 import { showToast } from "../../../components/toast";
 import { opacity, space } from "../../../components/tokens";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useAccountSwitches } from "../../../shared/source-accounts";
 import { useModelSources } from "../../../shared/source-summaries";
 import { EntityRow, LetterBox } from "../section";
 import { logoKey, useSourceLogos } from "./logos";
@@ -40,53 +41,19 @@ export function ModelSourceList(props: {
   const narrow = () => props.phone && windowSize().width <= 320;
   const c = colors();
   const { providers, accounts: rawAccounts } = useModelSources();
-  const pendingEnabled = signal<Record<string, boolean>>({});
-  const accounts = () => {
-    const overrides = pendingEnabled();
-    if (!Object.keys(overrides).length) return rawAccounts();
-    return rawAccounts().map((account) => {
-      if (!(account.id in overrides)) return account;
-      const enabled = overrides[account.id];
-      return {
-        ...account,
-        state: enabled
-          ? account.state === "disabled"
-            ? ("active" as const)
-            : account.state
-          : ("disabled" as const),
-      };
-    });
-  };
-  function toggleAccount(id: string, enabled: boolean) {
-    pendingEnabled.update((all) => ({ ...all, [id]: enabled }));
-    void host
-      .call("llm", "setEnabled", { id, enabled })
-      .then(() => {
-        setTimeout(() => {
-          pendingEnabled.update((all) => {
-            if (all[id] !== enabled) return all;
-            const { [id]: _, ...rest } = all;
-            return rest;
-          });
-        }, 1500);
-      })
-      .catch((problem: unknown) => {
-        pendingEnabled.update((all) => {
-          if (all[id] !== enabled) return all;
-          const { [id]: _, ...rest } = all;
-          return rest;
-        });
-        showToast({
-          title: uiText("saveFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-          action: {
-            label: uiText("retry"),
-            onPress: () => toggleAccount(id, enabled),
-          },
-        });
-      });
-  }
+  const { accounts, toggle: toggleAccount } = useAccountSwitches(
+    rawAccounts,
+    (problem, id, enabled) =>
+      showToast({
+        title: uiText("saveFailed"),
+        body: problem instanceof Error ? problem.message : String(problem),
+        tone: "red",
+        action: {
+          label: uiText("retry"),
+          onPress: () => toggleAccount(id, enabled),
+        },
+      }),
+  );
   const logo = useSourceLogos();
   const checks = () =>
     host.section<Record<string, ProviderCheck>>("providers", "checks") ?? {};

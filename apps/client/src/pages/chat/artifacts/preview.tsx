@@ -1,4 +1,4 @@
-import type { ArtifactResults, ArtifactView } from "@eta/client-contracts";
+import type { ArtifactView } from "@eta/client-contracts";
 import type { PressEvent, ViewRef, WebViewRef } from "nsh";
 import type { Layout } from "../../../components";
 import type { ProgressHandle } from "../../../components/progress-notification";
@@ -14,6 +14,9 @@ import {
   WebView,
   windowSize,
 } from "nsh";
+import { artifactsApi } from "../../../api/domains/artifacts";
+import { useRead } from "../../../api/use-read";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { createArtifactFileSaver } from "../../../app/artifact-file-saver";
 import { ArtifactPdfPreview } from "../../../app/artifact-pdf-preview";
 import {
@@ -104,11 +107,19 @@ export function ArtifactPreview(props: {
     props.artifact;
   const item = () =>
     artifact().versions.find((entry) => entry.number === version());
-  const url = signal<URL | undefined>(undefined);
-  /** Why the preview did not open: the raw failure, or `noVersion` for an artifact with none. */
-  const problem = signal<unknown>(undefined);
+  /** Why the PDF renderer gave up, which replaces the preview. */
+  const rendererProblem = signal<unknown>(undefined);
   const retry = signal(0);
-  const busy = signal(false);
+  const sharing = createSubmitLock();
+  const publish = useSubmit(artifactsApi.mutations.share, {
+    errorPolicy: "banner",
+    lock: sharing,
+  });
+  const withdraw = useSubmit(artifactsApi.mutations.unshare, {
+    errorPolicy: "banner",
+    lock: sharing,
+  });
+  const busy = () => sharing.pending();
   const copied = signal(false);
   const confirmingShare = signal(false);
   const publicShare = computed(() =>
@@ -121,6 +132,32 @@ export function ArtifactPreview(props: {
   let downloadRequest: AbortController | undefined;
   let downloadProgress: ProgressHandle | undefined;
   const viewer = computed(() => item()?.viewer);
+  let addresses = 0;
+  const addressed = computed(() => {
+    host.address();
+    return ++addresses;
+  });
+  const preview = useRead(artifactsApi.queries.preview, {
+    errorPolicy: "inline",
+    vars: () => {
+      const number = version();
+      return viewer() === "iframe" && number !== undefined && host.address()
+        ? {
+            artifactId: props.artifact.id,
+            version: number,
+            ask: `${retry()} ${addressed()}`,
+          }
+        : undefined;
+    },
+  });
+  const url = preview.data;
+  /** Why the preview did not open: the raw failure, or `noVersion` for an artifact with none. */
+  const problem = () => {
+    if (rendererProblem() !== undefined) return rendererProblem();
+    if (viewer() !== "iframe") return undefined;
+    if (version() === undefined) return "noVersion";
+    return host.address() ? preview.error() : new Error("not connected");
+  };
   const previewSettled = settled(
     () => Boolean(url()) || Boolean(problem()) || viewer() === "download",
   );
@@ -148,7 +185,7 @@ export function ArtifactPreview(props: {
   }
   function rendererFailed(message: string) {
     if (rendererWaiting) rendererWaiting.reject(new Error(message));
-    else problem.set(message);
+    else rendererProblem.set(message);
   }
   /** The renderer's capture, mounting it first where it renders only for an export. */
   async function openCapture(abort: AbortSignal) {
@@ -188,69 +225,36 @@ export function ArtifactPreview(props: {
   }
   effect(() => {
     retry();
-    const number = version();
-    const kind = viewer();
-    const address = host.address();
-    let active = true;
+    version();
+    viewer();
+    host.address();
     cleanup(() => {
-      active = false;
       downloadRequest?.abort();
       downloadProgress?.dismiss();
     });
-    url.set(undefined);
-    problem.set(undefined);
+    rendererProblem.set(undefined);
     copied.set(false);
     pdfCapture.set(undefined);
     downloadProblem.set("");
     files.savedPath.set("");
     exportController?.abort();
     exportProgress?.dismiss();
-    if (kind !== "iframe") return;
-    if (number === undefined) {
-      problem.set("noVersion");
-      return;
-    }
-    if (!address) {
-      problem.set(new Error("not connected"));
-      return;
-    }
-    void host
-      .call<ArtifactResults["preview"]>("artifacts", "preview", {
-        artifactId: props.artifact.id,
-        version: number,
-      })
-      .then((result) => {
-        if (active) url.set(hostUrl(result.url, "/preview/"));
-      })
-      .catch((error: unknown) => {
-        if (active) problem.set(error ?? new Error("failed"));
-      });
   });
   async function share() {
     const number = version();
     if (number === undefined || busy() || !publicShare()) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call<ArtifactResults["share"]>("artifacts", "share", {
-        artifactId: props.artifact.id,
-        version: number,
-      }),
+    await publish.run(
+      { artifactId: props.artifact.id, version: number },
+      { onSuccess: () => confirmingShare.set(false) },
     );
-    busy.set(false);
-    if (result) confirmingShare.set(false);
   }
   async function unshare() {
     const number = version();
     if (number === undefined || busy()) return;
-    busy.set(true);
-    await host.action(() =>
-      host.call("artifacts", "unshare", {
-        artifactId: props.artifact.id,
-        version: number,
-      }),
+    await withdraw.run(
+      { artifactId: props.artifact.id, version: number },
+      { onSettled: () => copied.set(false) },
     );
-    copied.set(false);
-    busy.set(false);
   }
   function openPreview(event?: PressEvent) {
     const current = url();
@@ -685,7 +689,7 @@ export function ArtifactPreview(props: {
                       ref={(node) => {
                         frame = node;
                       }}
-                      onError={(error) => problem.set(error)}
+                      onError={(error) => rendererProblem.set(error)}
                     />
                   </View>
                 </View>
@@ -697,7 +701,7 @@ export function ArtifactPreview(props: {
                   ref={(node) => {
                     frame = node;
                   }}
-                  onError={(error) => problem.set(error)}
+                  onError={(error) => rendererProblem.set(error)}
                 />
               )
             }

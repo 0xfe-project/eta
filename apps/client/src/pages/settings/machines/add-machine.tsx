@@ -1,6 +1,8 @@
 import type { MachineInstallView, MachineResults } from "@eta/client-contracts";
 import type { JSX } from "nsh";
 import { cleanup, Clipboard, effect, signal, View } from "nsh";
+import { machinesApi } from "../../../api/domains/machines";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -25,8 +27,8 @@ import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { registerBackHandler } from "../../../shared/back-handler";
+import { createDismissable } from "../../../shared/dismissable";
 import { Tabs } from "../../../ui";
-import { createDismissable } from "../../../ui/behaviors";
 import { PaneBack } from "../section";
 
 /** A field beside its label, the title row with its back link, and the method menu. */
@@ -48,7 +50,16 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
   const enrollment = signal<MachineResults["enroll"] | undefined>(undefined);
   const commandOptions = signal(false);
   const installId = signal("");
-  const busy = signal(false);
+  const lock = createSubmitLock();
+  const enroll = useSubmit(machinesApi.mutations.enroll, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const sshInstall = useSubmit(machinesApi.mutations.install, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const busy = lock.pending;
   const copied = signal(false);
   const install = () =>
     host
@@ -85,36 +96,34 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
     const timer = setTimeout(() => installSlow.set(true), 10_000);
     cleanup(() => clearTimeout(timer));
   });
-  async function create() {
+  function create() {
     if (busy() || installing()) return;
-    busy.set(true);
     const args = {
       name: name().trim() || undefined,
       url: address().trim() || host.address()?.origin,
     };
-    try {
-      if (mode() === "command") {
-        const result = await host.action(() =>
-          host.call<MachineResults["enroll"]>("machines", "enroll", args),
-        );
-        if (result) {
+    const forgetPassword = () => password.set("");
+    if (mode() === "command") {
+      void enroll.run(args, {
+        onSuccess: (result) => {
           enrollment.set(result);
           commandOptions.set(false);
           copied.set(false);
-        }
-      } else if (destination().trim()) {
-        const result = await host.action(() =>
-          host.call<MachineResults["install"]>("machines", "install", {
-            ...args,
-            host: destination().trim(),
-            password: keyless() ? undefined : password() || undefined,
-          }),
-        );
-        if (result) installId.set(result.installId);
-      }
-    } finally {
-      password.set("");
-      busy.set(false);
+        },
+        onSettled: forgetPassword,
+      });
+    } else if (destination().trim()) {
+      void sshInstall.run(
+        {
+          ...args,
+          host: destination().trim(),
+          password: keyless() ? undefined : password() || undefined,
+        },
+        {
+          onSuccess: (result) => installId.set(result.installId),
+          onSettled: forgetPassword,
+        },
+      );
     }
   }
   const command = () => mode() === "command";
@@ -144,7 +153,7 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
         style={{ paddingHorizontal: space[12] }}
         disabled={!command() && !sshReady()}
         busy={busy() || installing()}
-        onPress={() => void create()}
+        onPress={create}
       />
     );
   }

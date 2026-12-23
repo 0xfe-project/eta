@@ -3,8 +3,13 @@ import type {
   MachineView,
   TailscaleServeStatusView,
 } from "@eta/client-contracts";
+import type { Read } from "../../../api/use-read";
 import type { HostAddress } from "../../../services/host";
 import { cleanup, Clipboard, signal, View } from "nsh";
+import { machinesApi } from "../../../api/domains/machines";
+import { queryErrorText } from "../../../api/eta-query";
+import { useRead } from "../../../api/use-read";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { normalizeHostOrigin, useSavedHosts } from "../../../app/saved-hosts";
 import { formatLocale, uiText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
@@ -21,13 +26,11 @@ import {
   mergeLanAccessResult,
   mergeTailscaleServeResult,
   retrySameTailscalePort,
-  setTailscaleServeArgs,
-  syncLocalSessionAuth,
-  TAILSCALE_SERVE_CALL_TIMEOUT_MS,
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
 } from "../../../shared/remote-access";
 import { validateMaxActiveRuns } from "../../../shared/settings-builders";
+import { useTailscaleServe } from "../../../shared/tailscale-serve";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
 import { Modal, NextEmptyState, NextListSkeleton, NextText } from "../../ui";
@@ -53,46 +56,44 @@ const hostModalWidth = 480;
 /** How long Copy reads "Copied" after a press. */
 const copiedFeedbackMs = 1800;
 
+type ChangeAddresses = Read<MachineResults["addresses"] | undefined>["set"];
+
 /** Whether the host also listens on the local network, with its LAN address while it does. */
 function LanAccessSection(props: {
   addresses: MachineResults["addresses"];
-  onChange: (next: MachineResults["addresses"]) => void;
+  onChange: ChangeAddresses;
 }) {
   const host = useHost();
-  const toggling = signal(false);
+  const submit = useSubmit(machinesApi.mutations.setLanAccess, {
+    errorPolicy: "inline",
+  });
+  const toggling = () => submit.pending();
   const turningOn = signal(false);
   const refused = signal(false);
-  const actionError = signal("");
   const lan = () => props.addresses.lan;
   const firewall = () =>
     lanFirewallNotice(lan(), { asking: turningOn(), refused: refused() });
   const url = () => lanUrls(props.addresses)[0];
   const on = () => Boolean(lan()?.enabled && !lan()?.error);
-  const error = () => actionError() || lan()?.error || "";
+  const error = () => queryErrorText(submit.error()) || lan()?.error || "";
 
-  async function toggle(enabled: boolean) {
+  const toggle = (enabled: boolean) => {
     if (toggling()) return;
-    toggling.set(true);
     turningOn.set(enabled);
     refused.set(false);
-    actionError.set("");
-    try {
-      const result = await host.call<MachineResults["setLanAccess"]>(
-        "machines",
-        "setLanAccess",
-        { enabled },
-      );
-      if (result.accessToken)
-        await syncLocalSessionAuth(host, result.accessToken);
-      refused.set(enabled && !result.lan.enabled);
-      props.onChange(mergeLanAccessResult(props.addresses, result));
-    } catch (cause) {
-      actionError.set(problemText(cause));
-    } finally {
-      toggling.set(false);
-      turningOn.set(false);
-    }
-  }
+    void submit.run(
+      { enabled },
+      {
+        onSuccess: (result) => {
+          refused.set(enabled && !result.lan.enabled);
+          props.onChange((current) =>
+            mergeLanAccessResult(current ?? props.addresses, result),
+          );
+        },
+        onSettled: () => turningOn.set(false),
+      },
+    );
+  };
 
   return (
     <SetSection
@@ -125,7 +126,7 @@ function LanAccessSection(props: {
               label={uiText("lanAccess")}
               checked={Boolean(lan()?.enabled)}
               disabled={toggling() || !host.can("machines.setLanAccess")}
-              onChange={(checked) => void toggle(checked)}
+              onChange={toggle}
             />
           </View>
         }
@@ -173,14 +174,17 @@ function LanAccessSection(props: {
 /** The host's access token: hidden until shown, copied, or replaced after a confirmation. */
 function AccessTokenSection(props: {
   addresses: MachineResults["addresses"];
-  onChange: (next: MachineResults["addresses"]) => void;
+  onChange: ChangeAddresses;
 }) {
   const host = useHost();
   const shown = signal(false);
   const copied = signal(false);
   const confirming = signal(false);
-  const rotating = signal(false);
-  const rotateError = signal("");
+  const submit = useSubmit(machinesApi.mutations.rotateAccessToken, {
+    errorPolicy: "inline",
+  });
+  const rotating = () => submit.pending();
+  const rotateError = () => queryErrorText(submit.error());
   const token = () => props.addresses.accessToken;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(copiedTimer));
@@ -194,25 +198,16 @@ function AccessTokenSection(props: {
     copiedTimer = setTimeout(() => copied.set(false), copiedFeedbackMs);
   }
 
-  async function rotate() {
-    if (rotating()) return;
-    rotating.set(true);
-    rotateError.set("");
-    try {
-      const result = await host.call<MachineResults["rotateAccessToken"]>(
-        "machines",
-        "rotateAccessToken",
-        {},
-      );
-      await syncLocalSessionAuth(host, result.accessToken);
-      props.onChange({ ...props.addresses, accessToken: result.accessToken });
-      confirming.set(false);
-    } catch (cause) {
-      rotateError.set(problemText(cause));
-    } finally {
-      rotating.set(false);
-    }
-  }
+  const rotate = () =>
+    void submit.run(undefined, {
+      onSuccess: (result) => {
+        props.onChange((current) => ({
+          ...(current ?? props.addresses),
+          accessToken: result.accessToken,
+        }));
+        confirming.set(false);
+      },
+    });
 
   return (
     <SetSection
@@ -256,7 +251,7 @@ function AccessTokenSection(props: {
                   label={uiText("accessTokenRegenerate")}
                   size="sm"
                   onPress={() => {
-                    rotateError.set("");
+                    submit.clearError();
                     confirming.set(true);
                   }}
                 />
@@ -295,7 +290,7 @@ function AccessTokenSection(props: {
                 }
                 tone="danger"
                 busy={rotating()}
-                onPress={() => void rotate()}
+                onPress={rotate}
               />
             </View>
           }
@@ -448,14 +443,27 @@ export function MachinesSection() {
   const pendingCount = () =>
     machines().filter((m) => m.status === "pending").length;
 
-  const addresses = signal<MachineResults["addresses"] | undefined>(undefined);
-  const tsToggling = signal<"" | "enabling" | "disabling">("");
-  const tsError = signal("");
+  const asksAddresses = host.can("machines.addresses");
+  const addresses = useRead(machinesApi.queries.addresses, {
+    errorPolicy: "silent",
+    vars: () => (asksAddresses ? {} : undefined),
+  });
+  const serve = useTailscaleServe();
+  const tsToggling = serve.toggling;
 
   const addModalOpen = signal(false);
   const pairingOpen = signal(false);
   const inspectingMachine = signal<MachineView | undefined>(undefined);
-  const busy = signal(false);
+  const lock = createSubmitLock();
+  const editing = useSubmit(machinesApi.mutations.edit, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const removal = useSubmit(machinesApi.mutations.remove, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const busy = lock.pending;
   const listError = signal("");
 
   const editingMachine = signal<MachineView | undefined>(undefined);
@@ -464,47 +472,23 @@ export function MachinesSection() {
   const editError = signal("");
 
   const removingMachine = signal<MachineView | undefined>(undefined);
-  const removePreview = signal<MachineResults["removePreview"] | undefined>(
-    undefined,
-  );
-  const removeLoading = signal(false);
-  const removeError = signal("");
+  const preview = useRead(machinesApi.queries.removePreview, {
+    errorPolicy: "inline",
+    vars: () => {
+      const target = removingMachine();
+      return target && host.can("machines.removePreview")
+        ? { machineId: target.id }
+        : undefined;
+    },
+  });
+  const removeFailure = signal("");
+  const removeError = () => removeFailure() || queryErrorText(preview.error());
 
-  if (host.can("machines.addresses")) {
-    void host
-      .call<MachineResults["addresses"]>(
-        "machines",
-        "addresses",
-        {},
-        { silent: true },
-      )
-      .then((result) => {
-        if (result?.tailscaleServe) addresses.set(result);
-      })
-      .catch(() => {});
-  }
-
-  async function toggleTailscale(enabled: boolean, port?: number) {
-    if (tsToggling()) return;
-    tsToggling.set(enabled ? "enabling" : "disabling");
-    tsError.set("");
-    try {
-      const result = await host.call<MachineResults["setTailscaleServe"]>(
-        "machines",
-        "setTailscaleServe",
-        setTailscaleServeArgs(enabled, port),
-        { timeoutMs: TAILSCALE_SERVE_CALL_TIMEOUT_MS },
-      );
-      if (result.accessToken) {
-        void syncLocalSessionAuth(host, result.accessToken);
-      }
-      addresses.set(mergeTailscaleServeResult(addresses(), result));
-    } catch (cause) {
-      tsError.set(problemText(cause));
-    } finally {
-      tsToggling.set("");
-    }
-  }
+  const toggleTailscale = (enabled: boolean, port?: number) =>
+    serve.toggle(enabled, port, {
+      onSuccess: (result) =>
+        addresses.set((current) => mergeTailscaleServeResult(current, result)),
+    });
 
   function openEditMachine(mc: MachineView) {
     editingMachine.set(mc);
@@ -513,7 +497,7 @@ export function MachinesSection() {
     editError.set("");
   }
 
-  async function saveMachineEdit() {
+  function saveMachineEdit() {
     const mc = editingMachine();
     if (!mc || busy()) return;
     const nextName = editName().trim();
@@ -532,83 +516,55 @@ export function MachinesSection() {
       );
       return;
     }
-    busy.set(true);
     editError.set("");
-    try {
-      if (nextName !== mc.name && host.can("machines.rename")) {
-        await host.call("machines", "rename", {
-          machineId: mc.id,
-          name: nextName,
-        });
-      }
-      if (
-        nextRuns !== mc.maxActiveRuns &&
-        host.can("machines.setMaxActiveRuns")
-      ) {
-        await host.call("machines", "setMaxActiveRuns", {
-          machineId: mc.id,
-          maxActiveRuns: nextRuns,
-        });
-      }
-      editingMachine.set(undefined);
-    } catch (cause) {
-      editError.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
+    void editing.run(
+      {
+        machineId: mc.id,
+        name:
+          nextName !== mc.name && host.can("machines.rename")
+            ? nextName
+            : undefined,
+        maxActiveRuns:
+          nextRuns !== mc.maxActiveRuns && host.can("machines.setMaxActiveRuns")
+            ? nextRuns
+            : undefined,
+      },
+      {
+        onSuccess: () => editingMachine.set(undefined),
+        onError: (cause) => editError.set(problemText(cause)),
+      },
+    );
   }
 
-  async function openRemoveMachine(mc: MachineView) {
+  function openRemoveMachine(mc: MachineView) {
+    removeFailure.set("");
     removingMachine.set(mc);
-    removePreview.set(undefined);
-    removeError.set("");
-    if (!host.can("machines.removePreview")) {
-      removeLoading.set(false);
-      return;
-    }
-    removeLoading.set(true);
-    try {
-      const preview = await host.call<MachineResults["removePreview"]>(
-        "machines",
-        "removePreview",
-        { machineId: mc.id },
-      );
-      if (removingMachine()?.id === mc.id) {
-        removePreview.set(preview);
-      }
-    } catch (cause) {
-      if (removingMachine()?.id === mc.id) {
-        removeError.set(problemText(cause));
-      }
-    } finally {
-      if (removingMachine()?.id === mc.id) {
-        removeLoading.set(false);
-      }
-    }
   }
 
-  async function removeMachine(id: string) {
+  function removeMachine(id: string) {
     if (busy()) return;
-    busy.set(true);
     listError.set("");
-    removeError.set("");
-    try {
-      await host.call("machines", "remove", { machineId: id });
-      removingMachine.set(undefined);
-      if (inspectingMachine()?.id === id) inspectingMachine.set(undefined);
-    } catch (cause) {
-      const msg = problemText(cause);
-      if (removingMachine()) removeError.set(msg);
-      else listError.set(msg);
-    } finally {
-      busy.set(false);
-    }
+    removeFailure.set("");
+    void removal.run(
+      { machineId: id },
+      {
+        onSuccess: () => {
+          removingMachine.set(undefined);
+          if (inspectingMachine()?.id === id) inspectingMachine.set(undefined);
+        },
+        onError: (cause) => {
+          const msg = problemText(cause);
+          if (removingMachine()) removeFailure.set(msg);
+          else listError.set(msg);
+        },
+      },
+    );
   }
 
   const ts = (): TailscaleServeStatusView | undefined =>
-    addresses()?.tailscaleServe;
+    addresses.data()?.tailscaleServe;
   const tsDiagnostic = () =>
-    tsError() ||
+    serve.error() ||
     (ts()?.installed && ts()?.running
       ? (tailscaleDiagnosticText(ts()) ?? "")
       : !ts()?.installed || !ts()?.running
@@ -725,7 +681,7 @@ export function MachinesSection() {
                   checked={status().enabled}
                   disabled={!tsCanToggle()}
                   onChange={(checked) =>
-                    void toggleTailscale(
+                    toggleTailscale(
                       checked,
                       checked
                         ? tsRetrySamePort()
@@ -757,7 +713,7 @@ export function MachinesSection() {
                               port: port(),
                             })}
                             disabled={Boolean(tsToggling())}
-                            onPress={() => void toggleTailscale(true, port())}
+                            onPress={() => toggleTailscale(true, port())}
                           />
                         )}
                       </If>
@@ -772,9 +728,7 @@ export function MachinesSection() {
                         <SetButton
                           label={uiText("tailscaleHttpsTurnOff")}
                           disabled={Boolean(tsToggling())}
-                          onPress={() =>
-                            void toggleTailscale(false, status().port)
-                          }
+                          onPress={() => toggleTailscale(false, status().port)}
                         />
                       </If>
                       <If
@@ -788,7 +742,7 @@ export function MachinesSection() {
                           label={uiText("retry")}
                           disabled={Boolean(tsToggling())}
                           onPress={() =>
-                            void toggleTailscale(true, tsRetrySamePort())
+                            toggleTailscale(true, tsRetrySamePort())
                           }
                         />
                       </If>
@@ -812,13 +766,15 @@ export function MachinesSection() {
         )}
       </If>
 
-      <If when={addresses()?.lan?.available ? addresses() : undefined}>
+      <If
+        when={addresses.data()?.lan?.available ? addresses.data() : undefined}
+      >
         {(info) => (
           <LanAccessSection addresses={info()} onChange={addresses.set} />
         )}
       </If>
 
-      <If when={addresses()}>
+      <If when={addresses.data()}>
         {(info) => (
           <AccessTokenSection addresses={info()} onChange={addresses.set} />
         )}
@@ -853,7 +809,7 @@ export function MachinesSection() {
                 divider={idx() > 0}
                 onInspect={(target) => inspectingMachine.set(target)}
                 onEdit={openEditMachine}
-                onRemove={(target) => void openRemoveMachine(target)}
+                onRemove={(target) => openRemoveMachine(target)}
               />
             )}
           </Each>
@@ -866,7 +822,7 @@ export function MachinesSection() {
 
       <If when={pairingOpen()}>
         <NextPhonePairingModal
-          initialAddresses={addresses()}
+          initialAddresses={addresses.data()}
           onAddressesChange={addresses.set}
           onClose={() => pairingOpen.set(false)}
         />
@@ -888,7 +844,7 @@ export function MachinesSection() {
               }}
               onRemove={(target) => {
                 inspectingMachine.set(undefined);
-                void openRemoveMachine(target);
+                openRemoveMachine(target);
               }}
               onClose={() => inspectingMachine.set(undefined)}
             />
@@ -923,7 +879,7 @@ export function MachinesSection() {
                   label={uiText("save")}
                   tone="primary"
                   disabled={busy()}
-                  onPress={() => void saveMachineEdit()}
+                  onPress={saveMachineEdit}
                 />
               </View>
             }
@@ -984,8 +940,10 @@ export function MachinesSection() {
                   label={busy() ? uiText("removing") : uiText("removeMachine")}
                   tone="danger"
                   busy={busy()}
-                  disabled={busy() || removeLoading() || Boolean(removeError())}
-                  onPress={() => void removeMachine(mc().id)}
+                  disabled={
+                    busy() || preview.loading() || Boolean(removeError())
+                  }
+                  onPress={() => removeMachine(mc().id)}
                 />
               </View>
             }
@@ -994,13 +952,13 @@ export function MachinesSection() {
               <NextText variant="small" tone="muted">
                 {uiText("removeMachineWarning", { name: mc().name })}
               </NextText>
-              <If when={removeLoading()}>
+              <If when={preview.loading()}>
                 <NextText variant="small" tone="muted">
                   {uiText("removeMachineLoading")}
                 </NextText>
               </If>
-              <If when={!removeLoading()}>
-                <If when={removePreview()}>
+              <If when={!preview.loading()}>
+                <If when={preview.data()}>
                   {(p) => (
                     <SetStatusBanner
                       tone={

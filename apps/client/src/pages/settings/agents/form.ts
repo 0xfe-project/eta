@@ -1,6 +1,5 @@
 import type {
   AgentFields,
-  AgentResults,
   AgentRuntime,
   AgentRuntimeInfo,
   MachineView,
@@ -14,6 +13,8 @@ import {
   keptLevel,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal } from "nsh";
+import { agentsApi } from "../../../api/domains/agents";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { colors, textFaces } from "../../../components";
 import { useModels } from "../../../components/model-select";
 import { space } from "../../../components/tokens";
@@ -76,7 +77,20 @@ export function createAgentForm(props: AgentEditorProps) {
   );
   /** The level the last change of model or runtime cleared, because the new one does not take it. */
   const thinkingCleared = signal<ThinkingLevel | undefined>(undefined);
-  const busy = signal(false);
+  const lock = createSubmitLock();
+  const update = useSubmit(agentsApi.mutations.update, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const create = useSubmit(agentsApi.mutations.create, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const removal = useSubmit(agentsApi.mutations.remove, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const busy = () => lock.pending();
   const customPersona = signal(
     creating ? (draft?.customPersona ?? false) : false,
   );
@@ -292,7 +306,7 @@ export function createAgentForm(props: AgentEditorProps) {
       : value;
   }
 
-  async function save() {
+  function save() {
     if (!canSave()) return;
     const fields: AgentFields = {
       name: name().trim(),
@@ -323,28 +337,13 @@ export function createAgentForm(props: AgentEditorProps) {
             JSON.stringify(saved.plugins) && { plugins: fields.plugins }),
         }
       : fields;
-    busy.set(true);
-    const result = await host.action(() =>
-      props.id
-        ? host.call<AgentResults["update"]>("agents", "update", {
-            agentId: props.id,
-            ...patch,
-          })
-        : host.call<AgentResults["create"]>("agents", "create", fields),
-    );
-    busy.set(false);
-    if (result) close();
+    const closed = { onSuccess: () => close() };
+    if (props.id) void update.run({ agentId: props.id, ...patch }, closed);
+    else void create.run(fields, closed);
   }
-  async function remove() {
+  function remove() {
     if (!canDelete() || !props.id || busy()) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call<AgentResults["delete"]>("agents", "delete", {
-        agentId: props.id!,
-      }),
-    );
-    busy.set(false);
-    if (result) close();
+    void removal.run({ agentId: props.id }, { onSuccess: () => close() });
   }
 
   return {

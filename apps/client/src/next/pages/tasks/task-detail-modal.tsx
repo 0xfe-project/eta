@@ -9,6 +9,8 @@ import type { ViewRef } from "nsh";
 import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
 import { openUrl, signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
@@ -21,6 +23,7 @@ import {
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import { buildTaskSharePayload } from "../../../shared/share-format";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
+import { useArchiveAhead } from "../../../shared/task-archive";
 import {
   activeExternalWait,
   formatTaskUsage,
@@ -43,7 +46,6 @@ import {
   nextShadowFor,
   row,
 } from "../../../shared/theme";
-import { showToast } from "../../../shared/toast-store";
 import {
   avatar,
   control,
@@ -117,6 +119,18 @@ export function NextTaskDetailModal(props: {
   const fonts = Fonts();
   const text = useText();
   const canShare = useShareAvailable();
+  const open = { errorPolicy: "banner", lock: "open" } as const;
+  const update = useSubmit(tasksApi.mutations.update, open);
+  const describe = useSubmit(tasksApi.mutations.updateAfterAnswer, open);
+  const archive = useSubmit(tasksApi.mutations.archive, open);
+  const unarchive = useSubmit(tasksApi.mutations.unarchive, open);
+  const changeWaits = useSubmit(tasksApi.mutations.changeWaits, open);
+  const wait = useSubmit(tasksApi.mutations.addDependency, open);
+  const unwait = useSubmit(tasksApi.mutations.removeDependency, open);
+  const stopWatching = useSubmit(tasksApi.mutations.cancelWatch, open);
+  const rerun = useSubmit(tasksApi.mutations.rerun, open);
+  const interrupt = useSubmit(tasksApi.mutations.interrupt, open);
+  const archiveAhead = useArchiveAhead();
   let shareBtnRef: ViewRef | undefined;
 
   const editingTitle = signal(false);
@@ -128,10 +142,6 @@ export function NextTaskDetailModal(props: {
   const confirmDelete = signal(false);
   const confirmArchive = signal(false);
   const confirmCancel = signal(false);
-  /** Why the last status change failed, said under the status until the menu opens again. */
-  const statusError = signal("");
-  /** The status a failed change was going to; Retry posts it again. */
-  let lastStatusTarget: BoardTaskStatus | undefined;
   const returning = signal(false);
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
@@ -159,9 +169,8 @@ export function NextTaskDetailModal(props: {
   const shadowSet = () => nextShadowFor(c());
 
   /**
-   * Moves the status ahead of the host: every place that shows the task shows it at once. If the
-   * host refuses it, the old status comes back and why is said under the status, where a Retry
-   * posts the same move again.
+   * Moves the status ahead of the host: every place that shows the task shows it at once, and the
+   * old status comes back if the host refuses it. `true` once the move was asked for.
    */
   async function updateStatus(nextStatus: BoardTaskStatus): Promise<boolean> {
     const currentTask = detail() ?? summary();
@@ -178,31 +187,12 @@ export function NextTaskDetailModal(props: {
       executorName,
     });
     if (!res.confirmed) return false;
-    lastStatusTarget = nextStatus;
-    statusError.set("");
-    try {
-      await host.action(() =>
-        host.optimistic(props.taskId, { status: nextStatus }, () =>
-          host.call("tasks", "update", {
-            taskId: props.taskId,
-            status: nextStatus,
-            ...res.choices,
-          }),
-        ),
-      );
-      return true;
-    } catch (problem) {
-      statusError.set(
-        uiText("statusChangeFailed", {
-          message: problem instanceof Error ? problem.message : String(problem),
-        }),
-      );
-      return false;
-    }
-  }
-
-  function retryStatus() {
-    if (lastStatusTarget) void updateStatus(lastStatusTarget);
+    await update.run({
+      taskId: props.taskId,
+      status: nextStatus,
+      ...res.choices,
+    });
+    return true;
   }
 
   /**
@@ -228,70 +218,21 @@ export function NextTaskDetailModal(props: {
     return targets;
   };
 
-  /**
-   * Archives without stopping runs, ahead of the host: the task leaves every list at once and a
-   * toast offers to take it back. A refused archive comes back and says why, with a Retry.
-   */
-  function archiveAhead() {
-    const archived = host.optimistic(
-      props.taskId,
-      { archivedAt: Date.now() },
-      () =>
-        host.call("tasks", "archive", {
-          taskId: props.taskId,
-          stopRuns: false,
-        }),
-    );
-    archived.catch((problem: unknown) =>
-      showToast({
-        title: uiText("taskArchiveFailed"),
-        body: problem instanceof Error ? problem.message : String(problem),
-        tone: "red",
-        action: {
-          label: uiText("retry"),
-          onPress: () => archiveAhead(),
-        },
-      }),
-    );
-    showToast({
-      title: uiText("taskArchivedToast"),
-      action: {
-        label: uiText("undo"),
-        onPress: () =>
-          void archived
-            .then(() =>
-              host.optimistic(props.taskId, { archivedAt: null }, () =>
-                host.call("tasks", "unarchive", { taskId: props.taskId }),
-              ),
-            )
-            .catch(() => {}),
-      },
-    });
-  }
-
   /** What the archive dialog's confirm does: stop runs through the host, or go ahead undoably. */
   function archiveConfirmed(stopRuns: boolean) {
     confirmArchive.set(false);
     if (stopRuns) {
-      void host.action(() =>
-        host.optimistic(props.taskId, { archivedAt: Date.now() }, () =>
-          host.call("tasks", "archive", { taskId: props.taskId, stopRuns }),
-        ),
-      );
+      void archive.run({ taskId: props.taskId, stopRuns });
       props.onClose();
       return;
     }
-    archiveAhead();
+    archiveAhead(props.taskId);
     props.onClose();
   }
 
   async function toggleArchive(isArchived: boolean) {
     if (isArchived) {
-      await host.action(() =>
-        host.optimistic(props.taskId, { archivedAt: null }, () =>
-          host.call("tasks", "unarchive", { taskId: props.taskId }),
-        ),
-      );
+      await unarchive.run({ taskId: props.taskId });
       return;
     }
     confirmArchive.set(true);
@@ -301,26 +242,14 @@ export function NextTaskDetailModal(props: {
     const next = titleDraft().trim();
     editingTitle.set(false);
     if (!next || next === task()?.title) return;
-    await host.action(() =>
-      host.optimistic(props.taskId, { title: next }, () =>
-        host.call("tasks", "update", {
-          taskId: props.taskId,
-          title: next,
-        }),
-      ),
-    );
+    await update.run({ taskId: props.taskId, title: next });
   }
 
   async function saveDescription() {
     const next = descDraft().trim();
     editingDesc.set(false);
     if (next === (detail()?.description ?? "").trim()) return;
-    await host.action(() =>
-      host.call("tasks", "update", {
-        taskId: props.taskId,
-        description: next,
-      }),
-    );
+    await describe.run({ taskId: props.taskId, description: next });
   }
 
   function directCancelledWaits() {
@@ -332,13 +261,9 @@ export function NextTaskDetailModal(props: {
   async function clearCancelledWaits() {
     const edges = directCancelledWaits();
     if (!edges.length) return;
-    await host.action(async () => {
-      for (const edge of edges) {
-        await host.call("tasks", "removeDependency", {
-          taskId: props.taskId,
-          dependsOn: edge.taskId,
-        });
-      }
+    await changeWaits.run({
+      taskId: props.taskId,
+      remove: edges.map((edge) => edge.taskId),
     });
   }
 
@@ -352,33 +277,19 @@ export function NextTaskDetailModal(props: {
     replacingBlock.set(false);
     depPickerOpen.set(false);
     const edges = replace ? directCancelledWaits() : [];
-    await host.action(async () => {
-      await host.call("tasks", "addDependency", {
-        taskId: props.taskId,
-        dependsOn: dependsOnId,
-      });
-      for (const edge of edges) {
-        await host.call("tasks", "removeDependency", {
-          taskId: props.taskId,
-          dependsOn: edge.taskId,
-        });
-      }
+    await changeWaits.run({
+      taskId: props.taskId,
+      add: dependsOnId,
+      remove: edges.map((edge) => edge.taskId),
     });
   }
 
   async function removeDependency(dependsOnId: string) {
-    await host.action(() =>
-      host.call("tasks", "removeDependency", {
-        taskId: props.taskId,
-        dependsOn: dependsOnId,
-      }),
-    );
+    await unwait.run({ taskId: props.taskId, dependsOn: dependsOnId });
   }
 
   async function cancelWatch() {
-    await host.action(() =>
-      host.call("tasks", "cancelWatch", { taskId: props.taskId }),
-    );
+    await stopWatching.run({ taskId: props.taskId });
   }
 
   async function rerunTask() {
@@ -393,16 +304,12 @@ export function NextTaskDetailModal(props: {
       executorName,
     });
     if (!confirmed) return;
-    await host.action(() =>
-      host.call("tasks", "rerun", { taskId: props.taskId }),
-    );
+    await rerun.run({ taskId: props.taskId });
     props.onClose();
   }
 
   async function stopRun(runId: string) {
-    await host.action(() =>
-      host.call("tasks", "interrupt", { taskId: props.taskId, runId }),
-    );
+    await interrupt.run({ taskId: props.taskId, runId });
   }
 
   function navigateToTask(id: string) {
@@ -801,8 +708,6 @@ export function NextTaskDetailModal(props: {
                         optionTestIdPrefix="next-modal-status-"
                         variant="card"
                         waitingCount={dependents().length}
-                        errorText={statusError() || undefined}
-                        onRetry={retryStatus}
                       />
                     </View>
 
@@ -1322,13 +1227,11 @@ export function NextTaskDetailModal(props: {
                                   checked: dep().requireDone,
                                 }}
                                 onPress={() =>
-                                  void host.action(() =>
-                                    host.call("tasks", "addDependency", {
-                                      taskId: props.taskId,
-                                      dependsOn: dep().taskId,
-                                      requireDone: !dep().requireDone,
-                                    }),
-                                  )
+                                  void wait.run({
+                                    taskId: props.taskId,
+                                    dependsOn: dep().taskId,
+                                    requireDone: !dep().requireDone,
+                                  })
                                 }
                                 hoverStyle={{
                                   backgroundColor: c().selectedSoft,

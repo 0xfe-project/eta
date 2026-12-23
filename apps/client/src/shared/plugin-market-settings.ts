@@ -1,6 +1,10 @@
 import type { MarketSettings } from "@eta/client-contracts";
+import type { Signal } from "nsh";
+import type { Submit } from "../api/use-submit";
 import type { EmptyStatus } from "./pending";
 import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { pluginsApi } from "../api/domains/plugins";
+import { useSubmit } from "../api/use-submit";
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
 import { problemText } from "../services/problem-text";
@@ -138,11 +142,7 @@ export function usePluginMarketSettings() {
         {},
       );
       if (!alive || seq !== loadSeq) return false;
-      const wasDirty = settings() !== undefined && proxyDirty();
-      settings.set(result);
-      if (!wasDirty) {
-        proxyDraft.set(result.proxy);
-      }
+      adopt(result);
       loadStatus.set("ready");
       if (result.sources.some((s) => s.kind === "composio")) {
         void readComposioKey(seq);
@@ -228,14 +228,65 @@ export function usePluginMarketSettings() {
         "marketSettings",
         {},
       );
-      if (!alive) return;
-      const wasDirty = settings() !== undefined && proxyDirty();
-      settings.set(refreshed);
-      if (!wasDirty) {
-        proxyDraft.set(refreshed.proxy);
-      }
+      if (alive) adopt(refreshed);
     } catch {
       // Key state is already updated; ignore follow-up list refresh failures.
+    }
+  }
+
+  /** `pendingAction` is the lock of every change below, so the submits themselves take none. */
+  const open = { errorPolicy: "inline", lock: "open" } as const;
+  const adding = useSubmit(pluginsApi.mutations.marketAddSource, open);
+  const toggling = useSubmit(pluginsApi.mutations.marketSetSourceEnabled, open);
+  const removing = useSubmit(pluginsApi.mutations.marketRemoveSource, open);
+  const settingKey = useSubmit(pluginsApi.mutations.composioSetKey, open);
+  const clearingKey = useSubmit(pluginsApi.mutations.composioClearKey, open);
+  const settingProxy = useSubmit(pluginsApi.mutations.marketSetProxy, open);
+  const dropping = useSubmit(pluginsApi.mutations.marketClearCache, open);
+
+  const failures: Record<MarketNoticeScope, Signal<string>> = {
+    source: sourceError,
+    key: keyError,
+    proxy: proxyError,
+    cache: cacheError,
+  };
+
+  /** One change at a time. `done` runs only while the page is still there. */
+  async function change<TData, TVariables>(
+    action: NonNullable<MarketPendingAction>,
+    scope: MarketNoticeScope,
+    submit: Submit<TData, TVariables, never>,
+    vars: TVariables,
+    done: (data: TData) => void | Promise<void>,
+  ): Promise<boolean> {
+    if (pendingAction() !== null) return false;
+    pendingAction.set(action);
+    const failure = failures[scope];
+    failure.set("");
+    clearNoticeFor(scope);
+    let answer: { data: TData } | undefined;
+    try {
+      await submit.run(vars, {
+        onSuccess: (data) => {
+          answer = { data };
+        },
+        onError: (cause) => {
+          if (alive) failure.set(problemText(cause));
+        },
+      });
+      if (!answer || !alive) return false;
+      await done(answer.data);
+      return alive;
+    } finally {
+      if (alive) pendingAction.set(null);
+    }
+  }
+
+  function adopt(result: MarketSettings) {
+    const wasDirty = settings() !== undefined && proxyDirty();
+    settings.set(result);
+    if (!wasDirty) {
+      proxyDraft.set(result.proxy);
     }
   }
 
@@ -256,89 +307,49 @@ export function usePluginMarketSettings() {
       sourceError.set(uiText("pluginsSourceDuplicate"));
       return false;
     }
-    if (pendingAction() !== null) return false;
-    pendingAction.set("add");
-    sourceError.set("");
-    clearNoticeFor("source");
-    try {
-      const cleanName = (override?.name ?? sourceName()).trim();
-      const result = await host.call<MarketSettings>(
-        "plugins",
-        "marketAddSource",
-        { url: cleanUrl, name: cleanName },
-      );
-      if (!alive) return false;
-      const wasDirty = settings() !== undefined && proxyDirty();
-      settings.set(result);
-      if (!wasDirty) {
-        proxyDraft.set(result.proxy);
-      }
-      sourceName.set("");
-      sourceUrl.set("");
-      clearClientMarketCache(host);
-      showNotice("source", uiText("pluginsSourceAdded"));
-      return true;
-    } catch (cause) {
-      if (alive) sourceError.set(problemText(cause));
-      return false;
-    } finally {
-      if (alive) pendingAction.set(null);
-    }
+    const cleanName = (override?.name ?? sourceName()).trim();
+    return change(
+      "add",
+      "source",
+      adding,
+      { url: cleanUrl, name: cleanName },
+      (result) => {
+        adopt(result);
+        sourceName.set("");
+        sourceUrl.set("");
+        clearClientMarketCache(host);
+        showNotice("source", uiText("pluginsSourceAdded"));
+      },
+    );
   }
 
-  async function toggleSource(url: string, enabled: boolean): Promise<boolean> {
-    if (pendingAction() !== null) return false;
-    pendingAction.set(`toggle:${url}`);
-    sourceError.set("");
-    clearNoticeFor("source");
-    try {
-      const result = await host.call<MarketSettings>(
-        "plugins",
-        "marketSetSourceEnabled",
-        { url, enabled },
-      );
-      if (!alive) return false;
-      const wasDirty = settings() !== undefined && proxyDirty();
-      settings.set(result);
-      if (!wasDirty) {
-        proxyDraft.set(result.proxy);
-      }
-      clearClientMarketCache(host);
-      return true;
-    } catch (cause) {
-      if (alive) sourceError.set(problemText(cause));
-      return false;
-    } finally {
-      if (alive) pendingAction.set(null);
-    }
+  function toggleSource(url: string, enabled: boolean): Promise<boolean> {
+    return change(
+      `toggle:${url}`,
+      "source",
+      toggling,
+      { url, enabled },
+      (result) => {
+        adopt(result);
+        clearClientMarketCache(host);
+      },
+    );
   }
 
-  async function removeSource(url: string): Promise<boolean> {
-    if (pendingAction() !== null) return false;
-    pendingAction.set(`remove:${url}`);
-    sourceError.set("");
-    clearNoticeFor("source");
-    try {
-      const result = await host.call<MarketSettings>(
-        "plugins",
-        "marketRemoveSource",
-        { url },
-      );
-      if (!alive) return false;
-      const wasDirty = settings() !== undefined && proxyDirty();
-      settings.set(result);
-      if (!wasDirty) {
-        proxyDraft.set(result.proxy);
-      }
+  function removeSource(url: string): Promise<boolean> {
+    return change(`remove:${url}`, "source", removing, { url }, (result) => {
+      adopt(result);
       clearClientMarketCache(host);
       showNotice("source", uiText("pluginsSourceRemoved"));
-      return true;
-    } catch (cause) {
-      if (alive) sourceError.set(problemText(cause));
-      return false;
-    } finally {
-      if (alive) pendingAction.set(null);
-    }
+    });
+  }
+
+  async function keyChanged(result: { hasKey: boolean }, saidSo: string) {
+    hasKey.set(result.hasKey);
+    keyDraft.set("");
+    clearClientMarketCache(host);
+    await refreshSettingsAfterKeyChange();
+    if (alive) showNotice("key", saidSo);
   }
 
   async function saveComposioKey(override?: string): Promise<boolean> {
@@ -347,57 +358,15 @@ export function usePluginMarketSettings() {
       keyError.set(uiText("composioKeyEmpty"));
       return false;
     }
-    if (pendingAction() !== null) return false;
-    pendingAction.set("keySave");
-    keyError.set("");
-    clearNoticeFor("key");
-    try {
-      const res = await host.call<{ hasKey: boolean }>(
-        "plugins",
-        "composioSetKey",
-        { key: clean },
-      );
-      if (!alive) return false;
-      hasKey.set(res.hasKey);
-      keyDraft.set("");
-      clearClientMarketCache(host);
-      await refreshSettingsAfterKeyChange();
-      if (!alive) return false;
-      showNotice("key", uiText("composioKeySaved"));
-      return true;
-    } catch (cause) {
-      if (alive) keyError.set(problemText(cause));
-      return false;
-    } finally {
-      if (alive) pendingAction.set(null);
-    }
+    return change("keySave", "key", settingKey, { key: clean }, (result) =>
+      keyChanged(result, uiText("composioKeySaved")),
+    );
   }
 
-  async function clearComposioKey(): Promise<boolean> {
-    if (pendingAction() !== null) return false;
-    pendingAction.set("keyClear");
-    keyError.set("");
-    clearNoticeFor("key");
-    try {
-      const res = await host.call<{ hasKey: boolean }>(
-        "plugins",
-        "composioClearKey",
-        {},
-      );
-      if (!alive) return false;
-      hasKey.set(res.hasKey);
-      keyDraft.set("");
-      clearClientMarketCache(host);
-      await refreshSettingsAfterKeyChange();
-      if (!alive) return false;
-      showNotice("key", uiText("composioKeyCleared"));
-      return true;
-    } catch (cause) {
-      if (alive) keyError.set(problemText(cause));
-      return false;
-    } finally {
-      if (alive) pendingAction.set(null);
-    }
+  function clearComposioKey(): Promise<boolean> {
+    return change("keyClear", "key", clearingKey, {}, (result) =>
+      keyChanged(result, uiText("composioKeyCleared")),
+    );
   }
 
   async function saveProxy(
@@ -411,34 +380,26 @@ export function usePluginMarketSettings() {
     }
     if (pendingAction() !== null) return false;
     clearingProxy.set(Boolean(options?.clearing));
-    pendingAction.set("proxySave");
-    proxyError.set("");
-    clearNoticeFor("proxy");
     try {
-      const result = await host.call<MarketSettings>(
-        "plugins",
-        "marketSetProxy",
-        { proxy: clean },
-      );
-      if (!alive) return false;
-      settings.set(result);
-      proxyDraft.set(result.proxy);
-      clearClientMarketCache(host);
-      showNotice(
+      return await change(
+        "proxySave",
         "proxy",
-        result.proxy === ""
-          ? uiText("pluginsProxyCleared")
-          : uiText("pluginsProxySaved"),
+        settingProxy,
+        { proxy: clean },
+        (result) => {
+          settings.set(result);
+          proxyDraft.set(result.proxy);
+          clearClientMarketCache(host);
+          showNotice(
+            "proxy",
+            result.proxy === ""
+              ? uiText("pluginsProxyCleared")
+              : uiText("pluginsProxySaved"),
+          );
+        },
       );
-      return true;
-    } catch (cause) {
-      if (alive) proxyError.set(problemText(cause));
-      return false;
     } finally {
-      if (alive) {
-        clearingProxy.set(false);
-        pendingAction.set(null);
-      }
+      if (alive) clearingProxy.set(false);
     }
   }
 
@@ -447,28 +408,11 @@ export function usePluginMarketSettings() {
   }
 
   async function clearCache(): Promise<boolean> {
-    if (pendingAction() !== null || !host.can("plugins.marketClearCache")) {
-      return false;
-    }
-    pendingAction.set("clearCache");
-    cacheError.set("");
-    clearNoticeFor("cache");
-    try {
-      await host.call<{ cleared: number; icons: number }>(
-        "plugins",
-        "marketClearCache",
-        {},
-      );
-      if (!alive) return false;
+    if (!host.can("plugins.marketClearCache")) return false;
+    return change("clearCache", "cache", dropping, {}, () => {
       clearClientMarketCache(host);
       showNotice("cache", uiText("marketCacheCleared"));
-      return true;
-    } catch (cause) {
-      if (alive) cacheError.set(problemText(cause));
-      return false;
-    } finally {
-      if (alive) pendingAction.set(null);
-    }
+    });
   }
 
   return {

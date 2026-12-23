@@ -6,6 +6,8 @@
 - **Dual-skin pattern**: Keep one shared headless primitive core (`nsh-ui-sdk/primitives`) and render thin visual skins per surface:
   - **Next UI (Pure Graphite)**: `src/next/ui/disclosure.tsx` (`NextDisclosure`, following `taste/eta-colorful/index.html`)
   - **Legacy UI (Minimalist)**: `src/components/disclosure.tsx` (`Disclosure`, following `taste/eta-minimalist/index.html`)
+- **Popup controls** (popover, menu, select, sheet): Draw them with `nsh/base`, keep their state in `nsh-ui-sdk` primitives, and pass `stack: layerStack` (`src/shared/dismissable.ts`) to the primitive so that popups close in one shared order. Each popup registers there once, so a control built on `NextPopover`, which already registers, gives its own primitive a private stack.
+- **Keyboard tests**: Open the fixture with `platform: "linux"`. Headless tests on macOS, Windows, and web do not deliver `keyboard.press` to `onKeyDown`.
 - **Backward compatibility**: Preserve existing public props and `testID`s when migrating existing controls so client tests remain green.
 - **Design tokens**: All visual styles must use `src/shared/tokens.ts` and `src/shared/theme.ts` and pass `bun scripts/check-design-values.ts`.
 - **Verification**: Use `nsh/test` alongside `nsh-ui-sdk/testing` (`createKeyEvent`, `checkPattern`, `assertPattern`) for keyboard, focus, and ARIA state tests.

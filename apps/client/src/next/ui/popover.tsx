@@ -1,10 +1,10 @@
 import type { JSX, ViewStyle } from "nsh";
 import type { Placement, PopoverProps } from "nsh/base";
+import type { PopoverOpenChangeReason } from "../../shared/popover-layer";
 import { reduceMotion, signal } from "nsh";
 import { Popover as BasePopover } from "nsh/base";
-import { registerBackHandler } from "../../shared/back-handler";
-import { createDismissable } from "../../shared/dismissable";
 import { menuMotion } from "../../shared/motion";
+import { createPopoverLayer } from "../../shared/popover-layer";
 import { colors, nextElevation } from "../../shared/theme";
 import { border, radius, space } from "../../shared/tokens";
 
@@ -28,7 +28,7 @@ export function NextPopover(props: {
   closeOnEscape?: boolean;
   closeOnPressOutside?: boolean;
   popupStyle?: ViewStyle;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: boolean, reason?: PopoverOpenChangeReason) => void;
   onPosition?: (event: NextPopoverPositionEvent) => void;
   onOpen?: () => void;
   onClose?: () => void;
@@ -43,24 +43,15 @@ export function NextPopover(props: {
       reduceMotion(),
       placed() ?? props.placement ?? "bottom",
     );
-
-  createDismissable({
-    active: () => props.open,
-    enabled: () => props.closeOnEscape !== false,
-    onDismiss: () => props.onOpenChange(false),
-  });
-  registerBackHandler({
-    priority: "overlay",
-    enabled: () => props.open && props.closeOnEscape !== false,
-    onBack: () => {
-      props.onOpenChange(false);
-      return true;
-    },
+  const layer = createPopoverLayer({
+    open: () => props.open,
+    closeOnEscape: () => props.closeOnEscape !== false,
+    onOpenChange: (open, reason) => props.onOpenChange(open, reason),
   });
 
   return (
     <BasePopover
-      open={props.open}
+      open={layer.open()}
       placement={props.placement ?? "bottom"}
       align={props.align ?? "start"}
       offset={props.offset ?? space[4]}
@@ -71,7 +62,7 @@ export function NextPopover(props: {
         placed.set(event.placement);
         props.onPosition?.(event);
       }}
-      onOpenChange={(event) => props.onOpenChange(event.open)}
+      onOpenChange={layer.onOpenChange}
       onOpen={props.onOpen}
       onClose={props.onClose}
       popupStyle={{

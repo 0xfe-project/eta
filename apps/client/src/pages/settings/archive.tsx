@@ -9,6 +9,9 @@ import {
   TASK_ARCHIVE_DAYS,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { conversationsApi } from "../../api/domains/conversations";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -38,7 +41,17 @@ export function ArchiveSettings(props: { phone?: boolean }) {
   const host = useHost();
   const c = colors();
   const text = useText();
-  const saving = signal(false);
+  const saving = useSubmit(tasksApi.mutations.setSettings, {
+    errorPolicy: "banner",
+  });
+  const unarchiveChat = useSubmit(conversationsApi.mutations.unarchive, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const unarchiveTask = useSubmit(tasksApi.mutations.unarchive, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   const days = () => {
     const stored = host.section<TaskBoardSettings>("tasks", "settings");
     return stored ? stored.archiveAfterDays : DEFAULT_TASK_ARCHIVE_DAYS;
@@ -49,13 +62,8 @@ export function ArchiveSettings(props: { phone?: boolean }) {
       ? uiText("autoArchiveDefault", { label })
       : label;
   };
-  async function setDays(value: TaskBoardSettings["archiveAfterDays"]) {
-    if (saving() || value === days()) return;
-    saving.set(true);
-    await host.action(() =>
-      host.call("tasks", "setSettings", { archiveAfterDays: value }),
-    );
-    saving.set(false);
+  function setDays(value: TaskBoardSettings["archiveAfterDays"]) {
+    if (value !== days()) void saving.run({ archiveAfterDays: value });
   }
   const restoredConversations = signal<string[]>([]);
   const restoredTasks = signal<string[]>([]);
@@ -73,67 +81,49 @@ export function ArchiveSettings(props: { phone?: boolean }) {
       .filter((item) => !restoredTasks().includes(item.id));
   const tasksLoad = useLoadState({ targets: () => ["tasks"] });
   const conversationsLoad = useLoadState({ targets: () => ["conversations"] });
-  const restoreConversation = (id: string) => {
-    restoredConversations.update((all) =>
-      all.includes(id) ? all : [...all, id],
+  function restoreAhead(
+    hidden: typeof restoredTasks,
+    id: string,
+    send: (handlers: {
+      onSuccess: () => void;
+      onError: (problem: unknown) => void;
+    }) => void,
+  ) {
+    hidden.update((all) => (all.includes(id) ? all : [...all, id]));
+    const unhide = () =>
+      hidden.update((all) => all.filter((item) => item !== id));
+    send({
+      onSuccess: () => setTimeout(unhide, 1500),
+      onError: (problem) => {
+        unhide();
+        showToast({
+          title: uiText("saveFailed"),
+          body: problem instanceof Error ? problem.message : String(problem),
+          tone: "red",
+          action: {
+            label: uiText("retry"),
+            onPress: () => restoreAhead(hidden, id, send),
+          },
+        });
+      },
+    });
+  }
+  const restoreConversation = (id: string) =>
+    restoreAhead(
+      restoredConversations,
+      id,
+      (handlers) => void unarchiveChat.run({ conversationId: id }, handlers),
     );
-    void host
-      .optimistic(id, { archived: false }, () =>
-        host.call("conversations", "update", {
-          conversationId: id,
-          archived: false,
-        }),
-      )
-      .then(() => {
-        setTimeout(() => {
-          restoredConversations.update((all) =>
-            all.filter((item) => item !== id),
-          );
-        }, 1500);
-      })
-      .catch((problem: unknown) => {
-        restoredConversations.update((all) =>
-          all.filter((item) => item !== id),
-        );
-        showToast({
-          title: uiText("saveFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-          action: {
-            label: uiText("retry"),
-            onPress: () => restoreConversation(id),
-          },
-        });
-      });
-  };
-  const restoreTask = (id: string) => {
-    restoredTasks.update((all) => (all.includes(id) ? all : [...all, id]));
-    void host
-      .optimistic(id, { archivedAt: null }, () =>
-        host.call("tasks", "unarchive", { taskId: id }),
-      )
-      .then(() => {
-        setTimeout(() => {
-          restoredTasks.update((all) => all.filter((item) => item !== id));
-        }, 1500);
-      })
-      .catch((problem: unknown) => {
-        restoredTasks.update((all) => all.filter((item) => item !== id));
-        showToast({
-          title: uiText("saveFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-          action: {
-            label: uiText("retry"),
-            onPress: () => restoreTask(id),
-          },
-        });
-      });
-  };
+  const restoreTask = (id: string) =>
+    restoreAhead(
+      restoredTasks,
+      id,
+      (handlers) => void unarchiveTask.run({ taskId: id }, handlers),
+    );
   const quietPeriod = (style: ViewStyle) => (
     <ActionMenu
       label={uiText("autoArchiveQuietPeriod")}
-      value={saving() ? uiText("autoArchiveSaving") : dayLabel(days())}
+      value={saving.pending() ? uiText("autoArchiveSaving") : dayLabel(days())}
       triggerStyle={style}
     >
       <Each of={[...TASK_ARCHIVE_DAYS, null]}>
@@ -141,7 +131,7 @@ export function ArchiveSettings(props: { phone?: boolean }) {
           <ActionItem
             label={dayLabel(choice())}
             checked={choice() === days()}
-            onSelect={() => void setDays(choice())}
+            onSelect={() => setDays(choice())}
           />
         )}
       </Each>

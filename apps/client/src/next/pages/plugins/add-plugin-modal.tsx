@@ -1,8 +1,9 @@
 import type { MarketPreview } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { pluginsApi } from "../../../api/domains/plugins";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
 import {
   messageOfError,
   parseGitPluginInput,
@@ -34,7 +35,6 @@ export function AddPluginModal(props: {
   onClose: () => void;
   onInstalled?: (name: string) => void;
 }) {
-  const host = useHost();
   const c = colors();
   const type = textFaces();
   const isZh = () => formatLocale().startsWith("zh");
@@ -45,7 +45,10 @@ export function AddPluginModal(props: {
   const rev = signal("");
   const path = signal("");
   const preview = signal<MarketPreview | undefined>(undefined);
-  const busy = signal(false);
+  const changing = createSubmitLock();
+  const changes = { errorPolicy: "inline", lock: changing } as const;
+  const inspect = useSubmit(pluginsApi.mutations.previewGit, changes);
+  const add = useSubmit(pluginsApi.mutations.add, changes);
   const errorText = signal("");
   const installedName = signal("");
 
@@ -66,9 +69,11 @@ export function AddPluginModal(props: {
     repo.set(next);
   }
 
+  const fail = (failure: unknown) => errorText.set(messageOfError(failure));
+
   async function inspectCommit() {
     const rawRepo = repo().trim();
-    if (busy() || !rawRepo) return;
+    if (changing.pending() || !rawRepo) return;
     const parsed = parseGitPluginInput(rawRepo);
     const resolvedRepo = parsed?.repo ?? rawRepo;
     const resolvedRev = rev().trim() || parsed?.rev || "";
@@ -77,52 +82,53 @@ export function AddPluginModal(props: {
     if (resolvedRev && !rev().trim()) rev.set(resolvedRev);
     if (resolvedPath && !path().trim()) path.set(resolvedPath);
 
-    busy.set(true);
     errorText.set("");
     preview.set(undefined);
-    try {
-      const result = await host.call<MarketPreview>("plugins", "previewGit", {
+    await inspect.run(
+      {
         repo: resolvedRepo,
         rev: resolvedRev || undefined,
         path: resolvedPath || undefined,
-      });
-      preview.set(result);
-      step.set("inspect");
-    } catch (err) {
-      errorText.set(messageOfError(err));
-    } finally {
-      busy.set(false);
-    }
+      },
+      {
+        onSuccess: (result) => {
+          preview.set(result);
+          step.set("inspect");
+        },
+        onError: fail,
+      },
+    );
   }
 
   async function installResolved() {
     const repoValue = repo().trim();
-    if (busy() || !repoValue) return;
-    busy.set(true);
+    if (changing.pending() || !repoValue) return;
     errorText.set("");
-    try {
-      const shown = preview();
-      const res = await host.call<{ name: string }>("plugins", "add", {
+    const shown = preview();
+    await add.run(
+      {
         repo: repoValue,
         rev: rev().trim() || undefined,
         path: path().trim() || undefined,
         sha: shown?.sha,
-      });
-      const addedName = res?.name || shown?.manifestName || shown?.name || "";
-      const needsConfig =
-        (shown?.fields ?? []).some((f) => f.required) ||
-        (shown?.servers ?? []).some((s) => (s.missingEnv?.length ?? 0) > 0);
-      if (addedName && needsConfig && props.onInstalled) {
-        installedName.set(addedName);
-      } else {
-        if (addedName) props.onInstalled?.(addedName);
-        props.onClose();
-      }
-    } catch (err) {
-      errorText.set(messageOfError(err));
-    } finally {
-      busy.set(false);
-    }
+      },
+      {
+        onSuccess: (res) => {
+          const addedName =
+            res?.name || shown?.manifestName || shown?.name || "";
+          const needsConfig =
+            (shown?.fields ?? []).some((f) => f.required) ||
+            (shown?.servers ?? []).some((s) => (s.missingEnv?.length ?? 0) > 0);
+          if (addedName && needsConfig && props.onInstalled) {
+            installedName.set(addedName);
+          } else {
+            if (addedName) props.onInstalled?.(addedName);
+            props.onClose();
+          }
+        },
+        onError: fail,
+      },
+    );
   }
 
   const inputBox = (
@@ -299,7 +305,8 @@ export function AddPluginModal(props: {
                   paddingHorizontal: space[12],
                   borderRadius: radius.md,
                   backgroundColor: c().button,
-                  opacity: busy() || !repo().trim() ? opacity.disabled : 1,
+                  opacity:
+                    changing.pending() || !repo().trim() ? opacity.disabled : 1,
                   justifyContent: "center",
                   cursor: "pointer",
                 }}
@@ -309,7 +316,7 @@ export function AddPluginModal(props: {
                   tone="buttonInk"
                   weight={weight.strong}
                 >
-                  {busy()
+                  {changing.pending()
                     ? isZh()
                       ? "正在解析…"
                       : "Resolving…"
@@ -334,7 +341,7 @@ export function AddPluginModal(props: {
                   paddingHorizontal: space[12],
                   borderRadius: radius.md,
                   backgroundColor: c().button,
-                  opacity: busy() ? opacity.disabled : 1,
+                  opacity: changing.pending() ? opacity.disabled : 1,
                   justifyContent: "center",
                   cursor: "pointer",
                 }}

@@ -3,6 +3,7 @@ import { expect, open, test } from "nsh/test";
 const fixture = "./fixtures/next-chat.tsx";
 const viewportWidth = 1440;
 const desktopOptions = {
+  reducedMotion: true,
   width: viewportWidth,
   height: 900,
   locale: "en-US",
@@ -102,7 +103,10 @@ test("NextRightSidebar supports keyboard adjustment (ArrowLeft/ArrowRight/Home/E
   expect(saved["eta.next.panel.width"]).toBe("412");
   app.dispose();
 
-  const reopened = await open(fixture, { ...desktopOptions, storage: saved });
+  const reopened = await open(fixture, {
+    ...desktopOptions,
+    storage: saved,
+  });
   await reopened.waitUntil(
     () => reopened.layout("id:next-right-sidebar")?.width === 412,
   );
@@ -129,6 +133,7 @@ test("NextRightSidebar supports keyboard adjustment (ArrowLeft/ArrowRight/Home/E
 
 test("NextRightSidebar drag-resize works on web platform", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: viewportWidth,
     height: 900,
     locale: "en-US",

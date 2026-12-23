@@ -1,7 +1,12 @@
 import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/member-compaction.tsx";
-const options = { width: 1440, height: 900, locale: "en-US" } as const;
+const options = {
+  reducedMotion: true,
+  width: 1440,
+  height: 900,
+  locale: "en-US",
+} as const;
 const compactCalls = (texts: string[]) =>
   texts.find((text) => text.startsWith("calls:")) ?? "";
 
@@ -64,7 +69,10 @@ test("a member whose runtime cannot compact has the item, not to be pressed", as
 });
 
 test("in Chinese the item and the status are Chinese", async () => {
-  const app = await open(fixture, { ...options, locale: "zh-CN" });
+  const app = await open(fixture, {
+    ...options,
+    locale: "zh-CN",
+  });
   await app.press("label:Ada 的操作");
   await app.waitFor("label:压缩上下文");
   await app.press("label:压缩上下文");
@@ -72,7 +80,7 @@ test("in Chinese the item and the status are Chinese", async () => {
 });
 
 test("with less motion asked for, the ring still says it is compacting", async () => {
-  const app = await open(fixture, { ...options, reducedMotion: true });
+  const app = await open(fixture, { ...options });
   await app.press("label:Host compacts on its own");
   await app.waitFor("label:Compacting context, was 50%");
   expect(app.count("id:context-ring:compacting")).toBe(1);

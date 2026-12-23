@@ -4,6 +4,7 @@ const fixture = "./fixtures/next-chat-timeline.tsx";
 
 test("NextChatPage filters hidden system/held messages and renders visible system notices", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -39,6 +40,7 @@ test("NextChatPage filters hidden system/held messages and renders visible syste
 
 test("NextChatPage renders visible system notices in reader's locale (zh-CN)", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",
@@ -54,6 +56,7 @@ test("NextChatPage renders visible system notices in reader's locale (zh-CN)", a
 
 test("NextChatPage renders non-approval task card under create_task message and opens task detail", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",

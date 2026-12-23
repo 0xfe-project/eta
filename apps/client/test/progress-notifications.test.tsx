@@ -4,6 +4,7 @@ const fixture = "./fixtures/progress-notifications.tsx";
 
 async function openMode(mode: string) {
   return open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",

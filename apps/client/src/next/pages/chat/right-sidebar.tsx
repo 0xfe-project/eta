@@ -70,6 +70,7 @@ import {
 } from "../../../shared/tokens";
 import { KubaiIcon, nextHintTooltip, NextScroll, NextText } from "../../ui";
 import { NextArtifactsTab } from "./artifacts-tab";
+import { NextCaptainAvatarControls } from "./captain-avatar-controls";
 import { NextCaptainModelControls } from "./captain-model-controls";
 import { NextFilesTab } from "./files-tab";
 import { NextMembersTab } from "./members-tab";
@@ -750,6 +751,7 @@ export function NextRightSidebar(props: {
             }}
           >
             <If when={props.captain && props.tab === "members"}>
+              <NextCaptainAvatarControls />
               <NextCaptainModelControls />
             </If>
             <NextMembersTab

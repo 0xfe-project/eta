@@ -27,7 +27,11 @@ function dialogs(available: boolean, save?: (...args: unknown[]) => unknown) {
 
 test("a file's menu opens it, mentions it, and disables the disk actions without a dialog", async () => {
   const fake = dialogs(false);
-  const app = await open(fixture, { ...desktop, modules: fake.modules });
+  const app = await open(fixture, {
+    reducedMotion: true,
+    ...desktop,
+    modules: fake.modules,
+  });
   await app.press("id:next-rtab-files");
   await app.waitFor("id:next-file-node-package.json");
 
@@ -61,7 +65,11 @@ test("a file's menu opens it, mentions it, and disables the disk actions without
 
 test("opening a folder expands it and does not collapse one that is already open", async () => {
   const fake = dialogs(false);
-  const app = await open(fixture, { ...desktop, modules: fake.modules });
+  const app = await open(fixture, {
+    reducedMotion: true,
+    ...desktop,
+    modules: fake.modules,
+  });
   await app.press("id:next-rtab-files");
   await app.waitFor("id:next-file-node-apps");
 
@@ -87,7 +95,11 @@ test("save as writes the file the host read and never asks the file manager", as
     saved.push(args);
     return "/tmp/package.json";
   });
-  const app = await open(fixture, { ...desktop, modules: fake.modules });
+  const app = await open(fixture, {
+    reducedMotion: true,
+    ...desktop,
+    modules: fake.modules,
+  });
   await app.press("id:next-rtab-files");
   await app.waitFor("id:next-file-node-package.json");
   await app.rightClick("id:next-file-node-package.json");
@@ -110,6 +122,7 @@ test("save as writes the file the host read and never asks the file manager", as
 test("the web menu shows the same four actions, with the disk ones disabled", async () => {
   const fake = dialogs(false);
   const app = await open(fixture, {
+    reducedMotion: true,
     ...desktop,
     locale: "zh-CN",
     platform: "web",

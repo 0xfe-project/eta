@@ -59,9 +59,38 @@ export const queryKeys = {
     skills: (conversationId: string) =>
       ["conversations", "skills", conversationId] as const,
   },
+  routines: {
+    all: ["routines"] as const,
+    webhookInfo: (routineId: string) =>
+      ["routines", "webhookInfo", routineId] as const,
+  },
+  plugins: {
+    all: ["plugins"] as const,
+    marketPreview: (source: string, name: string) =>
+      ["plugins", "marketPreview", source, name] as const,
+  },
+  artifacts: {
+    preview: (artifactId: string, version: number, ask: string) =>
+      ["artifacts", "preview", artifactId, version, ask] as const,
+  },
   agents: {
     all: ["agents"] as const,
     runtimes: (machineId: string | null | undefined) =>
       ["agents", "runtimes", machineId || null] as const,
+  },
+  diagnostics: {
+    all: ["diagnostics"] as const,
+    sources: () => ["diagnostics", "sources"] as const,
+  },
+  acp: {
+    all: ["acp"] as const,
+    deletePreview: (machineId: string, id: string) =>
+      ["acp", "deletePreview", machineId, id] as const,
+  },
+  machines: {
+    all: ["machines"] as const,
+    addresses: () => ["machines", "addresses"] as const,
+    removePreview: (machineId: string) =>
+      ["machines", "removePreview", machineId] as const,
   },
 };

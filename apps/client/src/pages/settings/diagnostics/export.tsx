@@ -1,11 +1,13 @@
 import type {
   DiagnosticsSettings,
   DiagnosticsStatus,
-  ExportSettings,
   ExportTest,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
+import type { Submit } from "../../../api/use-submit";
 import { signal, View } from "nsh";
+import { diagnosticsApi } from "../../../api/domains/diagnostics";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import {
   Button,
   colors,
@@ -22,7 +24,7 @@ import { control, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
-import { logProblem, problemText } from "../../../services/problem-text";
+import { problemText } from "../../../services/problem-text";
 import { FormField, ListRow } from "../../../ui";
 import { emptyStyle, SectionHeader } from "../section";
 import { leavesOrigin, settingProblem, stamp } from "./format";
@@ -80,7 +82,6 @@ function ExportForm(props: {
   status: DiagnosticsStatus | undefined;
   phone: boolean;
 }) {
-  const host = useHost();
   const c = colors();
   /** What is typed over the saved address; undefined while it shows the saved one. */
   const draft = signal<string | undefined>(undefined);
@@ -89,8 +90,6 @@ function ExportForm(props: {
   const name = signal("");
   const value = signal("");
   const headerProblem = signal("");
-  const saving = signal(false);
-  const testing = signal(false);
   const answer = signal<ExportTest | undefined>(undefined);
   const saved = () => props.settings.export;
   const headers = () => props.settings.headers;
@@ -105,67 +104,63 @@ function ExportForm(props: {
   const size = () => (props.phone ? control.touch : control.md);
   const fieldStyle = () => ({ height: size() });
 
+  const lock = createSubmitLock();
+  const one = { errorPolicy: "inline", lock } as const;
+  const exporting = useSubmit(diagnosticsApi.mutations.setExport, one);
+  const heading = useSubmit(diagnosticsApi.mutations.setHeader, one);
+  const testing = useSubmit(diagnosticsApi.mutations.testExport, {
+    errorPolicy: "inline",
+  });
+  const saving = () => lock.pending();
+  const said = (error: unknown) => settingProblem(error) ?? problemText(error);
   /** Runs a change; what it was refused for goes to `problem`. */
-  async function change(
+  function change<TData, TVars>(
+    submit: Submit<TData, TVars, never>,
     problem: { set: (text: string) => void },
-    work: () => Promise<unknown>,
-  ): Promise<boolean> {
-    if (saving()) return false;
-    saving.set(true);
+    vars: TVars,
+    onSuccess?: () => void,
+  ) {
+    if (saving()) return;
     problem.set("");
     answer.set(undefined);
-    try {
-      await work();
-      return true;
-    } catch (error) {
-      logProblem(error);
-      problem.set(settingProblem(error) ?? problemText(error));
-      return false;
-    } finally {
-      saving.set(false);
-    }
+    void submit.run(vars, {
+      onSuccess,
+      onError: (error) => problem.set(said(error)),
+    });
   }
-  const setExport = (next: Partial<ExportSettings>) =>
-    host.call<ExportSettings>("diagnostics", "setExport", next);
-  async function saveAddress() {
+  function saveAddress() {
     if (!dirty()) {
       draft.set(undefined);
       addressProblem.set("");
-      return true;
+      return;
     }
     const endpoint = typed();
-    const ok = await change(addressProblem, () =>
+    change(
+      exporting,
+      addressProblem,
       // Nowhere to send to is not sending.
-      setExport(endpoint === "" ? { endpoint, enabled: false } : { endpoint }),
+      endpoint === "" ? { endpoint, enabled: false } : { endpoint },
+      () => draft.set(undefined),
     );
-    if (ok) draft.set(undefined);
-    return ok;
   }
-  async function addHeader() {
+  function addHeader() {
     const header = { name: name().trim(), value: value() };
     if (!settledAddress() || !header.name || !header.value.trim()) return;
-    const ok = await change(headerProblem, () =>
-      host.call("diagnostics", "setHeader", header),
-    );
-    if (!ok) return;
-    name.set("");
-    value.set("");
+    change(heading, headerProblem, header, () => {
+      name.set("");
+      value.set("");
+    });
   }
-  async function test() {
-    if (testing()) return;
-    testing.set(true);
+  function test() {
+    if (testing.pending()) return;
     answer.set(undefined);
-    try {
-      answer.set(await host.call<ExportTest>("diagnostics", "testExport", {}));
-    } catch (error) {
-      logProblem(error);
-      answer.set({
-        ok: false,
-        error: settingProblem(error) ?? problemText(error),
-      });
-    } finally {
-      testing.set(false);
-    }
+    void testing.run(
+      {},
+      {
+        onSuccess: answer.set,
+        onError: (error) => answer.set({ ok: false, error: said(error) }),
+      },
+    );
   }
 
   const block = (children: JSX.Element) => (
@@ -197,7 +192,7 @@ function ExportForm(props: {
           checked={saved()[key]}
           disabled={saving() || (key === "enabled" && !addressed())}
           onChange={(checked) =>
-            void change(switchProblem, () => setExport({ [key]: checked }))
+            change(exporting, switchProblem, { [key]: checked })
           }
         />
       }
@@ -250,14 +245,14 @@ function ExportForm(props: {
                   draft.set(next);
                   addressProblem.set("");
                 }}
-                onSubmit={() => void saveAddress()}
+                onSubmit={saveAddress}
               />
               <Button
                 label={uiText("save")}
                 size={size()}
                 disabled={!dirty()}
                 busy={saving()}
-                onPress={() => void saveAddress()}
+                onPress={saveAddress}
               />
             </View>
           </FormField>
@@ -296,12 +291,10 @@ function ExportForm(props: {
               size={props.phone ? control.touch : control.sm}
               disabled={saving()}
               onPress={() =>
-                void change(headerProblem, () =>
-                  host.call("diagnostics", "setHeader", {
-                    name: header(),
-                    value: null,
-                  }),
-                )
+                change(heading, headerProblem, {
+                  name: header(),
+                  value: null,
+                })
               }
             />
           </View>
@@ -344,7 +337,7 @@ function ExportForm(props: {
                 value.set(next);
                 headerProblem.set("");
               }}
-              onSubmit={() => void addHeader()}
+              onSubmit={addHeader}
             />
             <Button
               label={uiText("diagnosticsHeaderAdd")}
@@ -356,7 +349,7 @@ function ExportForm(props: {
                 !value().trim() ||
                 saving()
               }
-              onPress={() => void addHeader()}
+              onPress={addHeader}
             />
           </View>
           <If when={headerProblem()}>
@@ -380,8 +373,8 @@ function ExportForm(props: {
               label={uiText("diagnosticsTest")}
               size={size()}
               disabled={!settledAddress()}
-              busy={testing()}
-              onPress={() => void test()}
+              busy={testing.pending()}
+              onPress={test}
             />
           </View>
           <If when={answer()}>

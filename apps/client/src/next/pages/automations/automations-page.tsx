@@ -2,6 +2,9 @@ import type { RoutinesStatus, RoutineSummary } from "@eta/client-contracts";
 import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import type { StarterRecipe } from "../../../shared/routines/recipes";
 import { cleanup, Clipboard, effect, signal, View, windowSize } from "nsh";
+import { captainApi } from "../../../api/domains/captain";
+import { routinesApi } from "../../../api/domains/routines";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -501,8 +504,30 @@ export function AutomationsPage(props: {
   const listTab = signal<ListTab>("rules");
   const mode = signal<PageMode>({ kind: "list" });
   const pausedOpen = signal(false);
-  const runningIds = signal<Record<string, boolean>>({});
-  const turningCaptainOn = signal(false);
+  const setEnabled = useSubmit(routinesApi.mutations.setEnabled, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const removal = useSubmit(routinesApi.mutations.remove, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const webhookUrl = useSubmit(routinesApi.mutations.webhookUrl, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const run = useSubmit(routinesApi.mutations.run, {
+    errorPolicy: "banner",
+    lock: "each",
+    key: (vars) => vars.routineId,
+  });
+  const cancelRun = useSubmit(routinesApi.mutations.cancelRun, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const turnCaptainOn = useSubmit(captainApi.mutations.setSetting, {
+    errorPolicy: "banner",
+  });
   const actionError = signal("");
   const selectedRowIndex = signal(-1);
 
@@ -630,7 +655,7 @@ export function AutomationsPage(props: {
         const chosen = rows[selectedRowIndex()];
         if (chosen) {
           event.preventDefault?.();
-          void runNow(chosen);
+          runNow(chosen);
         }
       } else if (
         (event.key === "e" || event.key === "E") &&
@@ -655,101 +680,88 @@ export function AutomationsPage(props: {
     );
   }
 
+  const showProblem = (error: unknown) => actionError.set(problemText(error));
+  const isRunning = (routine: RoutineSummary) =>
+    run.pending(routine.id) || routineIsRunning(routine);
+
   function toggleRoutine(routine: RoutineSummary) {
     if (!canUpdate()) return;
     actionError.set("");
-    const nextEnabled = !routine.enabled;
-    void host
-      .optimistic(routine.id, { enabled: nextEnabled }, () =>
-        host.call("routines", "update", {
-          routineId: routine.id,
-          enabled: nextEnabled,
-        }),
-      )
-      .catch((error: unknown) => {
-        actionError.set(problemText(error));
-      });
+    void setEnabled.run(
+      { routineId: routine.id, enabled: !routine.enabled },
+      { onError: showProblem },
+    );
   }
 
-  async function deleteRoutineQuick(routine: RoutineSummary) {
+  function deleteRoutineQuick(routine: RoutineSummary) {
     if (!canDelete()) return;
     actionError.set("");
-    try {
-      await host.call("routines", "delete", { routineId: routine.id });
-      showToast({ title: uiText("autoRuleDeleted") });
-      const m = mode();
-      if (m.kind === "rule" && m.routineId === routine.id) {
-        backToList();
-      }
-    } catch (error) {
-      actionError.set(problemText(error));
-    }
-  }
-
-  async function copyWebhookUrl(routine: RoutineSummary) {
-    try {
-      const info = await host.call<{ path?: string }>(
-        "routines",
-        "webhookInfo",
-        { routineId: routine.id },
-      );
-      if (info?.path) {
-        const origin = host.address()?.origin ?? "";
-        await Clipboard.writeText(`${origin}${info.path}`);
-        showToast({ title: uiText("copied") });
-      }
-    } catch (error) {
-      actionError.set(problemText(error));
-    }
-  }
-
-  async function runNow(routine: RoutineSummary) {
-    if (
-      !captainOn() ||
-      !canRunOp() ||
-      routineIsRunning(routine, runningIds())
-    ) {
-      return;
-    }
-    actionError.set("");
-    runningIds.set({ ...runningIds(), [routine.id]: true });
-    const result = await host.action(() =>
-      host.call<{ run: { id: string } }>("routines", "run", {
-        routineId: routine.id,
-      }),
+    void removal.run(
+      { routineId: routine.id },
+      {
+        onSuccess: () => {
+          showToast({ title: uiText("autoRuleDeleted") });
+          const m = mode();
+          if (m.kind === "rule" && m.routineId === routine.id) {
+            backToList();
+          }
+        },
+        onError: showProblem,
+      },
     );
-    const next = { ...runningIds() };
-    delete next[routine.id];
-    runningIds.set(next);
-    if (result?.run?.id) {
-      openRule(routine, "report", result.run.id);
-    }
   }
 
-  async function stopRun(routine: RoutineSummary) {
+  function copyWebhookUrl(routine: RoutineSummary) {
+    void webhookUrl.run(
+      { routineId: routine.id },
+      {
+        onSuccess: async (info) => {
+          if (!info?.path) return;
+          try {
+            const origin = host.address()?.origin ?? "";
+            await Clipboard.writeText(`${origin}${info.path}`);
+            showToast({ title: uiText("copied") });
+          } catch (error) {
+            showProblem(error);
+          }
+        },
+        onError: showProblem,
+      },
+    );
+  }
+
+  function runNow(routine: RoutineSummary) {
+    if (!captainOn() || !canRunOp() || isRunning(routine)) return;
+    actionError.set("");
+    void run.run(
+      { routineId: routine.id },
+      {
+        onSuccess: (result) => {
+          if (result?.run?.id) openRule(routine, "report", result.run.id);
+        },
+      },
+    );
+  }
+
+  function stopRun(routine: RoutineSummary) {
     const active = routine.runs.find((item) => item.status === "running");
     actionError.set("");
-    try {
-      await host.call("routines", "cancelRun", {
+    void cancelRun.run(
+      {
         routineId: routine.id,
         ...(active ? { runId: active.id } : {}),
-      });
-    } catch (error) {
-      actionError.set(problemText(error));
-    }
+      },
+      { onError: showProblem },
+    );
   }
 
-  async function enableCaptain() {
-    if (turningCaptainOn()) return;
-    turningCaptainOn.set(true);
+  function enableCaptain() {
+    if (turnCaptainOn.pending()) return;
     actionError.set("");
-    await host.action(() =>
-      host.call("captain", "setSetting", {
-        key: CAPTAIN_SUPERVISOR_SETTING_KEY,
-        value: true,
-      }),
-    );
-    turningCaptainOn.set(false);
+    void turnCaptainOn.run({
+      key: CAPTAIN_SUPERVISOR_SETTING_KEY,
+      value: true,
+    });
   }
 
   const inDocMode = () => mode().kind !== "list";
@@ -841,7 +853,7 @@ export function AutomationsPage(props: {
 
         <If when={leavingDocMode()?.kind === "rule" ? leavingRule() : null}>
           {(rule) => {
-            const isActiveRun = () => routineIsRunning(rule(), runningIds());
+            const isActiveRun = () => isRunning(rule());
             return (
               <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
                 <View style={{ ...row, gap: space[8] }}>
@@ -869,7 +881,7 @@ export function AutomationsPage(props: {
                       variant="secondary"
                       compact
                       disabled={!captainOn() || !canRunOp()}
-                      onPress={() => void runNow(rule())}
+                      onPress={() => runNow(rule())}
                     />
                   }
                 >
@@ -879,7 +891,7 @@ export function AutomationsPage(props: {
                     icon="stop"
                     variant="secondary"
                     compact
-                    onPress={() => void stopRun(rule())}
+                    onPress={() => stopRun(rule())}
                   />
                 </If>
 
@@ -989,14 +1001,10 @@ export function AutomationsPage(props: {
                 <RuleReportView
                   routine={rule()}
                   initialRunId={currentMode().runId}
-                  canRetry={
-                    captainOn() &&
-                    canRunOp() &&
-                    !routineIsRunning(rule(), runningIds())
-                  }
-                  retrying={Boolean(runningIds()[rule().id])}
+                  canRetry={captainOn() && canRunOp() && !isRunning(rule())}
+                  retrying={run.pending(rule().id)}
                   phone={isPhone()}
-                  onRetry={() => void runNow(rule())}
+                  onRetry={() => runNow(rule())}
                 />
               );
             }}
@@ -1092,8 +1100,8 @@ export function AutomationsPage(props: {
                           label={uiText("turnCaptainOn")}
                           variant="secondary"
                           compact
-                          disabled={turningCaptainOn()}
-                          onPress={() => void enableCaptain()}
+                          disabled={turnCaptainOn.pending()}
+                          onPress={() => enableCaptain()}
                         />
                       ) : undefined
                     }
@@ -1342,10 +1350,7 @@ export function AutomationsPage(props: {
                               canUpdate={canUpdate()}
                               canRun={canRunOp()}
                               canDelete={canDelete()}
-                              running={routineIsRunning(
-                                entry().item,
-                                runningIds(),
-                              )}
+                              running={isRunning(entry().item)}
                               phone={isPhone()}
                               onOpenReport={() =>
                                 openRule(entry().item, "report")
@@ -1354,14 +1359,10 @@ export function AutomationsPage(props: {
                                 openRule(entry().item, "config")
                               }
                               onToggle={() => toggleRoutine(entry().item)}
-                              onRunNow={() => void runNow(entry().item)}
-                              onStop={() => void stopRun(entry().item)}
-                              onDelete={() =>
-                                void deleteRoutineQuick(entry().item)
-                              }
-                              onCopyWebhook={() =>
-                                void copyWebhookUrl(entry().item)
-                              }
+                              onRunNow={() => runNow(entry().item)}
+                              onStop={() => stopRun(entry().item)}
+                              onDelete={() => deleteRoutineQuick(entry().item)}
+                              onCopyWebhook={() => copyWebhookUrl(entry().item)}
                             />
                           )}
                         </Each>
@@ -1436,10 +1437,7 @@ export function AutomationsPage(props: {
                                 canUpdate={canUpdate()}
                                 canRun={canRunOp()}
                                 canDelete={canDelete()}
-                                running={routineIsRunning(
-                                  entry().item,
-                                  runningIds(),
-                                )}
+                                running={isRunning(entry().item)}
                                 phone={isPhone()}
                                 onOpenReport={() =>
                                   openRule(entry().item, "report")
@@ -1448,13 +1446,13 @@ export function AutomationsPage(props: {
                                   openRule(entry().item, "config")
                                 }
                                 onToggle={() => toggleRoutine(entry().item)}
-                                onRunNow={() => void runNow(entry().item)}
-                                onStop={() => void stopRun(entry().item)}
+                                onRunNow={() => runNow(entry().item)}
+                                onStop={() => stopRun(entry().item)}
                                 onDelete={() =>
-                                  void deleteRoutineQuick(entry().item)
+                                  deleteRoutineQuick(entry().item)
                                 }
                                 onCopyWebhook={() =>
-                                  void copyWebhookUrl(entry().item)
+                                  copyWebhookUrl(entry().item)
                                 }
                               />
                             )}

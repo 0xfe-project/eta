@@ -5,6 +5,7 @@ const rate = "id:rate:s-ada";
 
 test("a working member shows its output speed beside its status, an idle member none", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1440,
     height: 900,
     locale: "en-US",

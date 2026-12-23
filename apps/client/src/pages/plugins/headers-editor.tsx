@@ -1,10 +1,11 @@
 import type { PluginHeaderView, PluginView } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
+import { pluginsApi } from "../../api/domains/plugins";
+import { useSubmit } from "../../api/use-submit";
 import { Button, colors, Field, Label, row, textFaces } from "../../components";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
 import {
   customHeaderRow,
   defaultHeaderRow,
@@ -47,7 +48,6 @@ export function HeadersEditor(props: {
   plainHttp: boolean;
   phone?: boolean;
 }) {
-  const host = useHost();
   const c = colors();
   const type = textFaces();
   const mine = () =>
@@ -67,6 +67,10 @@ export function HeadersEditor(props: {
   const drafts = signal<Draft[]>(mine().map(draftOf));
   const dirty = signal(false);
   const problem = signal("");
+  const saving = useSubmit(pluginsApi.mutations.setHeaders, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   const off = () => !props.item.enabled;
   let seenIdentity = identity();
   let seenSnapshot = snapshot();
@@ -128,27 +132,27 @@ export function HeadersEditor(props: {
       secret: draft.secret,
       plainOk: draft.plainOk,
     }));
-    void host.action(async () => {
-      await host.call("plugins", "setHeaders", {
-        name: props.item.name,
-        server: props.server,
-        headers,
-      });
-      // What was typed is not kept: a secret reads as saved, a new value replaces it.
-      // Preserve the "Bearer " prefix on non-secret Bearer rows so subsequent saves keep it.
-      dirty.set(false);
-      drafts.update((all) =>
-        all.map((draft) => ({
-          ...draft,
-          name: draft.name.trim(),
-          value: draft.secret
-            ? ""
-            : (headerValue(draft.value, draft.bearer) ?? draft.value),
-          saved: true,
-          bearer: false,
-        })),
-      );
-    });
+    void saving.run(
+      { name: props.item.name, server: props.server, headers },
+      {
+        // What was typed is not kept: a secret reads as saved, a new value replaces it.
+        // Preserve the "Bearer " prefix on non-secret Bearer rows so subsequent saves keep it.
+        onSuccess: () => {
+          dirty.set(false);
+          drafts.update((all) =>
+            all.map((draft) => ({
+              ...draft,
+              name: draft.name.trim(),
+              value: draft.secret
+                ? ""
+                : (headerValue(draft.value, draft.bearer) ?? draft.value),
+              saved: true,
+              bearer: false,
+            })),
+          );
+        },
+      },
+    );
   }
   return (
     <View style={{ gap: space[12], opacity: off() ? opacity.disabled : 1 }}>

@@ -5,6 +5,8 @@ import type {
 } from "@eta/client-contracts";
 import { CURSOR_AUTH_HEADER } from "@eta/client-contracts";
 import { cleanup, effect, openUrl, signal, untracked, View } from "nsh";
+import { pluginsApi } from "../../../api/domains/plugins";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -44,10 +46,28 @@ function ServerRow(props: {
   const isZh = () => formatLocale().startsWith("zh");
   const shadowSet = () => nextShadowFor(c());
 
-  const testing = signal(false);
+  const test = useSubmit(pluginsApi.mutations.testServer, {
+    errorPolicy: "banner",
+  });
   const testResult = signal<PluginTestResult | undefined>(undefined);
   const testedAt = signal<number | undefined>(undefined);
-  const authBusy = signal(false);
+  const authChange = createSubmitLock();
+  const login = useSubmit(pluginsApi.mutations.loginServer, {
+    errorPolicy: "banner",
+    lock: authChange,
+  });
+  const logout = useSubmit(pluginsApi.mutations.logoutServer, {
+    errorPolicy: "banner",
+    lock: authChange,
+  });
+  const cursorStart = useSubmit(pluginsApi.mutations.cursorLoginStart, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+  const serverRef = () => ({
+    name: props.item.name,
+    server: props.server.name,
+  });
   const inspectorTab = signal<TestInspectorTab>("tools");
   const showAllItems = signal(false);
 
@@ -98,53 +118,57 @@ function ServerRow(props: {
     clearTimeout(cursorTimer);
   });
 
-  async function cursorLogin(header: string) {
-    await host.action(async () => {
-      cursorNote.set(undefined);
-      const started = await host.call<{ id: string; url: string }>(
-        "plugins",
-        "cursorLoginStart",
-        { name: props.item.name, server: props.server.name, header },
-      );
-      if (disposed) return;
-      cursorId.set(started.id);
-      void openExternalLink(started.url).catch(() => undefined);
-      const poll = async () => {
-        if (disposed || cursorId() !== started.id) return;
-        const status: {
+  function followCursorLogin(id: string) {
+    const poll = async () => {
+      if (disposed || cursorId() !== id) return;
+      const status: {
+        state: string;
+        reason?: string;
+        validForSeconds?: number;
+      } = await host
+        .call<{
           state: string;
           reason?: string;
           validForSeconds?: number;
-        } = await host
-          .call<{
-            state: string;
-            reason?: string;
-            validForSeconds?: number;
-          }>("plugins", "cursorLoginStatus", { id: started.id })
-          .catch((error: unknown) => ({
-            state: "failed",
-            reason: problemText(error),
-          }));
-        if (disposed || cursorId() !== started.id) return;
-        if (status.state !== "waiting") {
-          cursorId.set(undefined);
-          if (status.state === "done") {
-            cursorNote.set(
-              status.validForSeconds === undefined
-                ? uiText("cursorLoginDone")
-                : `${uiText("cursorLoginDone")} · ${uiText("cursorLoginValid", { days: String(Math.round(status.validForSeconds / 86400)) })}`,
-            );
-            void runTest();
-          } else if (status.state === "failed" || status.state === "expired")
-            cursorNote.set(
-              uiText("cursorLoginFailed", { reason: status.reason ?? "" }),
-            );
-          return;
-        }
-        cursorTimer = setTimeout(() => void poll(), 1000);
-      };
-      void poll();
-    });
+        }>("plugins", "cursorLoginStatus", { id })
+        .catch((error: unknown) => ({
+          state: "failed",
+          reason: problemText(error),
+        }));
+      if (disposed || cursorId() !== id) return;
+      if (status.state !== "waiting") {
+        cursorId.set(undefined);
+        if (status.state === "done") {
+          cursorNote.set(
+            status.validForSeconds === undefined
+              ? uiText("cursorLoginDone")
+              : `${uiText("cursorLoginDone")} · ${uiText("cursorLoginValid", { days: String(Math.round(status.validForSeconds / 86400)) })}`,
+          );
+          void runTest();
+        } else if (status.state === "failed" || status.state === "expired")
+          cursorNote.set(
+            uiText("cursorLoginFailed", { reason: status.reason ?? "" }),
+          );
+        return;
+      }
+      cursorTimer = setTimeout(() => void poll(), 1000);
+    };
+    void poll();
+  }
+
+  async function cursorLogin(header: string) {
+    cursorNote.set(undefined);
+    await cursorStart.run(
+      { ...serverRef(), header },
+      {
+        onSuccess: (started) => {
+          if (disposed) return;
+          cursorId.set(started.id);
+          void openExternalLink(started.url).catch(() => undefined);
+          followCursorLogin(started.id);
+        },
+      },
+    );
   }
 
   function cursorCancel() {
@@ -180,48 +204,23 @@ function ServerRow(props: {
   };
 
   async function runTest() {
-    if (testing()) return;
-    testing.set(true);
-    try {
-      const res = await host.action(() =>
-        host.call<PluginTestResult>("plugins", "testServer", {
-          name: props.item.name,
-          server: props.server.name,
-        }),
-      );
-      if (res) {
-        testResult.set(res);
+    await test.run(serverRef(), {
+      onSuccess: (result) => {
+        testResult.set(result);
         testedAt.set(Date.now());
         inspectorTab.set("tools");
         showAllItems.set(false);
-      }
-    } finally {
-      testing.set(false);
-    }
+      },
+    });
   }
 
-  async function callAuth(method: "loginServer" | "logoutServer") {
-    if (authBusy()) return;
-    authBusy.set(true);
-    try {
-      await host.action(async () => {
-        const out = await host.call<{ authorizationUrl?: string }>(
-          "plugins",
-          method,
-          {
-            name: props.item.name,
-            server: props.server.name,
-            ...(method === "loginServer"
-              ? { redirectOrigin: host.address()?.origin }
-              : {}),
-          },
-        );
-        if (out?.authorizationUrl) await openUrl(out.authorizationUrl);
-      });
-    } finally {
-      authBusy.set(false);
-    }
-  }
+  const signIn = () =>
+    login.run({
+      ...serverRef(),
+      redirectOrigin: host.address()?.origin,
+      open: openUrl,
+    });
+  const signOut = () => logout.run(serverRef());
 
   const endpoint = () =>
     props.server.transport === "stdio"
@@ -336,7 +335,7 @@ function ServerRow(props: {
               role="button"
               focusable
               accessibilityLabel={uiText("loginButton")}
-              onPress={() => void callAuth("loginServer")}
+              onPress={() => void signIn()}
               hoverStyle={{ opacity: opacity.muted }}
               focusVisibleStyle={focusRing(c())}
               style={{
@@ -345,7 +344,7 @@ function ServerRow(props: {
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
                 backgroundColor: c().button,
-                opacity: authBusy() ? opacity.disabled : 1,
+                opacity: authChange.pending() ? opacity.disabled : 1,
                 cursor: "pointer",
               }}
             >
@@ -365,7 +364,7 @@ function ServerRow(props: {
               role="button"
               focusable
               accessibilityLabel={uiText("logoutButton")}
-              onPress={() => void callAuth("logoutServer")}
+              onPress={() => void signOut()}
               hoverStyle={{ backgroundColor: c().selectedSoft }}
               focusVisibleStyle={focusRing(c())}
               style={{
@@ -373,7 +372,7 @@ function ServerRow(props: {
                 height: control.sm,
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
-                opacity: authBusy() ? opacity.disabled : 1,
+                opacity: authChange.pending() ? opacity.disabled : 1,
                 cursor: "pointer",
               }}
             >
@@ -443,12 +442,12 @@ function ServerRow(props: {
               borderRadius: radius.md,
               backgroundColor: c().canvas,
               boxShadow: [...shadowSet().btn],
-              opacity: testing() ? opacity.disabled : 1,
+              opacity: test.pending() ? opacity.disabled : 1,
               cursor: "pointer",
             }}
           >
             <NextText variant="caption" weight={weight.medium}>
-              {testing() ? uiText("testing") : isZh() ? "测试" : "Test"}
+              {test.pending() ? uiText("testing") : isZh() ? "测试" : "Test"}
             </NextText>
           </View>
         </View>

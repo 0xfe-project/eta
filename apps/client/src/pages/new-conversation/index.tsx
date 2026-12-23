@@ -1,10 +1,8 @@
-import type {
-  ConversationResults,
-  ProjectResults,
-} from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import { atEntry, back, setQuery } from "@eta/client-contracts";
 import { signal, View, windowSize } from "nsh";
+import { conversationsApi } from "../../api/domains/conversations";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   colors,
@@ -90,7 +88,10 @@ export function NewConversation(props: {
     if (!next.length || (steward() === id && !next.includes(id)))
       steward.set(undefined);
   };
-  const saving = signal(false);
+  const creation = useSubmit(conversationsApi.mutations.createInDirectory, {
+    errorPolicy: "inline",
+  });
+  const saving = () => creation.pending();
 
   function handleBack(): boolean {
     if (clone()) {
@@ -115,51 +116,43 @@ export function NewConversation(props: {
     return true;
   }
 
-  async function start() {
+  function start() {
     const choice = directory();
     if (!choice || agents().length === 0 || saving()) return;
-    saving.set(true);
     error.set(undefined);
-    try {
-      const existing = host
-        .projects()
-        .find(
-          (project) =>
-            project.kind === "project" &&
-            !project.archived &&
-            project.machineId === choice.machineId &&
-            (project.id === choice.projectId || project.path === choice.path),
-        );
-      const project =
-        existing ??
-        (
-          await host.call<ProjectResults["create"]>("projects", "create", {
-            machineId: choice.machineId,
-            path: choice.path,
-          })
-        ).project;
-      directory.set({ ...choice, projectId: project.id });
-      const created = await host.call<ConversationResults["create"]>(
-        "conversations",
-        "create",
-        {
-          projectId: project.id,
+    const existing = host
+      .projects()
+      .find(
+        (project) =>
+          project.kind === "project" &&
+          !project.archived &&
+          project.machineId === choice.machineId &&
+          (project.id === choice.projectId || project.path === choice.path),
+      );
+    void creation.run(
+      {
+        machineId: choice.machineId,
+        path: choice.path,
+        projectId: existing?.id,
+        onProject: (projectId) => directory.set({ ...choice, projectId }),
+        conversation: () => ({
           agentIds: agents(),
           stewardId: currentSteward(),
+        }),
+      },
+      {
+        onSuccess: ({ conversationId }) => {
+          if (host.can("places.remember"))
+            void place("remember", {
+              machineId: choice.machineId,
+              path: choice.path,
+            }).catch(() => {});
+          props.onClose();
+          props.onOpen(conversationId);
         },
-      );
-      if (host.can("places.remember"))
-        void place("remember", {
-          machineId: choice.machineId,
-          path: choice.path,
-        }).catch(() => {});
-      props.onClose();
-      props.onOpen(created.conversation.id);
-    } catch (failure) {
-      error.set(placeFailure(failure));
-    } finally {
-      saving.set(false);
-    }
+        onError: (failure) => error.set(placeFailure(failure)),
+      },
+    );
   }
 
   const methodStage = () =>
@@ -327,7 +320,7 @@ export function NewConversation(props: {
               size={phone() ? control.touch : control.sm}
               disabled={!agents().length || !host.can("conversations.create")}
               busy={saving()}
-              onPress={() => void start()}
+              onPress={start}
             />
           </If>
         </View>

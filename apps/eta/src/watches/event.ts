@@ -41,14 +41,40 @@ import { validateWatchUrl } from "./link";
 import { WATCH_MAX_TIMEOUT_MS } from "./tree";
 
 /** The statuses `task_status` waits for. */
-const EVENT_TASK_STATUSES = ["done", "in_review", "blocked", "ended"] as const;
+export const EVENT_TASK_STATUSES = [
+  "done",
+  "in_review",
+  "blocked",
+  "ended",
+] as const;
 type EventTaskStatus = (typeof EVENT_TASK_STATUSES)[number];
 
 /** The state an event watch waits in, and the one it wakes in. */
 export const EVENT_WAITING = "waiting";
 const EVENT_MET = "met";
 
-const MAX_HANDOFF = 4000;
+/** The most an event watch's handoff may take. */
+export const EVENT_MAX_HANDOFF = 4000;
+const MAX_HANDOFF = EVENT_MAX_HANDOFF;
+
+/** The fields an event watch may have (what `persisted` adds is not what a caller sends). */
+export const EVENT_WATCH_KEYS = [
+  "mode",
+  "condition",
+  "handoff",
+  "timeoutMs",
+  "onTimeout",
+] as const;
+/** What a `reply` condition may name; only the host itself may name a `group`. */
+export const EVENT_REPLY_CONDITION_KEYS = ["kind", "from", "since"] as const;
+/** What a `task_status` condition may name. */
+export const EVENT_TASK_STATUS_CONDITION_KEYS = [
+  "kind",
+  "task",
+  "status",
+] as const;
+/** What a `subtasks_done` condition may name. */
+export const EVENT_SUBTASKS_DONE_CONDITION_KEYS = ["kind"] as const;
 /** What of one reply the wake carries. */
 const REPLY_CHARS = 2000;
 /** Replies the wake carries. */
@@ -144,18 +170,7 @@ export function validateEventWatch(
         );
   };
   const persisted = options.persisted === true;
-  keys(
-    input,
-    [
-      "mode",
-      "condition",
-      "handoff",
-      ...(persisted ? ["url"] : []),
-      "timeoutMs",
-      "onTimeout",
-    ],
-    "",
-  );
+  keys(input, [...EVENT_WATCH_KEYS, ...(persisted ? ["url"] : [])], "");
   if (input.mode !== "event") fail("mode", 'must be "event"');
 
   let handoff = "";
@@ -234,8 +249,8 @@ function conditionOf(
       keys(
         raw,
         options.internal === true
-          ? ["kind", "from", "since", "group"]
-          : ["kind", "from", "since"],
+          ? [...EVENT_REPLY_CONDITION_KEYS, "group"]
+          : EVENT_REPLY_CONDITION_KEYS,
         path,
       );
       let from: ReplyFrom | null = null;
@@ -281,7 +296,7 @@ function conditionOf(
       return { kind: "reply", from, since, group };
     }
     case "task_status": {
-      keys(raw, ["kind", "task", "status"], path);
+      keys(raw, EVENT_TASK_STATUS_CONDITION_KEYS, path);
       const status = raw.status as EventTaskStatus;
       if (!EVENT_TASK_STATUSES.includes(status))
         fail(
@@ -320,7 +335,7 @@ function conditionOf(
       };
     }
     case "subtasks_done": {
-      keys(raw, ["kind"], path);
+      keys(raw, EVENT_SUBTASKS_DONE_CONDITION_KEYS, path);
       if (options.ownerKind === "conversation" || resolve.taskId === null) {
         fail(
           path,
