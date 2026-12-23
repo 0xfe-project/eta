@@ -1,5 +1,5 @@
-import { mount, setColorScheme, View } from "nsh";
-import { Button, colors } from "../../src/components";
+import { effect, mount, setColorScheme, View } from "nsh";
+import { colors } from "../../src/components";
 import { chatText, quote } from "../../src/components/eta-editor";
 
 /** Long enough that the chip ellipsizes the first line; the second line is only in the card. */
@@ -12,6 +12,10 @@ function Fixture() {
   const c = colors();
   const quotes = quote();
   const editor = chatText.createEditor({ plugins: [quotes] });
+  // The editor's setup runs as it mounts, which is before this effect.
+  effect(() => {
+    quotes.append(quoteText);
+  });
   return (
     <View
       style={{
@@ -22,7 +26,6 @@ function Fixture() {
         gap: 16,
       }}
     >
-      <Button label="Quote" onPress={() => quotes.append(quoteText)} />
       <chatText.Editor editor={editor} label="Message" autoFocus />
     </View>
   );
