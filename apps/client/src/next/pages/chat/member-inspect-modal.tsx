@@ -38,6 +38,7 @@ import {
   formatBackgroundElapsed,
 } from "../../../shared/process-helpers";
 import { transcriptTiming } from "../../../shared/run-timing";
+import { useStopBackgroundTask } from "../../../shared/session-actions";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { showToast } from "../../../shared/toast-store";
 import {
@@ -88,13 +89,13 @@ export function MemberInspectModal(props: {
   const stepOpenMap = signal<Record<string, boolean>>({});
   const contextFoldOpen = signal<Record<string, boolean>>({});
   const copiedKey = signal("");
-  const stoppingBg = signal<Record<string, boolean>>({});
   const retryContextTick = signal(0);
 
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(copyTimer));
 
   const sessionId = () => props.member.sessionId ?? undefined;
+  const stops = useStopBackgroundTask(sessionId);
   const sessionTarget = () =>
     sessionId() ? `sessions.${sessionId()}` : undefined;
 
@@ -176,20 +177,6 @@ export function MemberInspectModal(props: {
     if (!rows.length) return undefined;
     return transcriptTiming(rows, stream(), running() ? now() : undefined);
   });
-
-  async function stopBackgroundTask(task: BackgroundTaskView) {
-    const sid = sessionId();
-    if (!sid || stoppingBg()[task.id]) return;
-    stoppingBg.update((all) => ({ ...all, [task.id]: true }));
-    const result = await host.action(() =>
-      host.call("sessions", "stopTask", { session: sid, taskId: task.id }),
-    );
-    const stopped =
-      (result as { stopped?: boolean } | undefined)?.stopped === true;
-    if (!stopped) {
-      stoppingBg.update((all) => ({ ...all, [task.id]: false }));
-    }
-  }
 
   function copyItemText(key: string, value: string) {
     if (!value) return;
@@ -668,9 +655,9 @@ export function MemberInspectModal(props: {
                         role="button"
                         accessibilityLabel={`${uiText("stopBackgroundTask")} · ${bg().name}`}
                         accessibilityState={{
-                          disabled: stoppingBg()[bg().id] === true,
+                          disabled: stops.asked(bg().id),
                         }}
-                        onPress={() => void stopBackgroundTask(bg())}
+                        onPress={() => stops.stop(bg().id)}
                         hoverStyle={{ backgroundColor: c().redFill }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
@@ -681,14 +668,8 @@ export function MemberInspectModal(props: {
                           ...row,
                           gap: space[4],
                           flexShrink: 0,
-                          opacity:
-                            stoppingBg()[bg().id] === true
-                              ? opacity.disabled
-                              : 1,
-                          cursor:
-                            stoppingBg()[bg().id] === true
-                              ? "default"
-                              : "pointer",
+                          opacity: stops.asked(bg().id) ? opacity.disabled : 1,
+                          cursor: stops.asked(bg().id) ? "default" : "pointer",
                         }}
                       >
                         <KubaiIcon name="stop" sm tone="red" />
@@ -697,7 +678,7 @@ export function MemberInspectModal(props: {
                           tone="red"
                           weight={weight.medium}
                         >
-                          {stoppingBg()[bg().id] === true
+                          {stops.asked(bg().id)
                             ? uiText("stopping")
                             : uiText("stopBackgroundTask")}
                         </NextText>

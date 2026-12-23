@@ -1,8 +1,9 @@
 import type { PluginEnvView, PluginView } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { pluginsApi } from "../../../api/domains/plugins";
+import { useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
 import {
   looksSecret,
   parseDotEnvBlock,
@@ -78,7 +79,6 @@ export function NextPluginEnvEditor(props: {
   item: PluginView;
   server: string;
 }) {
-  const host = useHost();
   const c = colors();
   const type = textFaces();
   const isZh = () => formatLocale().startsWith("zh");
@@ -95,7 +95,9 @@ export function NextPluginEnvEditor(props: {
   const drafts = signal<Draft[]>(buildDrafts(mine(), missing()));
   const dirty = signal(false);
   const problem = signal("");
-  const saving = signal(false);
+  const submit = useSubmit(pluginsApi.mutations.setEnv, {
+    errorPolicy: "banner",
+  });
   const note = signal("");
   const pasteOpen = signal(false);
   const pasteText = signal("");
@@ -191,7 +193,7 @@ export function NextPluginEnvEditor(props: {
   }
 
   async function save() {
-    if (saving() || off() || !dirty()) return;
+    if (submit.pending() || off() || !dirty()) return;
     const rows = drafts();
     for (const d of rows) {
       const name = d.name.trim();
@@ -214,29 +216,25 @@ export function NextPluginEnvEditor(props: {
       value: d.value === "" ? null : d.value,
       secret: d.secret,
     }));
-    saving.set(true);
-    try {
-      await host.action(() =>
-        host.call("plugins", "setEnv", {
-          name: props.item.name,
-          server: props.server,
-          env,
-        }),
-      );
-      dirty.set(false);
-      note.set(isZh() ? "环境变量已保存" : "Environment saved");
-      drafts.update((all) =>
-        all.map((d) => ({
-          ...d,
-          name: d.name.trim(),
-          value: d.secret ? "" : d.value,
-          saved: true,
-          revealed: false,
-        })),
-      );
-    } finally {
-      saving.set(false);
-    }
+    await submit.run(
+      { name: props.item.name, server: props.server, env },
+      {
+        // A refused save is marked saved too; the banner says why.
+        onSettled: () => {
+          dirty.set(false);
+          note.set(isZh() ? "环境变量已保存" : "Environment saved");
+          drafts.update((all) =>
+            all.map((d) => ({
+              ...d,
+              name: d.name.trim(),
+              value: d.secret ? "" : d.value,
+              saved: true,
+              revealed: false,
+            })),
+          );
+        },
+      },
+    );
   }
 
   const inputStyle = () => ({
@@ -696,12 +694,14 @@ export function NextPluginEnvEditor(props: {
           <View
             testID={`next-plugin-env-save:${props.server}`}
             role="button"
-            focusable={!off() && dirty() && !saving()}
+            focusable={!off() && dirty() && !submit.pending()}
             accessibilityLabel={uiText("envSave")}
-            accessibilityState={{ disabled: off() || !dirty() || saving() }}
+            accessibilityState={{
+              disabled: off() || !dirty() || submit.pending(),
+            }}
             onPress={() => void save()}
             hoverStyle={
-              off() || !dirty() || saving()
+              off() || !dirty() || submit.pending()
                 ? undefined
                 : { opacity: opacity.muted }
             }
@@ -711,13 +711,19 @@ export function NextPluginEnvEditor(props: {
               paddingHorizontal: space[12],
               borderRadius: radius.md,
               backgroundColor: c().button,
-              opacity: off() || !dirty() || saving() ? opacity.disabled : 1,
+              opacity:
+                off() || !dirty() || submit.pending() ? opacity.disabled : 1,
               justifyContent: "center",
-              cursor: off() || !dirty() || saving() ? "default" : "pointer",
+              cursor:
+                off() || !dirty() || submit.pending() ? "default" : "pointer",
             }}
           >
             <NextText variant="caption" tone="buttonInk" weight={weight.strong}>
-              {saving() ? (isZh() ? "保存中…" : "Saving…") : uiText("envSave")}
+              {submit.pending()
+                ? isZh()
+                  ? "保存中…"
+                  : "Saving…"
+                : uiText("envSave")}
             </NextText>
           </View>
         </View>

@@ -1,7 +1,6 @@
 import type {
   AgentView,
   ArtifactView,
-  CaptainResults,
   PluginBundledAgentView,
   ProvidersView,
 } from "@eta/client-contracts";
@@ -33,6 +32,8 @@ import {
   View,
   windowSize,
 } from "nsh";
+import { captainApi } from "../api/domains/captain";
+import { useSubmit } from "../api/use-submit";
 import { colors, fill, grow, keyboardShown, row, sizes } from "../components";
 import { useModels } from "../components/model-select";
 import { fadeIn, motion, passing, pushed } from "../components/motion";
@@ -476,25 +477,16 @@ export function Workspace(props: {
     pluginsIntent.set(undefined);
     showSettings("Agents", "new");
   }
-  let openingCaptain = false;
-  /** Why Captain's conversation did not open: shown in its pane, with Retry. */
-  const captainProblem = signal<unknown>(undefined);
-  async function openCaptain() {
-    if (openingCaptain || captain() || !host.can("captain.direct")) return;
-    openingCaptain = true;
-    captainProblem.set(undefined);
-    try {
-      const result = await host.call<CaptainResults["direct"]>(
-        "captain",
-        "direct",
-        {},
-      );
-      captain.set(result.conversationId);
-    } catch (problem) {
-      captainProblem.set(problem ?? new Error("failed"));
-    } finally {
-      openingCaptain = false;
-    }
+  /** Its error is why Captain's conversation did not open: shown in its pane, with Retry. */
+  const direct = useSubmit(captainApi.mutations.direct, {
+    errorPolicy: "inline",
+  });
+  function openCaptain() {
+    if (captain() || !host.can("captain.direct")) return;
+    void direct.run(
+      {},
+      { onSuccess: (result) => captain.set(result.conversationId) },
+    );
   }
   function navigate(next: Page) {
     openTask("");
@@ -646,7 +638,7 @@ export function Workspace(props: {
       !captain()
     )
       untracked(() => {
-        void openCaptain();
+        openCaptain();
       });
   });
   /** The open conversation, Captain's, or the empty page. */
@@ -659,8 +651,8 @@ export function Workspace(props: {
           else={
             <ConversationEmpty
               captain={page() === "captain"}
-              captainProblem={captainProblem()}
-              onRetryCaptain={() => void openCaptain()}
+              captainProblem={direct.error()}
+              onRetryCaptain={() => openCaptain()}
               onCreate={() => newGroup.set(true)}
               onExpandList={listHidden() ? toggleList : undefined}
               attachExpandList={attachListToggle}

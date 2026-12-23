@@ -1,6 +1,8 @@
 import type { MachineView, MemberView } from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import { signal, View, windowSize } from "nsh";
+import { conversationsApi } from "../../api/domains/conversations";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   colors,
@@ -217,7 +219,10 @@ export function InviteAgents(props: {
   const phone = () => props.layout === "phone";
   const title = () => uiText("inviteAgents");
   const selected = signal<string[]>([]);
-  const saving = signal(false);
+  const submit = useSubmit(conversationsApi.mutations.invite, {
+    errorPolicy: "banner",
+  });
+  const saving = () => submit.pending();
   const agentsLoad = useLoadState({ targets: () => ["agents"] });
   const projectMachineId = () => {
     const conversation = host
@@ -242,18 +247,13 @@ export function InviteAgents(props: {
       return found !== undefined && agentAllowedOnMachine(found, machineId);
     });
   };
-  async function invite() {
+  function invite() {
     const agentIds = inviteIds();
-    if (saving() || !agentIds.length) return;
-    saving.set(true);
-    const result = await host.action(() =>
-      host.call("conversations", "invite", {
-        conversationId: props.conversationId,
-        agentIds,
-      }),
+    if (!agentIds.length) return;
+    void submit.run(
+      { conversationId: props.conversationId, agentIds },
+      { onSuccess: () => props.onClose() },
     );
-    saving.set(false);
-    if (result) props.onClose();
   }
   const placement = () => ({
     left: Math.max(
@@ -414,7 +414,7 @@ export function InviteAgents(props: {
           size={phone() ? control.sm : control.md}
           disabled={!inviteIds().length}
           busy={saving()}
-          onPress={() => void invite()}
+          onPress={invite}
         />
       </View>
     </>

@@ -2,6 +2,8 @@ import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { JSX, TextStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
 import { keyboardFrame, signal, View, windowSize } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   commentFilesKey,
   createTaskCommentInput,
@@ -397,8 +399,12 @@ export function TaskRail(detail: {
 }) {
   const host = useHost();
   const c = colors();
-  const { replacing, search, submitting } = detail.state;
-  const rerunning = signal(false);
+  const { lock, replacing, search, submitting } = detail.state;
+  const locked = { errorPolicy: "banner", lock } as const;
+  const wait = useSubmit(tasksApi.mutations.addDependency, locked);
+  const unwait = useSubmit(tasksApi.mutations.removeDependency, locked);
+  const rerun = useSubmit(tasksApi.mutations.rerun, locked);
+  const rerunning = () => rerun.pending();
   const item = () => detail.item;
   const executorId = () => item().assigneeAgentId ?? item().createdBy.agentId;
   const executor = () => host.agent(executorId());
@@ -408,11 +414,6 @@ export function TaskRail(detail: {
   /** A stopped or finished run starts over from the rail; a running one has Stop instead. */
   const canStartOver = () =>
     !item().children?.length && !!run() && !activeTaskRun(run()!);
-  function mutate(work: () => Promise<unknown>) {
-    void detail.state.mutate(async () => {
-      await work();
-    });
-  }
   return (
     <View style={{ ...grow, gap: space[12] }}>
       <RailRow label={uiText("status")}>
@@ -511,12 +512,7 @@ export function TaskRail(detail: {
                 if (rerunning()) return;
                 // It forgets the old session: asked first (#790).
                 if (!(await confirmRerun(host, item().id))) return;
-                rerunning.set(true);
-                void detail.state
-                  .mutate(async () => {
-                    await host.call("tasks", "rerun", { taskId: item().id });
-                  })
-                  .finally(() => rerunning.set(false));
+                void rerun.run({ taskId: item().id });
               }}
             />
           </If>
@@ -567,13 +563,11 @@ export function TaskRail(detail: {
                       disabled={submitting()}
                       style={{ ...row, gap: space[8] }}
                       onChange={(checked) =>
-                        mutate(() =>
-                          host.call("tasks", "addDependency", {
-                            taskId: item().id,
-                            dependsOn: edge().taskId,
-                            requireDone: checked,
-                          }),
-                        )
+                        void wait.run({
+                          taskId: item().id,
+                          dependsOn: edge().taskId,
+                          requireDone: checked,
+                        })
                       }
                     >
                       <Label variant="caption" tone="muted">
@@ -586,12 +580,10 @@ export function TaskRail(detail: {
                         number: edge().number,
                       })}
                       onPress={() =>
-                        mutate(() =>
-                          host.call("tasks", "removeDependency", {
-                            taskId: item().id,
-                            dependsOn: edge().taskId,
-                          }),
-                        )
+                        void unwait.run({
+                          taskId: item().id,
+                          dependsOn: edge().taskId,
+                        })
                       }
                       style={{ cursor: "pointer" }}
                     >

@@ -1,19 +1,16 @@
-import type {
-  AttachmentView,
-  ConversationResults,
-  MessageView,
-} from "@eta/client-contracts";
+import type { AttachmentView, MessageView } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
 import type { Outgoing } from "../../../shared/composer-draft";
 import type { QueuedItem } from "../../../shared/held-queue";
+import type { RecallKind } from "../../../shared/held-recall";
 import type { Delivery } from "../../../shared/outbox";
 import type { light } from "../../../shared/theme";
 import { fileSize } from "@eta/client-contracts/composer-draft";
 import { computed, effect, keymap, signal, untracked, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-import { problemText } from "../../../services/problem-text";
 import { partitionHeldQueue } from "../../../shared/held-queue";
+import { useRecall } from "../../../shared/held-recall";
 import {
   attachmentsOf,
   formatWaitingNames,
@@ -32,8 +29,6 @@ import { KubaiIcon, NextScroll, NextStatusBanner, NextText } from "../../ui";
 
 const MAX_NAMES = 3;
 const expandedListMaxHeight = 280;
-
-type Busy = "pull" | "drop";
 
 type HeldActionTone =
   | "secondary"
@@ -208,15 +203,17 @@ function HeldMessageCard(props: {
   index: number;
   total: number;
   divider: boolean;
-  busy: { id: string; kind: Busy } | undefined;
+  busy: { id: string; kind: RecallKind } | undefined;
   formatNames: (ids: readonly string[]) => string;
-  onTake: (message: MessageView, kind: Busy) => void;
+  onTake: (message: MessageView, kind: RecallKind) => void;
 }) {
   const c = colors();
   const id = props.id;
   const focused = signal(false);
   const mine = () =>
-    props.busy?.id === id ? props.busy.kind : (undefined as Busy | undefined);
+    props.busy?.id === id
+      ? props.busy.kind
+      : (undefined as RecallKind | undefined);
   const names = () => props.formatNames(heldWokeIds(props.message));
   const files = () => attachmentsOf(props.message);
 
@@ -468,9 +465,9 @@ function OutboxDeliveryCard(props: {
 function QueuedCards(props: {
   items: readonly QueuedItem[];
   heldTotal: number;
-  busy: { id: string; kind: Busy } | undefined;
+  busy: { id: string; kind: RecallKind } | undefined;
   formatNames: (ids: readonly string[]) => string;
-  onTake: (message: MessageView, kind: Busy) => void;
+  onTake: (message: MessageView, kind: RecallKind) => void;
   onRetry: (id: string) => void;
   onEdit: (message: Outgoing) => void;
   onDiscard: (id: string) => void;
@@ -583,15 +580,20 @@ export function NextHeldMessages(props: {
 }) {
   const host = useHost();
   const c = colors();
-  const busy = signal<{ id: string; kind: Busy } | undefined>(undefined);
-  const notice = signal("");
-  const expanded = signal(false);
-
-  effect(() => {
-    if (!notice()) return;
-    const timer = setTimeout(() => notice.set(""), 6000);
-    return () => clearTimeout(timer);
+  const nameOf = (agentId: string) => host.agent(agentId)?.name ?? agentId;
+  const formatNames = (ids: readonly string[]) =>
+    formatWaitingNames(ids, nameOf, {
+      maxNames: MAX_NAMES,
+      themLabel: uiText("queueThem"),
+      separator: uiText("queueSeparator"),
+    });
+  const { busy, notice, take } = useRecall({
+    conversationId: () => props.conversationId,
+    waitingNames: (message) => formatNames(heldWokeIds(message)),
+    onPullBack: (message) => props.onPullBack(message),
+    onSettled: () => props.onSettled?.(),
   });
+  const expanded = signal(false);
 
   const partition = computed(() =>
     partitionHeldQueue(props.messages, props.sending, expanded()),
@@ -609,47 +611,6 @@ export function NextHeldMessages(props: {
       });
     }
   });
-
-  const nameOf = (agentId: string) => host.agent(agentId)?.name ?? agentId;
-  const formatNames = (ids: readonly string[]) =>
-    formatWaitingNames(ids, nameOf, {
-      maxNames: MAX_NAMES,
-      themLabel: uiText("queueThem"),
-      separator: uiText("queueSeparator"),
-    });
-
-  const inFlight = new Set<string>();
-
-  async function take(message: MessageView, kind: Busy) {
-    if (inFlight.has(message.id)) return;
-    inFlight.add(message.id);
-    busy.set({ id: message.id, kind });
-    notice.set("");
-    try {
-      const answer = await host.call<ConversationResults["recall"]>(
-        "conversations",
-        "recall",
-        { conversationId: props.conversationId, messageId: message.id },
-      );
-      if (!answer.recalled) {
-        notice.set(
-          uiText("queueTaken", { names: formatNames(heldWokeIds(message)) }),
-        );
-      } else if (kind === "pull") {
-        props.onPullBack(message);
-      }
-    } catch (error) {
-      notice.set(
-        uiText(kind === "pull" ? "queuePullFailed" : "queueDropFailed", {
-          reason: problemText(error),
-        }),
-      );
-    } finally {
-      inFlight.delete(message.id);
-      busy.set(undefined);
-      props.onSettled?.();
-    }
-  }
 
   const hasFollowingItems = () =>
     partition().queuedCount > 0 || partition().failed.length > 0;
@@ -692,7 +653,7 @@ export function NextHeldMessages(props: {
                   heldTotal={props.messages.length}
                   busy={busy()}
                   formatNames={formatNames}
-                  onTake={(message, kind) => void take(message, kind)}
+                  onTake={take}
                   onRetry={props.onRetry}
                   onEdit={props.onEdit}
                   onDiscard={props.onDiscard}
@@ -723,7 +684,7 @@ export function NextHeldMessages(props: {
                   heldTotal={props.messages.length}
                   busy={busy()}
                   formatNames={formatNames}
-                  onTake={(message, kind) => void take(message, kind)}
+                  onTake={take}
                   onRetry={props.onRetry}
                   onEdit={props.onEdit}
                   onDiscard={props.onDiscard}

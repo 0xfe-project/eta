@@ -1,8 +1,7 @@
 import type { RoutineSummary } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
-import { cleanup, Overlay, signal, View } from "nsh";
+import { Overlay, signal, View } from "nsh";
 import { Button, colors, focusRing, Icon, Label, row } from "../../components";
-import { showToast } from "../../components/toast";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import {
   border,
@@ -15,16 +14,13 @@ import {
   weight,
 } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
 import { createDismissable } from "../../shared/dismissable";
-import {
-  routineIsRunning,
-  routineModeBadgeLabel,
-} from "../../shared/routines/automations";
+import { routineModeBadgeLabel } from "../../shared/routines/automations";
 import {
   scheduleLabel,
   triggerTargetLabel,
 } from "../../shared/routines/schedule";
+import { useRoutinePillActions } from "../../shared/routines/use-pill-actions";
 import { MonoKubaiIcon } from "../routines/mono-kubai-icon";
 
 const popoverWidth = 312;
@@ -51,58 +47,12 @@ export function GroupRoutinesPill(props: {
   captainOn: boolean;
   onOpenRoutine: (routineId: string) => void;
 }) {
-  const host = useHost();
   const c = colors();
   const open = signal(false);
-  const runningIds = signal<Record<string, boolean>>({});
+  const actions = useRoutinePillActions();
   let pillRef: ViewRef | undefined;
-  let unmounted = false;
-  cleanup(() => {
-    unmounted = true;
-  });
 
-  const anyRunning = () =>
-    props.routines.some((item) => routineIsRunning(item, runningIds()));
-
-  function toggleRoutine(item: RoutineSummary) {
-    const nextEnabled = !item.enabled;
-    void host
-      .optimistic(item.id, { enabled: nextEnabled }, () =>
-        host.call("routines", "update", {
-          routineId: item.id,
-          enabled: nextEnabled,
-        }),
-      )
-      .catch((problem: unknown) => {
-        if (unmounted) return;
-        showToast({
-          title: uiText("saveFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-        });
-      });
-  }
-
-  function runNow(item: RoutineSummary) {
-    if (!props.captainOn || routineIsRunning(item, runningIds())) return;
-    runningIds.set({ ...runningIds(), [item.id]: true });
-    void host
-      .call("routines", "run", { routineId: item.id })
-      .catch((problem: unknown) => {
-        if (unmounted) return;
-        showToast({
-          title: uiText("runFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-        });
-      })
-      .finally(() => {
-        if (unmounted) return;
-        const next = { ...runningIds() };
-        delete next[item.id];
-        runningIds.set(next);
-      });
-  }
+  const anyRunning = () => props.routines.some(actions.isRunning);
 
   return (
     <If when={props.routines.length > 0}>
@@ -195,7 +145,7 @@ export function GroupRoutinesPill(props: {
 
             <Each of={props.routines} key={(item) => item.id}>
               {(item, idx) => {
-                const running = () => routineIsRunning(item(), runningIds());
+                const running = () => actions.isRunning(item());
                 const whenText = () =>
                   scheduleLabel(item().schedule) ||
                   (item().trigger ? triggerTargetLabel(item().trigger!) : "") ||
@@ -249,7 +199,7 @@ export function GroupRoutinesPill(props: {
                         <ToggleSwitch
                           checked={item().enabled}
                           label={item().name}
-                          onChange={() => toggleRoutine(item())}
+                          onChange={() => actions.toggle(item())}
                         />
                       </View>
                     </View>
@@ -267,7 +217,9 @@ export function GroupRoutinesPill(props: {
                           size={control.sm}
                           disabled={!props.captainOn || running()}
                           busy={running()}
-                          onPress={() => runNow(item())}
+                          onPress={() =>
+                            actions.runNow(item(), props.captainOn)
+                          }
                         />
                       </View>
                       <View

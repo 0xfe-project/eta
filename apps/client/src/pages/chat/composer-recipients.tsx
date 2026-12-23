@@ -1,5 +1,7 @@
-import type { ConversationResults, MemberView } from "@eta/client-contracts";
+import type { MemberView } from "@eta/client-contracts";
 import { Scroll, signal, View } from "nsh";
+import { conversationsApi } from "../../api/domains/conversations";
+import { useSubmit } from "../../api/use-submit";
 import { Button, colors, Icon, Label, row } from "../../components";
 import { AgentFace } from "../../components/agent-face";
 import { shownWhile } from "../../components/pending";
@@ -14,8 +16,11 @@ function StopMemberReply(props: {
   messageId: string;
   name: string;
 }) {
-  const host = useHost();
   const c = colors();
+  const submit = useSubmit(conversationsApi.mutations.stop, {
+    errorPolicy: "banner",
+  });
+  /** Stays set once the host took the stop, until the reply's row goes. */
   const pending = signal(false);
   const waiting = shownWhile(pending);
   // This component is keyed by the reply. A late press belongs to that same row.
@@ -23,20 +28,17 @@ function StopMemberReply(props: {
     conversationId: props.conversationId,
     messageId: props.messageId,
   };
-  async function stop() {
+  function stop() {
     if (pending()) return;
     pending.set(true);
-    const result = await host.action(() =>
-      host.call<ConversationResults["stop"]>("conversations", "stop", target),
-    );
-    if (result === undefined) pending.set(false);
+    void submit.run(target, { onError: () => pending.set(false) });
   }
   return (
     <View
       role="button"
       accessibilityLabel={uiText("stopMember", { name: props.name })}
       accessibilityState={{ disabled: pending(), busy: pending() }}
-      onPress={() => void stop()}
+      onPress={stop}
       hoverStyle={{ backgroundColor: c().selected }}
       style={{
         ...row,

@@ -5,7 +5,6 @@ import type {
   ConversationWatchView,
   MemberView,
   MessageView,
-  RoutineResults,
   RoutineSummary,
   TranscriptSection,
   ViewCore,
@@ -31,6 +30,8 @@ import {
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
 import { Clipboard, computed, effect, signal, View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   Caption,
@@ -78,6 +79,8 @@ import {
   routineDraftData,
   routineDraftTitle,
 } from "../../shared/chat-helpers";
+import { useStopReply } from "../../shared/conversation-actions";
+import { useRoutineDraftSubmits } from "../../shared/decision-submits";
 import { resolveCaptainAvatarSeed } from "../../shared/etavatar";
 import {
   processStepCount,
@@ -562,8 +565,13 @@ export function Message(props: {
     return detail ? `${uiText(reason)} ${detail}` : uiText(reason);
   };
   const discarded = () => item().data.discarded === true;
-  const busy = signal(false);
-  const routineBusy = signal<"" | "confirm" | "discard">("");
+  const discarding = useSubmit(tasksApi.mutations.discardDraft, {
+    errorPolicy: "banner",
+  });
+  const busy = () => discarding.pending();
+  const routineDraft = useRoutineDraftSubmits();
+  const routineBusy = routineDraft.busy;
+  const stopReply = useStopReply();
   const rowWidth = signal(0);
   const share = () => (props.phone ? bubbleShare.phone : bubbleShare.desktop);
   const bubbleBorderAndPadding = 2 * (1 + space[12]);
@@ -591,47 +599,10 @@ export function Message(props: {
       props.additions.some((addition) => chipIn(addition))
     );
   };
-  /** Stop was pressed and the host has not said the reply is stopping yet. */
-  const stopping = signal(false);
-  async function discard() {
-    if (busy()) return;
-    busy.set(true);
-    await host.action(() =>
-      host.call("tasks", "discardDraft", {
-        conversationId: item().conversationId,
-        messageId: item().id,
-      }),
-    );
-    busy.set(false);
-  }
-  async function confirmRoutineDraft() {
-    if (routineBusy()) return;
-    routineBusy.set("confirm");
-    try {
-      await host.action(() =>
-        host.call<RoutineResults["confirmDraft"]>("routines", "confirmDraft", {
-          conversationId: item().conversationId,
-          messageId: item().id,
-        }),
-      );
-    } finally {
-      routineBusy.set("");
-    }
-  }
-  async function discardRoutineDraft() {
-    if (routineBusy()) return;
-    routineBusy.set("discard");
-    try {
-      await host.action(() =>
-        host.call<RoutineResults["discardDraft"]>("routines", "discardDraft", {
-          conversationId: item().conversationId,
-          messageId: item().id,
-        }),
-      );
-    } finally {
-      routineBusy.set("");
-    }
-  }
+  const draftTarget = () => ({
+    conversationId: item().conversationId,
+    messageId: item().id,
+  });
   const isTaskCard = () =>
     item().kind === "task_card" || isCaptainDispatchMessage(item());
   const cardTask = () => (isTaskCard() ? task() : undefined);
@@ -972,7 +943,7 @@ export function Message(props: {
                   size={control.sm}
                   disabled={host.state().status !== "open"}
                   busy={busy()}
-                  onPress={() => void discard()}
+                  onPress={() => void discarding.run(draftTarget())}
                 />
               </If>
             </View>
@@ -1167,7 +1138,9 @@ export function Message(props: {
                           Boolean(routineBusy())
                         }
                         busy={routineBusy() === "discard"}
-                        onPress={() => void discardRoutineDraft()}
+                        onPress={() =>
+                          void routineDraft.discard.run(draftTarget())
+                        }
                       />
                     </View>
                     <View testID="legacy-routine-draft-confirm-btn">
@@ -1180,7 +1153,9 @@ export function Message(props: {
                           Boolean(routineBusy())
                         }
                         busy={routineBusy() === "confirm"}
-                        onPress={() => void confirmRoutineDraft()}
+                        onPress={() =>
+                          void routineDraft.confirm.run(draftTarget())
+                        }
                       />
                     </View>
                   </View>
@@ -1602,20 +1577,13 @@ export function Message(props: {
                   borderColor: c().border,
                 }}
                 disabled={item().status === "stopping"}
-                busy={stopping() && item().status !== "stopping"}
-                onPress={() => {
-                  stopping.set(true);
-                  void host
-                    .action(() =>
-                      host.call("conversations", "stop", {
-                        conversationId: item().conversationId,
-                        messageId: item().id,
-                      }),
-                    )
-                    .then((result) => {
-                      if (result === undefined) stopping.set(false);
-                    });
-                }}
+                busy={stopReply.asked() && item().status !== "stopping"}
+                onPress={() =>
+                  stopReply.stop({
+                    conversationId: item().conversationId,
+                    messageId: item().id,
+                  })
+                }
               />
             </View>
             <If

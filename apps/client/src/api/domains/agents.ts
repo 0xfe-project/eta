@@ -1,12 +1,20 @@
-import type { AgentRuntimeInfo, MachineView } from "@eta/client-contracts";
+import type {
+  AgentArgs,
+  AgentRuntimeInfo,
+  MachineView,
+} from "@eta/client-contracts";
 import type { QueryClient } from "tanstack-query-nsh";
 import type { ApiTransport } from "../transport";
 import { keepPreviousData, queryOptions, skipToken } from "tanstack-query-nsh";
 import {
   askRuntimes,
   normalizeRuntimeMachineId,
+  RUNTIMES_TIMEOUT_MS,
 } from "../../shared/agent-runtimes";
+import { etaMutationOptions, mutationOf } from "../eta-query";
 import { queryKeys } from "../keys";
+
+type PersonaAgent = AgentArgs["create"] & { persona: string };
 
 const RUNTIMES_STALE_TIME_MS = 60_000;
 
@@ -35,6 +43,42 @@ export const agentsApi = {
         meta: { errorPolicy: "silent" as const },
       });
     },
+  },
+
+  mutations: {
+    create: mutationOf((trpc) => trpc.agents.create),
+    update: mutationOf((trpc) => trpc.agents.update),
+    remove: mutationOf((trpc) => trpc.agents.delete),
+
+    /** One runtime's sign-in and plan usage. A read, run from the row that opens it. */
+    runtimeAccount: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: AgentArgs["runtimeAccount"]) =>
+          transport.trpc.agents.runtimeAccount.query(vars, {
+            context: { timeoutMs: RUNTIMES_TIMEOUT_MS },
+          }),
+      }),
+
+    /**
+     * Creates one agent after another and stops at the first refusal. `skip` is asked right
+     * before each, `started` and `created` report it.
+     */
+    createInTurn: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: async (vars: {
+          agents: readonly PersonaAgent[];
+          skip: (agent: PersonaAgent) => boolean;
+          started: (agent: PersonaAgent) => void;
+          created: (agent: PersonaAgent) => void;
+        }) => {
+          for (const agent of vars.agents) {
+            if (vars.skip(agent)) continue;
+            vars.started(agent);
+            await transport.trpc.agents.create.mutate(agent);
+            vars.created(agent);
+          }
+        },
+      }),
   },
 
   /**

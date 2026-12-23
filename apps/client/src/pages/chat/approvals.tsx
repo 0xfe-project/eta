@@ -8,6 +8,8 @@ import type {
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
 import { keymap, reduceMotion, signal, View } from "nsh";
+import { inboxApi } from "../../api/domains/inbox";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   Caption,
@@ -29,6 +31,10 @@ import { StatusDot } from "../../components/status-dot";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
+import {
+  useAnswerQuestion,
+  useOperationDecision,
+} from "../../shared/decision-submits";
 import {
   formatTriggerConfigSummary,
   scheduleFor,
@@ -122,8 +128,9 @@ function SheetQuestion(props: {
   const c = colors();
   const selected = signal<string[]>([]);
   const reply = signal("");
+  const sender = useAnswerQuestion();
   /** Which answer is on its way: skipping, or the answer. */
-  const busy = signal<"" | "skip" | "answer">("");
+  const busy = sender.busy;
   const conversation = () => host.conversation(props.item.conversationId);
   const taskLabel = () => {
     const taskId = props.item.taskId;
@@ -136,13 +143,10 @@ function SheetQuestion(props: {
     return found ? uiText("task", { number: found.number }) : undefined;
   };
   async function answer(response: InboxResponse) {
-    if (busy()) return;
-    busy.set(response.kind === "none" ? "skip" : "answer");
-    const result = await host.action(() =>
-      host.call("inbox", "answer", { id: props.item.id, response }),
+    await sender.run(
+      { id: props.item.id, response },
+      { onSuccess: () => props.onDone?.() },
     );
-    busy.set("");
-    if (result) props.onDone?.();
   }
   function toggle(option: string) {
     selected.update((items) =>
@@ -397,25 +401,20 @@ function SheetProposal(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const decision = useOperationDecision();
   /** The decision on its way. */
-  const working = signal<false | "approve" | "reject">(false);
+  const working = decision.busy;
   const op = () => props.operation;
   const pending = () => op().requiresApproval && op().status === "pending";
   const title = () =>
     String(op().payload.name ?? op().payload.title ?? kindName(op().kind));
   const conversation = () =>
     host.conversation(op().payload.originConversationId as string | undefined);
-  async function decide(decision: "approve" | "reject") {
-    if (working()) return;
-    working.set(decision);
-    const result = await host.action(() =>
-      host.call("captain", "decideOperation", {
-        operationId: op().id,
-        decision,
-      }),
+  async function decide(choice: "approve" | "reject") {
+    await decision.run(
+      { operationId: op().id, decision: choice },
+      { onSuccess: () => props.onDone?.() },
     );
-    working.set(false);
-    if (result) props.onDone?.();
   }
   if (props.keys)
     keymap.bind("mod+enter", () => {
@@ -818,22 +817,26 @@ function QuestionCard(props: { item: InteractionView }) {
   const type = textFaces();
   const selected = signal<string[]>([]);
   const reply = signal("");
-  const busyKey = signal("");
-  const busy = () => !!busyKey();
+  // Each choice spins on its own: a single choice answers at once, the rest go by Send.
+  const sender = useSubmit(inboxApi.mutations.answer, {
+    errorPolicy: "banner",
+    key: ({ response }) => {
+      if (response.kind === "none") return "none";
+      if (response.kind === "selection" && !props.item.multi)
+        return `opt:${response.selections[0]}`;
+      return "send";
+    },
+  });
+  const busy = () => sender.pending();
   const freeform = () => !props.item.options.length;
   const name = () => host.agent(props.item.agentId)?.name ?? uiText("agent");
-  async function answer(response: InboxResponse, key: string) {
-    if (busy()) return;
-    busyKey.set(key);
-    await host.action(() =>
-      host.call("inbox", "answer", { id: props.item.id, response }),
-    );
-    busyKey.set("");
+  async function answer(response: InboxResponse) {
+    await sender.run({ id: props.item.id, response });
   }
   function choose(option: string) {
     // One choice answers at once; several are sent together.
     if (!props.item.multi) {
-      void answer({ kind: "selection", selections: [option] }, `opt:${option}`);
+      void answer({ kind: "selection", selections: [option] });
       return;
     }
     selected.update((items) =>
@@ -923,7 +926,7 @@ function QuestionCard(props: { item: InteractionView }) {
             onChange={reply.set}
             onSubmit={() => {
               if (reply().trim())
-                void answer({ kind: "freeform", text: reply().trim() }, "send");
+                void answer({ kind: "freeform", text: reply().trim() });
             }}
             style={{
               width: answerWidth,
@@ -938,8 +941,8 @@ function QuestionCard(props: { item: InteractionView }) {
             <Choice
               label={option()}
               selected={selected().includes(option())}
-              disabled={busy() && busyKey() !== `opt:${option()}`}
-              busy={busyKey() === `opt:${option()}`}
+              disabled={busy() && !sender.pending(`opt:${option()}`)}
+              busy={sender.pending(`opt:${option()}`)}
               onPress={() => choose(option())}
             />
           )}
@@ -948,16 +951,15 @@ function QuestionCard(props: { item: InteractionView }) {
           <Choice
             label={uiText("send")}
             disabled={
-              (busy() && busyKey() !== "send") ||
+              (busy() && !sender.pending("send")) ||
               (freeform() ? !reply().trim() : !selected().length)
             }
-            busy={busyKey() === "send"}
+            busy={sender.pending("send")}
             onPress={() =>
               void answer(
                 freeform()
                   ? { kind: "freeform", text: reply().trim() }
                   : { kind: "selection", selections: selected() },
-                "send",
               )
             }
           />
@@ -965,9 +967,9 @@ function QuestionCard(props: { item: InteractionView }) {
         <Choice
           label={uiText("giveUp")}
           quiet
-          disabled={busy() && busyKey() !== "none"}
-          busy={busyKey() === "none"}
-          onPress={() => void answer({ kind: "none" }, "none")}
+          disabled={busy() && !sender.pending("none")}
+          busy={sender.pending("none")}
+          onPress={() => void answer({ kind: "none" })}
         />
       </View>
     </View>
@@ -1042,7 +1044,8 @@ export function Proposal(props: {
 function ProposalCard(props: { operation: CaptainOperationView }) {
   const host = useHost();
   const c = colors();
-  const working = signal<false | "approve" | "reject">(false);
+  const decision = useOperationDecision();
+  const working = decision.busy;
   const op = () => props.operation;
   const pending = () => op().requiresApproval && op().status === "pending";
   const failed = () => op().status === "failed";
@@ -1064,16 +1067,8 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
         : "";
   const hasBody = () =>
     shownFields().length > 0 || pending() || Boolean(result());
-  async function decide(decision: "approve" | "reject") {
-    if (working()) return;
-    working.set(decision);
-    await host.action(() =>
-      host.call("captain", "decideOperation", {
-        operationId: op().id,
-        decision,
-      }),
-    );
-    working.set(false);
+  async function decide(choice: "approve" | "reject") {
+    await decision.run({ operationId: op().id, decision: choice });
   }
   return (
     <View style={{ borderWidth: 1, borderColor: c().border }}>

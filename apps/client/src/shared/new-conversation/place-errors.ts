@@ -1,14 +1,15 @@
 import type { PlaceFailure } from "@eta/client-contracts";
 import { PLACE_PROBLEMS } from "@eta/client-contracts";
-import { WireError } from "@eta/client-contracts/wire";
+import { wireErrorOf } from "@eta/client-contracts/wire";
 import { localizedText } from "../../i18n";
 
 export function placeFailure(error: unknown): PlaceFailure {
-  const problem = error instanceof WireError ? error.problem : undefined;
+  const wire = wireErrorOf(error);
+  const problem = wire?.problem;
   const code = PLACE_PROBLEMS.find((code) => code === problem?.code) ?? "other";
   const detail = problem?.params?.detail;
   if (typeof detail === "string" && detail) return { code, detail };
-  return code === "other" ? { code, detail: String(error) } : { code };
+  return code === "other" ? { code, detail: String(wire ?? error) } : { code };
 }
 
 export function failureText(failure: PlaceFailure) {

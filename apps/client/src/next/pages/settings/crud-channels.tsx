@@ -2,12 +2,13 @@ import type {
   ChannelLanguage,
   ChannelPlatform,
   ChannelPlatformDescriptor,
-  ChannelResults,
   ChannelView,
 } from "@eta/client-contracts";
 import type { TargetChoice } from "../../../shared/channel-model";
 import { directPlatform } from "@eta/client-contracts/channels";
 import { Image, signal, View } from "nsh";
+import { channelsApi } from "../../../api/domains/channels";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -93,7 +94,24 @@ export function ChannelsSection() {
   const senderProblem = signal<Parameters<typeof uiText>[0] | undefined>(
     undefined,
   );
-  const busy = signal(false);
+  const lock = createSubmitLock();
+  const busy = () => lock.pending();
+  const addition = useSubmit(channelsApi.mutations.add, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const update = useSubmit(channelsApi.mutations.update, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const enabling = useSubmit(channelsApi.mutations.setEnabled, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const removal = useSubmit(channelsApi.mutations.remove, {
+    errorPolicy: "inline",
+    lock,
+  });
   const error = signal("");
   const listError = signal("");
 
@@ -179,7 +197,13 @@ export function ChannelsSection() {
     return { kind: "captain" };
   }
 
-  async function saveChannel() {
+  const inDialog = {
+    onSuccess: () => modalOpen.set(false),
+    onError: (cause: unknown) => error.set(channelProblem(cause)),
+  };
+  const underList = (cause: unknown) => listError.set(channelProblem(cause));
+
+  function saveChannel() {
     if (busy()) return;
     const selected = descriptor();
     if (!selected) {
@@ -218,16 +242,8 @@ export function ChannelsSection() {
         modalOpen.set(false);
         return;
       }
-      busy.set(true);
       error.set("");
-      try {
-        await host.call<ChannelResults["update"]>("channels", "update", args);
-        modalOpen.set(false);
-      } catch (cause) {
-        error.set(channelProblem(cause));
-      } finally {
-        busy.set(false);
-      }
+      void update.run(args, inDialog);
     } else {
       const form = {
         platform: selected,
@@ -263,53 +279,32 @@ export function ChannelsSection() {
         );
         return;
       }
-      busy.set(true);
       error.set("");
-      try {
-        await host.call<ChannelResults["add"]>(
-          "channels",
-          "add",
-          addArgs(form),
-        );
-        modalOpen.set(false);
-      } catch (cause) {
-        error.set(channelProblem(cause));
-      } finally {
-        busy.set(false);
-      }
+      void addition.run(addArgs(form), inDialog);
     }
   }
 
-  async function toggleChannel(ch: ChannelView, enabled: boolean) {
+  function toggleChannel(ch: ChannelView, enabled: boolean) {
     if (busy() || !host.can("channels.setEnabled")) return;
-    busy.set(true);
     listError.set("");
-    try {
-      await host.call("channels", "setEnabled", {
-        channelId: ch.id,
-        enabled,
-      });
-    } catch (cause) {
-      listError.set(channelProblem(cause));
-    } finally {
-      busy.set(false);
-    }
+    void enabling.run({ channelId: ch.id, enabled }, { onError: underList });
   }
 
-  async function deleteChannel(id: string) {
+  function deleteChannel(id: string) {
     if (busy()) return;
-    busy.set(true);
     listError.set("");
-    try {
-      await host.call("channels", "remove", { channelId: id });
-      if (editingId() === id) modalOpen.set(false);
-    } catch (cause) {
-      const msg = channelProblem(cause);
-      if (modalOpen()) error.set(msg);
-      else listError.set(msg);
-    } finally {
-      busy.set(false);
-    }
+    void removal.run(
+      { channelId: id },
+      {
+        onSuccess: () => {
+          if (editingId() === id) modalOpen.set(false);
+        },
+        onError: (cause) => {
+          if (modalOpen()) error.set(channelProblem(cause));
+          else underList(cause);
+        },
+      },
+    );
   }
 
   const targetOptions = () => [
@@ -398,7 +393,7 @@ export function ChannelsSection() {
                         !host.can("channels.setEnabled") ||
                         (!ch().enabled && !canEnable(ch().allowedSenders))
                       }
-                      onChange={(next) => void toggleChannel(ch(), next)}
+                      onChange={(next) => toggleChannel(ch(), next)}
                     />
                     <SetIconButton
                       testID={`next-channel-edit-${ch().id}`}
@@ -410,7 +405,7 @@ export function ChannelsSection() {
                       testID={`next-channel-delete-${ch().id}`}
                       icon="close"
                       label={uiText("delete")}
-                      onPress={() => void deleteChannel(ch().id)}
+                      onPress={() => deleteChannel(ch().id)}
                     />
                   </View>
                 }
@@ -523,7 +518,7 @@ export function ChannelsSection() {
                   label={uiText("delete")}
                   tone="danger"
                   disabled={busy()}
-                  onPress={() => void deleteChannel(editingId()!)}
+                  onPress={() => deleteChannel(editingId()!)}
                 />
               </If>
               <View style={{ ...row, gap: space[8] }}>
@@ -537,7 +532,7 @@ export function ChannelsSection() {
                   label={uiText("save")}
                   tone="primary"
                   disabled={busy() || !descriptor()}
-                  onPress={() => void saveChannel()}
+                  onPress={saveChannel}
                 />
               </View>
             </View>

@@ -1,8 +1,9 @@
 import type { BoardTaskStatus } from "@eta/client-contracts";
 import { keymap, signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
-import { useHost } from "../../../services/host";
 import { taskStatusLabel } from "../../../shared/chat-helpers";
 import { sendShortcut } from "../../../shared/shortcuts";
 import {
@@ -46,7 +47,6 @@ function EditModalBody(props: {
   descTestID?: string;
   saveTestID?: string;
 }) {
-  const host = useHost();
   const c = colors();
   const fonts = Fonts();
   const text = useText();
@@ -54,27 +54,29 @@ function EditModalBody(props: {
 
   const title = signal(props.task.title);
   const description = signal(props.task.description ?? "");
-  const saving = signal(false);
+  const update = useSubmit(tasksApi.mutations.updateAfterAnswer, {
+    errorPolicy: "banner",
+  });
+  const saving = () => update.pending();
 
   const canSave = () => !saving() && title().trim().length > 0;
 
   async function save() {
     const trimmed = title().trim();
-    if (!trimmed || saving()) return;
-    saving.set(true);
-    try {
-      await host.action(() =>
-        host.call("tasks", "update", {
-          taskId: props.task.id,
-          title: trimmed,
-          description: description(),
-        }),
-      );
-      props.onSaved?.();
-      props.onClose();
-    } finally {
-      saving.set(false);
-    }
+    if (!trimmed) return;
+    await update.run(
+      {
+        taskId: props.task.id,
+        title: trimmed,
+        description: description(),
+      },
+      {
+        onSettled: () => {
+          props.onSaved?.();
+          props.onClose();
+        },
+      },
+    );
   }
 
   keymap.bind(
@@ -257,26 +259,18 @@ export function NextTaskDeleteModal(props: {
   testID?: string;
   confirmTestID?: string;
 }) {
-  const host = useHost();
   const c = colors();
   const text = useText();
   const el = () => nextElevation(c());
-  const deleting = signal(false);
+  const deletion = useSubmit(tasksApi.mutations.remove, {
+    errorPolicy: "banner",
+  });
+  const deleting = () => deletion.pending();
 
   async function remove(task: ModalTaskRef) {
-    if (deleting()) return;
-    deleting.set(true);
-    try {
-      const ok = await host.action(() =>
-        host.call("tasks", "delete", { taskId: task.id }),
-      );
-      if (ok !== undefined) {
-        props.onClose();
-        props.onDeleted?.();
-      }
-    } finally {
-      deleting.set(false);
-    }
+    if (!(await deletion.run({ taskId: task.id }))) return;
+    props.onClose();
+    props.onDeleted?.();
   }
 
   return (

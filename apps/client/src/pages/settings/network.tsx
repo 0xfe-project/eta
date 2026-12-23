@@ -1,10 +1,5 @@
-import type {
-  PrivateNetworkEntryReason,
-  ProvidersView,
-  WebSearchMode,
-  WebSearchProviderId,
-} from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import type { PrivateNetworkEntryReason } from "@eta/client-contracts";
+import { View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -19,15 +14,13 @@ import {
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
-import { parsePrivateNetworkError } from "../../shared/settings-builders";
 import {
-  WEB_SEARCH_PROVIDER_OPTIONS,
-  webSearchHasKeyFor,
-  webSearchModeOf,
-  webSearchProviderOf,
-} from "../../shared/web-search";
+  usePrivateNetworkSettings,
+  useWebSearchSettings,
+} from "../../shared/network-settings";
+import { parsePrivateNetworkError } from "../../shared/settings-builders";
+import { WEB_SEARCH_PROVIDER_OPTIONS } from "../../shared/web-search";
 import { SectionHeader } from "./section";
 
 /** Why an entry has no effect, in the reader's language. */
@@ -51,97 +44,17 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
  * host's config.
  */
 export function NetworkSettings(props: { phone?: boolean }) {
-  const host = useHost();
   const c = colors();
-  const draft = signal("");
-  const problem = signal("");
-  const saving = signal(false);
-  const searchKeyDraft = signal("");
-  const searchProblem = signal("");
-  const searchSaving = signal(false);
-  const config = () => host.section<ProvidersView>("providers", "config");
-  const webSearch = () => config()?.webSearch;
-  const searchMode = () => webSearchModeOf(webSearch());
-  const searchProvider = () => webSearchProviderOf(webSearch());
-  const searchHasKey = () => webSearchHasKeyFor(webSearch(), searchProvider());
-  const searchEditable = () => host.can("providers.setWebSearch");
-  const current = () => config()?.privateNetwork;
-  const allow = () => current()?.allow ?? [];
-  const loopback = () => current()?.loopback ?? false;
-  const invalid = (entry: string) =>
-    current()?.invalid.find((item) => item.entry === entry)?.reason;
-  const editable = () => host.can("providers.setPrivateNetwork");
-
-  async function saveWebSearch(next: {
-    mode: WebSearchMode;
-    provider?: WebSearchProviderId;
-    apiKey?: string | null;
-  }) {
-    const state = config();
-    if (!state || searchSaving()) return false;
-    searchSaving.set(true);
-    searchProblem.set("");
-    try {
-      await host.call("providers", "setWebSearch", {
-        revision: state.revision,
-        ...next,
-      });
-      return true;
-    } catch (error) {
-      searchProblem.set(problemText(error));
-      return false;
-    } finally {
-      searchSaving.set(false);
-    }
-  }
-
-  async function saveSearchKey() {
-    const trimmed = searchKeyDraft().trim();
-    if (trimmed.length === 0) return;
-    if (
-      await saveWebSearch({
-        mode: searchMode(),
-        provider: searchProvider(),
-        apiKey: trimmed,
-      })
-    ) {
-      searchKeyDraft.set("");
-    }
-  }
-
-  async function save(next: { allow: string[]; loopback: boolean }) {
-    const state = config();
-    if (!state || saving()) return false;
-    saving.set(true);
-    problem.set("");
-    try {
-      await host.call("providers", "setPrivateNetwork", {
-        revision: state.revision,
-        ...next,
-      });
-      return true;
-    } catch (error) {
-      const reason = parsePrivateNetworkError(error);
-      problem.set(
-        reason !== undefined && reason in entryProblem
-          ? sentence(uiText(entryProblem[reason]))
-          : problemText(error),
-      );
-      return false;
-    } finally {
-      saving.set(false);
-    }
-  }
-  async function add() {
-    const entry = draft().trim();
-    if (entry.length === 0) return;
-    if (allow().includes(entry)) {
-      draft.set("");
-      return;
-    }
-    if (await save({ allow: [...allow(), entry], loopback: loopback() }))
-      draft.set("");
-  }
+  const search = useWebSearchSettings();
+  const network = usePrivateNetworkSettings();
+  const problem = () => {
+    const error = network.failure();
+    if (!error) return "";
+    const reason = parsePrivateNetworkError(error);
+    return reason !== undefined && reason in entryProblem
+      ? sentence(uiText(entryProblem[reason]))
+      : problemText(error);
+  };
 
   const rowStyle = {
     ...row,
@@ -160,7 +73,7 @@ export function NetworkSettings(props: { phone?: boolean }) {
         phone={props.phone}
       />
       <If
-        when={searchEditable()}
+        when={search.editable()}
         else={
           <View style={rowStyle}>
             <Label variant="small" tone="warning">
@@ -181,51 +94,51 @@ export function NetworkSettings(props: { phone?: boolean }) {
           <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
             <Button
               label={uiText("webSearchModeOff")}
-              tone={searchMode() === "off" ? "primary" : "ghost"}
-              disabled={searchSaving()}
+              tone={search.mode() === "off" ? "primary" : "ghost"}
+              disabled={search.saving()}
               onPress={() =>
-                void saveWebSearch({
+                search.save({
                   mode: "off",
-                  ...(webSearch()?.provider
-                    ? { provider: webSearch()!.provider }
+                  ...(search.saved()?.provider
+                    ? { provider: search.saved()!.provider }
                     : {}),
                 })
               }
             />
             <Button
               label={uiText("webSearchModeSearxng")}
-              tone={searchMode() === "searxng" ? "primary" : "ghost"}
-              disabled={searchSaving()}
+              tone={search.mode() === "searxng" ? "primary" : "ghost"}
+              disabled={search.saving()}
               onPress={() =>
-                void saveWebSearch({
+                search.save({
                   mode: "searxng",
-                  ...(webSearch()?.provider
-                    ? { provider: webSearch()!.provider }
+                  ...(search.saved()?.provider
+                    ? { provider: search.saved()!.provider }
                     : {}),
                 })
               }
             />
             <Button
               label={uiText("webSearchModeProvider")}
-              tone={searchMode() === "provider" ? "primary" : "ghost"}
-              disabled={searchSaving()}
+              tone={search.mode() === "provider" ? "primary" : "ghost"}
+              disabled={search.saving()}
               onPress={() =>
-                void saveWebSearch({
+                search.save({
                   mode: "provider",
-                  provider: searchProvider(),
+                  provider: search.provider(),
                 })
               }
             />
           </View>
           <Label variant="small" tone="muted">
-            {searchMode() === "off"
+            {search.mode() === "off"
               ? uiText("webSearchModeOffHint")
-              : searchMode() === "searxng"
+              : search.mode() === "searxng"
                 ? uiText("webSearchModeSearxngHint")
                 : uiText("webSearchModeProviderHint")}
           </Label>
         </View>
-        <If when={searchMode() === "provider"}>
+        <If when={search.mode() === "provider"}>
           <View style={rowStyle}>
             <Label style={{ flex: 1 }}>
               {uiText("webSearchProviderLabel")}
@@ -234,8 +147,8 @@ export function NetworkSettings(props: { phone?: boolean }) {
               label={uiText("webSearchProviderLabel")}
               value={
                 WEB_SEARCH_PROVIDER_OPTIONS.find(
-                  (opt) => opt.value === searchProvider(),
-                )?.label ?? searchProvider()
+                  (opt) => opt.value === search.provider(),
+                )?.label ?? search.provider()
               }
               triggerStyle={{
                 height: space[24],
@@ -247,11 +160,11 @@ export function NetworkSettings(props: { phone?: boolean }) {
                 {(opt) => (
                   <ActionItem
                     label={opt().label}
-                    checked={opt().value === searchProvider()}
+                    checked={opt().value === search.provider()}
                     onSelect={() => {
-                      if (searchSaving()) return;
-                      searchKeyDraft.set("");
-                      void saveWebSearch({
+                      if (search.saving()) return;
+                      search.keyDraft.set("");
+                      search.save({
                         mode: "provider",
                         provider: opt().value,
                       });
@@ -273,52 +186,49 @@ export function NetworkSettings(props: { phone?: boolean }) {
             <View style={{ ...row, gap: space[8] }}>
               <Field
                 label={uiText("webSearchApiKeyLabel")}
-                value={searchKeyDraft()}
+                value={search.keyDraft()}
                 placeholder={
-                  searchHasKey()
+                  search.hasKey()
                     ? uiText("webSearchApiKeyPlaceholderSaved")
                     : uiText("webSearchApiKeyPlaceholderEmpty")
                 }
                 masked
                 style={{ flex: 1, minWidth: 0 }}
-                onChange={(value) => {
-                  searchKeyDraft.set(value);
-                  searchProblem.set("");
-                }}
-                onSubmit={() => void saveSearchKey()}
+                onChange={search.editKey}
+                onSubmit={search.saveKey}
               />
               <Button
                 label={uiText("webSearchSaveKey")}
                 size={control.lg}
                 disabled={
-                  searchSaving() || searchKeyDraft().trim().length === 0
+                  search.saving() || search.keyDraft().trim().length === 0
                 }
-                onPress={() => void saveSearchKey()}
+                onPress={search.saveKey}
               />
-              <If when={searchHasKey()}>
+              <If when={search.hasKey()}>
                 <Button
                   label={uiText("webSearchClearKey")}
                   tone="ghost"
                   size={control.lg}
-                  disabled={searchSaving()}
+                  disabled={search.saving()}
                   onPress={() =>
-                    void saveWebSearch({
+                    search.save({
                       mode: "provider",
-                      provider: searchProvider(),
+                      provider: search.provider(),
                       apiKey: null,
                     })
                   }
                 />
               </If>
             </View>
-            <Label variant="small" tone={searchHasKey() ? "muted" : "warning"}>
-              {searchHasKey()
+            <Label variant="small" tone={search.hasKey() ? "muted" : "warning"}>
+              {search.hasKey()
                 ? uiText("webSearchApiKeySaved")
                 : uiText("webSearchApiKeyMissing")}
             </Label>
           </View>
         </If>
-        <If when={searchProblem()}>
+        <If when={search.problem()}>
           <View
             style={{
               paddingHorizontal: space[16],
@@ -328,7 +238,7 @@ export function NetworkSettings(props: { phone?: boolean }) {
             }}
           >
             <Label variant="small" tone="red">
-              {searchProblem()}
+              {search.problem()}
             </Label>
           </View>
         </If>
@@ -340,7 +250,7 @@ export function NetworkSettings(props: { phone?: boolean }) {
         phone={props.phone}
       />
       <If
-        when={editable()}
+        when={network.editable()}
         else={
           <View style={rowStyle}>
             <Label variant="small" tone="warning">
@@ -350,7 +260,7 @@ export function NetworkSettings(props: { phone?: boolean }) {
         }
       >
         <If
-          when={allow().length}
+          when={network.allow().length}
           else={
             <View style={rowStyle}>
               <Label variant="small" tone="muted">
@@ -359,14 +269,17 @@ export function NetworkSettings(props: { phone?: boolean }) {
             </View>
           }
         >
-          <Each of={allow()} key={(entry) => entry}>
+          <Each of={network.allow()} key={(entry) => entry}>
             {(entry) => (
               <View style={{ ...rowStyle, gap: space[8] }}>
                 <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                  <Label tone={invalid(entry()) ? "muted" : "ink"} lines={1}>
+                  <Label
+                    tone={network.invalidReason(entry()) ? "muted" : "ink"}
+                    lines={1}
+                  >
                     {entry()}
                   </Label>
-                  <If when={invalid(entry())}>
+                  <If when={network.invalidReason(entry())}>
                     {(reason) => (
                       <Label variant="small" tone="red">
                         {uiText("privateNetworkIgnored", {
@@ -381,13 +294,8 @@ export function NetworkSettings(props: { phone?: boolean }) {
                   icon="close"
                   iconOnly
                   tone="ghost"
-                  disabled={saving()}
-                  onPress={() =>
-                    void save({
-                      allow: allow().filter((item) => item !== entry()),
-                      loopback: loopback(),
-                    })
-                  }
+                  disabled={network.saving()}
+                  onPress={() => network.remove(entry())}
                 />
               </View>
             )}
@@ -405,21 +313,18 @@ export function NetworkSettings(props: { phone?: boolean }) {
           <View style={{ ...row, gap: space[8] }}>
             <Field
               label={uiText("privateNetworkAllowed")}
-              value={draft()}
+              value={network.draft()}
               placeholder={uiText("privateNetworkPlaceholder")}
               style={{ flex: 1, minWidth: 0 }}
-              onChange={(value) => {
-                draft.set(value);
-                problem.set("");
-              }}
-              onSubmit={() => void add()}
+              onChange={network.editDraft}
+              onSubmit={network.add}
             />
             <Button
               label={uiText("privateNetworkAdd")}
               icon="plus"
               size={control.lg}
-              disabled={saving() || draft().trim().length === 0}
-              onPress={() => void add()}
+              disabled={network.saving() || network.draft().trim().length === 0}
+              onPress={network.add}
             />
           </View>
           <If
@@ -444,11 +349,9 @@ export function NetworkSettings(props: { phone?: boolean }) {
           </View>
           <ToggleSwitch
             label={uiText("privateNetworkLoopback")}
-            checked={loopback()}
-            disabled={saving()}
-            onChange={(checked) =>
-              void save({ allow: allow(), loopback: checked })
-            }
+            checked={network.loopback()}
+            disabled={network.saving()}
+            onChange={network.setLoopback}
           />
         </View>
         <View

@@ -1,22 +1,18 @@
 import type { RoutineSummary } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import type { RoutineDeepLink } from "../../../shared/inbox-items";
-import { cleanup, Overlay, signal, View } from "nsh";
+import { Overlay, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
 import { createDismissable } from "../../../shared/dismissable";
 import { shortenHomePath } from "../../../shared/path-format";
 import { canHover } from "../../../shared/pointer";
-import {
-  routineIsRunning,
-  routineModeBadgeLabel,
-} from "../../../shared/routines/automations";
+import { routineModeBadgeLabel } from "../../../shared/routines/automations";
 import {
   scheduleLabel,
   triggerTargetLabel,
 } from "../../../shared/routines/schedule";
+import { useRoutinePillActions } from "../../../shared/routines/use-pill-actions";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
-import { showToast } from "../../../shared/toast-store";
 import {
   avatar,
   border,
@@ -73,64 +69,16 @@ export function NextChatHeader(props: {
   rightSidebarOpen?: boolean;
   onToggleRightSidebar?: () => void;
 }) {
-  const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
   const toggleHovered = signal(false);
   const routinesOpen = signal(false);
-  const runningIds = signal<Record<string, boolean>>({});
+  const actions = useRoutinePillActions();
   let routinesPillRef: ViewRef | undefined;
-  let unmounted = false;
-  cleanup(() => {
-    unmounted = true;
-  });
 
   const visibleRoutines = () =>
     props.isCaptain ? [] : (props.groupRoutines ?? []);
-  const anyRoutineRunning = () =>
-    visibleRoutines().some((item) => routineIsRunning(item, runningIds()));
-
-  function toggleRoutine(item: RoutineSummary) {
-    const nextEnabled = !item.enabled;
-    void host
-      .optimistic(item.id, { enabled: nextEnabled }, () =>
-        host.call("routines", "update", {
-          routineId: item.id,
-          enabled: nextEnabled,
-        }),
-      )
-      .catch((problem: unknown) => {
-        if (unmounted) return;
-        showToast({
-          title: uiText("saveFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-        });
-      });
-  }
-
-  function runRoutineNow(item: RoutineSummary) {
-    if (props.captainOn === false || routineIsRunning(item, runningIds())) {
-      return;
-    }
-    runningIds.set({ ...runningIds(), [item.id]: true });
-    void host
-      .call("routines", "run", { routineId: item.id })
-      .catch((problem: unknown) => {
-        if (unmounted) return;
-        showToast({
-          title: uiText("runFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-        });
-      })
-      .finally(() => {
-        if (unmounted) return;
-        const next = { ...runningIds() };
-        delete next[item.id];
-        runningIds.set(next);
-      });
-  }
+  const anyRoutineRunning = () => visibleRoutines().some(actions.isRunning);
 
   const displayPath = () => {
     if (props.phone || props.isCaptain || !props.projectPath) return undefined;
@@ -366,8 +314,7 @@ export function NextChatHeader(props: {
 
                 <Each of={visibleRoutines()} key={(item) => item.id}>
                   {(item, idx) => {
-                    const running = () =>
-                      routineIsRunning(item(), runningIds());
+                    const running = () => actions.isRunning(item());
                     const whenText = () =>
                       scheduleLabel(item().schedule) ||
                       (item().trigger
@@ -426,7 +373,7 @@ export function NextChatHeader(props: {
                             testID={`next-chat-routine-toggle-${item().id}`}
                             on={item().enabled}
                             label={item().name}
-                            onToggle={() => toggleRoutine(item())}
+                            onToggle={() => actions.toggle(item())}
                           />
                         </View>
 
@@ -443,7 +390,9 @@ export function NextChatHeader(props: {
                             variant="secondary"
                             compact
                             disabled={props.captainOn === false || running()}
-                            onPress={() => runRoutineNow(item())}
+                            onPress={() =>
+                              actions.runNow(item(), props.captainOn !== false)
+                            }
                           />
                           <AutoButton
                             testID={`next-chat-routine-open-${item().id}`}

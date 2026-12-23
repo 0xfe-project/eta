@@ -42,9 +42,18 @@ function normalizeHeaders(
   return out;
 }
 
-/** Creates a typed tRPC + authenticated HTTP transport bound to `host`. */
-export function createTransport(host: HostInstance): ApiTransport {
-  const trpc = createEtaTrpcClient(host, { defaultSilent: true });
+/**
+ * Creates a typed tRPC + authenticated HTTP transport bound to `host`. `preferWs` keeps every
+ * tRPC call on `/ws`, where `host.call` goes.
+ */
+export function createTransport(
+  host: HostInstance,
+  options: { preferWs?: boolean } = {},
+): ApiTransport {
+  const trpc = createEtaTrpcClient(host, {
+    defaultSilent: true,
+    preferWs: options.preferWs,
+  });
 
   async function http(path: string, init?: HttpRequestInit): Promise<Response> {
     const address = host.address();

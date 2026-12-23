@@ -5,10 +5,8 @@ import type {
   InteractionStatus,
   InteractionView,
   MessageView,
-  RoutineResults,
   RoutineSummary,
   TaskDraftStatus,
-  TaskResults,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
 import type { ChatWidth } from "../../../shared/appearance-types";
@@ -20,6 +18,8 @@ import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import { draftStatus } from "@eta/client-contracts";
 import { batch, effect, signal, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
+import { inboxApi } from "../../../api/domains/inbox";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { chatMaxWidth } from "../../../shared/appearance-types";
@@ -30,6 +30,12 @@ import {
   routineDraftData,
   routineDraftTitle,
 } from "../../../shared/chat-helpers";
+import {
+  settledDraftMessage,
+  useOperationDecision,
+  useRoutineDraftSubmits,
+  useTaskDraftSubmits,
+} from "../../../shared/decision-submits";
 import {
   buildQuestionResponse,
   extractProposalFields,
@@ -219,7 +225,8 @@ export function NextProposalCard(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
-  const busy = signal<"" | "approve" | "reject">("");
+  const proposal = useOperationDecision();
+  const busy = proposal.busy;
 
   const shadowSet = () => nextShadowFor(c());
 
@@ -241,15 +248,8 @@ export function NextProposalCard(props: {
     props.operation.status === "pending" && props.operation.requiresApproval;
 
   async function decide(decision: "approve" | "reject") {
-    if (busy() || !canDecide()) return;
-    busy.set(decision);
-    await host.action(() =>
-      host.call("captain", "decideOperation", {
-        operationId: props.operation.id,
-        decision,
-      }),
-    );
-    busy.set("");
+    if (!canDecide()) return;
+    await proposal.run({ operationId: props.operation.id, decision });
   }
 
   return (
@@ -454,6 +454,10 @@ export function NextQuestionCard(props: {
 
   const selected = signal<string[]>([]);
   const reply = signal("");
+  const answer = useSubmit(inboxApi.mutations.answer, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   const busy = signal<"" | "skip" | "answer">("");
 
   let lastId = props.interaction.id;
@@ -484,23 +488,25 @@ export function NextQuestionCard(props: {
   /** Whoever asks waits for the answer. */
   const faceState = () => (isPending() ? "waiting" : "idle");
 
-  async function sendAnswer(response: InboxResponse, kind: "skip" | "answer") {
+  async function sendAnswer(response: InboxResponse) {
     if (busy() || !isPending()) return;
-    busy.set(kind);
-    const res = await host.action(() =>
-      host.call("inbox", "answer", { id: props.interaction.id, response }),
+    busy.set(response.kind === "none" ? "skip" : "answer");
+    await answer.run(
+      { id: props.interaction.id, response },
+      {
+        onSuccess: () => {
+          selected.set([]);
+          reply.set("");
+        },
+        onSettled: () => busy.set(""),
+      },
     );
-    if (res !== undefined) {
-      selected.set([]);
-      reply.set("");
-    }
-    busy.set("");
   }
 
   function submit() {
     const response = buildQuestionResponse(selected(), reply());
     if (!response) return;
-    void sendAnswer(response, "answer");
+    void sendAnswer(response);
   }
 
   return (
@@ -742,7 +748,7 @@ export function NextQuestionCard(props: {
                 disabled: Boolean(busy()),
                 busy: busy() === "skip",
               }}
-              onPress={() => void sendAnswer({ kind: "none" }, "skip")}
+              onPress={() => void sendAnswer({ kind: "none" })}
               hoverStyle={
                 busy()
                   ? undefined
@@ -832,6 +838,7 @@ export function NextTaskDraftModal(props: {
   const branch = signal(data().branch ?? "");
   const status = signal<TaskDraftStatus>(draftStatus(data()));
   const descMode = signal<"edit" | "preview">(props.initialMode ?? "preview");
+  const draft = useTaskDraftSubmits("open");
   const busy = signal<"" | "confirm" | "discard">("");
 
   let lastKey = `${props.draft.id}:${props.draft.revision}`;
@@ -874,63 +881,45 @@ export function NextTaskDraftModal(props: {
     const nextBranch = branch().trim();
     const branchChanged =
       data().workspace === "worktree" && nextBranch !== (data().branch ?? "");
-    try {
-      const res = await host.action(() =>
-        host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
-          conversationId: props.draft.conversationId,
-          messageId: props.draft.id,
-          edits: {
-            title: title().trim(),
-            description: description(),
-            status: status(),
-            ...(branchChanged ? { branch: nextBranch } : {}),
-          },
-        }),
-      );
-      batch(() => {
-        busy.set("");
-        if (res !== undefined) {
-          const settled =
-            res.message &&
-            res.task?.assigneeAgentId &&
-            res.message.data?.assigneeAgentId === undefined
-              ? {
-                  ...res.message,
-                  data: {
-                    ...res.message.data,
-                    assigneeAgentId: res.task.assigneeAgentId,
-                  },
-                }
-              : res.message;
-          if (settled) props.onUpdated?.(settled);
-          props.onClose();
-        }
-      });
-    } finally {
-      if (busy() !== "") busy.set("");
-    }
+    await draft.confirm.run(
+      {
+        conversationId: props.draft.conversationId,
+        messageId: props.draft.id,
+        edits: {
+          title: title().trim(),
+          description: description(),
+          status: status(),
+          ...(branchChanged ? { branch: nextBranch } : {}),
+        },
+      },
+      {
+        onSuccess: (result) =>
+          batch(() => {
+            busy.set("");
+            const settled = settledDraftMessage(result);
+            if (settled) props.onUpdated?.(settled);
+            props.onClose();
+          }),
+        onError: () => busy.set(""),
+      },
+    );
   }
 
   async function discard() {
     if (!isDecidable() || busy()) return;
     busy.set("discard");
-    try {
-      const res = await host.action(() =>
-        host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
-          conversationId: props.draft.conversationId,
-          messageId: props.draft.id,
-        }),
-      );
-      batch(() => {
-        busy.set("");
-        if (res !== undefined) {
-          if (res.message) props.onUpdated?.(res.message);
-          props.onClose();
-        }
-      });
-    } finally {
-      if (busy() !== "") busy.set("");
-    }
+    await draft.discard.run(
+      { conversationId: props.draft.conversationId, messageId: props.draft.id },
+      {
+        onSuccess: ({ message }) =>
+          batch(() => {
+            busy.set("");
+            if (message) props.onUpdated?.(message);
+            props.onClose();
+          }),
+        onError: () => busy.set(""),
+      },
+    );
   }
 
   const statusControl = () => (
@@ -1709,7 +1698,8 @@ export function NextRoutineDraftCard(props: {
   const c = colors();
   const el = () => nextElevation(c());
   const shadowSet = () => nextShadowFor(c());
-  const busy = signal<"" | "confirm" | "discard">("");
+  const draft = useRoutineDraftSubmits();
+  const busy = draft.busy;
   const isBusy = () => busy() !== "";
 
   const data = () => routineDraftData(props.draft);
@@ -1730,36 +1720,16 @@ export function NextRoutineDraftCard(props: {
     return Boolean(b && b !== (data().name ?? "").trim());
   };
 
-  async function confirm() {
-    if (discarded() || isBusy()) return;
-    busy.set("confirm");
-    try {
-      const res = await host.action(() =>
-        host.call<RoutineResults["confirmDraft"]>("routines", "confirmDraft", {
-          conversationId: props.draft.conversationId,
-          messageId: props.draft.id,
-        }),
-      );
-      if (res?.message) props.onUpdated?.(res.message);
-    } finally {
-      busy.set("");
-    }
-  }
-
-  async function discard() {
-    if (discarded() || isBusy()) return;
-    busy.set("discard");
-    try {
-      const res = await host.action(() =>
-        host.call<RoutineResults["discardDraft"]>("routines", "discardDraft", {
-          conversationId: props.draft.conversationId,
-          messageId: props.draft.id,
-        }),
-      );
-      if (res?.message) props.onUpdated?.(res.message);
-    } finally {
-      busy.set("");
-    }
+  async function decide(submit: typeof draft.discard) {
+    if (discarded()) return;
+    await submit.run(
+      { conversationId: props.draft.conversationId, messageId: props.draft.id },
+      {
+        onSuccess: ({ message }) => {
+          if (message) props.onUpdated?.(message);
+        },
+      },
+    );
   }
 
   return (
@@ -1930,7 +1900,7 @@ export function NextRoutineDraftCard(props: {
               disabled: isBusy(),
               busy: busy() === "discard",
             }}
-            onPress={isBusy() ? undefined : () => void discard()}
+            onPress={isBusy() ? undefined : () => void decide(draft.discard)}
             hoverStyle={isBusy() ? undefined : { backgroundColor: c().redFill }}
             focusVisibleStyle={focusRing(c())}
             style={{
@@ -1963,7 +1933,7 @@ export function NextRoutineDraftCard(props: {
               disabled: isBusy(),
               busy: busy() === "confirm",
             }}
-            onPress={isBusy() ? undefined : () => void confirm()}
+            onPress={isBusy() ? undefined : () => void decide(draft.confirm)}
             hoverStyle={isBusy() ? undefined : { opacity: opacity.hover }}
             focusVisibleStyle={focusRing(c())}
             style={{

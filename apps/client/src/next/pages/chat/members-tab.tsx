@@ -2,7 +2,6 @@ import type {
   AgentView,
   BoardTaskView,
   ContextReading,
-  ConversationResults,
   GenerationRate,
   MachineView,
   MemberView,
@@ -12,6 +11,9 @@ import type {
 import type { LifecycleStateId } from "../../../shared/etavatar";
 import { isExternalRuntime } from "@eta/client-contracts";
 import { Canvas, Image, signal, View } from "nsh";
+import { conversationsApi } from "../../../api/domains/conversations";
+import { sessionsApi } from "../../../api/domains/sessions";
+import { useSubmit } from "../../../api/use-submit";
 import { paneWidth } from "../../../app/pane-width";
 import { uiText, useText } from "../../../i18n";
 import { onlyOnMachineNote } from "../../../services/agent-machine";
@@ -33,8 +35,8 @@ import {
   filterRegularMembers,
   memberStatus,
 } from "../../../shared/member-status";
+import { useReleaseSession } from "../../../shared/session-actions";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
-import { showToast } from "../../../shared/toast-store";
 import {
   border,
   control,
@@ -209,7 +211,10 @@ export function InviteAgentsModal(props: {
   const c = colors();
   const text = useText();
   const selected = signal<string[]>([]);
-  const saving = signal(false);
+  const invite = useSubmit(conversationsApi.mutations.invite, {
+    errorPolicy: "banner",
+  });
+  const saving = () => invite.pending();
 
   const machines = () => host.list<MachineView>("machines");
   const candidates = () =>
@@ -229,18 +234,13 @@ export function InviteAgentsModal(props: {
       );
     });
 
-  async function submit() {
+  function submit() {
     const agentIds = inviteIds();
-    if (saving() || agentIds.length === 0) return;
-    saving.set(true);
-    const result = await host.action(() =>
-      host.call("conversations", "invite", {
-        conversationId: props.conversationId,
-        agentIds,
-      }),
+    if (agentIds.length === 0) return;
+    void invite.run(
+      { conversationId: props.conversationId, agentIds },
+      { onSuccess: () => props.onClose() },
     );
-    saving.set(false);
-    if (result) props.onClose();
   }
 
   return (
@@ -278,7 +278,7 @@ export function InviteAgentsModal(props: {
               accessibilityState={{
                 disabled: saving() || inviteIds().length === 0,
               }}
-              onPress={() => void submit()}
+              onPress={submit}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -399,21 +399,19 @@ function RemoveMemberModal(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
-  const busy = signal(false);
+  const submit = useSubmit(conversationsApi.mutations.remove, {
+    errorPolicy: "banner",
+  });
+  const busy = () => submit.pending();
 
   const memberName = () => host.agent(props.agentId)?.name ?? props.agentId;
 
-  async function remove() {
-    if (busy() || props.memberCount <= 1) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("conversations", "remove", {
-        conversationId: props.conversationId,
-        agentId: props.agentId,
-      }),
+  function remove() {
+    if (props.memberCount <= 1) return;
+    void submit.run(
+      { conversationId: props.conversationId, agentId: props.agentId },
+      { onSuccess: () => props.onClose() },
     );
-    busy.set(false);
-    if (result !== undefined) props.onClose();
   }
 
   return (
@@ -450,7 +448,7 @@ function RemoveMemberModal(props: {
               accessibilityState={{
                 disabled: busy() || props.memberCount <= 1,
               }}
-              onPress={() => void remove()}
+              onPress={remove}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -503,8 +501,20 @@ function MemberCard(props: {
   const c = colors();
   const text = useText();
   const stepsOpen = signal(false);
-  const compacting = signal(false);
-  const releasing = signal(false);
+  const stop = useSubmit(conversationsApi.mutations.stop, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+  const compact = useSubmit(sessionsApi.mutations.compact, {
+    errorPolicy: "banner",
+  });
+  const release = useReleaseSession();
+  const steward = useSubmit(conversationsApi.mutations.setSteward, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+  const compacting = () => compact.pending();
+  const releasing = () => release.pending();
 
   const sessionTarget = () =>
     props.member.sessionId ? `sessions.${props.member.sessionId}` : undefined;
@@ -553,13 +563,9 @@ function MemberCard(props: {
     return Math.min(100 - completedPct(), (stepsInProgress() / total) * 100);
   };
 
-  async function stopReply() {
+  function stopReply() {
     props.onCloseMenu();
-    await host.action(() =>
-      host.call("conversations", "stop", {
-        conversationId: props.conversationId,
-      }),
-    );
+    void stop.run({ conversationId: props.conversationId });
   }
 
   const canReleaseSession = () => {
@@ -572,55 +578,34 @@ function MemberCard(props: {
     );
   };
 
-  async function releaseSession() {
+  function releaseSession() {
     const sessionId = props.member.sessionId;
     if (!sessionId || working() || isCompacting() || releasing()) return;
     const agentName = name();
-    releasing.set(true);
     props.onCloseMenu();
-    try {
-      const result = await host.action(() =>
-        host.call<ConversationResults["releaseSession"]>(
-          "conversations",
-          "releaseSession",
-          {
-            conversationId: props.conversationId,
-            agentId: props.member.agentId,
-            sessionId,
-          },
-        ),
-      );
-      if (result) {
-        showToast({
-          title: uiText(
-            result.released ? "agentProcessReleased" : "agentProcessNotRunning",
-            { name: agentName },
-          ),
-          tone: result.released ? "green" : "blue",
-        });
-      }
-    } finally {
-      releasing.set(false);
-    }
+    release.release(
+      {
+        conversationId: props.conversationId,
+        agentId: props.member.agentId,
+        sessionId,
+      },
+      agentName,
+    );
   }
 
-  async function compactContext() {
+  function compactContext() {
     const session = props.member.sessionId;
     if (!session || isCompacting() || working() || releasing()) return;
     props.onCloseMenu();
-    compacting.set(true);
-    await host.action(() => host.call("sessions", "compact", { session }));
-    compacting.set(false);
+    void compact.run({ session });
   }
 
-  async function makeSteward() {
+  function makeSteward() {
     props.onCloseMenu();
-    await host.action(() =>
-      host.call("conversations", "setSteward", {
-        conversationId: props.conversationId,
-        agentId: props.member.agentId,
-      }),
-    );
+    void steward.run({
+      conversationId: props.conversationId,
+      agentId: props.member.agentId,
+    });
   }
 
   const isSteward = () =>
@@ -767,7 +752,7 @@ function MemberCard(props: {
                       testID={`next-member-action-stop-${props.member.agentId}`}
                       label={uiText("stop")}
                       tone="red"
-                      onPress={() => void stopReply()}
+                      onPress={stopReply}
                     />
                   </If>
                   <MenuActionRow
@@ -792,7 +777,7 @@ function MemberCard(props: {
                         releasing() ||
                         compaction()?.manual.supported === false
                       }
-                      onPress={() => void compactContext()}
+                      onPress={compactContext}
                     />
                   </If>
                   <If when={canReleaseSession()}>
@@ -800,7 +785,7 @@ function MemberCard(props: {
                       testID={`next-member-action-release-${props.member.agentId}`}
                       label={uiText("restartAgentProcess")}
                       disabled={working() || isCompacting() || releasing()}
-                      onPress={() => void releaseSession()}
+                      onPress={releaseSession}
                     />
                   </If>
                   <If when={props.isGroup && !props.archived}>
@@ -808,7 +793,7 @@ function MemberCard(props: {
                       testID={`next-member-action-steward-${props.member.agentId}`}
                       label={uiText("makeSteward")}
                       disabled={props.stewardId === props.member.agentId}
-                      onPress={() => void makeSteward()}
+                      onPress={makeSteward}
                     />
                     <MenuActionRow
                       testID={`next-member-action-remove-${props.member.agentId}`}
@@ -933,7 +918,7 @@ function MemberCard(props: {
               testID={`next-member-stop-${props.member.agentId}`}
               role="button"
               accessibilityLabel={uiText("stop")}
-              onPress={() => void stopReply()}
+              onPress={stopReply}
               hoverStyle={{ backgroundColor: c().redFill }}
               focusVisibleStyle={focusRing(c())}
               style={{

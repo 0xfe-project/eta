@@ -1,6 +1,5 @@
 import type { BoardTaskStatus } from "@eta/client-contracts";
 import { signal, View } from "nsh";
-import { uiText } from "../../../i18n";
 import { taskStatusLabel } from "../../../shared/chat-helpers";
 import { ALL_TASK_STATUSES } from "../../../shared/task-facts";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
@@ -29,17 +28,12 @@ export interface NextTaskStatusPickerProps {
    * hint names them.
    */
   waitingCount?: number;
-  /** Why the last change failed, said under the trigger until the menu opens again. */
-  errorText?: string;
-  /** Posts the failed change again. */
-  onRetry?: () => void;
 }
 
 /**
  * Shared task status selector popover reused across Detail Pane, Detail Modal, and Chat Docked Detail.
  * Each option says what moving there does under its name; Blocked and Cancelled, the two that stop
- * work, come after a rule. A change that fails rolls back (the caller's optimistic update) and is
- * said under the trigger, with a Retry.
+ * work, come after a rule.
  */
 export function NextTaskStatusPicker(props: NextTaskStatusPickerProps) {
   const c = colors();
@@ -190,47 +184,6 @@ export function NextTaskStatusPicker(props: NextTaskStatusPickerProps) {
           </Each>
         </View>
       </NextPopover>
-
-      <If when={props.errorText}>
-        {(message) => (
-          <View
-            testID={`${props.buttonTestID}-error`}
-            style={{ ...row, gap: space[4], maxWidth: minPopoverWidth + 64 }}
-          >
-            <NextText
-              variant="caption"
-              tone="red"
-              lines={2}
-              style={{ flex: 1 }}
-            >
-              {message()}
-            </NextText>
-            <If when={props.onRetry}>
-              {(retry) => (
-                <View
-                  role="button"
-                  accessibilityLabel={uiText("retry")}
-                  onPress={retry()}
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    paddingVertical: space[2],
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.sm,
-                    cursor: "pointer",
-                    flexShrink: 0,
-                  }}
-                >
-                  <NextText variant="caption" tone="red" weight={weight.medium}>
-                    {uiText("retry")}
-                  </NextText>
-                </View>
-              )}
-            </If>
-          </View>
-        )}
-      </If>
     </View>
   );
 }

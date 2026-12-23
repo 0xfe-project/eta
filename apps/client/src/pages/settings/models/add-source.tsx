@@ -1,16 +1,13 @@
 import type {
   LlmAccounts,
   LlmConnector,
-  LlmLogin,
   LlmModel,
-  ProviderDiscoverResult,
-  ProviderKind,
-  ProvidersView,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
+import type { Listing } from "../../../shared/source-setup";
 import type { SourcePreset } from "./add-source-model";
 import { modelSource } from "@eta/client-contracts";
-import { cleanup, effect, signal, untracked, View } from "nsh";
+import { cleanup, signal, View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -40,27 +37,23 @@ import {
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { openExternalLink } from "../../../shared/browsers";
+import { useDeviceLogin, useKeyLogin } from "../../../shared/source-login";
+import { useSourceSetup } from "../../../shared/source-setup";
 import { CopyButton } from "../../../ui";
 import { EntityRow, LetterBox, SectionHeader } from "../section";
 import {
   abilityTags,
   connectorHint,
   connectorKeyUrl,
-  discoveryErrorText,
-  endpointName,
   formatContext,
   keyLinkText,
   keyNote,
   llmProblemText,
   presetName,
   protocolName,
-  recommended,
-  saveErrorText,
   SOURCE_GROUPS,
   sourcePresets,
-  uniqueId,
   unsupportedReason,
-  wireErrorText,
 } from "./add-source-model";
 import { logoKey, useSourceLogos } from "./logos";
 
@@ -81,20 +74,6 @@ const searchWidth = 240;
 // once (getting the list is what says the connection works); a subscription brings its models
 // with the sign-in, so its last step only shows them.
 
-interface Listing extends ProviderDiscoverResult {
-  /** The connection the list was fetched with: what the saved provider is. */
-  kind: ProviderKind;
-  baseUrl: string;
-  apiKey: string;
-}
-
-interface LoginResult {
-  login: LlmLogin;
-}
-
-const DISCOVER_TIMEOUT_MS = 60_000;
-const POLL_MS = 1500;
-
 export function AddSource(props: {
   phone: boolean;
   /** Opens on this preset's connect step (the empty list's way to Eta Token Plan). */
@@ -110,16 +89,30 @@ export function AddSource(props: {
   );
   const initial =
     found === undefined || "connector" in found ? undefined : found;
-  const step = signal(initial === undefined ? 0 : 1);
-  const preset = signal<SourcePreset | undefined>(initial);
-  const baseUrl = signal(initial?.baseUrl ?? "");
-  const kind = signal<ProviderKind>(initial?.kind ?? "openai-compatible");
-  const apiKey = signal("");
-  const connecting = signal(false);
-  const error = signal<string | undefined>(undefined);
-  const listing = signal<Listing | undefined>(undefined);
-  const selected = signal<ReadonlySet<string>>(new Set());
-  const saving = signal(false);
+  const {
+    step,
+    preset,
+    baseUrl,
+    kind,
+    apiKey,
+    error,
+    listing,
+    selected,
+    signingIn,
+    custom,
+    name,
+    keyRequired,
+    connecting,
+    saving,
+    busy,
+    pick,
+    connect,
+    finish,
+    back,
+  } = useSourceSetup({
+    initial,
+    onClose: () => props.onClose(),
+  });
 
   const connector = (): LlmConnector | undefined => {
     const current = preset();
@@ -127,122 +120,9 @@ export function AddSource(props: {
       ? connectors().find((candidate) => candidate.id === current.connector)
       : undefined;
   };
-  const custom = () => {
-    const current = preset();
-    return current !== undefined && "custom" in current
-      ? current.custom
-      : undefined;
-  };
-  const name = () => {
-    const current = preset();
-    if (current === undefined) return "";
-    const own = custom();
-    return own === undefined
-      ? presetName(current, connectors())
-      : endpointName(listing()?.baseUrl ?? baseUrl(), own === "local");
-  };
-  const keyRequired = () => {
-    const current = preset();
-    return (
-      current !== undefined &&
-      !("connector" in current) &&
-      custom() === undefined
-    );
-  };
   const title = () =>
     step() === 0 || preset() === undefined ? uiText("addModelSource") : name();
 
-  function pick(next: SourcePreset) {
-    preset.set(next);
-    baseUrl.set("connector" in next ? "" : next.baseUrl);
-    kind.set("connector" in next ? "openai-compatible" : next.kind);
-    apiKey.set("");
-    error.set(undefined);
-    listing.set(undefined);
-    step.set(1);
-  }
-
-  async function connect() {
-    const current = preset();
-    if (current === undefined || "connector" in current || connecting()) return;
-    if (keyRequired() && apiKey().trim().length === 0) return;
-    if (baseUrl().trim().length === 0) return;
-    connecting.set(true);
-    error.set(undefined);
-    const key = apiKey().trim();
-    const url = baseUrl().trim();
-    const source = kind();
-    try {
-      const result = await host.call<ProviderDiscoverResult>(
-        "providers",
-        "discover",
-        {
-          kind: source,
-          baseUrl: url,
-          ...(key.length > 0 ? { apiKey: key } : {}),
-        },
-        { timeoutMs: DISCOVER_TIMEOUT_MS },
-      );
-      listing.set({ ...result, kind: source, baseUrl: url, apiKey: key });
-      selected.set(new Set(recommended(result.models, custom() !== undefined)));
-      step.set(2);
-    } catch (cause) {
-      error.set(discoveryErrorText(cause));
-    } finally {
-      connecting.set(false);
-    }
-  }
-
-  async function finish() {
-    const list = listing();
-    const config = host.section<ProvidersView>("providers", "config");
-    if (list === undefined || config === undefined) {
-      props.onClose();
-      return;
-    }
-    if (saving() || selected().size === 0) return;
-    saving.set(true);
-    error.set(undefined);
-    const label = name();
-    const id = uniqueId(
-      label,
-      config.providers.map((provider) => provider.id),
-    );
-    try {
-      await host.call("providers", "save", {
-        revision: config.revision,
-        provider: {
-          id,
-          name: label,
-          kind: list.kind,
-          baseUrl: list.baseUrl,
-          ...(list.apiKey.length > 0 ? { apiKey: list.apiKey } : {}),
-          models: list.models.filter((model) => selected().has(model.id)),
-        },
-      });
-      // The list was the check; recording it is one more look with the saved key.
-      void host
-        .call("providers", "check", { id }, { silent: true })
-        .catch(() => undefined);
-      props.onClose();
-    } catch (cause) {
-      // A config that moved under the dialog is read again, so the next Done writes on top of it.
-      if (cause instanceof Error && cause.message === "config_changed")
-        void host
-          .call("providers", "reload", undefined, { silent: true })
-          .catch(() => undefined);
-      error.set(saveErrorText(cause));
-    } finally {
-      saving.set(false);
-    }
-  }
-
-  function back() {
-    error.set(undefined);
-    step.set(step() - 1);
-  }
-
-  const busy = () => connecting() || saving();
   // The gateway key form's submit, pressed by the footer's Connect.
   let gatewaySubmit: (() => void) | undefined;
   const showBack = () => step() > 0 && !(step() === 2 && connector());
@@ -334,7 +214,7 @@ export function AddSource(props: {
                   <GatewayKeyForm
                     connector={account()}
                     phone={props.phone}
-                    onPendingChange={connecting.set}
+                    onPendingChange={signingIn.set}
                     bind={(submit) => {
                       gatewaySubmit = submit;
                     }}
@@ -361,7 +241,7 @@ export function AddSource(props: {
                         baseUrl.set(value);
                         error.set(undefined);
                       }}
-                      onSubmit={() => void connect()}
+                      onSubmit={connect}
                       style={{ fontFamily: monoFontFamily(Fonts()()) }}
                     />
                   </FieldBlock>
@@ -414,7 +294,7 @@ export function AddSource(props: {
                       apiKey.set(value);
                       error.set(undefined);
                     }}
-                    onSubmit={() => void connect()}
+                    onSubmit={connect}
                     style={error() ? { borderColor: c().ink } : undefined}
                   />
                   <If when={modelSource(kind())?.keysUrl}>
@@ -512,7 +392,7 @@ export function AddSource(props: {
                 baseUrl().trim().length === 0
               }
               busy={connecting()}
-              onPress={() => void connect()}
+              onPress={connect}
             />
           </If>
           <If when={step() === 1 && connector()?.flow === "api_key"}>
@@ -533,7 +413,7 @@ export function AddSource(props: {
               style={{ paddingHorizontal: props.phone ? space[16] : space[12] }}
               disabled={!connector() && selected().size === 0}
               busy={!connector() && saving()}
-              onPress={() => (connector() ? props.onClose() : void finish())}
+              onPress={() => (connector() ? props.onClose() : finish())}
             />
           </If>
         </View>
@@ -743,99 +623,10 @@ function Alert(props: { text: string }) {
 function DeviceLogin(props: { connector: LlmConnector; onDone: () => void }) {
   const host = useHost();
   const c = colors();
-  const login = signal<LlmLogin | undefined>(undefined);
-  const failure = signal<string | undefined>(undefined);
-  const starting = signal(false);
-  const now = signal(Date.now());
-  let alive = true;
-
-  async function start() {
-    starting.set(true);
-    failure.set(undefined);
-    login.set(undefined);
-    try {
-      const result = await host.call<LoginResult>("llm", "loginStart", {
-        connector: props.connector.id,
-      });
-      if (!alive) {
-        void host
-          .call("llm", "loginCancel", { id: result.login.id }, { silent: true })
-          .catch(() => undefined);
-        return;
-      }
-      login.set(result.login);
-    } catch (cause) {
-      if (alive) failure.set(wireErrorText(cause));
-    } finally {
-      starting.set(false);
-    }
-  }
-  untracked(() => void start());
-
-  // Poll while it waits; a status that is not pending ends it.
-  effect(() => {
-    const current = login();
-    if (current?.status !== "pending") return;
-    const id = current.id;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const result = await host.call<LoginResult>("llm", "loginPoll", { id });
-        if (!active) return;
-        login.set(result.login);
-        if (result.login.status !== "pending") return;
-      } catch (cause) {
-        if (!active) return;
-        failure.set(wireErrorText(cause));
-        return;
-      }
-      timer = setTimeout(() => void poll(), POLL_MS);
-    };
-    timer = setTimeout(() => void poll(), POLL_MS);
-    const clock = setInterval(() => now.set(Date.now()), 1000);
-    cleanup(() => {
-      active = false;
-      clearTimeout(timer);
-      clearInterval(clock);
-    });
-  });
-  effect(() => {
-    if (login()?.status === "succeeded") untracked(() => props.onDone());
-  });
-  // Leaving while it waits cancels it.
-  cleanup(() => {
-    alive = false;
-    const current = untracked(login);
-    if (current?.status === "pending")
-      void host
-        .call("llm", "loginCancel", { id: current.id }, { silent: true })
-        .catch(() => {});
-  });
-
-  const seconds = () => {
-    const current = login();
-    return current
-      ? Math.max(
-          0,
-          Math.round((new Date(current.expiresAt).getTime() - now()) / 1000),
-        )
-      : 0;
-  };
-  const error = () => {
-    const problem = failure();
-    if (problem) return problem;
-    const current = login();
-    if (
-      !current ||
-      current.status === "pending" ||
-      current.status === "succeeded"
-    )
-      return undefined;
-    return current.error
-      ? llmProblemText(current.error)
-      : uiText("addSourceLoginFailed");
-  };
+  const { login, start, starting, seconds, error } = useDeviceLogin(
+    props.connector,
+    () => props.onDone(),
+  );
   const hint = () => connectorHint(props.connector.id);
   return (
     <View
@@ -925,7 +716,7 @@ function DeviceLogin(props: { connector: LlmConnector; onDone: () => void }) {
             <Button
               label={uiText("addSourceRetry")}
               busy={starting()}
-              onPress={() => void start()}
+              onPress={start}
             />
           </View>
         )}
@@ -955,34 +746,11 @@ function GatewayKeyForm(props: {
 }) {
   const host = useHost();
   const c = colors();
-  const apiKey = signal("");
-  const pending = signal(false);
-  const failure = signal<string | undefined>(undefined);
-  async function save() {
-    const key = apiKey().trim();
-    if (!key || pending()) return;
-    pending.set(true);
-    props.onPendingChange(true);
-    failure.set(undefined);
-    try {
-      const { login } = await host.call<LoginResult>("llm", "loginStart", {
-        connector: props.connector.id,
-      });
-      const { login: done } = await host.call<LoginResult>(
-        "llm",
-        "loginSubmit",
-        { id: login.id, apiKey: key },
-      );
-      if (done.status === "succeeded") props.onDone();
-      else if (done.error) failure.set(llmProblemText(done.error));
-    } catch (cause) {
-      failure.set(wireErrorText(cause));
-    } finally {
-      pending.set(false);
-      props.onPendingChange(false);
-    }
-  }
-  props.bind(() => void save());
+  const { apiKey, failure, save } = useKeyLogin(props.connector, {
+    pending: (pending) => props.onPendingChange(pending),
+    done: () => props.onDone(),
+  });
+  props.bind(save);
   cleanup(() => props.bind(undefined));
   const keyUrl = () => connectorKeyUrl(props.connector.id);
   const label = () =>
@@ -1004,7 +772,7 @@ function GatewayKeyForm(props: {
             apiKey.set(value);
             failure.set(undefined);
           }}
-          onSubmit={() => void save()}
+          onSubmit={save}
           style={failure() ? { borderColor: c().ink } : undefined}
         />
         <If when={keyUrl()}>

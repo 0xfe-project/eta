@@ -1,6 +1,8 @@
 import type { ViewRef } from "nsh";
 import type { Layout } from "../../components";
 import { signal, View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   colors,
@@ -54,6 +56,9 @@ export function TaskDetail(props: {
   const canShare = useShareAvailable();
   let moreTriggerRef: ViewRef | undefined;
   const state = createTaskDetailState(props);
+  const open = { errorPolicy: "banner", lock: "open" } as const;
+  const rerun = useSubmit(tasksApi.mutations.rerun, open);
+  const unarchive = useSubmit(tasksApi.mutations.unarchive, open);
   /** The desktop page, which edits its title and description in place and
    * starts over from its rail. */
   const page = () => props.layout === "desktop" && !props.docked;
@@ -104,11 +109,7 @@ export function TaskDetail(props: {
         label: uiText("rerun"),
         run: () =>
           void confirmRerun(host, props.id).then(
-            (yes) =>
-              yes &&
-              host.action(() =>
-                host.call("tasks", "rerun", { taskId: props.id }),
-              ),
+            (yes) => yes && rerun.run({ taskId: props.id }),
           ),
       });
     if (canShare()) {
@@ -156,12 +157,7 @@ export function TaskDetail(props: {
       item.archivedAt
         ? {
             label: uiText("unarchive"),
-            run: () =>
-              void host.action(() =>
-                host.optimistic(props.id, { archivedAt: null }, () =>
-                  host.call("tasks", "unarchive", { taskId: props.id }),
-                ),
-              ),
+            run: () => void unarchive.run({ taskId: props.id }),
           }
         : { label: uiText("archive"), run: () => archive.set(true) },
     );

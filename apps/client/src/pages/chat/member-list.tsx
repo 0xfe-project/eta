@@ -1,7 +1,6 @@
 import type {
   CompactResult,
   ConversationInfo,
-  ConversationResults,
   GenerationRate,
   MemberSpend,
   MemberView,
@@ -9,7 +8,10 @@ import type {
 } from "@eta/client-contracts";
 import type { LifecycleStateId } from "../../shared/etavatar";
 import { displaySpend, isExternalRuntime } from "@eta/client-contracts";
-import { signal, untracked, View } from "nsh";
+import { View } from "nsh";
+import { conversationsApi } from "../../api/domains/conversations";
+import { sessionsApi } from "../../api/domains/sessions";
+import { useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -33,6 +35,7 @@ import { formatLocale, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import { memberFaceState } from "../../shared/avatar-state";
+import { useReleaseSession } from "../../shared/session-actions";
 import { Badge } from "../../ui";
 import {
   activeReply,
@@ -41,12 +44,6 @@ import {
 } from "./member-status";
 import { MemberStepsLedger, MemberStepsToggle } from "./member-steps";
 import { SocialAccounts } from "./social-accounts";
-
-/**
- * How long a compaction someone asked for is waited for: a summary takes a model call, and an
- * external runtime is given nine minutes (the host's own wait) to say it is done.
- */
-const COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** The bar atop the member list. */
 
@@ -67,54 +64,30 @@ export function ConversationMembers(props: {
       captainAgentId: host.captain()?.id,
       agents: host.agents(),
     });
-  /** Sessions asked to compact whose host has not said so yet: one press, one compaction. */
-  const asked = signal<Record<string, boolean>>({});
-  /** Sessions whose external runtime process is being released right now. */
-  const releasing = signal<Record<string, boolean>>({});
+  const release = useReleaseSession();
+  const compacts = useSubmit(sessionsApi.mutations.compactAwaited, {
+    errorPolicy: "inline",
+    lock: "each",
+    key: (vars) => vars.session,
+  });
+  const makeSteward = useSubmit(conversationsApi.mutations.setSteward, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   function compact(session: string, name: string) {
-    if (untracked(asked)[session] || untracked(releasing)[session]) return;
-    asked.update((all) => ({ ...all, [session]: true }));
-    void host
-      .call<CompactResult>(
-        "sessions",
-        "compact",
-        { session },
-        { timeoutMs: COMPACT_TIMEOUT_MS },
-      )
-      .then((result) => showToast(compactNote(result, name, session)))
-      .catch((problem: unknown) =>
-        showToast({
-          title: uiText("compactFailed", { name }),
-          body: problemText(problem),
-          tone: "red",
-        }),
-      )
-      .finally(() => asked.update(({ [session]: _done, ...rest }) => rest));
-  }
-  async function release(agentId: string, sessionId: string, name: string) {
-    const conversationId = props.info?.id;
-    if (!conversationId || untracked(releasing)[sessionId]) return;
-    releasing.update((all) => ({ ...all, [sessionId]: true }));
-    try {
-      const result = await host.action(() =>
-        host.call<ConversationResults["releaseSession"]>(
-          "conversations",
-          "releaseSession",
-          { conversationId, agentId, sessionId },
-        ),
-      );
-      if (result) {
-        showToast({
-          title: uiText(
-            result.released ? "agentProcessReleased" : "agentProcessNotRunning",
-            { name },
-          ),
-          tone: result.released ? "green" : "blue",
-        });
-      }
-    } finally {
-      releasing.update(({ [sessionId]: _done, ...rest }) => rest);
-    }
+    if (release.pending(session)) return;
+    void compacts.run(
+      { session },
+      {
+        onSuccess: (result) => showToast(compactNote(result, name, session)),
+        onError: (problem) =>
+          showToast({
+            title: uiText("compactFailed", { name }),
+            body: problemText(problem),
+            tone: "red",
+          }),
+      },
+    );
   }
   /** What became of a compaction someone asked for, as a toast. */
   function compactNote(result: CompactResult, name: string, session: string) {
@@ -215,9 +188,8 @@ export function ConversationMembers(props: {
           const compaction = useCompaction(() => entry().sessionId);
           const compacting = () =>
             Boolean(compaction()?.active) ||
-            asked()[entry().sessionId ?? ""] === true;
-          const isReleasing = () =>
-            releasing()[entry().sessionId ?? ""] === true;
+            compacts.pending(entry().sessionId ?? "");
+          const isReleasing = () => release.pending(entry().sessionId ?? "");
           const canRelease = () => {
             const rt = host.agent(entry().agentId)?.runtime;
             return (
@@ -348,12 +320,10 @@ export function ConversationMembers(props: {
                           props.info?.archived
                         }
                         onSelect={() =>
-                          void host.action(() =>
-                            host.call("conversations", "setSteward", {
-                              conversationId: props.info!.id,
-                              agentId: entry().agentId,
-                            }),
-                          )
+                          void makeSteward.run({
+                            conversationId: props.info!.id,
+                            agentId: entry().agentId,
+                          })
                         }
                       />
                       <ActionItem
@@ -412,9 +382,18 @@ export function ConversationMembers(props: {
                                 compacting() ||
                                 activeReply(entry().status)
                               }
-                              onSelect={() =>
-                                void release(entry().agentId, session(), name())
-                              }
+                              onSelect={() => {
+                                const conversationId = props.info?.id;
+                                if (!conversationId) return;
+                                release.release(
+                                  {
+                                    conversationId,
+                                    agentId: entry().agentId,
+                                    sessionId: session(),
+                                  },
+                                  name(),
+                                );
+                              }}
                             />
                           </If>
                         </>

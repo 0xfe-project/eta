@@ -3,6 +3,7 @@ import type {
   McpServerView,
   SpanView,
 } from "@eta/client-contracts";
+import { WireError } from "@eta/client-contracts/wire";
 import { expect, test } from "nsh/test";
 import {
   computeTraceFrame,
@@ -24,8 +25,11 @@ import {
   endpointName,
   formatContext,
   presetName,
+  saveErrorText,
   sourcePresets,
+  wireErrorText,
 } from "../src/shared/model-sources";
+import { placeFailure } from "../src/shared/new-conversation/place-errors";
 import {
   isMachineUpdatable,
   machineStatus,
@@ -55,6 +59,31 @@ test("shared/model-sources exposes presets and formats discovery/context metadat
   );
   expect(formatContext(128_000)).toBe("128K");
   expect(discoveryErrorText(new Error("401 unauthorized"))).toBeTruthy();
+});
+
+test("a host failure is told the same when another error wraps it", () => {
+  const wrapped = (error: WireError) =>
+    new Error(error.message, { cause: error });
+  for (const error of [
+    new WireError("disconnected", "closed"),
+    new WireError("timeout", "no reply"),
+    new WireError("server", "refused", { code: "no_credentials" }),
+  ]) {
+    expect(wireErrorText(wrapped(error))).toBe(wireErrorText(error));
+    expect(discoveryErrorText(wrapped(error))).toBe(discoveryErrorText(error));
+  }
+  const listing = new WireError("server", "discovery_http_404");
+  expect(discoveryErrorText(wrapped(listing))).toBe(
+    discoveryErrorText(listing),
+  );
+  const stale = new WireError("server", "config_changed");
+  expect(saveErrorText(wrapped(stale))).toBe(saveErrorText(stale));
+  const place = new WireError("server", "nope", {
+    code: "not_directory",
+  });
+  expect(placeFailure(wrapped(place))).toEqual(placeFailure(place));
+  const other = new WireError("server", "disk full");
+  expect(placeFailure(wrapped(other))).toEqual(placeFailure(other));
 });
 
 test("shared/remote-access labels pending nodes accurately, generates QR data URIs, and computes Tailscale URLs", () => {
