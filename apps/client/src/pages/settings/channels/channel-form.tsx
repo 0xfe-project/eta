@@ -2,12 +2,13 @@ import type {
   ChannelLanguage,
   ChannelPlatform,
   ChannelPlatformDescriptor,
-  ChannelResults,
   ChannelView,
 } from "@eta/client-contracts";
 import type { TargetChoice } from "./model";
 import { directPlatform } from "@eta/client-contracts/channels";
 import { signal, View } from "nsh";
+import { channelsApi } from "../../../api/domains/channels";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -98,7 +99,16 @@ export function ChannelForm(props: {
   const mirror = signal(channel?.mirror ?? false);
   const guilds = signal(channel?.guilds ?? false);
   const wantsEnabled = signal(false);
-  const busy = signal(false);
+  const lock = createSubmitLock();
+  const busy = () => lock.pending();
+  const addition = useSubmit(channelsApi.mutations.add, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const update = useSubmit(channelsApi.mutations.update, {
+    errorPolicy: "inline",
+    lock,
+  });
   const problem = signal("");
 
   const groups = () => groupOptions(host.conversations(), channel?.target);
@@ -188,34 +198,29 @@ export function ChannelForm(props: {
     );
   };
 
-  async function save() {
+  function save() {
     const selected = descriptor();
     if (!selected || busy() || !ready()) return;
     const list = commitDraft();
     if (!list) return;
-    busy.set(true);
     problem.set("");
-    try {
-      if (channel) {
-        const args = updateArgs(live()!, { ...edit(selected), senders: list });
-        if (args)
-          await host.call<ChannelResults["update"]>("channels", "update", args);
-      } else {
-        await host.call<ChannelResults["add"]>(
-          "channels",
-          "add",
-          addArgs({
-            ...edit(selected),
-            senders: list,
-            enabled: enabled() && canEnable(list),
-          }),
-        );
-      }
-      props.onClose();
-    } catch (failure) {
-      problem.set(channelProblem(failure));
-    } finally {
-      busy.set(false);
+    const handlers = {
+      onSuccess: () => props.onClose(),
+      onError: (failure: unknown) => problem.set(channelProblem(failure)),
+    };
+    if (channel) {
+      const args = updateArgs(live()!, { ...edit(selected), senders: list });
+      if (args) void update.run(args, handlers);
+      else props.onClose();
+    } else {
+      void addition.run(
+        addArgs({
+          ...edit(selected),
+          senders: list,
+          enabled: enabled() && canEnable(list),
+        }),
+        handlers,
+      );
     }
   }
 
@@ -653,7 +658,7 @@ export function ChannelForm(props: {
               size={props.phone ? control.touch : control.md}
               busy={busy()}
               disabled={!ready()}
-              onPress={() => void save()}
+              onPress={save}
             />
           </View>
         </View>

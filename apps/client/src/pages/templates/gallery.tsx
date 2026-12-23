@@ -1,6 +1,5 @@
 import type {
   AgentArgs,
-  AgentResults,
   AgentRuntime,
   AgentRuntimeInfo,
   AgentView,
@@ -26,6 +25,9 @@ import {
   untracked,
   View,
 } from "nsh";
+import { agentsApi } from "../../api/domains/agents";
+import { queryErrorText } from "../../api/eta-query";
+import { useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -184,8 +186,11 @@ export function TemplateGallery(props: TemplateGalleryProps) {
   const serversPlugin = signal<string | undefined>(undefined);
   /** Plugin name configured inline: auto-tick once it becomes `ready`. */
   const autoSelectPlugin = signal<string | undefined>(undefined);
-  const busy = signal(false);
-  const error = signal("");
+  const creation = useSubmit(agentsApi.mutations.create, {
+    errorPolicy: "inline",
+  });
+  const busy = () => creation.pending();
+  const error = () => queryErrorText(creation.error());
   const importError = signal("");
   const pasteOpen = signal(false);
   const pasteFilename = signal("");
@@ -407,7 +412,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
     selectedPlugins.set([...new Set(preselected)]);
     pendingPlugins.set([...new Set(waiting)]);
     autoSelectPlugin.set(undefined);
-    error.set("");
+    creation.clearError();
   }
 
   function choose(entry: GalleryEntry) {
@@ -612,51 +617,40 @@ export function TemplateGallery(props: TemplateGalleryProps) {
     untracked(() => loadDraft(next));
   });
 
-  async function create(entry: GalleryEntry) {
+  function create(entry: GalleryEntry) {
     const template = entry.template;
     const agentName = effectiveName(template);
     if (!canCreate()) return;
-    busy.set(true);
-    error.set("");
-    try {
-      const chosenRuntime = runtime();
-      const rawModel = chosenModel();
-      const finalModel =
-        chosenRuntime === "eta"
-          ? rawModel
-          : rawModel
-            ? rawModel.includes(":")
-              ? rawModel
-              : `${chosenRuntime}:${rawModel}`
-            : null;
-      const ready = readyPluginNames();
-      const plugins = selectedPlugins().filter((pluginName) =>
-        ready.has(pluginName),
-      );
-      const trimmedPersona = persona().trim();
-      const pinnedMachineId = effectiveMachineId();
-      const args: AgentArgs["create"] = {
-        name: agentName,
-        instructions: renderedInstructions(entry),
-        model: finalModel,
-        ...(chosenRuntime !== "eta" ? { runtime: chosenRuntime } : {}),
-        ...(trimmedPersona ? { persona: trimmedPersona } : {}),
-        ...(thinkingLevel() ? { thinkingLevel: thinkingLevel() } : {}),
-        ...(pinnedMachineId ? { machineId: pinnedMachineId } : {}),
-        ...(plugins.length ? { plugins } : {}),
-        avatarSeed: avatarSeedFor(template.id),
-      };
-      const { agent } = await host.call<AgentResults["create"]>(
-        "agents",
-        "create",
-        args,
-      );
-      props.onCreated(agent);
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
+    const chosenRuntime = runtime();
+    const rawModel = chosenModel();
+    const finalModel =
+      chosenRuntime === "eta"
+        ? rawModel
+        : rawModel
+          ? rawModel.includes(":")
+            ? rawModel
+            : `${chosenRuntime}:${rawModel}`
+          : null;
+    const ready = readyPluginNames();
+    const plugins = selectedPlugins().filter((pluginName) =>
+      ready.has(pluginName),
+    );
+    const trimmedPersona = persona().trim();
+    const pinnedMachineId = effectiveMachineId();
+    const args: AgentArgs["create"] = {
+      name: agentName,
+      instructions: renderedInstructions(entry),
+      model: finalModel,
+      ...(chosenRuntime !== "eta" ? { runtime: chosenRuntime } : {}),
+      ...(trimmedPersona ? { persona: trimmedPersona } : {}),
+      ...(thinkingLevel() ? { thinkingLevel: thinkingLevel() } : {}),
+      ...(pinnedMachineId ? { machineId: pinnedMachineId } : {}),
+      ...(plugins.length ? { plugins } : {}),
+      avatarSeed: avatarSeedFor(template.id),
+    };
+    void creation.run(args, {
+      onSuccess: ({ agent }) => props.onCreated(agent),
+    });
   }
 
   const fieldStyle = () => ({
@@ -1489,7 +1483,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
               size={props.phone ? control.touch : control.md}
               disabled={!canCreate()}
               style={{ paddingHorizontal: space[12] }}
-              onPress={() => void create(entry)}
+              onPress={() => create(entry)}
             />
           </View>
         </View>

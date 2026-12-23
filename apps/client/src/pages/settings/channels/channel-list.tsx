@@ -1,5 +1,7 @@
 import type { ChannelView } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { channelsApi } from "../../../api/domains/channels";
+import { useSubmit } from "../../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -62,42 +64,34 @@ export function ChannelSettings(props: {
   });
   const editing = signal<string | undefined>(undefined);
   const deleting = signal<string | undefined>(undefined);
-  const switching = signal<string | undefined>(undefined);
+  const enabling = useSubmit(channelsApi.mutations.setEnabled, {
+    errorPolicy: "inline",
+  });
+  const removal = useSubmit(channelsApi.mutations.remove, {
+    errorPolicy: "inline",
+  });
   const rowProblem = signal<{ id: string; text: string } | undefined>(
     undefined,
   );
-  const deleteBusy = signal(false);
-  const deleteProblem = signal("");
   const find = (id: string | undefined) =>
     list().find((item) => item.id === id);
 
-  async function toggle(item: ChannelView, enabled: boolean) {
-    if (switching()) return;
-    switching.set(item.id);
+  function toggle(item: ChannelView, enabled: boolean) {
+    if (enabling.pending()) return;
     rowProblem.set(undefined);
-    try {
-      await host.call("channels", "setEnabled", {
-        channelId: item.id,
-        enabled,
-      });
-    } catch (failure) {
-      rowProblem.set({ id: item.id, text: channelProblem(failure) });
-    } finally {
-      switching.set(undefined);
-    }
+    void enabling.run(
+      { channelId: item.id, enabled },
+      {
+        onError: (failure) =>
+          rowProblem.set({ id: item.id, text: channelProblem(failure) }),
+      },
+    );
   }
-  async function remove(item: ChannelView) {
-    if (deleteBusy()) return;
-    deleteBusy.set(true);
-    deleteProblem.set("");
-    try {
-      await host.call("channels", "remove", { channelId: item.id });
-      deleting.set(undefined);
-    } catch (failure) {
-      deleteProblem.set(channelProblem(failure));
-    } finally {
-      deleteBusy.set(false);
-    }
+  function remove(item: ChannelView) {
+    void removal.run(
+      { channelId: item.id },
+      { onSuccess: () => deleting.set(undefined) },
+    );
   }
 
   const time = (at: number) => formatTime(at, formatLocale());
@@ -250,12 +244,12 @@ export function ChannelSettings(props: {
                   checked={item().enabled}
                   disabled={
                     !host.can("channels.setEnabled") ||
-                    switching() !== undefined ||
+                    enabling.pending() ||
                     (!item().enabled &&
                       (!descriptor(item()) ||
                         !canEnable(item().allowedSenders)))
                   }
-                  onChange={(enabled) => void toggle(item(), enabled)}
+                  onChange={(enabled) => toggle(item(), enabled)}
                 />
                 <ActionMenu
                   label={item().name}
@@ -276,7 +270,7 @@ export function ChannelSettings(props: {
                     <ActionItem
                       label={uiText("channelMenuDelete")}
                       onSelect={() => {
-                        deleteProblem.set("");
+                        removal.clearError();
                         deleting.set(item().id);
                       }}
                     />
@@ -307,10 +301,12 @@ export function ChannelSettings(props: {
             confirmLabel={uiText("channelDeleteConfirm")}
             tone="danger"
             phone={props.phone}
-            busy={deleteBusy()}
-            error={deleteProblem() || undefined}
+            busy={removal.pending()}
+            error={
+              removal.error() ? channelProblem(removal.error()) : undefined
+            }
             modalFocus
-            onConfirm={() => void remove(item())}
+            onConfirm={() => remove(item())}
             onClose={() => deleting.set(undefined)}
           />
         )}

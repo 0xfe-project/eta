@@ -14,6 +14,8 @@ import {
   emptyAcpDraft,
 } from "@eta/client-contracts";
 import { Scroll, signal, View } from "nsh";
+import { acpApi } from "../../api/domains/acp";
+import { useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -97,7 +99,12 @@ export function ExternalAgentForm(props: {
   let idTouched = editing;
   const problems = signal<AcpDraftProblems>({});
   const outcome = signal<Outcome | undefined>(undefined);
-  const saving = signal(false);
+  const probe = useSubmit(acpApi.mutations.test, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const submit = useSubmit(acpApi.mutations.save, { errorPolicy: "inline" });
+  const saving = () => submit.pending();
   const listed = () => acpMachines(props.machines);
   const machine = () => listed().find((item) => item.id === machineId());
   const usable = () => acpWritable(machine(), props.lists);
@@ -146,49 +153,41 @@ export function ExternalAgentForm(props: {
     return result.config;
   }
 
-  async function test() {
+  function test() {
     if (testing() || saving() || !usable()) return;
     const config = checked();
     if (!config) return;
     outcome.set({ kind: "testing" });
-    try {
-      const result = await host.call<AcpTestResult>(
-        "acp",
-        "test",
-        { machineId: machineId(), agent: config },
-        { timeoutMs: 60_000 },
-      );
-      outcome.set({ kind: "tested", label: config.label, result });
-    } catch (cause) {
-      outcome.set({ kind: "testError", message: messageOf(cause) });
-    }
+    void probe.run(
+      { machineId: machineId(), agent: config },
+      {
+        onSuccess: (result) =>
+          outcome.set({ kind: "tested", label: config.label, result }),
+        onError: (cause) =>
+          outcome.set({ kind: "testError", message: messageOf(cause) }),
+      },
+    );
   }
 
-  async function save() {
+  function save() {
     if (saving() || !usable()) return;
     const config = checked();
     if (!config) return;
-    saving.set(true);
     if (outcome()?.kind === "saveFailed") outcome.set(undefined);
-    try {
-      const saved = await host.call<AcpAgentView>(
-        "acp",
-        "save",
-        {
-          machineId: machineId(),
-          agent: config,
-          // An edit always names the agent it edits: without `previousId` the host takes it
-          // for a new one, and refuses the id it already has.
-          ...(props.agent ? { previousId: props.agent.id } : {}),
-        },
-        { timeoutMs: 30_000 },
-      );
-      saving.set(false);
-      props.onSaved(machineId(), saved.id);
-    } catch (cause) {
-      saving.set(false);
-      outcome.set({ kind: "saveFailed", message: messageOf(cause) });
-    }
+    void submit.run(
+      {
+        machineId: machineId(),
+        agent: config,
+        // An edit always names the agent it edits: without `previousId` the host takes it
+        // for a new one, and refuses the id it already has.
+        ...(props.agent ? { previousId: props.agent.id } : {}),
+      },
+      {
+        onSuccess: (saved) => props.onSaved(machineId(), saved.id),
+        onError: (cause) =>
+          outcome.set({ kind: "saveFailed", message: messageOf(cause) }),
+      },
+    );
   }
 
   const problemText = (field: keyof AcpDraftProblems) => {
@@ -503,7 +502,7 @@ export function ExternalAgentForm(props: {
             style={{ paddingHorizontal: props.phone ? space[16] : space[8] }}
             disabled={saving() || !usable()}
             busy={testing()}
-            onPress={() => void test()}
+            onPress={test}
           />
         </If>
         <If when={!props.phone} else={<View style={{ width: 0 }} />}>
@@ -527,7 +526,7 @@ export function ExternalAgentForm(props: {
           }
           disabled={!usable()}
           busy={saving()}
-          onPress={() => void save()}
+          onPress={save}
         />
       </View>
     </Modal>

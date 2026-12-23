@@ -1,5 +1,4 @@
 import type {
-  AgentResults,
   AgentRuntimeAccount,
   AgentRuntimeInfo,
   BoardTaskView,
@@ -39,6 +38,7 @@ import {
   untracked,
   View,
 } from "nsh";
+import { agentsApi } from "../../../api/domains/agents";
 import { conversationsApi } from "../../../api/domains/conversations";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useSubmit } from "../../../api/use-submit";
@@ -79,11 +79,7 @@ import {
   askPermission,
   permission,
 } from "../../../services/system-notifications";
-import {
-  askRuntimes,
-  LOGIN_COMMANDS,
-  RUNTIMES_TIMEOUT_MS,
-} from "../../../shared/agent-runtimes";
+import { askRuntimes, LOGIN_COMMANDS } from "../../../shared/agent-runtimes";
 import {
   formatBrowserName,
   listInstalledBrowsers,
@@ -1438,6 +1434,11 @@ export function RuntimesSection() {
   follow(() => "usage");
   /** A runtime's account answer, asked once when its row first opens. */
   const accounts = signal<Record<string, RuntimeAccount>>({});
+  // `accounts` already keeps a row from being asked twice.
+  const account = useSubmit(agentsApi.mutations.runtimeAccount, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   const lists = signal<Record<string, AgentRuntimeInfo[] | null>>({});
   const probing = signal<Record<string, boolean>>({});
   const machines = () => acpMachines(host.list<MachineView>("machines"));
@@ -1504,25 +1505,21 @@ export function RuntimesSection() {
     if (accounts()[key]) return;
     accounts.update((prev) => ({ ...prev, [key]: { state: "loading" } }));
     const machineId = machine.kind === "primary" ? undefined : machine.id;
-    void host
-      .call<AgentResults["runtimeAccount"]>(
-        "agents",
-        "runtimeAccount",
-        machineId === undefined ? { runtime } : { runtime, machineId },
-        { timeoutMs: RUNTIMES_TIMEOUT_MS },
-      )
-      .then(
-        (result) =>
+    void account.run(
+      machineId === undefined ? { runtime } : { runtime, machineId },
+      {
+        onSuccess: (result) =>
           accounts.update((prev) => ({
             ...prev,
             [key]: { state: "ready", account: result.account },
           })),
-        (error: unknown) =>
+        onError: (error) =>
           accounts.update((prev) => ({
             ...prev,
             [key]: { state: "error", message: problemText(error) },
           })),
-      );
+      },
+    );
   }
 
   /** The runtime's week of model usage, from the host's usage section (`claude`, ... by id). */

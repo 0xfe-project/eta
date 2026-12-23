@@ -1,13 +1,14 @@
 import type {
-  AgentResults,
   AgentRuntimeAccount,
   AgentRuntimeInfo,
   MachineView,
 } from "@eta/client-contracts";
 import { effect, signal } from "nsh";
+import { agentsApi } from "../../../api/domains/agents";
+import { useSubmit } from "../../../api/use-submit";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
-import { askRuntimes, RUNTIMES_TIMEOUT_MS } from "./status";
+import { askRuntimes } from "./status";
 
 /** The primary and every daemon: the primary first, then by name. */
 function runtimeMachines(machines: readonly MachineView[]) {
@@ -49,6 +50,11 @@ export function createRuntimeListing() {
   const probing = signal<Record<string, boolean>>({});
   const errors = signal<Record<string, string | undefined>>({});
   const accounts = signal<Record<string, Account>>({});
+  // `accounts` already keeps a row from being asked twice.
+  const account = useSubmit(agentsApi.mutations.runtimeAccount, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   const asked = new Set<string>();
   const machines = () =>
     runtimeMachines(host.list<MachineView>("machines") ?? []);
@@ -98,25 +104,21 @@ export function createRuntimeListing() {
     if (accounts()[key]) return;
     set<Account>(accounts, key, { state: "loading" });
     const machineId = askedId(machine);
-    void host
-      .call<AgentResults["runtimeAccount"]>(
-        "agents",
-        "runtimeAccount",
-        machineId === undefined ? { runtime } : { runtime, machineId },
-        { timeoutMs: RUNTIMES_TIMEOUT_MS },
-      )
-      .then(
-        (result) =>
+    void account.run(
+      machineId === undefined ? { runtime } : { runtime, machineId },
+      {
+        onSuccess: (result) =>
           set<Account>(accounts, key, {
             state: "ready",
             account: result.account,
           }),
-        (error: unknown) =>
+        onError: (error) =>
           set<Account>(accounts, key, {
             state: "error",
             message: messageOf(error),
           }),
-      );
+      },
+    );
   }
 
   /** How many runtimes the machines asked so far can run an agent on. */

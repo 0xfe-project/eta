@@ -82,6 +82,11 @@ export const queryKeys = {
     all: ["diagnostics"] as const,
     sources: () => ["diagnostics", "sources"] as const,
   },
+  acp: {
+    all: ["acp"] as const,
+    deletePreview: (machineId: string, id: string) =>
+      ["acp", "deletePreview", machineId, id] as const,
+  },
   machines: {
     all: ["machines"] as const,
     addresses: () => ["machines", "addresses"] as const,

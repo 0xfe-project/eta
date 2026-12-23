@@ -1,4 +1,3 @@
-import type { AgentResults } from "@eta/client-contracts";
 import type { Easing } from "nsh";
 import {
   AnimatedValue,
@@ -9,6 +8,8 @@ import {
   untracked,
   View,
 } from "nsh";
+import { agentsApi } from "../../../api/domains/agents";
+import { useSubmit } from "../../../api/use-submit";
 import { Button, colors, focusRing, Label, row } from "../../../components";
 import { AgentFace } from "../../../components/agent-face";
 import { motion as appMotion } from "../../../components/motion";
@@ -61,6 +62,10 @@ export function createAvatarDraw(agentId: string) {
   /** From the click until the landed face has settled; a draw meanwhile does nothing. */
   const rolling = signal(false);
   const failure = signal("");
+  const update = useSubmit(agentsApi.mutations.update, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   const scale = new AnimatedValue(1);
   const turn = new AnimatedValue(0);
   const opacity = new AnimatedValue(1);
@@ -110,20 +115,18 @@ export function createAvatarDraw(agentId: string) {
     failure.set("");
     pending.set(next);
     enter(motion);
-    host
-      .call<AgentResults["update"]>("agents", "update", {
-        agentId,
-        avatarSeed: next,
-      })
-      .then(
-        () => confirmed.set(next),
-        (problem: unknown) => {
+    void update.run(
+      { agentId, avatarSeed: next },
+      {
+        onSuccess: () => confirmed.set(next),
+        onError: (problem) => {
           // A later face has taken its place: that one's answer settles it.
           if (untracked(pending) !== next) return;
           pending.set(null);
           failure.set(problemText(problem));
         },
-      );
+      },
+    );
   }
 
   function flick() {
