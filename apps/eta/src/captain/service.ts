@@ -2941,9 +2941,11 @@ export class CaptainService {
         }
         this.#deps.store.finishReview(review.id, "completed");
       } else if (reply.status === "failed" || reply.status === "stopped") {
+        // A stopped reply's text is an unfinished answer, not the reason the review failed.
+        const reason = reply.status === "failed" ? reply.text : "";
         this.#failReview(
           review,
-          reply.text || `Captain review ended as ${reply.status}`,
+          reason || `Captain review ended as ${reply.status}`,
         );
       }
     }

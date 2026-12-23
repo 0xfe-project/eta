@@ -6,6 +6,7 @@
  * wherever it ran: the words go in as the session's next run, the runner goes until nothing is
  * left in the inbox, and what the session said is the text of its last assistant message that
  * had any, with what it thought in the same message (or, failing that, the last thought it had).
+ * A run that was stopped counts the message it was writing too, as far as it had got.
  */
 import type {
   Backgrounded,
@@ -41,9 +42,29 @@ function messageUsageOf(message: AssistantMessage): RunMessageUsage {
   };
 }
 
+/** The words and the thought of an assistant message; empty where it has none. */
+function wordsOf(message: AssistantMessage): {
+  spoken: string;
+  thought: string;
+} {
+  const blocks = Array.isArray(message.content) ? message.content : [];
+  return {
+    spoken: blocks
+      .filter((block) => block.type === "text")
+      .map((block) => block.text)
+      .join(""),
+    thought: blocks
+      .filter((block) => block.type === "thinking")
+      .map((block) => block.thinking)
+      .join("\n\n")
+      .trim(),
+  };
+}
+
 /** What a session says during a run; `stop` lets go of the listener. */
 export function listen(managed: ManagedSession): {
-  said: () => {
+  /** `status` is how the run ended: a stopped one counts what it was still writing. */
+  said: (status: RunOutcome["status"]) => {
     text: string;
     thinking: string;
     activity: ToolActivity[];
@@ -59,46 +80,54 @@ export function listen(managed: ManagedSession): {
     managed.meta.runtime === undefined ? undefined : [];
   let text = "";
   let thinking = "";
+  // The streamed words still on the user's screen: kept until the message settles, a guard throws
+  // it away, or the next attempt starts. A stopped generation never settles (it is not history),
+  // and on a daemon its last event arrives with no content.
+  let writing: AssistantMessage | undefined;
+  const discard = (): void => {
+    writing = undefined;
+  };
   let failure: RunOutcome["failure"];
   const activity = new ActivityRecorder();
-  const off = kernelOn(managed.session.kernel.ctx)(
-    "message:end",
-    ({ message }: { message: AgentMessage }) => {
+  const on = kernelOn(managed.session.kernel.ctx);
+  const offs = [
+    on("message:start", discard),
+    on("message:update", ({ message }) => {
+      if (message.role === "assistant") writing = message;
+    }),
+    on("generation:interrupted", discard),
+    on("message:end", ({ message }: { message: AgentMessage }) => {
       activity.see(message);
       if (message.role !== "assistant") return;
+      discard();
       usage?.push(messageUsageOf(message));
-      const blocks = Array.isArray(message.content) ? message.content : [];
-      const spoken = blocks
-        .filter((block) => block.type === "text")
-        .map((block) => (block as { text: string }).text)
-        .join("");
-      const thought = blocks
-        .filter((block) => block.type === "thinking")
-        .map((block) => (block as { thinking: string }).thinking)
-        .join("\n\n")
-        .trim();
+      const { spoken, thought } = wordsOf(message);
       if (thought !== "") thinking = thought;
       if (spoken.trim() !== "") text = spoken;
-    },
-  );
-  const offFailure = kernelOn(managed.session.kernel.ctx)(
-    "turn:run-failed",
-    ({ failure: classified }: { failure?: RunOutcome["failure"] }) => {
-      if (classified !== undefined) failure = classified;
-    },
-  );
-  return {
-    said: () => ({
-      text,
-      thinking,
-      activity: activity.list(),
-      process: activity.steps(),
-      failure,
-      usage,
     }),
+    on(
+      "turn:run-failed",
+      ({ failure: classified }: { failure?: RunOutcome["failure"] }) => {
+        if (classified !== undefined) failure = classified;
+      },
+    ),
+  ];
+  return {
+    said: (status) => {
+      const unfinished = status === "aborted" ? writing : undefined;
+      const cut = unfinished === undefined ? undefined : wordsOf(unfinished);
+      return {
+        text: cut !== undefined && cut.spoken.trim() !== "" ? cut.spoken : text,
+        thinking:
+          cut !== undefined && cut.thought !== "" ? cut.thought : thinking,
+        activity: activity.list(),
+        process: activity.steps(unfinished),
+        failure,
+        usage,
+      };
+    },
     stop: () => {
-      off();
-      offFailure();
+      for (const off of offs) off();
     },
   };
 }
@@ -150,7 +179,7 @@ export async function runAndWait(
       keepGoing()
     )
       result = await runner.run();
-    return outcomeOf(result.status, result.error, heard.said());
+    return outcomeOf(result.status, result.error, heard.said(result.status));
   } finally {
     heard.stop();
   }
@@ -234,7 +263,7 @@ export function waitBackground(
         if (heard === undefined) return;
         end({
           kind: "turn",
-          outcome: outcomeOf(status, error, heard.said()),
+          outcome: outcomeOf(status, error, heard.said(status)),
         });
       }),
     );

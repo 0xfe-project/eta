@@ -131,10 +131,12 @@ export function briefing(input: {
     const files = filesOf(row);
     if (row.text.trim() === "" && files.length === 0) continue;
     const to = addressee(row, input);
+    const cut =
+      row.status === "stopped" ? " (stopped before it was finished)" : "";
     earlier.push({
       seq: row.seq,
       text: [
-        `- ${speakerOf(row)}: ${clip(row.text, row.seq)}${to === "" ? "" : ` ${to}`}`,
+        `- ${speakerOf(row)}: ${clip(row.text, row.seq)}${cut}${to === "" ? "" : ` ${to}`}`,
         ...files,
       ].join("\n"),
     });
@@ -228,13 +230,14 @@ function addressee(
       reply.agentId !== null &&
       targets.includes(reply.agentId),
   );
-  // Replied: a reply of theirs that ended with something said. A reply still running is noted
-  // too, so a question being answered right now is not taken up twice.
+  // Replied: a reply of theirs that ended with something said, and not by being stopped. A reply
+  // still running is noted too, so a question being answered right now is not taken up twice.
   const replied = targets.filter((id) =>
     replies.some(
       (reply) =>
         reply.agentId === id &&
         !IN_FLIGHT.has(reply.status) &&
+        reply.status !== "stopped" &&
         reply.text.trim() !== "",
     ),
   );
