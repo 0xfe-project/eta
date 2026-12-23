@@ -87,7 +87,12 @@ import {
   NextStatusBanner,
   NextText,
 } from "../../ui";
-import { AutoButton, AutoIconButton, StatusDot } from "./automations-controls";
+import {
+  AutoButton,
+  AutoIconButton,
+  StatusDot,
+  TogglePill,
+} from "./automations-controls";
 import { PipelineSpine } from "./pipeline-spine";
 import { StarterRecipes } from "./starter-recipes";
 import { NextWebhookPanel } from "./webhook-panel";
@@ -652,6 +657,15 @@ export function RuleConfigView(props: {
     else next[key] = value;
     triggerConfig.set(next);
   }
+
+  /** What a list setting can be; an option's `raw` is the value the host stores for it. */
+  const fieldChoices = (field: TriggerConfigField) =>
+    field.required
+      ? field.options
+      : [
+          { value: "", label: uiText("none"), raw: undefined },
+          ...field.options,
+        ];
 
   function updateDraftField(key: string, text: string) {
     triggerConfigEdited.set(true);
@@ -1475,46 +1489,70 @@ export function RuleConfigView(props: {
                       const err = () => triggerFieldError(field());
                       return (
                         <View style={{ gap: space[2] }}>
-                          <NextText variant="caption" tone="muted">
-                            {field().title}
-                          </NextText>
-                          <If
-                            when={field().kind === "enum"}
-                            else={
-                              <Input
-                                accessibilityLabel={field().title}
-                                value={
-                                  triggerDrafts()[field().key] ??
-                                  String(triggerConfig()[field().key] ?? "")
+                          <View style={{ ...row, gap: space[4] }}>
+                            <NextText variant="caption" tone="muted">
+                              {field().title}
+                            </NextText>
+                            <If when={field().required}>
+                              <NextText variant="caption" tone="faint">
+                                {uiText("triggerFieldRequired")}
+                              </NextText>
+                            </If>
+                            <If when={field().kind === "boolean"}>
+                              <TogglePill
+                                testID={`next-auto-trigger-toggle:${field().key}`}
+                                label={field().title}
+                                on={triggerConfig()[field().key] === true}
+                                onToggle={() =>
+                                  updateConfigField(
+                                    field().key,
+                                    triggerConfig()[field().key] !== true,
+                                  )
                                 }
-                                placeholder={field().placeholder}
-                                onChange={({ value }) => {
-                                  if (field().kind === "string") {
-                                    updateConfigField(field().key, value);
-                                  } else {
-                                    updateDraftField(field().key, value);
-                                  }
-                                }}
-                                style={chipInputStyle()}
                               />
-                            }
-                          >
-                            <NextSelect
-                              label={field().title}
-                              value={
-                                enumSelectionValue(
-                                  field(),
-                                  triggerConfig()[field().key],
-                                ) ?? ""
+                            </If>
+                          </View>
+                          <If when={field().kind !== "boolean"}>
+                            <If
+                              when={field().kind === "enum"}
+                              else={
+                                <Input
+                                  accessibilityLabel={field().title}
+                                  value={
+                                    triggerDrafts()[field().key] ??
+                                    String(triggerConfig()[field().key] ?? "")
+                                  }
+                                  placeholder={field().placeholder}
+                                  onChange={({ value }) => {
+                                    if (field().kind === "string") {
+                                      updateConfigField(field().key, value);
+                                    } else {
+                                      updateDraftField(field().key, value);
+                                    }
+                                  }}
+                                  style={chipInputStyle()}
+                                />
                               }
-                              options={(field().options ?? []).map((opt) => ({
-                                value: opt.value,
-                                label: opt.label,
-                              }))}
-                              onChange={(v) =>
-                                updateConfigField(field().key, v)
-                              }
-                            />
+                            >
+                              <NextSelect
+                                label={field().title}
+                                value={
+                                  enumSelectionValue(
+                                    field(),
+                                    triggerConfig()[field().key],
+                                  ) ?? ""
+                                }
+                                options={fieldChoices(field())}
+                                onChange={(v) =>
+                                  updateConfigField(
+                                    field().key,
+                                    fieldChoices(field()).find(
+                                      (choice) => choice.value === v,
+                                    )?.raw,
+                                  )
+                                }
+                              />
+                            </If>
                           </If>
                           <If when={err()}>
                             <NextText variant="caption" tone="red">

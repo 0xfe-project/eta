@@ -282,6 +282,13 @@ const catalogTriggers: TriggerCatalogItem[] = [
       required: ["url"],
       properties: {
         url: { type: "string", title: "Feed URL" },
+        body: {
+          type: "string",
+          title: "Body",
+          enum: ["full", "summary"],
+          enumNames: ["Full text", "Summary"],
+        },
+        images: { type: "boolean", title: "With images" },
       },
     },
     payloadSchema: {},
@@ -292,6 +299,7 @@ const catalogTriggers: TriggerCatalogItem[] = [
 function Fixture() {
   const host = createHost();
   const lastLog = signal("");
+  const lastTrigger = signal("");
 
   let routinesList: RoutineSummary[] = [...initialRoutines];
   const runsMap: Record<string, RunView[]> = { ...initialRuns };
@@ -613,6 +621,7 @@ function Fixture() {
     }
     if (action === "create") {
       const fields = args as RoutineArgs["create"];
+      lastTrigger.set(JSON.stringify(fields.trigger?.config ?? null));
       lastLog.set(
         `create:${fields.execution?.mode ?? "none"}:${fields.conversationId ?? "null"}`,
       );
@@ -650,6 +659,7 @@ function Fixture() {
       <Palette.Provider value={c}>
         <AutomationsPage />
         <Text testID="next-auto-pr3-log">{lastLog()}</Text>
+        <Text>{`trigger:${lastTrigger()}`}</Text>
       </Palette.Provider>
     </Host.Provider>
   );
