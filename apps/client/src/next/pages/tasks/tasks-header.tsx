@@ -138,13 +138,15 @@ export function NextTasksHeader(props: {
       }}
     >
       <KubaiIcon name="sliders" sm />
-      <NextText
-        variant="small"
-        tone={props.displayOpen ? "ink" : "mutedInk"}
-        weight={weight.medium}
-      >
-        {text("nextDisplay")}
-      </NextText>
+      <If when={!isPhone()}>
+        <NextText
+          variant="small"
+          tone={props.displayOpen ? "ink" : "mutedInk"}
+          weight={weight.medium}
+        >
+          {text("nextDisplay")}
+        </NextText>
+      </If>
     </View>
   );
 

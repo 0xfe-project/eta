@@ -21,6 +21,13 @@ test("in a narrow window the header's buttons and status tabs stay inside the pa
   expect(lastTab.x + lastTab.width).toBeLessThan(621);
 });
 
+test("on a narrow phone New stays inside the screen", async () => {
+  const app = await start(360);
+  await app.waitFor("text:Design pass");
+  const create = app.layout("id:next-tasks-create-btn")!;
+  expect(create.x + create.width).toBeLessThan(361);
+});
+
 test("in a wide window the status tabs share the header's line", async () => {
   const app = await start(1440);
   await app.waitFor("text:Design pass");
