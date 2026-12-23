@@ -25,6 +25,16 @@ import { formatLocale, uiText } from "../i18n";
 const DAY_MS = 24 * 3_600_000;
 const HOUR_MS = 3_600_000;
 
+/**
+ * The values beside a chart's four grid lines, the top one first, over a highest bar of `highest`.
+ * `whole`: the metric counts (tokens, requests), so no two lines round to the same number.
+ */
+export function axisTicks(highest: number, whole: boolean): readonly number[] {
+  const room = Math.max(1, highest) * 1.12;
+  const top = whole ? Math.ceil(room / 3) * 3 : room;
+  return [top, (top * 2) / 3, top / 3, 0];
+}
+
 export type QuotaTone = "ok" | "default" | "warning" | "red";
 
 export type PaletteColorKey =
