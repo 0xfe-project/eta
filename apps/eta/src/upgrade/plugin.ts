@@ -31,6 +31,7 @@ import { COMPILED } from "../resources";
 import { loadSecretKey } from "../secret";
 import { VERSION } from "../version";
 import { Args, productPlugin } from "../wire";
+import { readBackground, runInBackground } from "./background";
 import { PRERELEASE_SETTING } from "./database";
 import { findHostService, sameFile } from "./service";
 import { readStatus } from "./status";
@@ -63,6 +64,7 @@ export interface UpgradePluginOptions {
   findService?: () => Promise<HostService | undefined>;
   start?: typeof startWorker;
   cancel?: typeof cancelWorker;
+  background?: typeof runInBackground;
 }
 
 /**
@@ -170,6 +172,7 @@ async function check(options: UpgradePluginOptions): Promise<UpgradeCheckView> {
       heldOnPrerelease:
         !available && heldOnPrerelease(version, latest, prerelease),
       blocked,
+      background: readBackground(options.dataDir),
       busy: options.busy(),
       upstream,
       token,
@@ -190,6 +193,7 @@ async function check(options: UpgradePluginOptions): Promise<UpgradeCheckView> {
       prerelease,
       heldOnPrerelease: false,
       blocked,
+      background: readBackground(options.dataDir),
       busy: options.busy(),
       upstream,
       token,
@@ -259,6 +263,16 @@ export function upgradePlugin(
           const result: UpgradeResults["setPrerelease"] = {
             prerelease: prereleaseOn(options),
           };
+          return { result };
+        }),
+        wire.handle("upgrade", "runInBackground", async (call) => {
+          const force = new Args(call).optionalBoolean("force") === true;
+          if (!force && options.busy().length > 0)
+            throw new Error("agents are working, and this would stop them");
+          await (options.background ?? runInBackground)({
+            dataDir: options.dataDir,
+          });
+          const result: UpgradeResults["runInBackground"] = {};
           return { result };
         }),
         wire.handle("upgrade", "cancel", async () => {

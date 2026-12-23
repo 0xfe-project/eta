@@ -326,6 +326,7 @@ describe("the update button's target", () => {
       latest: "1.1.0",
       available: true,
       blocked: null,
+      background: null,
       busy: [busy],
       prerelease: false,
       heldOnPrerelease: false,

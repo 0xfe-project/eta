@@ -11,13 +11,19 @@ import type {
   ServiceManager,
   ServiceStatus,
   ServiceUnit,
+  TaskManager,
   WindowsOptions,
 } from "@eta/daemon";
 import { realpathSync } from "node:fs";
 import { get } from "node:http";
 import process from "node:process";
 import { parseArgs } from "node:util";
-import { detachedRunner, serviceManager } from "@eta/daemon";
+import {
+  detachedRunner,
+  serviceManager,
+  taskManager,
+  taskRunner,
+} from "@eta/daemon";
 import { RUN_OPTIONS } from "../cli";
 import { Tailscale } from "../machines/tailscale";
 import { desktopRunner, desktopService } from "./desktop";
@@ -53,8 +59,42 @@ const windows: WindowsOptions = {
 export const hostManager = (unit: ServiceUnit = HOST_UNIT): ServiceManager =>
   serviceManager(unit, windows);
 
+/** The host as a scheduled task of the user's, on Windows: what the page's button sets up. */
+export const backgroundManager = (
+  unit: ServiceUnit = HOST_UNIT,
+  cwd?: string,
+): TaskManager =>
+  taskManager(unit, { ...windows, ...(cwd === undefined ? {} : { cwd }) });
+
+/** What runs the host on this computer when it is not the desktop app, and the words it runs. */
+export async function installedManager(): Promise<
+  { manager: ServiceManager; argv: string[] } | undefined
+> {
+  for (const manager of [
+    hostManager(),
+    ...(process.platform === "win32" ? [backgroundManager()] : []),
+  ]) {
+    const argv = await manager.installed();
+    if (argv !== undefined) return { manager, argv };
+  }
+  return undefined;
+}
+
+/** On Windows a job runs beside whichever of the two runs the host. */
+const windowsRunner = (): DetachedRunner => {
+  const chosen = async (): Promise<DetachedRunner> =>
+    (await hostManager().installed()) === undefined
+      ? taskRunner(windows)
+      : detachedRunner(windows);
+  return {
+    start: async (job) => (await chosen()).start(job),
+    stop: async (name) => (await chosen()).stop(name),
+  };
+};
+
 export const hostRunner = (): DetachedRunner =>
-  desktopRunner() ?? detachedRunner(windows);
+  desktopRunner() ??
+  (process.platform === "win32" ? windowsRunner() : detachedRunner(windows));
 
 /** Whether two paths are one file; Windows's names have no case. */
 export function sameFile(one: string, other: string): boolean {
@@ -138,9 +178,9 @@ export async function runByInstalledService(
 
 /** The service the computer's own manager runs, leaving the desktop app out. */
 async function installedService(): Promise<HostService | undefined> {
-  const manager = hostManager();
-  const argv = await manager.installed();
-  if (argv === undefined) return undefined;
+  const installed = await installedManager();
+  if (installed === undefined) return undefined;
+  const { argv, manager } = installed;
   const [program] = argv;
   if (program === undefined)
     throw new Error(`${manager.name} is registered with no command`);

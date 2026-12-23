@@ -1,5 +1,6 @@
 import type {
   MachineView,
+  UpgradeBlock,
   UpgradeCheckView,
   UpgradeStatusView,
 } from "@eta/client-contracts";
@@ -20,7 +21,8 @@ import { createHost, Host } from "../../src/services/host";
 // Storage `checks` lets the Host and this app check for updates, each answering when "Answer"
 // is pressed, or failing with `checkFailure`; `fresh` opens the page before any answer, `offline`
 // with the Host not connected. `switchChannel` starts this app's own check and moves it to the
-// rc channel while it runs.
+// rc channel while it runs. `blocked` is why the Host cannot update itself; `background` ("works",
+// "busy" or "fails") lets it switch to the background, and is how that goes.
 
 const start = Date.now();
 const base: UpgradeStatusView = {
@@ -127,6 +129,8 @@ function Fixture(props: {
   switchChannel: boolean;
   fresh: boolean;
   offline: boolean;
+  blocked: UpgradeBlock | null;
+  background: string;
 }) {
   const host = createHost();
   const layout = () => (windowSize().width < 600 ? "phone" : "desktop");
@@ -139,15 +143,16 @@ function Fixture(props: {
       ...state,
       status,
       ops: [
-        ...(props.checks ? ["upgrade.check"] : []),
+        ...(props.checks || props.background ? ["upgrade.check"] : []),
         "upgrade.start",
         "upgrade.cancel",
         "upgrade.setPrerelease",
         "machines.upgrade",
+        ...(props.background ? ["upgrade.runInBackground"] : []),
       ],
     }));
   open(props.offline ? "reconnecting" : "open");
-  if (!props.fresh) host.upgradeCheck.set(check);
+  if (!props.fresh) host.upgradeCheck.set({ ...check, blocked: props.blocked });
   if (props.switchChannel) {
     void clientUpdate.check();
     clientUpdate.changeChannel("rc");
@@ -194,6 +199,38 @@ function Fixture(props: {
     if (target === "upgrade" && action === "start") return { id: "u1" };
     return {};
   }) as typeof host.call;
+  if (props.background) {
+    // What the Host says once it is back from the switch, and what is running before it.
+    const failed = props.background === "fails";
+    let busy = props.background === "busy" ? statuses.Waiting!.busy! : [];
+    let asked = false;
+    const call = host.call;
+    host.call = (async (
+      target: string,
+      action: string,
+      args: { force?: boolean } = {},
+    ) => {
+      if (action === "runInBackground") {
+        asked = true;
+        busy = [];
+        sent.set([...sent(), `runInBackground force=${args.force}`]);
+        return {};
+      }
+      return await call(target, action, args);
+    }) as typeof host.call;
+    host.checkUpgrade = async () => {
+      if (host.state().status !== "open") throw new Error("not connected");
+      host.upgradeCheck.set({
+        ...check,
+        busy,
+        blocked: asked && !failed ? null : props.blocked,
+        background:
+          asked && failed
+            ? { state: "failed", error: "it did not answer", at: Date.now() }
+            : null,
+      });
+    };
+  }
   const set = (name: string) =>
     host.upgrade.set({ ...base, ...statuses[name] } as UpgradeStatusView);
   const button = (label: string, press: () => void) => (
@@ -283,6 +320,8 @@ void Promise.all([
   Storage.getItem("switchChannel"),
   Storage.getItem("fresh"),
   Storage.getItem("offline"),
+  Storage.getItem("blocked"),
+  Storage.getItem("background"),
 ]).then(
   ([
     page,
@@ -294,6 +333,8 @@ void Promise.all([
     switchChannel,
     fresh,
     offline,
+    blocked,
+    background,
   ]) =>
     mount(() => (
       <Fixture
@@ -306,6 +347,8 @@ void Promise.all([
         switchChannel={switchChannel === "true"}
         fresh={fresh === "true"}
         offline={offline === "true"}
+        blocked={(blocked || null) as UpgradeBlock | null}
+        background={background ?? ""}
       />
     )),
 );

@@ -79,6 +79,11 @@ export {
 export { detachedRunner, serviceManager } from "./service-manager";
 export type { WindowsOptions } from "./service-windows";
 export {
+  type TaskManager,
+  taskManager,
+  taskRunner,
+} from "./service-windows-task";
+export {
   dropStaged,
   previousPath,
   stagedPath,

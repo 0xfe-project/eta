@@ -156,7 +156,7 @@ async function askPassword(
   }
 }
 
-async function onceReleased(action: () => Promise<void>): Promise<void> {
+export async function onceReleased(action: () => Promise<void>): Promise<void> {
   for (let tries = 1; ; tries += 1) {
     try {
       await action();
@@ -176,7 +176,7 @@ function sameAccount(registered: string, account: string): boolean {
   return name(registered) === name(account);
 }
 
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -387,9 +387,14 @@ export function windowsManager(
   };
 }
 
-export function windowsRunner(options: WindowsOptions): DetachedRunner {
-  const api = options.api ?? windowsApi;
-  const dir = join(options.home ?? homedir(), ".eta", "service");
+/**
+ * Runs a job by its config in `dir`. `begin` starts what reads that config, `end` asks it to stop.
+ */
+export function configRunner(
+  dir: string,
+  begin: (name: string, config: string) => void | Promise<void>,
+  end: (name: string) => void | Promise<void>,
+): DetachedRunner {
   return {
     start: async ({ argv, name, passEnv }) => {
       const [program, ...rest] = argv;
@@ -413,20 +418,36 @@ export function windowsRunner(options: WindowsOptions): DetachedRunner {
         { mode: 0o600 },
       );
       try {
-        api.startService(name);
+        await begin(name, config);
       } catch (error) {
         await rm(config, { force: true });
         await rm(copy, { force: true }).catch(() => undefined);
+        throw error;
+      }
+    },
+    stop: async (name) => {
+      await end(name);
+    },
+  };
+}
+
+export function windowsRunner(options: WindowsOptions): DetachedRunner {
+  const api = options.api ?? windowsApi;
+  return configRunner(
+    join(options.home ?? homedir(), ".eta", "service"),
+    (name) => {
+      try {
+        api.startService(name);
+      } catch (error) {
         throw refused("Starting", name, error);
       }
     },
-    stop: (name) => {
+    (name) => {
       try {
         api.stopService(name);
       } catch (error) {
         throw refused("Stopping", name, error);
       }
-      return Promise.resolve();
     },
-  };
+  );
 }

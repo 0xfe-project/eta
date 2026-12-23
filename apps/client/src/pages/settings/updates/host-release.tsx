@@ -62,6 +62,45 @@ export function ReleaseStatus(props: {
   );
 }
 
+/** One press has Windows run the Host from now on. */
+function RunInBackground(props: { update: HostUpdate; phone: boolean }) {
+  const { connected, runInBackground, switching, switchError, switchStops } =
+    props.update;
+  const size = () => (props.phone ? control.touch : undefined);
+  const stops = () => switchStops().length > 0;
+  return (
+    <View
+      testID="update-background"
+      style={{ gap: space[8], paddingTop: space[8] }}
+    >
+      <Label variant="small" tone="mutedInk">
+        {uiText(
+          switching() ? "updateBackgroundSwitching" : "updateBackgroundDetail",
+        )}
+      </Label>
+      <BusyList work={switchStops()} label={uiText("updateBackgroundStops")} />
+      <View style={props.phone ? {} : row}>
+        <Button
+          label={uiText(
+            stops() ? "updateBackgroundForce" : "updateBackgroundRun",
+          )}
+          size={size()}
+          disabled={!connected() && !switching()}
+          busy={switching()}
+          onPress={() => void runInBackground(stops())}
+        />
+      </View>
+      <If when={switchError()}>
+        {(error) => (
+          <Label variant="small" tone="red">
+            {uiText("updateBackgroundFailed", { error: error() })}
+          </Label>
+        )}
+      </If>
+    </View>
+  );
+}
+
 export function HostRelease(props: {
   update: HostUpdate;
   phone: boolean;
@@ -73,6 +112,7 @@ export function HostRelease(props: {
     version,
     offer,
     canUpdate,
+    canRunInBackground,
     result,
     starting,
     updateNow,
@@ -442,9 +482,16 @@ export function HostRelease(props: {
           <If when={check()?.blocked}>
             {(blocked) => (
               <Label variant="small" tone="muted">
-                {uiText(blockedExplanation[blocked()])}
+                {uiText(
+                  canRunInBackground()
+                    ? "updateNeedsBackground"
+                    : blockedExplanation[blocked()],
+                )}
               </Label>
             )}
+          </If>
+          <If when={canRunInBackground()}>
+            <RunInBackground update={props.update} phone={props.phone} />
           </If>
         </View>
       </If>

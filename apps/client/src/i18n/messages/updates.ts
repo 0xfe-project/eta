@@ -148,6 +148,28 @@ export const updatesMessages = {
     "Set up the Windows service to update this Host from Settings.",
     "请先配置 Windows 服务，才能从设置中更新此主机。",
   ],
+  updateNeedsBackground: [
+    "To update this Host from Settings, let it run in the background.",
+    "要从设置中更新此主机，需要让它在后台运行。",
+  ],
+  updateBackgroundDetail: [
+    "It then starts when you sign in to Windows, without a window. This page reconnects in a few seconds.",
+    "之后登录 Windows 时它会自动启动，不再需要开着窗口。此页面会断开几秒，然后重新连接。",
+  ],
+  updateBackgroundRun: ["Run in the background", "在后台运行"],
+  updateBackgroundSwitching: [
+    "The Host is restarting in the background. This page reconnects by itself.",
+    "主机正在后台重新启动，此页面会自动重新连接。",
+  ],
+  updateBackgroundStops: [
+    "The Host restarts for this, which stops:",
+    "主机需要重启，会停止以下工作：",
+  ],
+  updateBackgroundForce: ["Stop them and switch", "停止并切换"],
+  updateBackgroundFailed: [
+    "The Host could not switch and runs as before: {{error}}",
+    "没有切换成功，主机仍按原来的方式运行：{{error}}",
+  ],
   updateDifferentBinary: [
     "The service runs a different Host binary. Connect to that Host to update it.",
     "服务正在运行另一个主机程序。请连接到该主机进行更新。",
