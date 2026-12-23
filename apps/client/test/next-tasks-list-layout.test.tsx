@@ -44,13 +44,23 @@ test("a task that just moved shows its time on one line", async () => {
   );
 });
 
-test("on a phone an older task leaves its title the room Just now takes", async () => {
-  const app = await start(390);
+test("on a phone a task's title has the row's first line to itself", async () => {
+  const app = await start(360);
   await app.waitFor("text:Just now");
-  expect(app.layout("text:Just now")!.height).toBe(
-    app.layout("text:#7")!.height,
-  );
-  expect(app.layout("text:Copy pass")!.width).toBeGreaterThan(
-    app.layout("text:Design pass")!.width,
-  );
+  const number = app.layout("text:#7")!;
+  const title = app.layout("text:Design pass")!;
+  const time = app.layout("text:Just now")!;
+  expect(time.height).toBe(number.height);
+  expect(title.width).toBeGreaterThan(200);
+  expect(time.y).toBeGreaterThanOrEqual(title.y + title.height);
+});
+
+test("on a narrow phone the new task's two choices are not cut short", async () => {
+  const app = await start(360);
+  await app.waitFor("text:Design pass");
+  await app.press("id:next-tasks-create-btn");
+  await app.waitFor("id:next-create-workspace-seg");
+  const status = app.layout("id:next-create-status-seg")!;
+  const workspace = app.layout("id:next-create-workspace-seg")!;
+  expect(workspace.y).toBeGreaterThan(status.y + status.height);
 });

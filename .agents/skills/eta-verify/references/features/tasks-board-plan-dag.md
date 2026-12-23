@@ -35,3 +35,4 @@ bun run --cwd apps/eta test test/task-graph.test.ts
 - A task with subtasks takes its status from them: both UIs offer only Cancelled (`reachableStatuses`), and neither Send back nor Rerun.
 - Entering Tasks from the sidebar, phone tab, or command palette (`go-tasks`, new task) does not open a detail. A detail opens only from a list, board, or plan row, or when search or inbox passes a task id. Closing the detail forgets that id, so the next visit stays closed.
 - Task display preferences (view, grouping, Show Done, Show Archived, and the Run state / Usage / Updated fields) persist on this device in `eta.tasks.display.v1` across reloads and shared by Next and Legacy; search, status tabs, agent filter, open detail and group folds stay transient.
+- At 360 points a Colorful task row shows its title on the first line, and its run, owner and time on the second.
