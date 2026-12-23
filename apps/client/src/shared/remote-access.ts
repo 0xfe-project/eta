@@ -264,6 +264,9 @@ export function mergeTailscaleServeResult(
   };
 }
 
+/** Turning LAN access on can wait for a UAC prompt, which Windows leaves open for two minutes. */
+export const LAN_ACCESS_CALL_TIMEOUT_MS = 180_000;
+
 /**
  * What to say about a Windows host's firewall beside its LAN switch, and whether pressing Allow
  * can change it. `asking` while the switch is being turned on, `refused` when that ended with a no.

@@ -69,6 +69,7 @@ function Fixture(props: { ui: string; gated: boolean; firewall: string }) {
     target: string,
     action: string,
     args: { enabled?: boolean } = {},
+    options: { timeoutMs?: number } = {},
   ) => {
     if (target === "machines" && action === "addresses") {
       const result: MachineResults["addresses"] = {
@@ -85,6 +86,9 @@ function Fixture(props: { ui: string; gated: boolean; firewall: string }) {
     }
     if (target === "machines" && action === "setLanAccess") {
       if (args.enabled && blocked) {
+        // Windows leaves its prompt open for two minutes.
+        if ((options.timeoutMs ?? 0) < 120_000)
+          throw new Error("The call ended while Windows was asking.");
         blocked = !(await new Promise<boolean>((resolve) =>
           answer.set(resolve),
         ));
