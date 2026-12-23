@@ -186,6 +186,44 @@ test("next board: a dragged card moves only once the host says so", async () => 
   expect(row(app).startsWith("todo|")).toBe(true);
 });
 
+test("legacy tasks saves its view and list grouping across reload", async () => {
+  const opts = {
+    platform: "macos",
+    width: 1280,
+    height: 900,
+    locale: "en-US",
+  } as const;
+  const app = await open("./fixtures/task-submits.tsx", opts);
+  await app.press("label:show board-legacy");
+  await app.waitFor("label:refuse");
+  await app.waitFor("label:In progress");
+
+  await app.press("label:List");
+  await app.waitFor("text:Group: Part of");
+  await app.press("label:Group tasks by");
+  await app.waitFor("label:Status");
+  await app.press("label:Status");
+  await app.waitFor("text:Group: Status");
+  await app.waitUntil(() => Boolean(app.storage()["eta.tasks.display.v1"]));
+  expect(JSON.parse(app.storage()["eta.tasks.display.v1"]!)).toMatchObject({
+    view: "list",
+    groupBy: "status",
+  });
+
+  const saved = app.storage();
+  app.dispose();
+
+  const reopened = await open("./fixtures/task-submits.tsx", {
+    ...opts,
+    storage: saved,
+  });
+  await reopened.press("label:show board-legacy");
+  await reopened.waitFor("label:refuse");
+  await reopened.waitFor("text:Group: Status");
+  expect(reopened.shows("label:In progress")).toBe(false);
+  reopened.dispose();
+});
+
 test("next detail: status and title show at once, the description when the host has it", async () => {
   const app = await start("detail-next");
   await app.press("id:next-modal-status-btn");

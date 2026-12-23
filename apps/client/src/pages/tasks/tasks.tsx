@@ -31,6 +31,7 @@ import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { registerBackLayer } from "../../shared/back-layer";
+import { createTaskDisplayPrefs } from "../../shared/task-display-prefs";
 import { taskDropZones } from "./drag";
 import { PhoneTaskList, TabletTaskList } from "./list";
 import { FilterTrigger, TaskMenu, TaskMenuItem, TaskMenuRule } from "./menu";
@@ -81,8 +82,27 @@ export function Tasks(props: {
       });
     }
   });
-  const view = signal<keyof typeof taskViews>("Board");
-  const listGrouping = signal<"Part of" | "Status">("Part of");
+  const display = createTaskDisplayPrefs({
+    view: "board",
+    groupBy: "parent",
+    showDone: false,
+    showArchived: false,
+    showProps: { run: true, usage: true, time: true },
+  });
+  const view = () =>
+    display.view() === "list"
+      ? "List"
+      : display.view() === "board"
+        ? "Board"
+        : "Plan";
+  const setView = (next: keyof typeof taskViews) =>
+    display.changeView(
+      next === "List" ? "list" : next === "Board" ? "board" : "plan",
+    );
+  const listGrouping = () =>
+    display.groupBy() === "parent" ? "Part of" : "Status";
+  const setListGrouping = (next: "Part of" | "Status") =>
+    display.changeGroupBy(next === "Part of" ? "parent" : "status");
   const foldedParents = signal<string[]>([]);
   const query = signal("");
   const archive = signal(false);
@@ -365,7 +385,7 @@ export function Tasks(props: {
                           mode() === "Part of" ? "groupByPartOf" : "status",
                         )}
                         checked={listGrouping() === mode()}
-                        onSelect={() => listGrouping.set(mode())}
+                        onSelect={() => setListGrouping(mode())}
                       />
                     )}
                   </Each>
@@ -380,7 +400,7 @@ export function Tasks(props: {
                   value={view()}
                   strong={tablet()}
                   paddingHorizontal={tablet() ? 8 : undefined}
-                  onChange={view.set}
+                  onChange={setView}
                 />
               </If>
               <Button
