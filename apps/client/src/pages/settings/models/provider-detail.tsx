@@ -30,6 +30,7 @@ import {
   textStyle,
 } from "../../../components";
 import { StatusDot } from "../../../components/status-dot";
+import { showToast } from "../../../components/toast";
 import { ToggleSwitch } from "../../../components/toggle-switch";
 import {
   border,
@@ -165,6 +166,10 @@ export function ProviderDetail(props: {
     const current = provider();
     const state = config();
     if (!current || !state || enabled === configured(model.id)) return;
+    if (!enabled && current.models.length === 1) {
+      showToast({ title: uiText("sourceNeedsModel"), tone: "warning" });
+      return;
+    }
     void saveEntry.run({
       revision: state.revision,
       provider: buildSavePayload(current, {

@@ -48,7 +48,7 @@ function Fixture() {
           name: "Source",
           baseUrl: "https://api.deepseek.com",
           hasApiKey: true,
-          models: [{ id: "model" }],
+          models: [{ id: "model" }, { id: "another" }],
         };
   host.state.update((prev) => ({
     ...prev,

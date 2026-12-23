@@ -531,6 +531,7 @@ export const settingsMessages = {
   sourceNeedsLogin: ["Sign in again", "需要重新登录"],
   sourceUnreachable: ["Unreachable", "连不上"],
   sourceDisabled: ["Disabled", "已停用"],
+  sourceNeedsModel: ["Keep at least one model on", "至少保留一个启用的模型"],
   sourceRateLimited: ["Rate limited", "已限流"],
   sourceRecovering: ["Recovering", "恢复中"],
   sourceRefused: ["Refused by the provider", "提供方拒绝"],

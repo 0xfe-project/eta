@@ -282,7 +282,12 @@ export function ModelServicesSection() {
           revision: config()?.revision,
           kind: kind(),
           baseUrl: urlCheck.url,
-          ...(apiKey().trim() ? { apiKey: apiKey().trim() } : {}),
+          // A key that is to be removed is not sent to the new address either.
+          ...(clearSavedKey()
+            ? { apiKey: null }
+            : apiKey().trim()
+              ? { apiKey: apiKey().trim() }
+              : {}),
           ...(headersRes.ok && headersRes.headers
             ? { headers: headersRes.headers }
             : {}),
@@ -773,7 +778,8 @@ export function ModelServicesSection() {
                     busy.pending() ||
                     discovering.pending() ||
                     !name().trim() ||
-                    !baseUrl().trim()
+                    !baseUrl().trim() ||
+                    modelsDraft().length === 0
                   }
                   onPress={saveProvider}
                 />
@@ -869,8 +875,8 @@ export function ModelServicesSection() {
             <SetFormField
               label={
                 lang() === "zh"
-                  ? `启用模型 · ${modelsDraft().length}`
-                  : `Enabled Models · ${modelsDraft().length}`
+                  ? `启用模型 · ${modelsDraft().length || uiText("sourceNeedsModel")}`
+                  : `Enabled Models · ${modelsDraft().length || uiText("sourceNeedsModel")}`
               }
               trailing={
                 <SetButton
