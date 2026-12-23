@@ -948,6 +948,7 @@ export function AgentsSection(props: {
                           const active = () => wornAvatarSeed() === seed();
                           return (
                             <View
+                              testID={`next-agent-avatar-history:${seed()}`}
                               role="button"
                               accessibilityLabel={avatarName(seed())}
                               accessibilityState={{ selected: active() }}
