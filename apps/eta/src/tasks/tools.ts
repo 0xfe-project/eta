@@ -49,6 +49,7 @@ import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
 import { resolveNamed } from "../conversations/routing";
 import { heldIn, taskOf } from "../session-owner";
+import { taskWatchSchema } from "../watches/schema";
 import { ARCHIVED_RULE, archivedNote, archivedSaid } from "./archived";
 import { resolveTaskBranch } from "./branch";
 import { GROUP_WAKE_BUDGET } from "./group-wake";
@@ -1448,10 +1449,7 @@ function runTools(
         description:
           'In a line, what you wait for ("CI of PR #12", "the staging deploy")',
       }),
-      watch: Type.Record(Type.String(), Type.Unknown(), {
-        description:
-          'The watch: { mode: "declarative", probe, initial, states, handoff, timeoutMs, onTimeout, maxProbeFailures }, { mode: "esm", script, initial, states, vars?, handoff, timeoutMs, onTimeout, maxProbeFailures }, or { mode: "event", condition, handoff, timeoutMs, onTimeout }',
-      }),
+      watch: taskWatchSchema,
       url: Type.Optional(
         Type.String({
           description:
@@ -1560,7 +1558,11 @@ function waitExternalDescription(): string {
     "eq ne gt lt in contains (two operands), some every (a list and a condition on `{ item: path }`), " +
     'and or (lists) and not; an operand is a literal, `{ "path": "data.summary.fail" }` or ' +
     '`{ "count": [list, condition?] }`. Also: `initial`, `handoff` (what you tell yourself to do when ' +
-    "woken), `timeoutMs` (at most 24 h), `onTimeout` (`wake` or `block`), `maxProbeFailures`.\n\n" +
+    "woken), `timeoutMs` (required here, at most 24 h), `onTimeout` (`wake` or `block`), `maxProbeFailures`. " +
+    "What the schema cannot check, and the validator refuses: `initial` must name one of the states and must not be a state with " +
+    "`wake: true`; a state with `wake: true` must be reachable from `initial` through `on`, every `to` naming a state; " +
+    "a script must parse and take at most 65536 bytes of UTF-8, a handoff at most 4000 characters and a label 200; " +
+    "a probe `url` must be one a URL parser accepts; and an event's `task` and `from` must name something that exists.\n\n" +
     "Example, a PR's CI:\n" +
     '{ "mode": "declarative", "probe": { "adapter": "github_pr", "repo": "o/r", "number": 12 }, ' +
     '"initial": "ci", "states": { "ci": { "label": "CI running", "intervalMs": 60000, "on": [ ' +
@@ -1571,6 +1573,8 @@ function waitExternalDescription(): string {
     '"conflict": { "label": "Merge conflict", "wake": true }, "closed": { "label": "PR closed or merged", "wake": true }, ' +
     '"red": { "label": "CI failed", "wake": true }, "green": { "label": "CI passed", "wake": true } }, ' +
     '"handoff": "Resolve conflicts, fix what failed, or report for review.", "timeoutMs": 7200000, "onTimeout": "wake" }\n\n' +
+    'For a one-shot reminder, `mode: "timer"` with exactly one of `delaySeconds` or `wakeAt` ' +
+    "(epoch ms or an ISO-8601 timestamp in the future) and an optional `handoff`.\n\n" +
     "To wait on eta itself, nothing to probe, use an event watch: " +
     '{ "mode": "event", "condition": …, "handoff", "timeoutMs", "onTimeout" } with condition one of ' +
     '`{ "kind": "reply", "from"?: "user" | "<agent name>" }` (a new comment on this task — or, right after ask_group, a reply in the linked group or a comment on this task; from anyone ' +
