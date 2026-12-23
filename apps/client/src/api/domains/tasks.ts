@@ -3,11 +3,18 @@ import type {
   BoardTaskStatus,
   TaskActivityView,
   TaskArgs,
+  TaskBoardSettings,
+  TaskDraftTimeout,
+  TaskResults,
   TaskRunChoices,
 } from "@eta/client-contracts";
 import type { ApiTransport } from "../transport";
 import type { SubscriptionReader } from "../use-subscription";
 import { etaMutationOptions, mutationOf } from "../eta-query";
+
+type TaskSettingsChange = Omit<Partial<TaskBoardSettings>, "draftTimeout"> & {
+  draftTimeout?: Partial<TaskDraftTimeout>;
+};
 
 export const tasksApi = {
   subscriptions: {
@@ -147,6 +154,18 @@ export const tasksApi = {
     rerun: mutationOf((trpc) => trpc.tasks.rerun),
 
     interrupt: mutationOf((trpc) => trpc.tasks.interrupt),
+
+    /** A draft timeout may name only the fields that change: the host keeps the rest. */
+    setSettings: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: TaskSettingsChange) =>
+          transport.host.call<TaskResults["setSettings"]>(
+            "tasks",
+            "setSettings",
+            vars,
+            { silent: true },
+          ),
+      }),
 
     remove: mutationOf((trpc) => trpc.tasks.delete),
   },

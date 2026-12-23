@@ -1,5 +1,6 @@
 import type { ApiTransport } from "../transport";
 import { keepPreviousData, queryOptions, skipToken } from "tanstack-query-nsh";
+import { etaMutationOptions } from "../eta-query";
 import { queryKeys } from "../keys";
 
 export const conversationsApi = {
@@ -21,6 +22,21 @@ export const conversationsApi = {
         staleTime: 2_000,
         placeholderData: keepPreviousData,
         meta: { errorPolicy: "silent" as const },
+      }),
+  },
+
+  mutations: {
+    unarchive: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: { conversationId: string }) =>
+          transport.trpc.conversations.update.mutate({
+            ...vars,
+            archived: false,
+          }),
+        optimisticRow: (vars: { conversationId: string }) => ({
+          id: vars.conversationId,
+          fields: { archived: false },
+        }),
       }),
   },
 };
