@@ -85,6 +85,8 @@ export function resolvePrChipMarker(
       label: "Merge conflicts",
     };
   }
+  // GitHub has not worked it out yet: nothing is known to be fine.
+  if (pr.mergeable !== true) return null;
   return {
     kind: "clean",
     tone: "green",
