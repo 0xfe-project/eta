@@ -104,7 +104,9 @@ for (const skin of ["legacy", "next"] as const) {
     await app.press(at.lan);
     await again(app, at.lan);
     await sent(app, 2);
-    expect(call(app, 2)).toBe('#2 machines.setLanAccess {"enabled":true}');
+    expect(call(app, 2)).toBe(
+      '#2 machines.setLanAccess {"enabled":true} timeoutMs=180000',
+    );
     await app.host.send("fail");
     await shown(app, "refused by host");
     untouched(app);
