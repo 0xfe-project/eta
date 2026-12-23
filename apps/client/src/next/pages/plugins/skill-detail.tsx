@@ -4,6 +4,7 @@ import type {
   SkillFileEntry,
   SkillFileResults,
   SkillSummary,
+  SkillTarget,
 } from "@eta/client-contracts";
 import type { ScrollRef, ViewRef } from "nsh";
 import {
@@ -17,6 +18,9 @@ import {
   windowSize,
 } from "nsh";
 import { Input } from "nsh/base";
+import { skillsApi } from "../../../api/domains/skills";
+import { queryErrorText } from "../../../api/eta-query";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
 import { registerBackHandler } from "../../../shared/back-handler";
@@ -192,6 +196,8 @@ function FactRow(props: { label: string; children?: any }) {
 export function NextSkillDetail(props: {
   skill: SkillSummary;
   call: NextSkillCall;
+  /** Where the writes go; `call` reads from the same place. */
+  target: SkillTarget;
   location: string;
   scope: string;
   rootPath: string;
@@ -238,13 +244,15 @@ export function NextSkillDetail(props: {
   const editExtraMeta = signal("");
   const editYamlOpen = signal(false);
   const editVersion = signal("");
-  const saveBusy = signal(false);
-  const saveError = signal<string | undefined>(undefined);
+  const save = useSubmit(skillsApi.mutations.save, { errorPolicy: "inline" });
+  const saveError = () => queryErrorText(save.error());
 
   // Delete confirmation modal state
   const deletePlan = signal<SkillDeletePlan | undefined>(undefined);
-  const deleteBusy = signal(false);
-  const deleteError = signal<string | undefined>(undefined);
+  const removal = useSubmit(skillsApi.mutations.delete, {
+    errorPolicy: "inline",
+  });
+  const deleteError = () => queryErrorText(removal.error());
 
   const triggerCopy = useCopyFlag();
   const pathCopy = useCopyFlag();
@@ -284,7 +292,7 @@ export function NextSkillDetail(props: {
         return true;
       }
       if (editing()) {
-        if (!saveBusy()) editing.set(false);
+        if (!save.pending()) editing.set(false);
         return true;
       }
       if (history().length > 0) {
@@ -321,7 +329,7 @@ export function NextSkillDetail(props: {
     failure.set(undefined);
     openDiagnostics.set([]);
     editing.set(false);
-    saveError.set(undefined);
+    save.clearError();
     void call<SkillFileResults["open"]>("open", { skill }).then(
       (result) => {
         opened = result.detail;
@@ -513,40 +521,36 @@ export function NextSkillDetail(props: {
     editExtraMeta.set(fm?.raw ?? "");
     editVersion.set(content.version);
     editYamlOpen.set(false);
-    saveError.set(undefined);
+    save.clearError();
     editing.set(true);
   }
 
   async function saveEdit() {
-    if (saveBusy()) return;
-    saveBusy.set(true);
-    saveError.set(undefined);
-    try {
-      const nextText = buildSkillMarkdown({
-        name: editName().trim() || props.skill.name,
-        description: editDesc().trim(),
-        disableModelInvocation: editManualOnly(),
-        body: editBody(),
-        extraRawMetadata: editExtraMeta(),
-      });
-      await props.call<SkillFileResults["save"]>("save", {
-        skill: props.skill.path,
-        text: nextText,
-        version: editVersion(),
-      });
-      editing.set(false);
-      props.onSaved?.();
-      refresh();
-    } catch (cause) {
-      saveError.set(problemText(cause));
-    } finally {
-      saveBusy.set(false);
-    }
+    const text = buildSkillMarkdown({
+      name: editName().trim() || props.skill.name,
+      description: editDesc().trim(),
+      disableModelInvocation: editManualOnly(),
+      body: editBody(),
+      extraRawMetadata: editExtraMeta(),
+    });
+    await save.run(
+      {
+        target: props.target,
+        input: { skill: props.skill.path, text, version: editVersion() },
+      },
+      {
+        onSuccess: () => {
+          editing.set(false);
+          props.onSaved?.();
+          refresh();
+        },
+      },
+    );
   }
 
   async function startDelete() {
     menuOpen.set(false);
-    deleteError.set(undefined);
+    removal.clearError();
     try {
       const plan = await props.call<SkillDeletePlan>("planDelete", {
         skill: props.skill.path,
@@ -559,21 +563,19 @@ export function NextSkillDetail(props: {
 
   async function confirmDelete() {
     const plan = deletePlan();
-    if (!plan || deleteBusy()) return;
-    deleteBusy.set(true);
-    deleteError.set(undefined);
-    try {
-      await props.call("delete", {
-        skill: props.skill.path,
-        version: plan.version,
-      });
-      deletePlan.set(undefined);
-      props.onDeleted?.();
-    } catch (cause) {
-      deleteError.set(problemText(cause));
-    } finally {
-      deleteBusy.set(false);
-    }
+    if (!plan) return;
+    await removal.run(
+      {
+        target: props.target,
+        input: { skill: props.skill.path, version: plan.version },
+      },
+      {
+        onSuccess: () => {
+          deletePlan.set(undefined);
+          props.onDeleted?.();
+        },
+      },
+    );
   }
 
   async function handleCopyToPersonal() {
@@ -1125,7 +1127,7 @@ export function NextSkillDetail(props: {
                     <View
                       testID="next-skills-save-btn"
                       role="button"
-                      focusable={!saveBusy()}
+                      focusable={!save.pending()}
                       accessibilityLabel={uiText("skillSave")}
                       onPress={() => void saveEdit()}
                       focusVisibleStyle={focusRing(c())}
@@ -1136,8 +1138,8 @@ export function NextSkillDetail(props: {
                         backgroundColor: c().button,
                         alignItems: "center",
                         justifyContent: "center",
-                        opacity: saveBusy() ? opacity.disabled : 1,
-                        cursor: saveBusy() ? "default" : "pointer",
+                        opacity: save.pending() ? opacity.disabled : 1,
+                        cursor: save.pending() ? "default" : "pointer",
                       }}
                     >
                       <NextText
@@ -1145,7 +1147,7 @@ export function NextSkillDetail(props: {
                         weight={weight.strong}
                         style={{ color: c().buttonInk }}
                       >
-                        {saveBusy()
+                        {save.pending()
                           ? uiText("skillSaving")
                           : uiText("skillSave")}
                       </NextText>
@@ -1154,7 +1156,7 @@ export function NextSkillDetail(props: {
                 </View>
 
                 <If when={saveError()}>
-                  <NextStatusBanner tone="danger" title={saveError()!} />
+                  <NextStatusBanner tone="danger" title={saveError()} />
                 </If>
 
                 <View style={{ gap: space[4] }}>
@@ -1419,7 +1421,7 @@ export function NextSkillDetail(props: {
             testID="next-skills-delete-modal"
             title={uiText("skillDeleteTitle", { name: plan().name })}
             width={confirmModalWidth}
-            dismissible={!deleteBusy()}
+            dismissible={!removal.pending()}
             onClose={() => deletePlan.set(undefined)}
             footer={
               <View
@@ -1435,7 +1437,7 @@ export function NextSkillDetail(props: {
                   focusable
                   accessibilityLabel={uiText("skillCancel")}
                   onPress={() => {
-                    if (!deleteBusy()) deletePlan.set(undefined);
+                    if (!removal.pending()) deletePlan.set(undefined);
                   }}
                   hoverStyle={{ backgroundColor: c().selected }}
                   focusVisibleStyle={focusRing(c())}
@@ -1445,7 +1447,7 @@ export function NextSkillDetail(props: {
                     borderRadius: radius.md,
                     alignItems: "center",
                     justifyContent: "center",
-                    cursor: deleteBusy() ? "default" : "pointer",
+                    cursor: removal.pending() ? "default" : "pointer",
                   }}
                 >
                   <NextText variant="small" tone="muted" weight={weight.medium}>
@@ -1455,7 +1457,7 @@ export function NextSkillDetail(props: {
                 <View
                   testID="next-skills-delete-confirm"
                   role="button"
-                  focusable={!deleteBusy()}
+                  focusable={!removal.pending()}
                   accessibilityLabel={uiText("skillDeleteConfirm")}
                   onPress={() => void confirmDelete()}
                   focusVisibleStyle={focusRing(c())}
@@ -1466,8 +1468,8 @@ export function NextSkillDetail(props: {
                     backgroundColor: c().red,
                     alignItems: "center",
                     justifyContent: "center",
-                    opacity: deleteBusy() ? opacity.disabled : 1,
-                    cursor: deleteBusy() ? "default" : "pointer",
+                    opacity: removal.pending() ? opacity.disabled : 1,
+                    cursor: removal.pending() ? "default" : "pointer",
                   }}
                 >
                   <NextText
@@ -1497,7 +1499,7 @@ export function NextSkillDetail(props: {
                 {uiText("skillDeleteIrreversible")}
               </NextText>
               <If when={deleteError()}>
-                <NextStatusBanner tone="danger" title={deleteError()!} />
+                <NextStatusBanner tone="danger" title={deleteError()} />
               </If>
             </View>
           </Modal>
