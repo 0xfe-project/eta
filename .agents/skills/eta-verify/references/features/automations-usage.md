@@ -45,3 +45,5 @@ bun run --cwd apps/eta test test/migrations-message-routine-rows.test.ts test/ro
 - `rss` and `web-monitor` `validate()` perform static config/URL/selector/JSONPath checks only (no live HTTP fetch), preserving post-save `provision()` error state for temporarily unreachable or private-network URLs.
 - `usage.query` and `usage.subscriptions` run `unordered` so slow CLI checks do not block requests; unreported zero tokens render `—`, not `0`.
 - Both Usage pages tell usage that is still loading and usage that could not be read (with Retry) apart from a window without usage.
+- With the connection down and nothing read before, Usage says there is no connection instead of zeros, and a window chosen offline does not keep the last one's totals.
+- A trigger's list setting is stored as the option's `raw` value, never its place in the list (`opt:1`): check the saved `trigger.config`, since a task event filter with a wrong value is accepted and never matches.
