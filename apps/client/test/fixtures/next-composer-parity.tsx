@@ -93,6 +93,7 @@ function Fixture() {
   const members: MemberView[] = [
     { agentId: "ada", sessionId: "s-ada", lastSeq: 1, status: "idle" },
     { agentId: "fable", sessionId: "s-fable", lastSeq: 2, status: "idle" },
+    { agentId: "bo", sessionId: null, lastSeq: 2, status: "idle" },
   ];
 
   const fillerMessages: MessageView[] = Array.from({ length: 10 }, (_, i) => ({

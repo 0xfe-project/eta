@@ -116,7 +116,7 @@ export function CreateTaskModal(props: {
 
   const effectiveConversation = () => {
     const cid = conversationId() || selectedParent()?.conversationId || "";
-    return cid ? groups().find((g) => g.id === cid) : undefined;
+    return cid ? host.conversation(cid) : undefined;
   };
 
   const effectiveProject = () => {
@@ -235,7 +235,11 @@ export function CreateTaskModal(props: {
       footer={
         <>
           <NextText variant="caption" tone="muted" style={{ flex: 1 }}>
-            {hasPlace() ? "" : uiText("taskNeedsPlace")}
+            {!hasPlace()
+              ? uiText("taskNeedsPlace")
+              : executorId()
+                ? ""
+                : uiText("taskNeedsExecutor")}
           </NextText>
           <View style={{ ...row, gap: space[8] }}>
             <View

@@ -570,23 +570,29 @@ export function boardExecutorIds(tasks: readonly BoardTaskView[]): string[] {
   return ids;
 }
 
-/** Filters agents eligible to execute a task in the selected conversation/project. */
+/**
+ * The agents the host takes as a task's executor: never Captain, only members in a group (none, when
+ * it has no member left who can), and only those who may run in the project.
+ */
 export function eligibleTaskExecutors(
   agents: readonly AgentView[],
-  conversation: { participants: readonly { agentId: string }[] } | undefined,
+  conversation:
+    | { kind?: string; participants: readonly { agentId: string }[] }
+    | undefined,
   project: Pick<ProjectView, "machineId" | "ownerAgentId"> | undefined,
   agentAllowed: (
     agent: AgentView,
     project: Pick<ProjectView, "machineId" | "ownerAgentId"> | undefined,
   ) => boolean,
 ): AgentView[] {
-  const allowed = agents.filter((entry) => agentAllowed(entry, project));
-  if (!conversation) return allowed;
+  const allowed = agents.filter(
+    (entry) => entry.systemRole !== "captain" && agentAllowed(entry, project),
+  );
+  if (conversation?.kind !== "group") return allowed;
   const members = new Set(
     conversation.participants.map((member) => member.agentId),
   );
-  const inGroup = allowed.filter((entry) => members.has(entry.id));
-  return inGroup.length > 0 ? inGroup : allowed;
+  return allowed.filter((entry) => members.has(entry.id));
 }
 
 /** Whether an external watch view represents an active (cancellable) wait. */

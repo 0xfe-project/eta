@@ -163,6 +163,10 @@ export const tasksMessages = {
   ],
   mentionInDescription: ["Named in the description", "在描述里点名"],
   newTaskIn: ["In", "所在"],
+  taskNeedsExecutor: [
+    "This conversation has no agent that can take the task",
+    "这个对话里没有能执行任务的智能体",
+  ],
   taskNeedsPlace: [
     "Pick a conversation or a parent task",
     "选一个对话或父任务",
