@@ -60,8 +60,11 @@ const stepperBottomRailMin = space[4];
 export function TaskActivity(props: {
   entries: TaskActivityView[];
   runs: TaskRunView[];
-  /** Who a run's events read as when the host wrote them: the task's maker, as on the web. */
-  createdBy: TaskActor;
+  /**
+   * The task's executor, for a host that does not say who works in a run. A run's events read as
+   * the agent that ran them, never as the task's maker or last commenter.
+   */
+  executorAgentId?: string | null;
   /** The heading over the thread; the chat panel has its own "N replies" rule instead. */
   heading?: "desktop" | "tablet" | "phone";
   /** The space between a face and its text in comment rows. */
@@ -86,7 +89,10 @@ export function TaskActivity(props: {
     host.agent(actor.agentId)?.name ??
     (actor.kind === "user" ? uiText("taskMe") : "Eta");
   const lineActor = (entry: TaskActivityView) =>
-    sharedLineActor(entry, props.createdBy);
+    sharedLineActor(entry, {
+      runs: props.runs,
+      executorAgentId: props.executorAgentId,
+    });
   const runOf = (entry: TaskActivityView) =>
     entry.runId ? props.runs.find((run) => run.id === entry.runId) : undefined;
   const items = () => taskThread(props.entries, props.runs);

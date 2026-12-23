@@ -48,6 +48,21 @@ export function executorOf(task: {
   return task.assigneeAgentId ?? task.createdBy.agentId;
 }
 
+/**
+ * The agent that works in a run: a mentioned agent's own (`agentId`), else the task's executor.
+ * Null for a task no agent executes. What a run's events are by, and what a run record carries
+ * (`TaskRunView.workingAgentId`), so no reader has to work out who ran it.
+ */
+export function workingAgentOf(
+  task: {
+    assigneeAgentId: string | null;
+    createdBy: { agentId: string | null };
+  },
+  run: { agentId: string | null },
+): string | null {
+  return run.agentId ?? executorOf(task);
+}
+
 export interface NewTask {
   title: string;
   description?: string | undefined;

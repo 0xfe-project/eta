@@ -381,10 +381,14 @@ export function formatTaskUsage(task: BoardTaskView): string {
   return formatCompactTokens(reported.total);
 }
 
-/** Real run state pill for a `BoardTaskView` (running, starting, queued, failed). */
+/**
+ * Real run state pill for a `BoardTaskView` (running, starting, queued, failed). A failed run
+ * says whose it was when the caller knows the name of the agent that ran it.
+ */
 export function taskRunTag(
   task: BoardTaskView,
   now = Date.now(),
+  failedBy?: string,
 ): { label: string; tone: "live" | "wait" | "err" } | null {
   if (task.runStatus === "running" || task.runStatus === "starting") {
     const start = task.runStartedAt ?? task.updatedAt;
@@ -397,9 +401,31 @@ export function taskRunTag(
     return { label: uiText("queued"), tone: "wait" };
   }
   if (task.runStatus === "failed") {
-    return { label: "run_failed", tone: "err" };
+    return {
+      label: failedBy
+        ? uiText("taskRunFailedBy", { name: failedBy })
+        : uiText("taskRunFailed"),
+      tone: "err",
+    };
   }
   return null;
+}
+
+/**
+ * The agent whose run failed, when the task's newest executor run failed: who a failure belongs
+ * to. Null while that run did not fail (or nothing ran). The run record says who worked in it
+ * (`workingAgentId`); a run from a host that does not say falls back to the task's executor —
+ * never to its maker or last commenter as such.
+ */
+export function failedRunAgentId(
+  task: BoardTaskView,
+  detail: BoardTaskDetail | undefined,
+): string | null {
+  const runs = detail?.runs;
+  if (!runs) return null;
+  const last = [...runs].reverse().find((run) => run.agentId === null);
+  if (!last || last.status !== "failed") return null;
+  return last.workingAgentId ?? taskExecutorId(task);
 }
 
 /** Short waiting chip label for a task that waits on another task (e.g. "等待 #12"). */

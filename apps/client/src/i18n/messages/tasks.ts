@@ -513,6 +513,9 @@ export const tasksMessages = {
   ],
   taskRunDone: ["Done", "已完成"],
   taskRunStopped: ["Stopped", "已停止"],
+  taskRunFailed: ["Run failed", "运行失败"],
+  taskRunFailedBy: ["{{name}}'s run failed", "{{name}} 的运行失败"],
+  taskBlockedBy: ["Blocked · {{name}}", "卡住 · {{name}}"],
   taskRunRunning: ["Running", "运行中"],
   taskRunQueued: ["Queued", "排队中"],
   taskRunTook: [

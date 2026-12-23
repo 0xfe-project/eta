@@ -418,6 +418,14 @@ export interface TaskRunView {
    * the task and answers in its thread, in a session of its own, without taking the work over.
    */
   agentId: string | null;
+  /**
+   * The agent that works in the run, as the host resolved it: `agentId` for a mentioned agent's
+   * run, and the task's executor (its assignee, else its maker) for the executor's own run. Null
+   * for a task no agent executes. This is what a run's events are attributed to; a reader never
+   * derives it from the task's maker or its last commenter. Absent from a host older than this
+   * field, which says only `agentId`.
+   */
+  workingAgentId?: string | null;
   status: TaskRunStatus;
   /** Why it waits, while it is `queued`. */
   queueReason: TaskQueueReason | null;
@@ -735,6 +743,12 @@ export interface TaskActivityView {
   kind: TaskActivityKind;
   /** The run the entry is about, for the `run_*` kinds. */
   runId: string | null;
+  /**
+   * Who did it. A `run_*` entry, and a `status` entry with `reason: "run_failed"`, is written by
+   * the agent that works in the run (`TaskRunView.workingAgentId`), so a failed run reads as that
+   * agent's and never as the task's maker or last commenter. Entries written before the host said
+   * so are `system`: their run's `workingAgentId` still names the agent.
+   */
   actor: TaskActor;
   body: string | null;
   data: Record<string, unknown>;

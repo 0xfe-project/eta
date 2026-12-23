@@ -19,12 +19,14 @@ bun run --cwd apps/client test test/next-tasks-tab.test.tsx
 bun run --cwd apps/client test test/next-task-detail-parity.test.tsx
 bun run --cwd apps/client test test/task-stepper-timeline.test.tsx
 bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
+bun run --cwd apps/client test test/task-run-attribution.test.tsx
 ```
 
 - Create a task, transition status via `NextTaskStatusPicker` (confirming `NextTaskRunConfirm` if shown), and post a comment with an attachment.
 - Inspect `task`, `task_activity`, and attachment records in `eta.sqlite` to confirm persistence.
 - Follow a dependency chip (`next-docked-edge-*`), go back, verify per-task scroll restoration, and reload to confirm read-back.
 - In a task returned by Captain, check the defects and verification steps on its timeline. The original executor resumes without a user decision. Resubmission re-enters review.
+- On a task whose creator differs from its assignee, let a run fail: the stuck/failed card, the status chip, and the `run_queued` / `run_started` / `run_failed` / blocked timeline entries must name the agent that ran it, while comments keep their own author and the header still shows assignee and creator as separate, labelled values.
 
 ## Gotchas
 
@@ -34,4 +36,5 @@ bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
 - `NextTaskCommentBox` creates a unique per-instance `inputAccessoryViewID` on iOS/iPadOS (preventing collisions when pane and docked composers coexist) and renders zero accessory chrome on Android, desktop, and web.
 - `DockedTaskDetail` renders on the `recessed` right-sidebar surface and passes `bubbleVariant="card"` to `NextTaskTimeline` and `variant="card"` to `NextTaskBackgroundList` and `NextTaskQuestions` so those cards keep elevated `cardStyle` contrast in Light and Dark themes (while `NextTaskDetailPane` on `canvas` uses default `"surface"`).
 - Both Colorful (`NextTaskTimeline`) and Minimalist (`TaskActivity`) group consecutive non-comment activity runs between comments onto a `16px` vertical stepper spine (`7px` semantic/hollow dots on a `1px` `border` rail, broken cleanly around comments), expanding collapsed `updates` groups inline along the same continuous rail.
+- A run's events read as the agent that works in the run, never as the task's maker or last commenter: `lineActor` keeps an agent the host wrote on the entry, otherwise takes the run record's `workingAgentId`, then the run's `agentId`, and only then the task's executor (`assigneeAgentId ?? createdBy.agentId`) for a host that says nothing of it. The failed-run chip (`taskRunFailedBy`) and the blocked banner (`taskBlockedBy`) name that agent only when the newest executor run really failed, so a dependency-cancelled block stays unnamed.
 - Artifact links in `DockedTaskDetail` and its `NextTaskDetailModal` go through the right sidebar/page-level `onOpenArtifact` callback rather than only local preview state; on narrow layouts that callback closes the drawer while the page-level preview remains. This keeps a task artifact preview alive when the drawer unmounts, and preserves the selected docked task for reopening after the preview closes.

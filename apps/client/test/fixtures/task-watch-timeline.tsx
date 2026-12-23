@@ -165,12 +165,20 @@ function App() {
             when={mode() === "next"}
             else={
               <View testID="legacy-timeline">
-                <TaskActivity entries={entries} runs={runs} createdBy={ada} />
+                <TaskActivity
+                  entries={entries}
+                  runs={runs}
+                  executorAgentId="ada"
+                />
               </View>
             }
           >
             <View testID="next-timeline">
-              <NextTaskTimeline entries={entries} runs={runs} createdBy={ada} />
+              <NextTaskTimeline
+                entries={entries}
+                runs={runs}
+                executorAgentId="ada"
+              />
             </View>
           </If>
         </View>

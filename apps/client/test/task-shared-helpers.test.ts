@@ -14,12 +14,14 @@ import {
 import {
   activityDotTone,
   activityTarget,
+  lineActor,
   resolveActivityTarget,
   segmentTaskThread,
   sentenceAround,
   taskActivitySentence,
   taskThread,
 } from "../src/shared/task-activity";
+import { failedRunAgentId, taskRunTag } from "../src/shared/task-facts";
 import {
   activeTaskRun,
   liveRuns,
@@ -32,6 +34,8 @@ import { stepRows } from "../src/shared/task-steps";
 
 const actorUser = { kind: "user" as const, agentId: null };
 const actorAda = { kind: "agent" as const, agentId: "ada" };
+const actorSystem = { kind: "system" as const, agentId: null };
+const actorBo = { kind: "agent" as const, agentId: "bo" };
 
 function ev(
   id: string,
@@ -395,4 +399,180 @@ test("segmentTaskThread groups consecutive activity runs between comments and ac
     ),
   ).toBe("faint");
   expect(activityDotTone(ev("d-title", "title", 1, { to: "X" }))).toBe("faint");
+});
+
+test("a run's events read as the agent that ran it, never as the maker or the last commenter", () => {
+  // Ada made the task and commented last; Bo was assigned it and ran it.
+  const run = {
+    id: "r1",
+    agentId: null,
+    workingAgentId: "bo",
+    status: "failed",
+    sessionId: "s1",
+    startedAt: 1000,
+    finishedAt: 2000,
+  } as TaskRunView;
+  const attribution = { runs: [run], executorAgentId: "bo" };
+
+  // What a host of today writes: the executor itself, on every kind of a run's life.
+  for (const kind of [
+    "run_queued",
+    "run_started",
+    "run_failed",
+    "run_interrupted",
+    "run_completed",
+    "run_nudged",
+  ] as const) {
+    expect(
+      lineActor(
+        { ...ev("e", kind, 1, {}, null, "r1"), actor: actorBo },
+        attribution,
+      ),
+    ).toEqual(actorBo);
+  }
+  // The block a failed run puts on the task is the executor's too.
+  expect(
+    lineActor(
+      {
+        ...ev("blocked", "status", 1, {
+          from: "in_progress",
+          to: "blocked",
+          reason: "run_failed",
+          runId: "r1",
+        }),
+        actor: actorBo,
+      },
+      attribution,
+    ),
+  ).toEqual(actorBo);
+
+  // An entry from before the host named the executor still reads as the run's agent, taken from
+  // the run record: the executor, not the maker.
+  expect(
+    lineActor(
+      { ...ev("old", "run_failed", 1, {}, "quota", "r1"), actor: actorSystem },
+      { runs: [{ ...run, workingAgentId: undefined }], executorAgentId: "bo" },
+    ),
+  ).toEqual(actorBo);
+  // A host that says nothing at all of who works in a run: the task's executor, still not its maker.
+  expect(
+    lineActor(
+      {
+        ...ev("older", "run_failed", 1, {}, "quota", null),
+        actor: actorSystem,
+      },
+      { executorAgentId: "bo" },
+    ),
+  ).toEqual(actorBo);
+
+  // A mentioned agent's run is its own.
+  expect(
+    lineActor(
+      {
+        ...ev("mention", "run_started", 1, {}, null, "r2"),
+        actor: actorSystem,
+      },
+      {
+        runs: [{ id: "r2", agentId: "cy", status: "running" } as TaskRunView],
+        executorAgentId: "bo",
+      },
+    ),
+  ).toEqual({ kind: "agent", agentId: "cy" });
+
+  // What people did stays theirs: a comment, and a status someone moved by hand.
+  expect(
+    lineActor(
+      { ...ev("c", "comment", 1, {}, "hi"), actor: actorAda },
+      attribution,
+    ),
+  ).toEqual(actorAda);
+  expect(
+    lineActor(
+      {
+        ...ev("s", "status", 1, { from: "todo", to: "in_progress" }),
+        actor: actorUser,
+      },
+      attribution,
+    ),
+  ).toEqual(actorUser);
+  // A status the system wrote for another reason is not a run's.
+  expect(
+    lineActor(
+      {
+        ...ev("dep", "status", 1, {
+          from: "in_progress",
+          to: "blocked",
+          reason: "dependency_cancelled",
+        }),
+        actor: actorSystem,
+      },
+      attribution,
+    ),
+  ).toEqual(actorSystem);
+
+  // Maker and executor the same agent: no change.
+  expect(
+    lineActor(
+      { ...ev("same", "run_failed", 1, {}, "quota", "r1"), actor: actorSystem },
+      { runs: [run], executorAgentId: "ada" },
+    ),
+  ).toEqual(actorBo);
+
+  // A task no agent executes: the system's, as written.
+  expect(
+    lineActor(
+      { ...ev("note", "run_failed", 1, {}, "quota", "r1"), actor: actorSystem },
+      {
+        runs: [{ ...run, workingAgentId: null }],
+        executorAgentId: null,
+      },
+    ),
+  ).toEqual(actorSystem);
+});
+
+test("a failed run's chip and block name the agent that ran it", () => {
+  const task = {
+    id: "t1",
+    number: 7,
+    status: "blocked",
+    createdBy: actorAda,
+    assigneeAgentId: "bo",
+    runStatus: "failed",
+    runStartedAt: 1000,
+    updatedAt: 2000,
+  } as unknown as BoardTaskView;
+  const detail = {
+    ...task,
+    runs: [
+      {
+        id: "r1",
+        agentId: null,
+        workingAgentId: "bo",
+        status: "failed",
+        error: "quota",
+      } as TaskRunView,
+    ],
+  } as unknown as BoardTaskDetail;
+
+  expect(failedRunAgentId(task, detail)).toBe("bo");
+  expect(taskRunTag(task, 2000, "Bo")).toMatchObject({ tone: "err" });
+  expect(taskRunTag(task, 2000, "Bo")?.label).toContain("Bo");
+  expect(taskRunTag(task, 2000)?.label).not.toContain("Bo");
+
+  // A run that is queued and never started: nothing failed, so nobody is named.
+  const queued = {
+    ...detail,
+    runs: [{ ...detail.runs[0]!, status: "queued" }],
+  } as unknown as BoardTaskDetail;
+  expect(failedRunAgentId(task, queued)).toBeNull();
+  expect(
+    taskRunTag({ ...task, runStatus: "queued" } as BoardTaskView, 2000),
+  ).toMatchObject({ tone: "wait" });
+
+  // A host that does not say who works in the run: the task's executor.
+  const older = {
+    ...detail,
+    runs: [{ ...detail.runs[0]!, workingAgentId: undefined }],
+  } as unknown as BoardTaskDetail;
+  expect(failedRunAgentId(task, older)).toBe("bo");
 });
