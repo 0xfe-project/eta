@@ -1,7 +1,9 @@
 import type { ViewStyle } from "nsh";
 import { View, windowSize } from "nsh";
+import { choiceKey } from "../../shared/choice-key";
 import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
 import { canHover } from "../../shared/pointer";
+import { createTabSelection, TabParts } from "../../shared/tab-selection";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { control, opacity, radius, space, weight } from "../../shared/tokens";
 import { NextText } from "./text";
@@ -30,11 +32,19 @@ export function SegControl<T extends string | number = string>(props: {
 }) {
   const c = colors();
   const el = () => nextElevation(c());
+  const selection = createTabSelection<T>({
+    value: () => props.value,
+    options: () => props.options,
+    disabled: () => Boolean(props.disabled),
+    onChange: (value) => props.onChange(value),
+  });
 
   return (
-    <View
+    <TabParts.Root
       testID={props.testID}
       role="tablist"
+      value={selection.value()}
+      onValueChange={selection.onValueChange}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={props.disabled ? { disabled: true } : undefined}
       style={{
@@ -52,20 +62,18 @@ export function SegControl<T extends string | number = string>(props: {
       }}
     >
       <Each of={props.options} key={(opt) => String(opt.value)}>
-        {(opt) => {
+        {(opt, index) => {
           const active = () => props.value === opt().value;
-          const itemDisabled = () => Boolean(props.disabled || opt().disabled);
+          const itemDisabled = () => selection.isDisabled(opt());
           return (
-            <View
-              role="tab"
-              accessibilityLabel={opt().label}
-              accessibilityState={{
-                selected: active(),
-                ...(itemDisabled() ? { disabled: true } : {}),
-              }}
-              onPress={() => {
-                if (!itemDisabled()) props.onChange(opt().value);
-              }}
+            <TabParts.Tab
+              testID=""
+              value={choiceKey(opt().value)}
+              order={index()}
+              label={opt().label}
+              disabled={itemDisabled()}
+              focusable={selection.isTabStop(opt().value)}
+              onPress={() => props.onChange(opt().value)}
               hitSlop={
                 windowSize().width < NEXT_PHONE_WIDTH
                   ? (control.touch - control.lg) / 2
@@ -131,10 +139,10 @@ export function SegControl<T extends string | number = string>(props: {
                   {opt().meta}
                 </NextText>
               </If>
-            </View>
+            </TabParts.Tab>
           );
         }}
       </Each>
-    </View>
+    </TabParts.Root>
   );
 }
