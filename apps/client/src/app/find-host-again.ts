@@ -7,7 +7,7 @@ import {
   WELL_KNOWN_HOST_PATH,
 } from "@eta/client-contracts";
 import { uiText } from "../i18n";
-import { findNearbyHosts } from "../services/nearby-hosts";
+import { findNearbyHosts, HOST_ANSWER_MS } from "../services/nearby-hosts";
 import { showToast } from "../shared/toast-store";
 import {
   hostDisplayName,
@@ -15,9 +15,6 @@ import {
   normalizeHostOrigin,
   toHostAddress,
 } from "./saved-hosts";
-
-/** How long the host is given to say its id or answer a relocation challenge. */
-const READ_MS = 3000;
 
 function randomNonceHex(): string {
   const bytes = crypto.getRandomValues(
@@ -28,29 +25,6 @@ function randomNonceHex(): string {
     hex += bytes[i]!.toString(16).padStart(2, "0");
   }
   return hex;
-}
-
-/** The id the host at `origin` says it has (`/.well-known/eta/host`, which needs no token). */
-export async function readHostId(
-  origin: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<string | undefined> {
-  const response = await fetchImpl(
-    new URL(WELL_KNOWN_HOST_PATH, origin).toString(),
-    {
-      method: "GET",
-      credentials: "omit",
-      redirect: "error",
-      signal: AbortSignal.timeout(READ_MS),
-    },
-  );
-  if (!response.ok) return undefined;
-  const body = (await response.json()) as { hostId?: unknown } | null;
-  return body !== null &&
-    typeof body === "object" &&
-    typeof body.hostId === "string"
-    ? body.hostId
-    : undefined;
 }
 
 /**
@@ -90,7 +64,7 @@ export async function findSavedHostAgain(
         method: "GET",
         credentials: "omit",
         redirect: "error",
-        signal: AbortSignal.timeout(READ_MS),
+        signal: AbortSignal.timeout(HOST_ANSWER_MS),
       });
       if (!response.ok) continue;
       const body = (await response.json()) as {
