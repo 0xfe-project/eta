@@ -67,23 +67,38 @@ const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
 const MAX = 24 * HOUR;
 
-const resolvers = {
-  conversation: {
-    taskId: null as string | null,
-    agent: () => ({ id: "a1", name: "Ada" }),
-    task: (ref: string) => ({ id: `t${ref}`, number: Number(ref) || 1 }),
-    subtasks: () => 1,
-  },
-  task: {
-    taskId: "t-self",
-    agent: () => ({ id: "a1", name: "Ada" }),
-    task: (ref: string) => ({ id: `t${ref}`, number: Number(ref) || 1 }),
-    subtasks: () => 1,
-  },
+/**
+ * The board as production answers it: an agent only when it is there, a task only by a whole
+ * number (`board.find` takes an id or `#?\d+`), and the waiting task itself under the name `self`.
+ */
+const board = (subtasks: number) => {
+  const agent = (name: string) =>
+    name === "Ada" || name === "a1" ? { id: "a1", name: "Ada" } : undefined;
+  const byNumber = (ref: string) =>
+    /^\d+$/.test(ref) ? { id: `t${ref}`, number: Number(ref) } : undefined;
+  return {
+    conversation: {
+      taskId: null as string | null,
+      agent,
+      task: byNumber,
+      subtasks: () => subtasks,
+    },
+    task: {
+      taskId: "t-self",
+      agent,
+      task: (ref: string) =>
+        ref === "self" ? { id: "t-self", number: 7 } : byNumber(ref),
+      subtasks: () => subtasks,
+    },
+  };
 };
 
 /** What `wait_external` does with a watch before anything waits on it, for each owner. */
-function validatorAccepts(watch: unknown, owner: "conversation" | "task") {
+function validatorAccepts(
+  watch: unknown,
+  owner: "conversation" | "task",
+  subtasks = 1,
+) {
   if (typeof watch !== "object" || watch === null || Array.isArray(watch))
     return false;
   const raw = watch as Record<string, unknown>;
@@ -96,7 +111,7 @@ function validatorAccepts(watch: unknown, owner: "conversation" | "task") {
   if (raw.mode === "event")
     return validateEventWatch(
       watch,
-      resolvers[owner],
+      board(subtasks)[owner],
       owner === "task"
         ? {}
         : {
@@ -141,6 +156,31 @@ const machine = (extra: Record<string, unknown> = {}) => ({
 const withStates = (states: Record<string, unknown>, extra = {}) =>
   machine({ states, ...extra });
 
+/** A watch script that moves to `done`; the rows below pad it to a size. */
+const SCRIPT =
+  "export default async function check() { return { to: 'done' } }";
+const encoder = new TextEncoder();
+
+/** A script of exactly `bytes` bytes of UTF-8: the module, then a comment padded with `pad`. */
+function scriptOfBytes(bytes: number, pad = "a"): string {
+  const room = bytes - encoder.encode(SCRIPT).byteLength - 3;
+  const script = `${SCRIPT}\n//${pad.repeat(Math.floor(room / encoder.encode(pad).byteLength))}`;
+  const size = encoder.encode(script).byteLength;
+  if (size !== bytes)
+    throw new Error(`a script of ${bytes} bytes came out at ${size}`);
+  return script;
+}
+
+/** 30064 characters that are 90064 bytes of UTF-8: under a character cap, over the byte one. */
+const CJK_SCRIPT = `// ${"\u4E2D".repeat(30_000)}\n${SCRIPT}`;
+
+/** A condition nested `depth` deep. */
+function nested(depth: number): unknown {
+  let node: unknown = { eq: [1, 1] };
+  for (let i = 0; i < depth; i += 1) node = { not: node };
+  return node;
+}
+
 interface Row {
   name: string;
   watch: unknown;
@@ -150,6 +190,8 @@ interface Row {
   stricter?: string;
   /** Only meaningful for one owner. */
   owner?: "conversation" | "task";
+  /** How many subtasks the waiting task has, for a row about that (1 unless it says). */
+  subtasks?: number;
 }
 
 const ROWS: Row[] = [
@@ -250,6 +292,15 @@ const ROWS: Row[] = [
       ready: { wake: true },
     }),
   },
+  {
+    name: "a label of 101 emoji",
+    watch: withStates({
+      pending: { label: "\u{1F600}".repeat(101), on: [{ to: "ready" }] },
+      ready: { wake: true },
+    }),
+    semantic:
+      "a label is at most 200 characters as JavaScript counts them, so 101 emoji (202) is too many",
+  },
   { name: "onTimeout block", watch: machine({ onTimeout: "block" }) },
   { name: "maxProbeFailures", watch: machine({ maxProbeFailures: 20 }) },
   {
@@ -339,12 +390,37 @@ const ROWS: Row[] = [
     watch: machine({ probe: { adapter: "github_pr", repo: "o/r", number: 0 } }),
   },
   {
+    name: "a pull request number that is not whole",
+    watch: machine({
+      probe: { adapter: "github_pr", repo: "o/r", number: 1.5 },
+    }),
+  },
+  {
+    name: "a pull request number beyond a safe integer",
+    watch: machine({
+      probe: { adapter: "github_pr", repo: "o/r", number: 2 ** 53 },
+    }),
+  },
+  {
+    name: "a probe url with an uppercase scheme",
+    watch: machine({ probe: { adapter: "http", url: "HTTPS://example.test" } }),
+  },
+  {
     name: "a probe url that is not http(s)",
     watch: machine({ probe: { adapter: "http", url: "ftp://example.test" } }),
+    semantic: "a probe url must be one a URL parser accepts as http(s)",
   },
   {
     name: "a probe url with no host",
     watch: machine({ probe: { adapter: "http", url: "https://" } }),
+    semantic: "a probe url must be one a URL parser accepts as http(s)",
+  },
+  {
+    name: "a probe url the parser refuses",
+    watch: machine({
+      probe: { adapter: "http", url: "https://example.test:99999/" },
+    }),
+    semantic: "a probe url must be one a URL parser accepts as http(s)",
   },
   {
     name: "a condition with two operators",
@@ -423,6 +499,29 @@ const ROWS: Row[] = [
     }),
   },
   {
+    name: "a condition nested deeper than 16",
+    watch: withStates({
+      pending: { on: [{ when: nested(20), to: "ready" }] },
+      ready: { wake: true },
+    }),
+    semantic: "a condition nests no deeper than 16",
+  },
+  {
+    name: "conditions with more than 512 parts",
+    watch: withStates({
+      pending: {
+        on: [
+          {
+            when: { and: Array.from({ length: 600 }, () => ({ eq: [1, 1] })) },
+            to: "ready",
+          },
+        ],
+      },
+      ready: { wake: true },
+    }),
+    semantic: "a machine's conditions have at most 512 parts in all",
+  },
+  {
     name: "count with three parts",
     watch: withStates({
       pending: {
@@ -457,6 +556,14 @@ const ROWS: Row[] = [
   {
     name: "a handoff over 4000 characters",
     watch: machine({ handoff: "x".repeat(4001) }),
+    semantic:
+      "a handoff is at most 4000 characters, which only the validator counts",
+  },
+  {
+    name: "a handoff of 2001 emoji",
+    watch: machine({ handoff: "\u{1F600}".repeat(2001) }),
+    semantic:
+      "a handoff is at most 4000 characters as JavaScript counts them, so 2001 emoji (4002) is too many",
   },
   { name: "maxProbeFailures of 21", watch: machine({ maxProbeFailures: 21 }) },
   { name: "maxProbeFailures of 0", watch: machine({ maxProbeFailures: 0 }) },
@@ -493,7 +600,7 @@ const ROWS: Row[] = [
   { name: "a watch that is a list", watch: [] },
   { name: "a watch that is null", watch: null },
 
-  // -- declarative: what only the validator can check
+  // -- declarative: what the schema cannot check, and where it is stricter
   {
     name: "`initial` names no state",
     watch: machine({ initial: "nope" }),
@@ -523,8 +630,6 @@ const ROWS: Row[] = [
   {
     name: "`initial` is not a string",
     watch: machine({ initial: 1 }),
-    stricter:
-      "the schema types `initial` as a string, as the validator requires",
   },
   {
     name: "a declarative machine without `mode`",
@@ -534,6 +639,19 @@ const ROWS: Row[] = [
     })(),
     stricter:
       "the union is on `mode`; a machine that leaves it out is still checked, but not advertised",
+  },
+  {
+    name: "an esm watch without `mode`",
+    watch: {
+      script: SCRIPT,
+      initial: "start",
+      states: { start: {}, done: { wake: true } },
+      timeoutMs: 3_600_000,
+    },
+  },
+  {
+    name: "an event watch without `mode`",
+    watch: { condition: { kind: "reply" }, timeoutMs: 3_600_000 },
   },
 
   // -- esm
@@ -610,6 +728,85 @@ const ROWS: Row[] = [
     },
     semantic: "an esm watch must have at least one state with `wake: true`",
   },
+  {
+    name: "an esm script of exactly 65536 bytes",
+    watch: {
+      mode: "esm",
+      script: scriptOfBytes(65_536),
+      initial: "start",
+      states: { start: {}, done: { wake: true } },
+      timeoutMs: 3_600_000,
+    },
+  },
+  {
+    name: "an esm script over 65536 bytes of ASCII",
+    watch: {
+      mode: "esm",
+      script: scriptOfBytes(65_537),
+      initial: "start",
+      states: { start: {}, done: { wake: true } },
+      timeoutMs: 3_600_000,
+    },
+    semantic:
+      "a script takes at most 65536 bytes of UTF-8, which only the validator measures",
+  },
+  {
+    name: "an esm script over 65536 bytes of UTF-8 in fewer characters",
+    watch: {
+      mode: "esm",
+      script: CJK_SCRIPT,
+      initial: "start",
+      states: { start: {}, done: { wake: true } },
+      timeoutMs: 3_600_000,
+    },
+    semantic:
+      "a script takes at most 65536 bytes of UTF-8: 30064 characters are 90064 bytes",
+  },
+  {
+    name: "an esm script that does not parse",
+    watch: {
+      mode: "esm",
+      script: "export default async function check( {",
+      initial: "start",
+      states: { start: {}, done: { wake: true } },
+      timeoutMs: 3_600_000,
+    },
+    semantic: "a script must parse as an ES module",
+  },
+  {
+    name: "an esm watch with vars over 16 KiB",
+    watch: {
+      mode: "esm",
+      script: SCRIPT,
+      initial: "start",
+      states: { start: {}, done: { wake: true } },
+      vars: { blob: "x".repeat(20_000) },
+      timeoutMs: 3_600_000,
+    },
+    semantic: "vars take at most 16 KiB as JSON",
+  },
+  {
+    name: "an esm `initial` that names no state",
+    watch: {
+      mode: "esm",
+      script: SCRIPT,
+      initial: "nope",
+      states: { start: {}, done: { wake: true } },
+      timeoutMs: 3_600_000,
+    },
+    semantic: "`initial` must name one of the states",
+  },
+  {
+    name: "an esm `initial` that is a wake state",
+    watch: {
+      mode: "esm",
+      script: SCRIPT,
+      initial: "done",
+      states: { start: {}, done: { wake: true } },
+      timeoutMs: 3_600_000,
+    },
+    semantic: "`initial` must not be a state with `wake: true`",
+  },
 
   // -- timer
   {
@@ -666,7 +863,6 @@ const ROWS: Row[] = [
     name: "a conversation timer saying what a timeout does",
     watch: { mode: "timer", delaySeconds: 60, onTimeout: "block" },
     owner: "conversation",
-    stricter: "only a task's timer may say what a timeout does",
   },
   {
     name: "a timer whose wakeAt is in the past",
@@ -677,6 +873,17 @@ const ROWS: Row[] = [
     name: "a timer whose wakeAt is not a time",
     watch: { mode: "timer", wakeAt: "soon" },
     semantic: "`wakeAt` must be an epoch-ms number or an ISO-8601 timestamp",
+  },
+  {
+    name: "a timer whose wakeAt is blank",
+    watch: { mode: "timer", wakeAt: "  " },
+    semantic: "`wakeAt` must be an epoch-ms number or an ISO-8601 timestamp",
+  },
+  {
+    name: "a timer whose wakeAt is beyond the owner's cap",
+    watch: { mode: "timer", wakeAt: NOW + 100 * HOUR },
+    semantic:
+      "the owner's own cap: 24 h for a task or a group, 72 h for Captain",
   },
 
   // -- event
@@ -704,6 +911,41 @@ const ROWS: Row[] = [
       condition: { kind: "reply", from: null },
       timeoutMs: 3_600_000,
     },
+  },
+  {
+    name: "a reply event from an agent",
+    watch: {
+      mode: "event",
+      condition: { kind: "reply", from: "Ada" },
+      timeoutMs: 3_600_000,
+    },
+  },
+  {
+    name: "a reply event from an agent that is not there",
+    watch: {
+      mode: "event",
+      condition: { kind: "reply", from: "Nobody" },
+      timeoutMs: 3_600_000,
+    },
+    semantic: '`from` must name an agent that exists, or be "user"',
+  },
+  {
+    name: "a reply event with a since that is not a time",
+    watch: {
+      mode: "event",
+      condition: { kind: "reply", since: "not a time" },
+      timeoutMs: 3_600_000,
+    },
+    semantic: "`since` must be a time (epoch ms or ISO-8601)",
+  },
+  {
+    name: "a reply event with a blank since",
+    watch: {
+      mode: "event",
+      condition: { kind: "reply", since: "" },
+      timeoutMs: 3_600_000,
+    },
+    semantic: "`since` must be a time (epoch ms or ISO-8601)",
   },
   {
     name: "a reply event naming a group",
@@ -746,6 +988,58 @@ const ROWS: Row[] = [
     },
   },
   {
+    name: "a task_status with a blank task",
+    watch: {
+      mode: "event",
+      condition: { kind: "task_status", task: "   ", status: "done" },
+      timeoutMs: 3_600_000,
+    },
+  },
+  {
+    name: "a task_status with a task number that is not whole",
+    watch: {
+      mode: "event",
+      condition: { kind: "task_status", task: 12.5, status: "done" },
+      timeoutMs: 3_600_000,
+    },
+  },
+  {
+    name: "a task_status with a task number beyond a safe integer",
+    watch: {
+      mode: "event",
+      condition: { kind: "task_status", task: 1e300, status: "done" },
+      timeoutMs: 3_600_000,
+    },
+  },
+  {
+    name: "a task_status naming a task that is not there",
+    watch: {
+      mode: "event",
+      condition: { kind: "task_status", task: "t-missing", status: "done" },
+      timeoutMs: 3_600_000,
+    },
+    semantic: "`task` must name a task on the board",
+  },
+  {
+    name: "a task_status naming only a #",
+    watch: {
+      mode: "event",
+      condition: { kind: "task_status", task: "#", status: "done" },
+      timeoutMs: 3_600_000,
+    },
+    semantic: "`task` must name a task on the board",
+  },
+  {
+    name: "a task waiting on its own status",
+    watch: {
+      mode: "event",
+      condition: { kind: "task_status", task: "self", status: "done" },
+      timeoutMs: 3_600_000,
+    },
+    owner: "task",
+    semantic: "a task cannot wait on its own status",
+  },
+  {
     name: "an event condition that is not one",
     watch: { mode: "event", condition: { kind: "nope" }, timeoutMs: 3_600_000 },
   },
@@ -780,6 +1074,17 @@ const ROWS: Row[] = [
       timeoutMs: 3_600_000,
     },
     owner: "task",
+  },
+  {
+    name: "subtasks_done with no subtasks",
+    watch: {
+      mode: "event",
+      condition: { kind: "subtasks_done" },
+      timeoutMs: 3_600_000,
+    },
+    owner: "task",
+    subtasks: 0,
+    semantic: "the waiting task must have subtasks to wait for",
   },
 
   // -- the owner's own defaults
@@ -887,13 +1192,14 @@ describe("the watch wait_external advertises", () => {
     }
   });
 
-  it("says the two rules it cannot check, and where intervalMs belongs", () => {
+  it("says what it cannot check, and where intervalMs belongs", () => {
     const description = String(asRecord(conversationWatchSchema).description);
     expect(description).toContain("`initial` must name one of the states");
     expect(description).toContain(
       "`wake: true` must be reachable from `initial`",
     );
     expect(description).toContain("belongs to a state, not to the watch");
+    expect(description).toContain("What else only the validator can check");
     const properties = asRecord(
       asRecord(variantOf(conversationWatchSchema, "declarative")).properties,
     );
@@ -901,6 +1207,35 @@ describe("the watch wait_external advertises", () => {
     expect(states).toContain("reachable from `initial`");
     const initial = String(asRecord(properties.initial).description);
     expect(initial).toContain("must be one of the names in `states`");
+    expect(String(asRecord(properties.handoff).description)).toContain(
+      "which the validator checks",
+    );
+    const esm = asRecord(
+      asRecord(variantOf(conversationWatchSchema, "esm")).properties,
+    );
+    expect(String(asRecord(esm.script).description)).toContain(
+      "bytes of UTF-8",
+    );
+    expect(String(asRecord(esm.vars).description)).toContain("bytes as JSON");
+  });
+
+  it("advertises no size cap, because only the validator can measure one", () => {
+    // A JSON Schema `maxLength` counts code points; the validators count UTF-16 units (a handoff, a
+    // label) or bytes (a script, vars). A cap written here would let through what they refuse.
+    for (const schema of [conversationWatchSchema, taskWatchSchema]) {
+      const caps: string[] = [];
+      const walk = (node: unknown, at: string): void => {
+        if (Array.isArray(node))
+          return node.forEach((item, i) => walk(item, `${at}[${i}]`));
+        if (typeof node !== "object" || node === null) return;
+        const record = node as Record<string, unknown>;
+        if (record.maxLength !== undefined) caps.push(`${at}.maxLength`);
+        for (const [key, value] of Object.entries(record))
+          walk(value, `${at}.${key}`);
+      };
+      walk(schema, "watch");
+      expect(caps).toEqual([]);
+    }
   });
 
   it("agrees with the validators on every watch in the table", () => {
@@ -911,8 +1246,9 @@ describe("the watch wait_external advertises", () => {
         const schemaOk = (owner === "task" ? task : conversation).Check(
           row.watch,
         );
-        const validatorOk = validatorAccepts(row.watch, owner);
+        const validatorOk = validatorAccepts(row.watch, owner, row.subtasks);
         const where = `${row.name} (${owner})`;
+        const said = `the schema ${schemaOk ? "accepts" : "refuses"} it and the validator ${validatorOk ? "accepts" : "refuses"} it`;
         if (schemaOk && !validatorOk && row.semantic === undefined)
           problems.push(
             `${where}: the schema accepts what the validator refuses`,
@@ -921,10 +1257,11 @@ describe("the watch wait_external advertises", () => {
           problems.push(
             `${where}: the schema refuses what the validator accepts`,
           );
-        if (!schemaOk && validatorOk && row.stricter !== undefined)
-          expect(row.stricter, where).toBeTruthy();
-        if (schemaOk && !validatorOk && row.semantic !== undefined)
-          expect(row.semantic, where).toBeTruthy();
+        // A label must be true of the row it is on, or the table says nothing.
+        if (row.semantic !== undefined && !(schemaOk && !validatorOk))
+          problems.push(`${where}: named a validator-only rule, but ${said}`);
+        if (row.stricter !== undefined && !(!schemaOk && validatorOk))
+          problems.push(`${where}: named a stricter schema, but ${said}`);
       }
     }
     expect(problems).toEqual([]);
@@ -936,8 +1273,8 @@ describe("the watch wait_external advertises", () => {
       expect(names).toContain(mode === "declarative" ? "declarative" : mode);
     expect(
       ROWS.filter((row) => row.semantic !== undefined).length,
-    ).toBeGreaterThanOrEqual(6);
-    expect(ROWS.length).toBeGreaterThanOrEqual(70);
+    ).toBeGreaterThanOrEqual(25);
+    expect(ROWS.length).toBeGreaterThanOrEqual(100);
   });
 });
 

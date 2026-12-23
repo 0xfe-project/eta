@@ -14,6 +14,14 @@
  * - `initial` must name one of the states, and must not itself be a state with `wake: true`.
  * - A state with `wake: true` must be reachable from `initial` through `on`, and every `to` must
  *   name a state; an `esm` watch must have at least one state with `wake: true`.
+ * - The sizes: a script's bytes of UTF-8, a handoff's and a label's characters, `vars` as stored
+ *   JSON. A JSON Schema `maxLength` counts code points, the validators count UTF-16 units or bytes,
+ *   so a cap written here would let through what the validator refuses (a script of CJK comments, a
+ *   handoff of emoji). The caps are in the descriptions instead, and `test/watch-schema.test.ts`
+ *   holds a row for each.
+ * - That a probe `url` is one a URL parser accepts, that a script parses, that the conditions nest
+ *   no deeper and have no more parts than the validator allows, and that an event's `task` and
+ *   `from` name something that exists.
  */
 import type { TSchema } from "typebox";
 import { Type } from "typebox";
@@ -26,9 +34,12 @@ import {
   EVENT_WATCH_KEYS,
 } from "./event";
 import { ESM_MAX_SCRIPT_BYTES, ESM_STATE_KEYS, ESM_WATCH_KEYS } from "./realm";
+import { WATCH_CHECKPOINT_CAP } from "./store";
 import { TIMER_MAX_HANDOFF, TIMER_WATCH_KEYS } from "./timer";
 import {
   WATCH_MACHINE_KEYS,
+  WATCH_MAX_CONDITION_DEPTH,
+  WATCH_MAX_CONDITION_NODES,
   WATCH_MAX_HANDOFF,
   WATCH_MAX_LABEL,
   WATCH_MAX_PERSISTED_TIMEOUT_MS,
@@ -64,9 +75,7 @@ const ref = (name: string): Schema => ({ $ref: `#/$defs/${name}` });
 
 const label: Schema = {
   type: "string",
-  maxLength: WATCH_MAX_LABEL,
-  description:
-    "What this is called in the watch's history and on the wait card",
+  description: `What this is called in the watch's history and on the wait card; at most ${WATCH_MAX_LABEL} characters (an emoji counts as two), which the validator checks`,
 };
 
 const intervalMs: Schema = {
@@ -78,8 +87,7 @@ const intervalMs: Schema = {
 
 const handoff = (max: number): Schema => ({
   type: "string",
-  maxLength: max,
-  description: "What the woken run is told to do next",
+  description: `What the woken run is told to do next; at most ${max} characters (an emoji counts as two), which the validator checks`,
 });
 
 const timeoutMs = (required: boolean): Schema => ({
@@ -243,7 +251,7 @@ const condition = (inItem: boolean): Schema => {
       ),
       oneOperator("not", where),
     ],
-    description: `A condition is exactly one operator: { "<op>": arguments }, op one of ${WATCH_OPERATORS.filter((name) => name !== "count").join(" ")}. An operand is a literal, { "path": "data.summary.fail" }, { "item": path } (inside some, every or count) or { "count": [list, condition?] }.`,
+    description: `A condition is exactly one operator: { "<op>": arguments }, op one of ${WATCH_OPERATORS.filter((name) => name !== "count").join(" ")}. An operand is a literal, { "path": "data.summary.fail" }, { "item": path } (inside some, every or count) or { "count": [list, condition?] }. It nests no deeper than ${WATCH_MAX_CONDITION_DEPTH}, and a machine's conditions have at most ${WATCH_MAX_CONDITION_NODES} parts in all (the validator checks).`,
   };
 };
 
@@ -263,7 +271,8 @@ const probe: Schema = {
         number: {
           type: "integer",
           minimum: 1,
-          description: "The pull request number",
+          maximum: Number.MAX_SAFE_INTEGER,
+          description: "The pull request number: a whole number",
         },
       },
     },
@@ -275,8 +284,9 @@ const probe: Schema = {
         adapter: { const: "http" },
         url: {
           type: "string",
-          pattern: "^https?://[^\\s/?#]+",
-          description: "The http(s) address one GET reads",
+          minLength: 1,
+          description:
+            "The http(s) address one GET reads; it must be one a URL parser accepts (http: or https:), which the validator checks",
         },
       },
     },
@@ -413,8 +423,7 @@ const esmVariant = (options: WatchSchemaOptions): Schema => ({
     script: {
       type: "string",
       pattern: "\\S",
-      maxLength: ESM_MAX_SCRIPT_BYTES,
-      description: `ESM source exporting \`default async function check({ state, vars, now })\`; it may import only "eta:watch" (github.pr, http.get, board). At most ${ESM_MAX_SCRIPT_BYTES} bytes of UTF-8.`,
+      description: `ESM source exporting \`default async function check({ state, vars, now })\`; it may import only "eta:watch" (github.pr, http.get, board). It must parse, and take at most ${ESM_MAX_SCRIPT_BYTES} bytes of UTF-8 (fewer characters when they are not ASCII): the validator checks both.`,
     },
     initial,
     states: states(
@@ -424,8 +433,7 @@ const esmVariant = (options: WatchSchemaOptions): Schema => ({
     vars: {
       type: "object",
       additionalProperties: true,
-      description:
-        "The vars the first check starts with: any plain JSON object, kept across ticks",
+      description: `The vars the first check starts with: any plain JSON object, kept across ticks; at most ${WATCH_CHECKPOINT_CAP} bytes as JSON, which the validator checks`,
     },
     handoff: handoff(WATCH_MAX_HANDOFF),
     timeoutMs: timeoutMs(options.timeoutRequired),
@@ -473,8 +481,11 @@ const eventVariant = (options: WatchSchemaOptions): Schema => ({
           properties: {
             kind: { const: "task_status" },
             task: {
-              type: ["string", "number"],
-              description: 'The task\'s number (12 or "#12") or id',
+              type: ["string", "integer"],
+              pattern: "\\S",
+              maximum: Number.MAX_SAFE_INTEGER,
+              description:
+                'The task\'s number (12 or "#12") or id; it must name a task on the board, and a task cannot wait on its own status (the validator checks)',
             },
             status: { enum: [...EVENT_TASK_STATUSES] },
           },
@@ -524,9 +535,12 @@ function watchSchemaFor(options: WatchSchemaOptions): TSchema {
       '{ mode: "declarative", probe, initial, states, handoff?, timeoutMs?, onTimeout?, maxProbeFailures? }, ' +
       '{ mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, onTimeout?, maxProbeFailures? } or ' +
       '{ mode: "event", condition, handoff?, timeoutMs?, onTimeout? }. ' +
-      "Two rules this schema cannot check: `initial` must name one of the states and must not be a state with " +
+      "The rules this schema cannot check: `initial` must name one of the states and must not be a state with " +
       "`wake: true`; and a state with `wake: true` must be reachable from `initial` through `on` (every `to` " +
       "must name a state; an esm watch must have at least one `wake: true` state). " +
+      `What else only the validator can check: the sizes (a script of at most ${ESM_MAX_SCRIPT_BYTES} bytes of UTF-8, a handoff of ${WATCH_MAX_HANDOFF} characters, a label of ${WATCH_MAX_LABEL}, vars of ${WATCH_CHECKPOINT_CAP} bytes as JSON), ` +
+      `that a probe \`url\` parses as http(s) and a script parses, that the conditions nest no deeper than ${WATCH_MAX_CONDITION_DEPTH} or have more than ${WATCH_MAX_CONDITION_NODES} parts, ` +
+      "and that an event's `task` and `from` name something that exists. " +
       `\`intervalMs\` (at least ${WATCH_MIN_INTERVAL_MS}) belongs to a state, not to the watch.`,
   };
   return Type.Unsafe<WatchInput>(schema as never);

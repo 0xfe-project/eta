@@ -641,6 +641,8 @@ function conversationWaitExternalDescription(): string {
     '- `event`: `{ mode: "event", condition: { kind: "task_status", task, status: "done"|"in_review"|"blocked"|"ended" } | { kind: "reply", from? }, handoff?, timeoutMs? }`.\n\n' +
     "In a machine, `initial` must name one of the states and must not be a state with `wake: true`; and a state with " +
     "`wake: true` must be reachable from `initial` through `on` (every `to` must name a state), or the watch could only time out. " +
+    "The schema cannot check the sizes either (a script of 65536 bytes of UTF-8, a handoff of 4000 characters, a label of 200, `vars` of 16 KiB), " +
+    "that a probe `url` or a script parses, or that an event's `task` and `from` exist: the validator refuses those. " +
     "Send the watch as an object, never as a JSON string."
   );
 }

@@ -1559,9 +1559,10 @@ function waitExternalDescription(): string {
     'and or (lists) and not; an operand is a literal, `{ "path": "data.summary.fail" }` or ' +
     '`{ "count": [list, condition?] }`. Also: `initial`, `handoff` (what you tell yourself to do when ' +
     "woken), `timeoutMs` (required here, at most 24 h), `onTimeout` (`wake` or `block`), `maxProbeFailures`. " +
-    "Two rules the schema cannot check: `initial` must name one of the states and must not be a state with " +
-    "`wake: true`; and a state with `wake: true` must be reachable from `initial` through `on`, every `to` " +
-    "naming a state.\n\n" +
+    "What the schema cannot check, and the validator refuses: `initial` must name one of the states and must not be a state with " +
+    "`wake: true`; a state with `wake: true` must be reachable from `initial` through `on`, every `to` naming a state; " +
+    "a script must parse and take at most 65536 bytes of UTF-8, a handoff at most 4000 characters and a label 200; " +
+    "a probe `url` must be one a URL parser accepts; and an event's `task` and `from` must name something that exists.\n\n" +
     "Example, a PR's CI:\n" +
     '{ "mode": "declarative", "probe": { "adapter": "github_pr", "repo": "o/r", "number": 12 }, ' +
     '"initial": "ci", "states": { "ci": { "label": "CI running", "intervalMs": 60000, "on": [ ' +

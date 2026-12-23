@@ -79,9 +79,9 @@ const DEFAULT_MAX_PROBE_FAILURES = 3;
 export const WATCH_MAX_STATES = 32;
 export const WATCH_MAX_TRANSITIONS = 16;
 /** Condition nodes in the whole machine. */
-const WATCH_MAX_CONDITION_NODES = 512;
+export const WATCH_MAX_CONDITION_NODES = 512;
 /** How deep a condition may nest. */
-const WATCH_MAX_CONDITION_DEPTH = 16;
+export const WATCH_MAX_CONDITION_DEPTH = 16;
 export const WATCH_MAX_LABEL = 200;
 export const WATCH_MAX_HANDOFF = 4000;
 export const WATCH_MAX_PROBE_FAILURES = 20;
