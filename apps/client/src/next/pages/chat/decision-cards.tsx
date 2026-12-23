@@ -40,7 +40,7 @@ import {
   buildQuestionResponse,
   extractProposalFields,
   proposalDisplayTitle,
-  proposalKindKey,
+  proposalKindName,
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
 import { messageTime } from "../../../shared/message-time";
@@ -230,10 +230,7 @@ export function NextProposalCard(props: {
 
   const shadowSet = () => nextShadowFor(c());
 
-  const kindLabel = () => {
-    const key = proposalKindKey(props.operation.kind);
-    return key ? uiText(key) : props.operation.kind.replaceAll("_", " ");
-  };
+  const kindLabel = () => proposalKindName(props.operation.kind);
   const statusPill = () => proposalStatusSpec(props.operation.status, text);
   const fields = () =>
     extractProposalFields(props.operation, (id) => host.agent(id)?.name);

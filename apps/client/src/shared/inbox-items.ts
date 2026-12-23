@@ -13,6 +13,7 @@ import type {
   TaskPullRequestView,
   TaskRunChoices,
 } from "@eta/client-contracts";
+import { uiText } from "../i18n";
 import { draftData, routineDraftData, taskExecutorId } from "./chat-helpers";
 import {
   formatTriggerConfigSummary,
@@ -104,6 +105,9 @@ export interface InboxPullRequestLink {
 
 /** Known localized i18n keys for Captain proposal fields. */
 type ProposalFieldKey =
+  | "agent"
+  | "proposalMemory"
+  | "proposalContent"
   | "proposalDirectory"
   | "proposalMembers"
   | "proposalSteward"
@@ -130,7 +134,10 @@ export interface ProposalFieldRow {
 export type ProposalKindKey =
   | "proposalNewGroup"
   | "proposalNewAgent"
-  | "proposalNewRoutine";
+  | "proposalNewRoutine"
+  | "proposalDeleteAgent"
+  | "proposalDeleteMemory"
+  | "proposalSetPrompt";
 
 const pullPattern = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/g;
 
@@ -599,8 +606,17 @@ export function isTaskWaitingOnCancelled(task: BoardTaskView): boolean {
 export function proposalDisplayTitle(op: CaptainOperationView): string {
   const raw = op.payload.name ?? op.payload.title;
   if (typeof raw === "string" && raw.trim()) return raw.trim();
-  return op.kind.replaceAll("_", " ");
+  return proposalKindName(op.kind);
 }
+
+/** What a proposal asks for, in the user's language where the kind is known. */
+export function proposalKindName(kind: string): string {
+  const key = proposalKindKey(kind);
+  return key ? uiText(key) : kind.replaceAll("_", " ");
+}
+
+/** Whether approving a proposal makes something: the others change or delete what there is. */
+export const proposalCreates = (kind: string) => kind.startsWith("create_");
 
 /** Maps known Captain proposal kinds to their localized i18n key. */
 export function proposalKindKey(kind: string): ProposalKindKey | null {
@@ -611,6 +627,12 @@ export function proposalKindKey(kind: string): ProposalKindKey | null {
       return "proposalNewAgent";
     case "create_routine":
       return "proposalNewRoutine";
+    case "delete_agent":
+      return "proposalDeleteAgent";
+    case "delete_memory":
+      return "proposalDeleteMemory";
+    case "set_prompt":
+      return "proposalSetPrompt";
     default:
       return null;
   }
@@ -685,7 +707,7 @@ function formatProposalTrigger(trigger: RoutineTrigger): string {
 
 /**
  * Extracts structured, human-readable fields for a Captain proposal (`create_group`,
- * `create_agent`, `create_routine`), resolving agent IDs and formatting schedules/triggers.
+ * `create_agent`, `create_routine`, `delete_agent`, `delete_memory`, `set_prompt`), resolving agent IDs and formatting schedules/triggers.
  * Falls back to filtered payload rows for unknown operation kinds.
  */
 export function extractProposalFields(
@@ -763,6 +785,17 @@ export function extractProposalFields(
       pushKnown(rows, "proposalBrief", str("brief"));
       return rows;
     }
+    case "delete_agent":
+      pushKnown(rows, "agent", names([payload.agentId]));
+      return rows;
+    case "delete_memory":
+      pushKnown(rows, "agent", names([payload.agentId]));
+      pushKnown(rows, "proposalMemory", str("memoryId"), true);
+      return rows;
+    case "set_prompt":
+      pushKnown(rows, "agent", names([payload.subjectId]));
+      pushKnown(rows, "proposalContent", str("content"));
+      return rows;
     default: {
       for (const [k, v] of Object.entries(payload)) {
         if (

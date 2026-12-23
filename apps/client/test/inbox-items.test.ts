@@ -897,3 +897,22 @@ test("buildInboxItems propagates taskId on question items and inboxItemSubtitle 
     }),
   ).toBe("Ada · Release Ops");
 });
+
+test("a request to delete an agent names the agent, in the reader's words", () => {
+  const request = {
+    id: "op-d",
+    kind: "delete_agent",
+    actorAgentId: null,
+    status: "pending",
+    requiresApproval: true,
+    payload: { agentId: "neon" },
+    result: null,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+  } satisfies CaptainOperationView;
+  expect(proposalDisplayTitle(request)).toBe("Delete agent");
+  expect(extractProposalFields(request, () => "Neon")).toEqual([
+    { key: "agent", value: "Neon", mono: undefined },
+  ]);
+});

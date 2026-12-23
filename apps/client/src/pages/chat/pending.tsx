@@ -28,6 +28,7 @@ import { CaptainFace } from "../../navigation/captain";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { routineDraftData, routineDraftTitle } from "../../shared/chat-helpers";
+import { proposalKindName } from "../../shared/inbox-items";
 import { routineModeBadgeLabel } from "../../shared/routines/automations";
 import { RoutineEditor } from "../routines/editor";
 import { TaskGlyph, taskNeedsAttention } from "../tasks/status";
@@ -293,7 +294,7 @@ export function Pending(props: {
                   text={String(
                     op().payload.title ??
                       op().payload.name ??
-                      op().kind.replaceAll("_", " "),
+                      proposalKindName(op().kind),
                   )}
                   onPress={() => proposalId.set(op().id)}
                 />
@@ -500,7 +501,7 @@ export function Pending(props: {
                 title={String(
                   item().payload.title ??
                     item().payload.name ??
-                    item().kind.replaceAll("_", " "),
+                    proposalKindName(item().kind),
                 )}
                 detail={uiText("proposalFromCaptain")}
                 agent={host.captain()?.id}

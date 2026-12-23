@@ -46,7 +46,7 @@ import {
   isTaskWaitingOnCancelled,
   latestAttentionRun,
   proposalDisplayTitle,
-  proposalKindKey,
+  proposalKindName,
   recentAttentionRuns,
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
@@ -254,11 +254,7 @@ export function inboxItemSubtitle(
       );
     }
     case "proposal": {
-      const kindKey = proposalKindKey(item.operation.kind);
-      const kindLabel = kindKey
-        ? uiText(kindKey)
-        : item.operation.kind.replaceAll("_", " ");
-      return join(kindLabel, meta?.convName);
+      return join(proposalKindName(item.operation.kind), meta?.convName);
     }
     case "routine":
       return item.routine.unseenFailures
