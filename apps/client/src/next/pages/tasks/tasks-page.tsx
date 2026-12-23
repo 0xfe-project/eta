@@ -407,9 +407,6 @@ export function NextTasksPage(props: {
             >
               {renderTasksHeader()}
               <View
-                onPress={() => {
-                  if (displayOpen()) displayOpen.set(false);
-                }}
                 style={{
                   ...row,
                   ...grow,
@@ -429,9 +426,6 @@ export function NextTasksPage(props: {
         {renderTasksHeader()}
         {/* Workspace: List or Board + Right Task Detail Pane */}
         <View
-          onPress={() => {
-            if (displayOpen()) displayOpen.set(false);
-          }}
           style={{
             ...row,
             ...grow,
