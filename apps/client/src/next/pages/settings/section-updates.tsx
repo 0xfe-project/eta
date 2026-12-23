@@ -9,6 +9,7 @@ import type {
   ClientOffer,
 } from "../../../services/client-update";
 import type { ClientUpdatePlatform } from "../../../shared/client-update-notice";
+import type { HostUpdate } from "../../../shared/host-update";
 import {
   appInfo,
   cleanup,
@@ -48,6 +49,7 @@ import {
   Modal,
   NextMarkdown,
   NextSpinner,
+  NextStatusBanner,
   NextText,
   SegControl,
 } from "../../ui";
@@ -155,6 +157,48 @@ function HostBusyList(props: {
   );
 }
 
+/** One press has Windows run the Host from now on. */
+function RunInBackground(props: { update: HostUpdate }) {
+  const { connected, runInBackground, switching, switchError, switchStops } =
+    props.update;
+  const stops = () => switchStops().length > 0;
+  return (
+    <View
+      testID="next-updates-background"
+      style={{ gap: space[8], paddingTop: space[4] }}
+    >
+      <NextText variant="small" tone="mutedInk">
+        {uiText(
+          switching() ? "updateBackgroundSwitching" : "updateBackgroundDetail",
+        )}
+      </NextText>
+      <HostBusyList
+        work={switchStops()}
+        label={uiText("updateBackgroundStops")}
+      />
+      <View style={row}>
+        <SetButton
+          testID="next-updates-background-btn"
+          label={uiText(
+            stops() ? "updateBackgroundForce" : "updateBackgroundRun",
+          )}
+          tone="primary"
+          disabled={!connected() && !switching()}
+          busy={switching()}
+          onPress={() => void runInBackground(stops())}
+        />
+      </View>
+      <If when={switchError()}>
+        {(error) => (
+          <NextText variant="small" tone="red">
+            {uiText("updateBackgroundFailed", { error: error() })}
+          </NextText>
+        )}
+      </If>
+    </View>
+  );
+}
+
 function mapResultTone(
   tone: ReturnType<typeof resultTone>,
 ): "green" | "warning" | "red" | "muted" {
@@ -225,6 +269,7 @@ export function UpdatesSection(props: UpdatesSectionProps) {
     version,
     offer,
     canUpdate,
+    canRunInBackground,
     token,
     source,
     refresh,
@@ -968,11 +1013,24 @@ export function UpdatesSection(props: UpdatesSectionProps) {
                 paddingVertical: space[12],
               }}
             >
-              <SetStatusBanner
-                testID="next-updates-host-blocked-banner"
-                tone="warning"
-                text={uiText(blockedExplanation[blocked()])}
-              />
+              <If
+                when={canRunInBackground()}
+                else={
+                  <SetStatusBanner
+                    testID="next-updates-host-blocked-banner"
+                    tone="warning"
+                    text={uiText(blockedExplanation[blocked()])}
+                  />
+                }
+              >
+                <NextStatusBanner
+                  testID="next-updates-host-blocked-banner"
+                  tone="warning"
+                  message={uiText("updateNeedsBackground")}
+                >
+                  <RunInBackground update={update} />
+                </NextStatusBanner>
+              </If>
             </View>
           )}
         </If>
