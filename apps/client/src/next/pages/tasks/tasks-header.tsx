@@ -5,7 +5,7 @@ import type {
   TaskGroupBy,
   TaskViewMode,
 } from "../../../shared/task-facts";
-import { View, windowSize } from "nsh";
+import { signal, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
@@ -40,7 +40,12 @@ import {
 } from "../../ui";
 
 const headerHeight = 44;
-const searchWidth = 152;
+const searchWidth = 184;
+const searchMinWidth = 72;
+/** Below this the status tabs go on a line of their own, as on a phone. */
+const oneLineMinWidth = 940;
+/** Below this there is no room for the agent filter either. */
+const agentFilterMinWidth = 600;
 const popoverWidth = 256;
 // design-value: concept v73 .ln-search / .ln-display-btn height is 26px
 const compactControlHeight = 26;
@@ -377,10 +382,14 @@ export function NextTasksHeader(props: {
     </View>
   );
 
+  const width = signal(Number.POSITIVE_INFINITY);
+  const tabsBelow = () => isPhone() || width() < oneLineMinWidth;
+
   return (
     <View
       testID="next-tasks-header"
       desktop={{ windowDrag: true }}
+      onLayout={({ bounds }) => width.set(bounds.size.width)}
       style={{
         backgroundColor: nextElevation(c()).recessed,
         flexShrink: 0,
@@ -425,7 +434,7 @@ export function NextTasksHeader(props: {
             }}
           />
 
-          <If when={!isPhone() && props.view === "list"}>
+          <If when={!tabsBelow() && props.view === "list"}>
             <View
               testID="next-tasks-status-tabs"
               style={{ ...row, gap: space[2] }}
@@ -476,8 +485,14 @@ export function NextTasksHeader(props: {
         </View>
 
         {/* Right: Avatar filter + Search + Display Options popover + New button */}
-        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
-          <If when={!isPhone() && executors().length > 0}>
+        <View style={{ ...row, gap: space[8], flexShrink: 1 }}>
+          <If
+            when={
+              !isPhone() &&
+              width() >= agentFilterMinWidth &&
+              executors().length > 0
+            }
+          >
             <View
               testID="next-tasks-avatar-filter"
               style={{ ...row, gap: space[2] }}
@@ -560,6 +575,8 @@ export function NextTasksHeader(props: {
                 gap: space[4],
                 height: compactControlHeight,
                 width: searchWidth,
+                minWidth: searchMinWidth,
+                flexShrink: 1,
                 paddingHorizontal: space[8],
                 borderRadius: radius.lg,
                 backgroundColor: nextElevation(c()).card,
@@ -706,14 +723,14 @@ export function NextTasksHeader(props: {
         </View>
       </View>
 
-      <If when={isPhone() && props.view === "list"}>
+      <If when={tabsBelow() && props.view === "list"}>
         <View
           testID="next-tasks-status-tabs"
           style={{
             ...row,
             flexWrap: "wrap",
             gap: space[4],
-            paddingHorizontal: space[12],
+            paddingHorizontal: isPhone() ? space[12] : space[16],
             paddingBottom: space[8],
           }}
         >
