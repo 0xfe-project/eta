@@ -92,15 +92,11 @@ export function routineHasFailure(routine: RoutineSummary): boolean {
   return latest?.status === "failed";
 }
 
-/** Whether a routine is currently executing (either locally dispatched or active on host). */
+/** Whether a routine has a run going on the host. */
 export function routineIsRunning(
-  routine: Pick<RoutineSummary, "id" | "runs">,
-  localRunningIds?: Readonly<Record<string, boolean>>,
+  routine: Pick<RoutineSummary, "runs">,
 ): boolean {
-  return Boolean(
-    localRunningIds?.[routine.id] ||
-      routine.runs.some((run) => run.status === "running"),
-  );
+  return routine.runs.some((run) => run.status === "running");
 }
 
 /** Whether an enabled routine's event trigger is currently in an error state. */

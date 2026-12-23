@@ -62,7 +62,8 @@ export type SubmitOptions<TVariables, TKey extends PropertyKey> = {
   | { lock: "each"; key: (vars: TVariables) => TKey }
 );
 
-function thrownBy(problem: unknown): unknown {
+/** The object `host.call` threw, from inside the tRPC error around it. */
+export function thrownBy(problem: unknown): unknown {
   return problem instanceof TRPCClientError && problem.cause
     ? problem.cause
     : problem;

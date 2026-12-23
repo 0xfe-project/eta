@@ -318,9 +318,6 @@ test("status, running, trigger error, and schedule summary helpers work as expec
   });
   expect(routineIsRunning(runningRoutine)).toBe(true);
   expect(
-    routineIsRunning(baseRoutine({ id: "r-local" }), { "r-local": true }),
-  ).toBe(true);
-  expect(
     routineTriggerHasError(
       baseRoutine({
         trigger: {
