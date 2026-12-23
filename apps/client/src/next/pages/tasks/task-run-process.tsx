@@ -4,7 +4,6 @@ import type {
   TaskRunView,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal, View } from "nsh";
-import { sessionsApi } from "../../../api/domains/sessions";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
@@ -14,6 +13,7 @@ import {
   BG_TASK_STATUS_KEYS,
   formatBackgroundElapsed,
 } from "../../../shared/process-helpers";
+import { useStopBackgroundTask } from "../../../shared/session-actions";
 import {
   activeTaskRun,
   latestExecutorRun,
@@ -238,7 +238,6 @@ export function NextTaskBackgroundList(props: {
 }) {
   const host = useHost();
   const c = colors();
-  const stoppingBg = signal<Record<string, boolean>>({});
   const bgNow = signal(Date.now());
 
   follow(() => `tasks.${props.task.id}`);
@@ -256,6 +255,7 @@ export function NextTaskBackgroundList(props: {
   };
 
   followSession(() => bgSessionId() ?? undefined);
+  const stops = useStopBackgroundTask(() => bgSessionId() ?? undefined);
 
   const backgroundTasks = (): BackgroundTaskView[] => {
     const sid = bgSessionId();
@@ -278,25 +278,6 @@ export function NextTaskBackgroundList(props: {
     const timer = setInterval(() => bgNow.set(Date.now()), 1000);
     cleanup(() => clearInterval(timer));
   });
-
-  const stop = useSubmit(sessionsApi.mutations.stopTask, {
-    errorPolicy: "banner",
-    lock: "open",
-  });
-
-  async function stopBackground(bg: BackgroundTaskView) {
-    const sid = bgSessionId();
-    if (!sid || stoppingBg()[bg.id]) return;
-    stoppingBg.update((all) => ({ ...all, [bg.id]: true }));
-    let stopped = false;
-    await stop.run(
-      { session: sid, taskId: bg.id },
-      { onSuccess: (result) => (stopped = result.stopped) },
-    );
-    if (!stopped) {
-      stoppingBg.update((all) => ({ ...all, [bg.id]: false }));
-    }
-  }
 
   return (
     <If when={backgroundTasks().length > 0}>
@@ -341,9 +322,9 @@ export function NextTaskBackgroundList(props: {
                   role="button"
                   accessibilityLabel={`${uiText("stopBackgroundTask")} · ${bg().name}`}
                   accessibilityState={{
-                    disabled: stoppingBg()[bg().id] === true,
+                    disabled: stops.asked(bg().id),
                   }}
-                  onPress={() => void stopBackground(bg())}
+                  onPress={() => stops.stop(bg().id)}
                   hoverStyle={{ backgroundColor: c().redFill }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
@@ -353,8 +334,8 @@ export function NextTaskBackgroundList(props: {
                     borderWidth: border.hair,
                     borderColor: c().border,
                     justifyContent: "center",
-                    opacity: stoppingBg()[bg().id] ? opacity.disabled : 1,
-                    cursor: stoppingBg()[bg().id] ? "default" : "pointer",
+                    opacity: stops.asked(bg().id) ? opacity.disabled : 1,
+                    cursor: stops.asked(bg().id) ? "default" : "pointer",
                   }}
                 >
                   <NextText
@@ -364,7 +345,7 @@ export function NextTaskBackgroundList(props: {
                     mono
                   >
                     {uiText(
-                      stoppingBg()[bg().id] ? "stopping" : "stopBackgroundTask",
+                      stops.asked(bg().id) ? "stopping" : "stopBackgroundTask",
                     )}
                   </NextText>
                 </View>

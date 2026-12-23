@@ -59,6 +59,10 @@ export const tasksApi = {
 
     create: mutationOf((trpc) => trpc.tasks.create),
 
+    confirmDraft: mutationOf((trpc) => trpc.tasks.confirmDraft),
+
+    discardDraft: mutationOf((trpc) => trpc.tasks.discardDraft),
+
     comment: mutationOf((trpc) => trpc.tasks.comment),
 
     /** `update` for a change that shows only once the host has it. */

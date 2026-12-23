@@ -1,7 +1,6 @@
 import type {
   AgentView,
   ArtifactView,
-  CaptainResults,
   PluginBundledAgentView,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
@@ -34,6 +33,8 @@ import {
   View,
   windowSize,
 } from "nsh";
+import { captainApi } from "../api/domains/captain";
+import { useSubmit } from "../api/use-submit";
 import {
   iconVariantPreference,
   setActiveIconVariant,
@@ -139,6 +140,10 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const captain = signal("");
   const captainProblem = signal<unknown>(undefined);
   let openingCaptain = false;
+  const direct = useSubmit(captainApi.mutations.direct, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   let captainOrigin: string | undefined;
   const previous: string[] = [];
   const newGroup = signal(false);
@@ -254,24 +259,21 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     );
   }
 
-  async function openCaptain() {
+  function openCaptain() {
     if (openingCaptain || captain() || !host.can("captain.direct")) return;
     openingCaptain = true;
     captainProblem.set(undefined);
-    try {
-      const result = await host.call<CaptainResults["direct"]>(
-        "captain",
-        "direct",
-        {},
-      );
-      if (result?.conversationId) {
-        captain.set(result.conversationId);
-      }
-    } catch (problem) {
-      captainProblem.set(problem ?? new Error("failed"));
-    } finally {
-      openingCaptain = false;
-    }
+    void direct.run(
+      {},
+      {
+        onSuccess: (result) => {
+          if (result?.conversationId) captain.set(result.conversationId);
+        },
+        onError: (problem) =>
+          captainProblem.set(problem ?? new Error("failed")),
+        onSettled: () => (openingCaptain = false),
+      },
+    );
   }
 
   const resolvedCaptainId = () =>
@@ -322,7 +324,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       !captain()
     ) {
       untracked(() => {
-        void openCaptain();
+        openCaptain();
       });
     }
   });
@@ -688,7 +690,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       captainProblem={
         workspacePage() === "captain" ? captainProblem() : undefined
       }
-      onRetryCaptain={() => void openCaptain()}
+      onRetryCaptain={() => openCaptain()}
       onDockedTaskChange={dockedTask.set}
       onNavigateCaptain={() => {
         phoneChatOpen.set(true);

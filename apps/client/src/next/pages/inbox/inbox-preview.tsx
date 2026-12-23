@@ -2,11 +2,10 @@ import type {
   ArtifactView,
   InboxResponse,
   MessageView,
-  RoutineResults,
   RunView,
   TaskPullRequestState,
   TaskPullRequestView,
-  TaskResults,
+  TaskRunChoices,
   TimelineSection,
 } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
@@ -17,7 +16,9 @@ import type {
 import { draftStatus } from "@eta/client-contracts";
 import { Clipboard, effect, keymap, openUrl, signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { routinesApi } from "../../../api/domains/routines";
 import { tasksApi } from "../../../api/domains/tasks";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
@@ -28,6 +29,13 @@ import {
   routineDraftTitle,
   taskStatusLabel,
 } from "../../../shared/chat-helpers";
+import {
+  draftAsDrafted,
+  useAnswerQuestion,
+  useOperationDecision,
+  useRoutineDraftSubmits,
+  useTaskDraftSubmits,
+} from "../../../shared/decision-submits";
 import {
   buildQuestionResponse,
   extractProposalFields,
@@ -1279,7 +1287,25 @@ export function NextInboxPreview(props: {
 
   const selectedOptions = signal<string[]>([]);
   const replyText = signal("");
-  const busyAction = signal("");
+  const lock = createSubmitLock();
+  const answer = useAnswerQuestion(lock);
+  const proposal = useOperationDecision(lock);
+  const taskDraft = useTaskDraftSubmits(lock);
+  const routineDraft = useRoutineDraftSubmits(lock);
+  const markDone = useSubmit(tasksApi.mutations.update, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const rerun = useSubmit(tasksApi.mutations.rerun, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const seen = useSubmit(routinesApi.mutations.seen, {
+    errorPolicy: "banner",
+    lock,
+  });
+  /** Marking done is asking the host what the move stops, or the user whether to go on. */
+  const checkingDone = signal(false);
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
   >(undefined);
@@ -1293,7 +1319,7 @@ export function NextInboxPreview(props: {
   const canShare = useShareAvailable();
   let shareTaskDockRef: ViewRef | undefined;
 
-  const busy = () => !!busyAction();
+  const busy = () => lock.pending();
 
   effect(() => {
     props.onModalOpenChange?.(editingDraft() || Boolean(previewArtifact()));
@@ -1385,30 +1411,32 @@ export function NextInboxPreview(props: {
     isTaskWaitingOnCancelled(props.item.task);
 
   // Actions
-  async function answerQuestion(response: InboxResponse, actionKey: string) {
+  async function answerQuestion(response: InboxResponse) {
     if (props.item.variant !== "question" || busy()) return;
-    const id = props.item.interaction.id;
-    busyAction.set(actionKey);
-    const res = await host.action(() =>
-      host.call("inbox", "answer", { id, response }),
+    await answer.run(
+      { id: props.item.interaction.id, response },
+      {
+        onSuccess: () => {
+          replyText.set("");
+          selectedOptions.set([]);
+        },
+      },
     );
-    if (res !== undefined) {
-      replyText.set("");
-      selectedOptions.set([]);
-    }
-    busyAction.set("");
   }
 
   async function submitQuestion() {
     const response = buildQuestionResponse(selectedOptions(), replyText());
     if (!response) return;
-    await answerQuestion(response, "answer");
+    await answerQuestion(response);
   }
 
   async function requestMarkTaskDone() {
-    if (props.item.variant !== "review" || busy()) return;
+    if (props.item.variant !== "review") return;
     const task = props.item.task;
-    busyAction.set("done-check");
+    const release = lock.acquire();
+    if (!release) return;
+    checkingDone.set(true);
+    let choices: TaskRunChoices;
     try {
       const res = await confirmNextTaskMove({
         host,
@@ -1420,19 +1448,12 @@ export function NextInboxPreview(props: {
         submitTestID: "next-inbox-done-confirm-submit",
       });
       if (!res.confirmed) return;
-      busyAction.set("done");
-      await host.action(() =>
-        host.optimistic(task.id, { status: "done" }, () =>
-          host.call("tasks", "update", {
-            taskId: task.id,
-            status: "done",
-            ...res.choices,
-          }),
-        ),
-      );
+      choices = res.choices;
     } finally {
-      busyAction.set("");
+      checkingDone.set(false);
+      release();
     }
+    await markDone.run({ taskId: task.id, status: "done", ...choices });
   }
 
   async function requestRerunBlockedTask() {
@@ -1445,97 +1466,37 @@ export function NextInboxPreview(props: {
       submitTestID: "next-inbox-rerun-confirm-submit",
     });
     if (!ok) return;
-    busyAction.set("rerun");
-    await host.action(() => host.call("tasks", "rerun", { taskId: task.id }));
-    busyAction.set("");
+    await rerun.run({ taskId: task.id });
   }
 
   async function decideProposal(decision: "approve" | "reject") {
-    if (props.item.variant !== "proposal" || busy()) return;
-    const operationId = props.item.operation.id;
-    busyAction.set(decision);
-    await host.action(() =>
-      host.call("captain", "decideOperation", { operationId, decision }),
-    );
-    busyAction.set("");
+    if (props.item.variant !== "proposal") return;
+    await proposal.run({ operationId: props.item.operation.id, decision });
   }
 
   async function confirmDraft() {
-    if (props.item.variant !== "draft" || busy()) return;
-    const msg = props.item.message;
-    const data = draftData(msg);
-    busyAction.set("confirm-draft");
-    try {
-      await host.action(() =>
-        host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
-          conversationId: msg.conversationId,
-          messageId: msg.id,
-          edits: {
-            title: draftTitle(msg),
-            description: data.description ?? "",
-            status: draftStatus(data),
-          },
-        }),
-      );
-    } finally {
-      busyAction.set("");
-    }
+    if (props.item.variant !== "draft") return;
+    await taskDraft.confirm.run(draftAsDrafted(props.item.message));
   }
 
   async function discardDraft() {
-    if (props.item.variant !== "draft" || busy()) return;
+    if (props.item.variant !== "draft") return;
     const msg = props.item.message;
-    busyAction.set("discard-draft");
-    try {
-      await host.action(() =>
-        host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
-          conversationId: msg.conversationId,
-          messageId: msg.id,
-        }),
-      );
-    } finally {
-      busyAction.set("");
-    }
+    await taskDraft.discard.run({
+      conversationId: msg.conversationId,
+      messageId: msg.id,
+    });
   }
 
-  async function confirmRoutineDraft() {
-    if (props.item.variant !== "routine_draft" || busy()) return;
-    const msg = props.item.message;
-    busyAction.set("confirm-routine-draft");
-    try {
-      await host.action(() =>
-        host.call<RoutineResults["confirmDraft"]>("routines", "confirmDraft", {
-          conversationId: msg.conversationId,
-          messageId: msg.id,
-        }),
-      );
-    } finally {
-      busyAction.set("");
-    }
-  }
-
-  async function discardRoutineDraft() {
-    if (props.item.variant !== "routine_draft" || busy()) return;
-    const msg = props.item.message;
-    busyAction.set("discard-routine-draft");
-    try {
-      await host.action(() =>
-        host.call<RoutineResults["discardDraft"]>("routines", "discardDraft", {
-          conversationId: msg.conversationId,
-          messageId: msg.id,
-        }),
-      );
-    } finally {
-      busyAction.set("");
-    }
+  async function decideRoutineDraft(submit: typeof routineDraft.discard) {
+    if (props.item.variant !== "routine_draft") return;
+    const { conversationId, id } = props.item.message;
+    await submit.run({ conversationId, messageId: id });
   }
 
   async function markRoutineSeen() {
-    if (props.item.variant !== "routine" || busy()) return;
-    const routineId = props.item.routine.id;
-    busyAction.set("seen");
-    await host.action(() => host.call("routines", "seen", { routineId }));
-    busyAction.set("");
+    if (props.item.variant !== "routine") return;
+    await seen.run({ routineId: props.item.routine.id });
   }
 
   const canSubmitQuestion = () =>
@@ -1560,7 +1521,7 @@ export function NextInboxPreview(props: {
         await confirmDraft();
         return;
       case "routine_draft":
-        await confirmRoutineDraft();
+        await decideRoutineDraft(routineDraft.confirm);
         return;
       case "routine":
         if (!routineReady()) return;
@@ -2203,9 +2164,9 @@ export function NextInboxPreview(props: {
                   accessibilityLabel={uiText("skip")}
                   accessibilityState={{
                     disabled: busy(),
-                    busy: busyAction() === "skip",
+                    busy: answer.busy() === "skip",
                   }}
-                  onPress={() => void answerQuestion({ kind: "none" }, "skip")}
+                  onPress={() => void answerQuestion({ kind: "none" })}
                   hoverStyle={
                     busy()
                       ? undefined
@@ -2238,7 +2199,7 @@ export function NextInboxPreview(props: {
                   accessibilityLabel={text("nextSubmitAnswer")}
                   accessibilityState={{
                     disabled: !canSubmitQuestion(),
-                    busy: busyAction() === "answer",
+                    busy: answer.busy() === "answer",
                   }}
                   onPress={() => {
                     if (canSubmitQuestion()) void submitQuestion();
@@ -2280,8 +2241,7 @@ export function NextInboxPreview(props: {
                   focusable
                   accessibilityState={{
                     disabled: busy(),
-                    busy:
-                      busyAction() === "done" || busyAction() === "done-check",
+                    busy: checkingDone() || markDone.pending(),
                   }}
                   onPress={() => void requestMarkTaskDone()}
                   hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
@@ -2426,7 +2386,7 @@ export function NextInboxPreview(props: {
                       focusable
                       accessibilityState={{
                         disabled: busy(),
-                        busy: busyAction() === "rerun",
+                        busy: rerun.pending(),
                       }}
                       onPress={() => void requestRerunBlockedTask()}
                       hoverStyle={
@@ -2600,7 +2560,7 @@ export function NextInboxPreview(props: {
                   focusable
                   accessibilityState={{
                     disabled: busy(),
-                    busy: busyAction() === "confirm-draft",
+                    busy: taskDraft.confirm.pending(),
                   }}
                   onPress={() => void confirmDraft()}
                   hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
@@ -2614,14 +2574,14 @@ export function NextInboxPreview(props: {
                     backgroundColor: c().button,
                     boxShadow: [...shadowSet().primary],
                     opacity:
-                      busy() && busyAction() !== "confirm-draft"
+                      busy() && !taskDraft.confirm.pending()
                         ? opacity.disabled
                         : 1,
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
                   <If
-                    when={busyAction() === "confirm-draft"}
+                    when={taskDraft.confirm.pending()}
                     else={<KubaiIcon name="check" sm tone="buttonInk" />}
                   >
                     <NextSpinner
@@ -2675,7 +2635,7 @@ export function NextInboxPreview(props: {
                   focusable
                   accessibilityState={{
                     disabled: busy(),
-                    busy: busyAction() === "discard-draft",
+                    busy: taskDraft.discard.pending(),
                   }}
                   onPress={() => void discardDraft()}
                   hoverStyle={
@@ -2689,13 +2649,13 @@ export function NextInboxPreview(props: {
                     paddingHorizontal: space[12],
                     borderRadius: radius.md,
                     opacity:
-                      busy() && busyAction() !== "discard-draft"
+                      busy() && !taskDraft.discard.pending()
                         ? opacity.disabled
                         : 1,
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <If when={busyAction() === "discard-draft"}>
+                  <If when={taskDraft.discard.pending()}>
                     <NextSpinner
                       tone="red"
                       testID="next-inbox-draft-discard-spinner"
@@ -2717,9 +2677,9 @@ export function NextInboxPreview(props: {
                   focusable
                   accessibilityState={{
                     disabled: busy(),
-                    busy: busyAction() === "confirm-routine-draft",
+                    busy: routineDraft.confirm.pending(),
                   }}
-                  onPress={() => void confirmRoutineDraft()}
+                  onPress={() => void decideRoutineDraft(routineDraft.confirm)}
                   hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
@@ -2731,14 +2691,14 @@ export function NextInboxPreview(props: {
                     backgroundColor: c().button,
                     boxShadow: [...shadowSet().primary],
                     opacity:
-                      busy() && busyAction() !== "confirm-routine-draft"
+                      busy() && !routineDraft.confirm.pending()
                         ? opacity.disabled
                         : 1,
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
                   <If
-                    when={busyAction() === "confirm-routine-draft"}
+                    when={routineDraft.confirm.pending()}
                     else={<KubaiIcon name="check" sm tone="buttonInk" />}
                   >
                     <NextSpinner
@@ -2792,9 +2752,9 @@ export function NextInboxPreview(props: {
                   focusable
                   accessibilityState={{
                     disabled: busy(),
-                    busy: busyAction() === "discard-routine-draft",
+                    busy: routineDraft.discard.pending(),
                   }}
-                  onPress={() => void discardRoutineDraft()}
+                  onPress={() => void decideRoutineDraft(routineDraft.discard)}
                   hoverStyle={
                     busy() ? undefined : { backgroundColor: c().redFill }
                   }
@@ -2806,13 +2766,13 @@ export function NextInboxPreview(props: {
                     paddingHorizontal: space[12],
                     borderRadius: radius.md,
                     opacity:
-                      busy() && busyAction() !== "discard-routine-draft"
+                      busy() && !routineDraft.discard.pending()
                         ? opacity.disabled
                         : 1,
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <If when={busyAction() === "discard-routine-draft"}>
+                  <If when={routineDraft.discard.pending()}>
                     <NextSpinner
                       tone="red"
                       testID="next-inbox-routine-draft-discard-spinner"
@@ -2834,7 +2794,7 @@ export function NextInboxPreview(props: {
                   focusable
                   accessibilityState={{
                     disabled: busy(),
-                    busy: busyAction() === "approve",
+                    busy: proposal.busy() === "approve",
                   }}
                   onPress={() => void decideProposal("approve")}
                   hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
@@ -2867,7 +2827,7 @@ export function NextInboxPreview(props: {
                   focusable
                   accessibilityState={{
                     disabled: busy(),
-                    busy: busyAction() === "reject",
+                    busy: proposal.busy() === "reject",
                   }}
                   onPress={() => void decideProposal("reject")}
                   hoverStyle={
@@ -2899,7 +2859,7 @@ export function NextInboxPreview(props: {
                   focusable
                   accessibilityState={{
                     disabled: busy(),
-                    busy: busyAction() === "seen",
+                    busy: seen.pending(),
                   }}
                   onPress={() => void markRoutineSeen()}
                   hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
