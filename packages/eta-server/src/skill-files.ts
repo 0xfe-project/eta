@@ -47,6 +47,9 @@ function fail(code: string, path: string): never {
   throw new Error(`skill_files:${code}: ${path}`);
 }
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code;
+/** Hidden entries and package directories are tooling, never skills or skill content. */
+const skipsEntry = (name: string) =>
+  name.startsWith(".") || name === "node_modules";
 const identity = (s: Stats) => [s.dev, s.ino, s.birthtimeMs, s.mode];
 const stamp = (s: Stats) => [...identity(s), s.size, s.mtimeMs, s.ctimeMs];
 const digest = (value: string | Buffer) =>
@@ -427,6 +430,7 @@ export class SkillFiles {
     const entries: SkillFileEntry[] = [];
     let index = 0;
     for await (const entry of await opendir(path)) {
+      if (skipsEntry(entry.name)) continue;
       if (index++ < offset) {
         // Offsets refer to raw entries, including aliases omitted on an earlier page.
         if (priorLinks && entry.isSymbolicLink()) {
