@@ -39,7 +39,7 @@ const groupHeadHeight = 30;
 const taskRowHeight = 38;
 const idColWidth = 40;
 const ownerColWidth = 76;
-const timeColWidth = 40;
+const timeColWidth = 56;
 // design-value: concept v73 group add icon-btn is 22px
 const smallIconBtnSize = 22;
 // How far a subtask's row sits in under its parent's group.

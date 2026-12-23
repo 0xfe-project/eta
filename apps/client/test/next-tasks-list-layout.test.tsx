@@ -28,3 +28,11 @@ test("in a wide window the status tabs share the header's line", async () => {
   const lastTab = app.layout("id:next-tasks-tab-blocked")!;
   expect(lastTab.y).toBeLessThan(create.y + create.height);
 });
+
+test("a task that just moved shows its time on one line", async () => {
+  const app = await start(1440);
+  await app.waitFor("text:Just now");
+  expect(app.layout("text:Just now")!.height).toBe(
+    app.layout("text:#7")!.height,
+  );
+});
