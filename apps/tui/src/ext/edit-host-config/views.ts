@@ -1,10 +1,10 @@
 import type { LayerHandle, ShellContext } from "../../extensions/types";
 import type { HostFile } from "./host-file";
 import { matchesKey } from "@earendil-works/pi-tui";
+import { anyKeyLayer } from "../../ui/components/any-key-layer";
 import { LayerView } from "../../ui/components/layer-view";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
-import { anyKeyLayer } from "../kit/any-key-layer";
 import { HOST_FILES, isHostFile } from "./host-file";
 import { editHostConfigMessages } from "./messages";
 

@@ -74,6 +74,19 @@ describe("saveState", () => {
     expect(await loadState(file)).toEqual(state);
   });
 
+  it("keeps the tabs viewed last, dropping what is not a tab", async () => {
+    const file = join(await tempDir(), "s.json");
+    const recent = [{ kind: "chat", id: "c2" }];
+    const state = { tabs: [], activeTab: undefined, recent };
+    expect(await saveState(file, state)).toBeUndefined();
+    expect((await loadState(file)).recent).toEqual(recent);
+    await writeFile(
+      file,
+      JSON.stringify({ tabs: [], recent: [3, { kind: "chat" }, ...recent] }),
+    );
+    expect((await loadState(file)).recent).toEqual(recent);
+  });
+
   it("reports an IO failure instead of throwing", async () => {
     const dir = await tempDir();
     await writeFile(join(dir, "blocker"), "");

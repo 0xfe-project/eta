@@ -4,6 +4,7 @@
  * edits none.
  */
 import type { Component, TUI } from "@earendil-works/pi-tui";
+import type { DraftStore } from "../config/drafts";
 import type {
   ActionName,
   ConfigProblem,
@@ -15,6 +16,7 @@ import type {
 } from "../config/types";
 import type { ConnectionController, WireClient } from "../connection/types";
 import type { Translate } from "../i18n/messages";
+import type { AboveInput } from "../ui/shell/above-input";
 import type { Styles } from "../ui/styles";
 import type { Source } from "./source";
 
@@ -46,6 +48,11 @@ export interface CommandExample {
   summary: Localized;
 }
 
+export interface Opening {
+  text: string;
+  pastes: ReadonlyMap<number, string>;
+}
+
 /** A slash command. Its name and arguments are English only; what it says about itself is in both languages. */
 export interface SlashCommand {
   /** Without the slash: lower-case letters, digits and `-`, starting with a letter. */
@@ -57,6 +64,7 @@ export interface SlashCommand {
   requiredOps: string[];
   /** `argText` is everything after the name, trimmed. */
   run: (ctx: ShellContext, argText: string) => void | Promise<void>;
+  startWith?: (ctx: ShellContext, opening: Opening) => void;
 }
 
 export type TabStatus = "running" | "waiting" | "done" | "failed";
@@ -64,7 +72,15 @@ export type TabStatus = "running" | "waiting" | "done" | "failed";
 export interface View extends Component {
   focused?: boolean;
   setVisible?: (visible: boolean) => void;
+  drawsAboveInput?: () => boolean;
   takesKey?: (data: string) => boolean;
+  holdsText?: () => boolean;
+  clearText?: () => boolean;
+  inputEmpty?: () => boolean;
+  takesListKeys?: () => boolean;
+  choosesNothing?: () => boolean;
+  takesOnlyTyping?: () => boolean;
+  isDeafTo?: (key: string) => boolean;
   copyText?: (selected: string) => string;
   copiedNotice?: () => string;
   dispose: () => void;
@@ -110,6 +126,7 @@ export interface ShellContext {
   /** The settings in effect now. */
   readonly config: TuiConfig;
   readonly paths: TuiPaths;
+  readonly drafts: DraftStore;
   readonly locale: Locale;
   /** Every slash command, sorted by name. */
   readonly commands: readonly SlashCommand[];
@@ -118,15 +135,22 @@ export interface ShellContext {
   readonly styles: Styles;
   messages: <K extends string>(catalog: MessageCatalog<K>) => Translate<K>;
   bindAction: (action: ActionName, handler: () => void) => () => void;
-  /** A short line in the status area. */
-  notify: (text: string, tone?: NoticeTone) => void;
+  notify: (text: string, tone?: NoticeTone, about?: TabRef) => void;
+  underway: (label: string, about?: TabRef, over?: () => boolean) => () => void;
+  readonly aboveInput: AboveInput;
+  keyHint: (text: string, tone: NoticeTone) => void;
+  dismissKeyHint: () => void;
   /** The tab in front now; undefined while the home screen is. */
   readonly activeTab: TabRef | undefined;
+  readonly recentTabs: readonly TabRef[];
   /** The open tabs as they are now, in tab bar order: the tab numbered N is at index N - 1. */
   readonly tabs: readonly TabRef[];
   /** Open a tab, or bring it to the front when it is open. */
   openTab: (tab: TabRef) => void;
   closeTab: (tab: TabRef) => void;
+  watchTabs: (listener: () => void) => () => void;
+  setTerminalTitle: (title: string) => void;
+  alertUser: (message: string) => void;
   /** Hand the terminal to the user's editor on this file and take it back when the editor exits. */
   editFile: (path: string) => Promise<{ exitCode: number | null }>;
   /** Hand the terminal to any interactive program (`ssh -t …`) and take it back when it exits. */
@@ -144,7 +168,7 @@ export interface ShellContext {
    * Show the failure of an action started outside a command's `run` (from a layer, a key or a
    * view) in the status area, instead of letting it go unhandled. A task that succeeds shows nothing.
    */
-  reportFailure: (task: Promise<unknown>) => void;
+  reportFailure: (task: Promise<unknown>, about?: TabRef) => void;
   /** Stop the temporary host if there is one, leave the alternate screen, exit. */
   quit: () => Promise<void>;
 }

@@ -809,7 +809,7 @@ describe("/agent when things go wrong around the edit", () => {
     ]);
     const { r, files, updates } = session;
     await r.runCommand("/agent Ada");
-    await r.waitFor("Enter to edit the file again");
+    await r.waitFor("Enter edit the file again");
     expect(existsSync(files[0] ?? "")).toBe(true);
     expect(updates()).toEqual([]);
     await realDelay(READ_MS);

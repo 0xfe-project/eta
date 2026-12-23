@@ -6,6 +6,7 @@ import type { ConversationSummary } from "@eta/client-contracts";
 import type { ShellContext } from "../../extensions/types";
 import type { NamedAgent } from "./facts";
 import { translatorFor } from "../../i18n/messages";
+import { conversationList } from "../conversation/facts";
 import { manageMessages } from "./messages";
 
 type Ctx = Pick<ShellContext, "wire" | "notify" | "locale">;
@@ -43,13 +44,26 @@ export async function setArchived(
   archived: boolean,
 ): Promise<ConversationSummary> {
   const { conversation } = await update(ctx, conversationId, { archived });
+  const { name } = conversation;
   ctx.notify(
-    texts(ctx)(archived ? "archived" : "unarchived", {
-      name: conversation.name,
-    }),
+    archived
+      ? texts(ctx)("archived", {
+          name,
+          target: unarchiveTarget(ctx, conversation),
+        })
+      : texts(ctx)("unarchived", { name }),
     "info",
   );
   return conversation;
+}
+
+function unarchiveTarget(ctx: Ctx, { id, name }: ConversationSummary): string {
+  const wanted = name.toLowerCase();
+  const shared = conversationList(ctx.wire.store.getState()).some(
+    (other) =>
+      other.id !== id && other.archived && other.name.toLowerCase() === wanted,
+  );
+  return shared ? id : name;
 }
 
 export async function invite(

@@ -13,6 +13,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { Lifecycle } from "../../extensions/view";
 import { decisionGuard } from "../decision-guard";
+import { letterStep } from "../keys";
 import { oneLine } from "../text-width";
 import { areaRows } from "./area";
 import { layerMessages } from "./layer-messages";
@@ -22,11 +23,15 @@ export interface Followed {
   at: string | number;
 }
 
+export type Takes = "nothing" | "rows" | "text" | "any";
+
 export interface Part extends Component {
+  readonly takes: Takes;
   focused?: boolean;
   fit?: (rows: number) => void;
   follow?: () => Followed | undefined;
   page?: (direction: -1 | 1) => void;
+  vacant?: () => boolean;
 }
 
 export interface LayerViewOptions {
@@ -35,6 +40,7 @@ export interface LayerViewOptions {
   body: () => readonly Part[];
   pinned?: () => readonly Part[];
   onKey?: (data: string) => void;
+  deafTo?: (key: string) => boolean;
 }
 
 const FEWEST_FITTED_ROWS = 3;
@@ -42,6 +48,8 @@ const FEWEST_PINNED_ROWS = 2;
 const RULED_BODY_ROWS = 2;
 const MOST_FOOTER_ROWS = 2;
 const SIDES = 4;
+const KEY_SEPARATOR = " · ";
+const WITHOUT_ROWS = /^(?:Esc|Tab|a |←)/;
 
 class FollowingScroll extends ScrollView {
   private shown: string | undefined;
@@ -167,6 +175,18 @@ export class LayerView extends VStack implements View {
     );
   }
 
+  protected get overflows(): boolean {
+    return this.contentRows > this.scroll.viewportHeight;
+  }
+
+  takesListKeys(): boolean {
+    return !this.has("text") || this.has("rows");
+  }
+
+  isDeafTo(key: string): boolean {
+    return this.options.deafTo?.(key) === true;
+  }
+
   handleInput(data: string): void {
     if (matchesKey(data, "pageUp")) this.page(-1);
     else if (matchesKey(data, "pageDown")) this.page(1);
@@ -186,16 +206,21 @@ export class LayerView extends VStack implements View {
     return [...this.options.body(), ...this.pinned()];
   }
 
+  private has(takes: Takes): boolean {
+    return this.parts().some((part) => part.takes === takes);
+  }
+
   private line(data: string): boolean {
-    if (
-      this.pinned().length > 0 ||
-      this.options.body().some((part) => part.page !== undefined)
-    )
-      return false;
+    if (this.has("rows") || this.has("any")) return false;
     const keys = getKeybindings();
+    const letter = letterStep(data);
     if (keys.matches(data, "tui.select.up")) this.scroll.scrollBy(-1);
     else if (keys.matches(data, "tui.select.down")) this.scroll.scrollBy(1);
-    else return false;
+    else if (letter === undefined || !this.takesListKeys()) return false;
+    else {
+      decisionGuard(this.look.tui).claim();
+      this.scroll.scrollBy(letter);
+    }
     return true;
   }
 
@@ -223,10 +248,25 @@ export class LayerView extends VStack implements View {
 
   private footerLines(width: number): string[] {
     const inner = Math.max(1, width - SIDES);
-    return wrapTextWithAnsi(this.options.footer(), inner).slice(
+    return wrapTextWithAnsi(this.acting(this.options.footer()), inner).slice(
       0,
       MOST_FOOTER_ROWS,
     );
+  }
+
+  private acting(footer: string): string {
+    const parts = this.parts();
+    const lists = parts.filter((part) => part.vacant !== undefined);
+    const nothingToAct =
+      lists.length > 0 &&
+      lists.every((part) => part.vacant?.() === true) &&
+      !this.has("text");
+    return nothingToAct
+      ? footer
+          .split(KEY_SEPARATOR)
+          .filter((keys) => WITHOUT_ROWS.test(keys))
+          .join(KEY_SEPARATOR)
+      : footer;
   }
 
   private row(line: string, width: number): string {

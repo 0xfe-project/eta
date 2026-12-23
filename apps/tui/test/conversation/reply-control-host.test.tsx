@@ -33,7 +33,7 @@ describe("on a real host", () => {
     const r = await world.showConversation(world.group.id);
     await screenShows(r, "Ada is replying");
     await enter(r, "@Ada then this");
-    await screenShows(r, "↑ to take back");
+    await screenShows(r, "↑ take back");
 
     await r.press(KEYS.up);
     await screenShows(r, (screen) => !screen.includes("⧗"));
@@ -156,6 +156,7 @@ describe("on a real host", () => {
     await world.send(world.group.id, "wait for the build");
     const r = await world.showConversation(world.group.id);
     await screenShows(r, "Ada waits for the nightly build");
+    await screenShows(r, (s) => !s.includes("is replying"));
     const watches = () =>
       world.raw.store.getState().targets[`conversations.${world.group.id}`]
         ?.sections.watches as ConversationWatchView[] | undefined;

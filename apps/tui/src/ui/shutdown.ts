@@ -1,3 +1,5 @@
+import { attempt } from "./attempt";
+
 /** What ending eta needs from the program around it. */
 export interface ShutdownDeps {
   releaseTerminal: () => void;
@@ -18,12 +20,6 @@ function describeError(error: unknown): string {
   return error instanceof Error
     ? (error.stack ?? `${error.name}: ${error.message}`)
     : String(error);
-}
-
-function attempt(step: () => void): void {
-  try {
-    step();
-  } catch {}
 }
 
 export function createShutdown(deps: ShutdownDeps) {

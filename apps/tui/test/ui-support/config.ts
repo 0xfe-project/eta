@@ -28,6 +28,7 @@ const TEST_KEYBINDINGS: Record<ActionName, KeyBinding[]> = {
   "panel.open": bind("left"),
   "review.open": bind("r", { ctrl: true }),
   "palette.open": bind("p", { ctrl: true }),
+  "connection.choices": bind("h", { alt: true }),
   "tabs.close": bind("w", { ctrl: true }),
   "reply.stop": bind("escape"),
   "app.quit": bind("c", { ctrl: true }),
@@ -46,7 +47,9 @@ const TEST_KEYBINDINGS: Record<ActionName, KeyBinding[]> = {
     ...bind("enter", { shift: true }),
   ],
   "message.steer": bind("tab"),
+  "attachment.add": bind("a", { alt: true }),
   "pending.openConversation": bind("o", { alt: true }),
+  "help.keys": bind("?"),
 };
 
 export function testConfig(overrides: Partial<TuiConfig> = {}): TuiConfig {
@@ -73,6 +76,7 @@ export function testConfig(overrides: Partial<TuiConfig> = {}): TuiConfig {
     toolOutput: { previewLines: 10 },
     transcript: { toolCalls: "collapsed" },
     mouse: true,
+    notify: "off",
     ...overrides,
   };
 }

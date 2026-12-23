@@ -8,6 +8,7 @@ import { List } from "../../ui/components/list";
 import { decisionGuard } from "../../ui/decision-guard";
 import { connectionUrl } from "../kit/connection";
 import { createHostCall } from "../kit/host-call";
+import { reading } from "../kit/reading";
 import { screenLayer } from "../kit/screens";
 import { targetSource } from "../kit/wire-sources";
 import { enrollUrl } from "./address";
@@ -37,6 +38,9 @@ export function machinesView(
   const screens = screenLayer(ctx);
   const source = targetSource(wire, "machines");
   const list = () => source.get()?.sections.list as MachineView[] | undefined;
+  const waiting = reading(ctx, ["machines"], () =>
+    list() === undefined ? t("loading") : undefined,
+  );
 
   const enroll = async () => {
     const { tailnet } = await wire.call<{ tailnet: string | null }>(
@@ -109,7 +113,7 @@ export function machinesView(
           ].join(" · "),
           ...(machine.kind === "primary" ? { tag: t("thisHost") } : {}),
         })),
-      empty: () => (list() === undefined ? t("loading") : t("empty")),
+      empty: () => waiting() ?? t("empty"),
       onPick: (id) =>
         screens.show(
           detailScreen(ctx, screens, {

@@ -48,14 +48,24 @@ const background = {
   ],
 };
 
-async function redraws(p: Awaited<ReturnType<typeof pane>>, ms: number) {
+async function redrawsWithin(p: Awaited<ReturnType<typeof pane>>, ms: number) {
   await p.settle(100);
   const spy = vi.spyOn(p.ctx.tui, "requestRender");
+  const started = performance.now();
   await realDelay(ms);
   const count = spy.mock.calls.length;
+  const secondsPassed = (performance.now() - started) / 1000;
   spy.mockRestore();
-  return count;
+  return { count, onceASecond: Math.floor(secondsPassed) + 1 };
 }
+
+const redraws = async (p: Awaited<ReturnType<typeof pane>>, ms: number) =>
+  (await redrawsWithin(p, ms)).count;
+
+const replyingFor = (text: string) => {
+  const [, minutes, seconds] = /Ada is replying (\d+)m (\d+)s/.exec(text)!;
+  return Number(minutes) * 60 + Number(seconds);
+};
 
 describe("the activity line in the view", () => {
   it("shows waits and background tasks of a member that takes messages", async () => {
@@ -80,13 +90,13 @@ describe("the activity line in the view", () => {
 
   it("counts seconds, redrawing about once a second", async () => {
     const p = await pane(busy());
-    expect(p.text()).toMatch(/Ada is replying 1m 1\ds/);
-    const before = /1m (\d+)s/.exec(p.text())![1];
-    const count = await redraws(p, 2_300);
+    const before = replyingFor(p.text());
+    expect(before).toBeGreaterThanOrEqual(72);
+    const { count, onceASecond } = await redrawsWithin(p, 2_300);
     p.draw();
-    expect(/1m (\d+)s/.exec(p.text())![1]).not.toBe(before);
+    expect(replyingFor(p.text())).toBeGreaterThan(before);
     expect(count).toBeGreaterThanOrEqual(1);
-    expect(count).toBeLessThanOrEqual(3);
+    expect(count).toBeLessThanOrEqual(onceASecond);
   });
 
   it("does not redraw while idle, or for minutes that have not turned", async () => {
@@ -108,7 +118,8 @@ describe("the activity line in the view", () => {
       p.change({ watches: i % 2 === 0 ? [watch] : [] });
       await p.settle(5);
     }
-    expect(await redraws(p, 2_300)).toBeLessThanOrEqual(3);
+    const { count, onceASecond } = await redrawsWithin(p, 2_300);
+    expect(count).toBeLessThanOrEqual(onceASecond);
   });
 
   it("stops the clock when the view is hidden or disposed", async () => {

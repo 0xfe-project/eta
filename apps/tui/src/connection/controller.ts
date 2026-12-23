@@ -37,7 +37,6 @@ export interface ControllerDeps {
 }
 
 export interface ControllerTiming {
-  /** How long retries run after the connection is lost before the controller gives up. */
   giveUpMs: number;
   /** The pause before the first retry, doubling up to `maxRetryMs`. */
   initialRetryMs: number;
@@ -86,13 +85,26 @@ const UPGRADE_CHECK = "upgrade.check";
 const DEV_VERSION = "dev";
 
 type UnreachablePhase = Extract<ConnectionPhase, { name: "unreachable" }>;
+type ReconnectingPhase = Extract<ConnectionPhase, { name: "reconnecting" }>;
 type ExistingHostPhase = Extract<ConnectionPhase, { name: "existing-host" }>;
+
+interface Retried {
+  url: string;
+  token: string | undefined;
+  fallback: ConnectionState["fallback"];
+}
 
 /** The choices `dismissFailure` goes back to. */
 type FailureOrigin =
   | { kind: "first-run" }
-  | { kind: "unreachable"; phase: UnreachablePhase }
+  | {
+      kind: "unreachable";
+      phase: UnreachablePhase | ReconnectingPhase;
+      retried: Retried | undefined;
+    }
   | { kind: "handover" };
+
+const FETCH_FILE_MS = 60_000;
 
 /** One wire to one host, from its first attempt until it is replaced or given up. */
 interface Session {
@@ -189,6 +201,19 @@ class Controller {
     this.connect(setting.url, false, this.tokenFor(setting));
   };
 
+  fetchFile = (path: string): Promise<Response> => {
+    const session = this.session;
+    if (session === undefined)
+      return Promise.reject(new Error("not connected"));
+    const { url, token } = session;
+    return fetch(`${url.replace(/\/$/, "")}${path}`, {
+      ...(token === undefined
+        ? {}
+        : { headers: { Authorization: `Bearer ${token}` } }),
+      signal: AbortSignal.timeout(FETCH_FILE_MS),
+    });
+  };
+
   checkAddress = (url: string, token?: string) =>
     checkAddress(url, token, this.timing.probeTimeoutMs);
 
@@ -254,7 +279,18 @@ class Controller {
     const origin = this.origin;
     if (origin.kind === "first-run")
       return await this.enterFirstRun(generation);
-    if (origin.kind === "unreachable") return this.setPhase(origin.phase);
+    if (origin.kind === "unreachable") {
+      const { phase, retried } = origin;
+      if (retried === undefined || this.session !== undefined)
+        return this.setPhase(phase);
+      return this.connect(
+        retried.url,
+        false,
+        retried.token,
+        retried.fallback,
+        phase,
+      );
+    }
     await this.launchTemporary(false, generation);
   };
 
@@ -363,8 +399,21 @@ class Controller {
   private rememberOrigin(): void {
     const phase = this.state.phase;
     if (phase.name === "first-run") this.origin = { kind: "first-run" };
-    else if (phase.name === "unreachable")
-      this.origin = { kind: "unreachable", phase };
+    else if (phase.name === "unreachable" || phase.name === "reconnecting") {
+      const session = this.session;
+      this.origin = {
+        kind: "unreachable",
+        phase,
+        retried:
+          session === undefined || session.temporary
+            ? undefined
+            : {
+                url: session.url,
+                token: session.token,
+                fallback: this.state.fallback,
+              },
+      };
+    }
   }
 
   /**
@@ -527,15 +576,12 @@ class Controller {
     await this.moveToResident(this.localUrl, undefined, generation);
   }
 
-  /**
-   * Open a wire to `url` and follow it: hello, failed attempts, drops, the grace period. `fallback`
-   * says the connection stands in for the address in the settings.
-   */
   private connect(
     url: string,
     temporary: boolean,
     token: string | undefined,
     fallback?: ConnectionState["fallback"],
+    shown?: ConnectionPhase,
   ): void {
     this.endSession();
     // The wire reports only after `connect` below, once the session holds it.
@@ -563,13 +609,13 @@ class Controller {
     observer.attemptFailed = () => this.attemptFailed(session);
     observer.dropped = () => this.lostOrElsewhere(session, Date.now());
     this.session = session;
-    this.setPhase(
-      { name: "connecting", url, temporary },
-      { wire: session.wire, fallback },
-    );
+    this.setPhase(shown ?? { name: "connecting", url, temporary }, {
+      wire: session.wire,
+      fallback,
+    });
     // A first attempt can hang without failing (a host that accepts and never answers): the
     // grace period runs from its start, not from a failure that may never come.
-    this.armGiveUp(session, session.firstAttemptAt);
+    if (shown === undefined) this.armGiveUp(session, session.firstAttemptAt);
     session.wire.connect();
   }
 
@@ -678,6 +724,8 @@ class Controller {
       url: session.url,
       temporary: session.temporary,
       since,
+      hadConnection: session.hellos > 0,
+      stillRetryingEveryMs: undefined,
     });
     // After a failed first attempt the timer armed at the start keeps running.
     if (session.giveUpTimer === undefined) this.armGiveUp(session, since);
@@ -690,12 +738,22 @@ class Controller {
 
   private giveUp(session: Session): void {
     if (this.session !== session) return;
-    this.endSession();
+    const stillRetryingEveryMs = this.timing.maxRetryMs;
+    if (session.hellos > 0)
+      return this.setPhase({
+        name: "reconnecting",
+        url: session.url,
+        temporary: session.temporary,
+        since: session.lostAt ?? Date.now(),
+        hadConnection: true,
+        stillRetryingEveryMs,
+      });
     this.setPhase({
       name: "unreachable",
       url: session.url,
       reason: "timeout",
       output: undefined,
+      stillRetryingEveryMs,
     });
   }
 
@@ -730,6 +788,7 @@ export function createConnectionController(
     getState: controller.getState,
     subscribe: controller.subscribe,
     start: controller.start,
+    fetchFile: controller.fetchFile,
     checkAddress: controller.checkAddress,
     connectResident: controller.connectResident,
     startTemporary: controller.startTemporary,

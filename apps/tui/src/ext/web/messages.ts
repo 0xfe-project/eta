@@ -3,7 +3,7 @@ import { defineMessages } from "../../i18n/messages";
 export const webMessages = defineMessages({
   en: {
     title: "Web page",
-    footer: "Esc to close",
+    footer: "Esc close",
     notShown: "/web: {text}",
     unknownPage: "Unknown page {name}. Pages: {pages}",
     notConnected: "Not connected to a host",

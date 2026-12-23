@@ -225,7 +225,7 @@ export async function manageWorld(
 }
 
 /** The status area: the row above the tab bar. */
-export const statusLine = (r: RenderedApp) => plain(r).split("\n").at(-2) ?? "";
+export const statusLine = (r: RenderedApp) => plain(r).split("\n").at(-1) ?? "";
 
 /** The tab bar: the last row. */
 export const tabBar = (r: RenderedApp) => plain(r).split("\n").at(-1) ?? "";

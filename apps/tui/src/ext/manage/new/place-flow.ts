@@ -179,6 +179,7 @@ export function createPlaceFlow(options: {
   onChoose: (choice: PlaceChoice) => void;
   changed: () => void;
   notify: (text: string) => void;
+  lead?: () => FlowRow | undefined;
 }) {
   const { wire, t, locale } = options;
   const call = <T>(action: string, args: unknown, timeoutMs = 25_000) => {
@@ -395,7 +396,7 @@ export function createPlaceFlow(options: {
   const note = (value: MethodNote | undefined): string | undefined =>
     value === undefined ? undefined : t(NOTE_KEYS[value]);
 
-  const rows = (): FlowRow[] => {
+  const pageRows = (): FlowRow[] => {
     const page = currentPage(state);
     const machineId = machineIdNow();
     const machine = machines.find((m) => m.id === machineId);
@@ -582,6 +583,14 @@ export function createPlaceFlow(options: {
         ];
       }
     }
+  };
+
+  const rows = (): FlowRow[] => {
+    const first =
+      state.pages.length === 1 && currentPage(state).query.trim() === ""
+        ? options.lead?.()
+        : undefined;
+    return first === undefined ? pageRows() : [first, ...pageRows()];
   };
 
   const view = () => {

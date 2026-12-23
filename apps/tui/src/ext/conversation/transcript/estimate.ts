@@ -1,4 +1,5 @@
 import type { TranscriptItem } from "../contract";
+import { showsNow } from "../render/steps";
 
 function wrappedRows(text: string, width: number): number {
   let rows = 0;
@@ -29,10 +30,12 @@ export function estimatedRows(
       return 1 + previewLines;
     case "files":
       return item.attachments.length;
-    case "author":
     case "steps":
-    case "outcome":
+      return showsNow(item) ? 2 : 1;
     case "notice":
+      return wrappedRows(item.text, width);
+    case "author":
+    case "outcome":
       return 1;
   }
 }

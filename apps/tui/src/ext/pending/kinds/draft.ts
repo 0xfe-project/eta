@@ -21,9 +21,14 @@ export function draftKind(spec: DraftSpec): ItemKind {
     );
   return {
     id: spec.id,
+    source: spec.target,
     targets: [spec.target, "agents", "conversations"],
     waiting: (state) =>
-      drafts(state).map((row) => ({ id: row.id, since: row.createdAt })),
+      drafts(state).map((row) => ({
+        id: row.id,
+        since: row.createdAt,
+        conversationId: row.conversationId,
+      })),
     line: (id, state, t) => {
       const row = drafts(state).find((one) => one.id === id);
       return row && spec.title(row, t);
@@ -41,7 +46,16 @@ export function draftKind(spec: DraftSpec): ItemKind {
         env.send(
           `${spec.target}.${action}`,
           { conversationId: known.conversationId, messageId: known.id },
-          { leaves: true },
+          {
+            leaves: true,
+            receipt: () =>
+              env.t(
+                action === "confirmDraft"
+                  ? "receiptConfirmed"
+                  : "receiptDiscarded",
+                { name: spec.title(known, env.t).name },
+              ),
+          },
         );
       };
       const decision = decisionCard(env, {

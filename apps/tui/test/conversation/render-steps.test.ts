@@ -74,7 +74,13 @@ const text = (key: string, body: string): Step => ({
 });
 
 function steps(list: Step[], replying = false): StepsItem {
-  return { kind: "steps", key: "r:steps", steps: list, replying };
+  return {
+    kind: "steps",
+    key: "r:steps",
+    steps: list,
+    replying,
+    keepsSentence: false,
+  };
 }
 
 describe("a finished reply's steps", () => {

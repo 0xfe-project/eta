@@ -3,7 +3,7 @@ import type {
   SessionTaskStopResult,
 } from "@eta/client-contracts";
 import type { LayerHandle, ShellContext } from "../../extensions/types";
-import type { LayerView } from "../../ui/components/layer-view";
+import type { LayerView, Part } from "../../ui/components/layer-view";
 import type { ListItem } from "../../ui/components/list";
 import type { Screen } from "../kit/screens";
 import type { Feed } from "./feed/store";
@@ -11,6 +11,7 @@ import type { BackgroundWork, RunningReply, Waiting } from "./model/activity";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
+import { quietAtFirst } from "../../ui/components/loading";
 import { decisionGuard } from "../../ui/decision-guard";
 import { createHostCall } from "../kit/host-call";
 import { screenLayer } from "../kit/screens";
@@ -210,7 +211,8 @@ export function jobsView(
       .join("\n");
   };
   const ticker = new Ticker(shown, () => screens.view.redraw());
-  const clock = {
+  const clock: Part = {
+    takes: "nothing",
     render: () => {
       ticker.drew(shown(), jobs().length > 0);
       return [];
@@ -218,9 +220,11 @@ export function jobsView(
     invalidate: () => {},
   };
 
+  const waiting = quietAtFirst(ctx);
   const list = new List(ctx, {
     items,
-    empty: () => t(loading() ? "jobsLoading" : "jobsEmpty"),
+    empty: () =>
+      waiting(loading() ? t("jobsLoading") : undefined) ?? t("jobsEmpty"),
     onPick: (key) => screens.show(detailScreen(key)),
   });
 

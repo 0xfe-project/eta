@@ -119,7 +119,7 @@ describe("a view in a layer", () => {
     await r.press(KEYS.ctrlC);
     await settle();
     expect(layerOf(probe).inputs).toEqual([]);
-    expect(plain(r)).toContain("ctrl+c again to quit");
+    expect(plain(r)).toContain("Ctrl+C again to quit");
     await r.press(KEYS.ctrlC);
     expect(r.quits()).toBe(1);
   });
@@ -186,7 +186,7 @@ describe("a view in a layer", () => {
     expect(layerOf(probe).disposals).toBe(1);
   });
 
-  it("is still open after a reconnect", async () => {
+  it("stays on screen and takes keys while a lost connection is retried", async () => {
     const { r, probe } = await start();
     await run(r, "/view a");
     r.controller.setPhase({
@@ -194,14 +194,16 @@ describe("a view in a layer", () => {
       url: TEST_URL,
       temporary: false,
       since: Date.now(),
+      hadConnection: true,
+      stillRetryingEveryMs: undefined,
     });
     await settle();
-    expect(plain(r)).not.toContain("probe a");
+    expect(plain(r)).toContain("probe a");
     await r.press("x");
     r.controller.setPhase(connected);
     await settle();
     expect(plain(r)).toContain("probe a");
-    expect(layerOf(probe).inputs).toEqual([]);
+    expect(layerOf(probe).inputs).toEqual(["x"]);
   });
 
   it("changes under the user when the settings are reloaded while it is open", async () => {

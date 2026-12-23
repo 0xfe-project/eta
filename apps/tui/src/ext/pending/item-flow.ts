@@ -4,6 +4,7 @@ import type { ItemRef } from "./queue";
 import type { ItemMode } from "./rules";
 import { select } from "../../extensions/source";
 import { Lifecycle } from "../../extensions/view";
+import { connectionUrl } from "../kit/connection";
 import { callErrorText } from "../kit/errors";
 import { callsFor, showItem, startAsk, startCall } from "./calls";
 import { pendingMessages } from "./messages";
@@ -15,13 +16,7 @@ const REASON_WAIT_MS = 1_000;
 export interface ItemFlowOptions {
   item: ItemRef;
   mode: ItemMode;
-  onFinished: (reason?: string) => void;
-}
-
-function webAddress(ctx: ShellContext): string {
-  const { phase } = ctx.connection.getState();
-  const url = "url" in phase ? (phase.url ?? "") : "";
-  return url.replace(/\/+$/, "");
+  onFinished: (reason?: string, receipt?: string) => void;
 }
 
 export function createItemFlow(ctx: ShellContext, options: ItemFlowOptions) {
@@ -60,7 +55,7 @@ export function createItemFlow(ctx: ShellContext, options: ItemFlowOptions) {
     notify: (text, tone) => ctx.notify(text, tone),
     changed: () => changed(),
     alive: () => !lifecycle.disposed,
-    webAddress: () => webAddress(ctx),
+    webAddress: () => (connectionUrl(ctx.connection) ?? "").replace(/\/+$/, ""),
   };
   const item = kindOf(options.item.kind).open(
     options.item.id,
@@ -84,7 +79,12 @@ export function createItemFlow(ctx: ShellContext, options: ItemFlowOptions) {
       since: since(),
       leaves: sendOptions.leaves,
       refusal: sendOptions.refusal ?? (() => undefined),
-      onLanded: sendOptions.onLanded ?? (() => {}),
+      receipt: sendOptions.receipt ?? (() => undefined),
+      onLanded: (result) => {
+        sendOptions.onLanded?.(result);
+        const receipt = calls.getState().receipts[key];
+        if (!finished && receipt !== undefined) ctx.notify(receipt, "info");
+      },
       onFailed: (error, shown) => {
         if (shown) return;
         const gone = !item.waiting();
@@ -96,17 +96,18 @@ export function createItemFlow(ctx: ShellContext, options: ItemFlowOptions) {
     });
   };
 
-  const finish = (reason?: string) => {
+  const finish = (reason?: string, receipt?: string) => {
     if (finished || lifecycle.disposed) return;
     finished = true;
-    options.onFinished(reason);
+    options.onFinished(reason, receipt);
   };
 
   const settle = () => {
     if (finished) return;
     const { landed, ours } = calls.getState();
     if ((landed[key] ?? 0) > landedBefore) {
-      finish(calls.getState().refusals[key]);
+      const { refusals, receipts } = calls.getState();
+      finish(refusals[key], receipts[key]);
       return;
     }
     if (item.waiting() || sending()) return;

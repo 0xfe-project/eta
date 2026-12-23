@@ -2,6 +2,7 @@ import type { StubShell } from "../manage/stub-shell";
 import { describe, expect, it } from "vitest";
 import model from "../../src/ext/model";
 import { held, marked, stubShell, target } from "../manage/stub-shell";
+import { realDelay } from "../ui-support/render";
 
 const ENTER = "\r";
 const ESC = "\u001B";
@@ -63,6 +64,7 @@ describe("/model while the host is waited for", () => {
   it("shows it is waiting for the agents, then lists them", async () => {
     const shell = stubShell();
     await open(shell);
+    await realDelay(200);
     expect(shell.text()).toContain("Loading agents");
     shell.update({ agents: target({ list: agents }) });
     expect(marked(shell)).toContain("Ada");
@@ -88,8 +90,8 @@ describe("/model while the host is waited for", () => {
     await shell.screen.press(ENTER);
     await shell.screen.press(ENTER);
     expect(shell.text()).toContain("Saving…");
-    expect(shell.text()).toContain("Esc to close");
-    expect(shell.text()).not.toContain("Enter to save");
+    expect(shell.text()).toContain("Esc close");
+    expect(shell.text()).not.toContain("Enter save");
     expect(updates(shell)).toHaveLength(1);
     await shell.screen.press(ESC);
     expect(shell.layers()).toBe(0);
@@ -149,6 +151,7 @@ describe("/model while the host is waited for", () => {
     const reply = held<unknown>();
     shell.handlers.set("agents.runtimes", () => reply.promise);
     await open(shell, "Cody");
+    await realDelay(200);
     expect(shell.text()).toContain("Asking the machine");
     await shell.screen.press(ESC);
     reply.answer({ runtimes: [] });

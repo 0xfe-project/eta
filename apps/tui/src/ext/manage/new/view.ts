@@ -7,12 +7,14 @@ import type {
 import type { WireState } from "../../../connection/types";
 import type { LayerHandle, ShellContext } from "../../../extensions/types";
 import type { ListItem } from "../../../ui/components/list";
+import type { Written } from "../../conversation/composer/undelivered";
 import type { MemberPick } from "../member-pick";
-import type { FlowView } from "./place-flow";
+import type { FlowRow, FlowView } from "./place-flow";
 import {
   getKeybindings,
   matchesKey,
   sliceByColumn,
+  truncateToWidth,
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import {
@@ -24,8 +26,10 @@ import { hostHas } from "../../../extensions/host-ops";
 import { LayerView } from "../../../ui/components/layer-view";
 import { Lines } from "../../../ui/components/lines";
 import { List } from "../../../ui/components/list";
+import { quietAtFirst } from "../../../ui/components/loading";
 import { Spinner } from "../../../ui/components/spinner";
 import { decisionGuard } from "../../../ui/decision-guard";
+import { queueFirstMessage } from "../../conversation/composer/first-message";
 import { CONVERSATION_VIEW } from "../../conversation/kind";
 import { ordinaryAgents } from "../../kit/captain";
 import { callErrorText } from "../../kit/errors";
@@ -81,6 +85,7 @@ export function newConversationView(
   ctx: ShellContext,
   handle: LayerHandle,
   startPath: string | undefined,
+  message?: Written,
 ): LayerView {
   const t = ctx.messages(manageMessages);
   const { wire } = ctx;
@@ -171,6 +176,7 @@ export function newConversationView(
           })
           .catch(() => undefined);
       if (!closed) {
+        if (message) queueFirstMessage(wire, conversation.id, message);
         handle.close();
         ctx.openTab({ kind: CONVERSATION_VIEW, id: conversation.id });
       }
@@ -225,7 +231,33 @@ export function newConversationView(
     );
   };
 
+  const onlyProject = (): FlowRow | undefined => {
+    if (message === undefined) return undefined;
+    const [only, ...others] = startableProjects(wire.store.getState());
+    if (only === undefined || others.length > 0) return undefined;
+    return {
+      key: "only-project",
+      label: t("startIn", { name: only.name }),
+      note: only.path,
+      disabled: false,
+      take: () => choose({ kind: "project", projectId: only.id }),
+    };
+  };
+
+  const carried = new Lines((width) =>
+    message === undefined
+      ? []
+      : ctx.styles.muted(
+          truncateToWidth(
+            t("willSend", { text: message.text.trim().split("\n", 1)[0]! }),
+            width,
+            "…",
+          ),
+        ),
+  );
+
   const flow = createPlaceFlow({
+    lead: onlyProject,
     locale: () => ctx.locale,
     wire,
     t,
@@ -234,8 +266,10 @@ export function newConversationView(
     notify: (text) => ctx.notify(text, "error"),
   });
 
+  const searching = quietAtFirst(ctx);
   const emptyText = (now: FlowView) => {
-    if (now.loading) return t("loading");
+    const loading = searching(now.loading ? t("loading") : undefined);
+    if (loading !== undefined) return loading;
     const { page } = now;
     if (page.kind === "github") return t("emptyGithub");
     if (page.kind === "new-name") return t("emptyNewName");
@@ -396,8 +430,8 @@ export function newConversationView(
     },
     body: () =>
       step === "who"
-        ? [whoHeading, whoList, waiting, failure]
-        : [header, box, rowList, clone, problem, waiting, failure],
+        ? [carried, whoHeading, whoList, waiting, failure]
+        : [carried, header, box, rowList, clone, problem, waiting, failure],
     onKey: (data) => {
       if (starting) {
         if (matchesKey(data, "escape")) handle.close();

@@ -53,3 +53,20 @@ export function outgoing(
     }),
   };
 }
+
+export function joined(
+  parts: readonly { text: string; pastes: ReadonlyMap<number, string> }[],
+): { text: string; pastes: Map<number, string> } {
+  let text = "";
+  const ranges: PasteRange[] = [];
+  for (const part of parts) {
+    const whole = outgoing(part.text, part.pastes);
+    if (whole.text === "") continue;
+    const at = text === "" ? 0 : text.length + 1;
+    text = text === "" ? whole.text : `${text}\n${whole.text}`;
+    ranges.push(
+      ...whole.pastes.map(([from, to]): PasteRange => [from + at, to + at]),
+    );
+  }
+  return folded(text, ranges, 0);
+}

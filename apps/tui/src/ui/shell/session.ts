@@ -1,8 +1,17 @@
 import type { ActionName, TabRef, TuiState } from "../../config/types";
 import type { LayerHandle, NoticeTone, View } from "../../extensions/types";
+import type { Subject } from "./above-input";
 import type { TabsState } from "./tabs";
 import { createStore } from "zustand/vanilla";
-import { closeTab, goToTab, openTab, restoreTabs, stepTab } from "./tabs";
+import { createAboveInput, subjectKey } from "./above-input";
+import {
+  closeTab,
+  goToTab,
+  openTab,
+  restoreTabs,
+  stepTab,
+  viewed,
+} from "./tabs";
 
 interface Layer {
   id: number;
@@ -23,6 +32,7 @@ export interface Notice {
   id: number;
   text: string;
   tone: NoticeTone;
+  keyHint?: true;
 }
 
 export interface SessionState extends TabsState {
@@ -49,21 +59,52 @@ const NOTICE_MS: Record<NoticeTone, number> = {
  * wire (or none) ends that shell and closes its layers, and `openLayer` for a shell that has ended
  * opens nothing.
  */
-export function createSession(saved: TuiState) {
+export function createSession(
+  saved: TuiState,
+  elsewhere: (about: TabRef, text: string) => string = (_, text) => text,
+) {
+  const restored = restoreTabs(saved);
   const store = createStore<SessionState>(() => ({
-    ...restoreTabs(saved),
+    ...restored,
+    recent: viewed(saved.recent ?? [], restored) ?? saved.recent ?? [],
     layers: [],
     bindings: [],
     notice: undefined,
     shell: undefined,
   }));
   let nextId = 1;
+  const aboveInput = createAboveInput();
+  const front = (): Subject => {
+    const { tabs, activeTab } = store.getState();
+    return activeTab === undefined ? undefined : tabs[activeTab];
+  };
+  const passingNotice = (text: string, tone: NoticeTone, keyHint?: true) => {
+    const id = nextId++;
+    store.setState({ notice: { id, text, tone, ...(keyHint && { keyHint }) } });
+    setTimeout(() => {
+      if (store.getState().notice?.id === id)
+        store.setState({ notice: undefined });
+    }, NOTICE_MS[tone]);
+  };
+  const fail = (text: string, about: Subject) => {
+    const { tabs, layers } = store.getState();
+    const open =
+      about !== undefined &&
+      tabs.some((tab) => subjectKey(tab) === subjectKey(about));
+    if (!open) {
+      const told = about === undefined ? text : elsewhere(about, text);
+      aboveInput.fail(told, front(), layers.at(-1)?.id);
+      return;
+    }
+    aboveInput.fail(text, about);
+    if (subjectKey(about) !== subjectKey(front()))
+      passingNotice(elsewhere(about, text), "error");
+  };
   let shellWire: object | undefined;
   const tabViews = new Map<string, View>();
-  const keyOf = (tab: TabRef) => JSON.stringify([tab.kind, tab.id]);
   const activeKey = ({ tabs, activeTab }: TabsState) => {
     const tab = activeTab === undefined ? undefined : tabs[activeTab];
-    return tab && keyOf(tab);
+    return tab && subjectKey(tab);
   };
   const disposeAll = (views: readonly View[]) => {
     const failures: unknown[] = [];
@@ -81,10 +122,15 @@ export function createSession(saved: TuiState) {
     const next = change(state);
     if (next.tabs === state.tabs && next.activeTab === state.activeTab) return;
     const existing = [...tabViews];
-    store.setState({ tabs: next.tabs, activeTab: next.activeTab });
+    const recent = viewed(state.recent ?? [], next);
+    store.setState({
+      tabs: next.tabs,
+      activeTab: next.activeTab,
+      ...(recent === undefined ? {} : { recent }),
+    });
     const before = activeKey(state);
     const after = activeKey(next);
-    const open = new Set(next.tabs.map(keyOf));
+    const open = new Set(next.tabs.map(subjectKey));
     const closed: View[] = [];
     for (const [key, view] of existing) {
       if (!open.has(key)) {
@@ -93,11 +139,15 @@ export function createSession(saved: TuiState) {
       } else if (before !== after && (key === before || key === after))
         view.setVisible?.(key === after);
     }
+    for (const tab of state.tabs)
+      if (!open.has(subjectKey(tab))) aboveInput.dismiss(tab);
     disposeAll(closed);
   };
 
   return {
     store,
+    aboveInput,
+    front,
     openTab: (tab: TabRef) => setTabs((s) => openTab(s, tab)),
     closeTab: (tab: TabRef) => setTabs((s) => closeTab(s, tab)),
     closeActiveTab: () =>
@@ -105,6 +155,14 @@ export function createSession(saved: TuiState) {
         const active =
           s.activeTab === undefined ? undefined : s.tabs[s.activeTab];
         return active ? closeTab(s, active) : s;
+      }),
+    watchTabs: (listener: () => void) =>
+      store.subscribe((state, previous) => {
+        if (
+          state.tabs !== previous.tabs ||
+          state.activeTab !== previous.activeTab
+        )
+          listener();
       }),
     stepTab: (step: 1 | -1) => setTabs((s) => stepTab(s, step)),
     goToTab: (index: number) => setTabs((s) => goToTab(s, index)),
@@ -116,6 +174,7 @@ export function createSession(saved: TuiState) {
     followShell: (wire: object | undefined) => {
       if (wire === shellWire) return;
       shellWire = wire;
+      const layerIds = store.getState().layers.map((layer) => layer.id);
       const views = [
         ...store
           .getState()
@@ -129,6 +188,7 @@ export function createSession(saved: TuiState) {
         bindings: [],
         shell: wire === undefined ? undefined : nextId++,
       });
+      for (const id of layerIds) aboveInput.layerClosed(id);
       disposeAll(views);
     },
 
@@ -147,6 +207,7 @@ export function createSession(saved: TuiState) {
           store.setState((s) => ({
             layers: s.layers.filter((l) => l.id !== id),
           }));
+          aboveInput.layerClosed(id);
           layer.view.dispose();
         },
       };
@@ -160,7 +221,7 @@ export function createSession(saved: TuiState) {
     },
 
     tabView: (tab: TabRef, create: () => View): View => {
-      const key = keyOf(tab);
+      const key = subjectKey(tab);
       let view = tabViews.get(key);
       if (view === undefined) {
         view = create();
@@ -185,14 +246,29 @@ export function createSession(saved: TuiState) {
         }));
     },
 
-    notify: (text: string, tone: NoticeTone = "info") => {
-      const id = nextId++;
-      store.setState({ notice: { id, text, tone } });
-      setTimeout(() => {
-        if (store.getState().notice?.id === id)
-          store.setState({ notice: undefined });
-      }, NOTICE_MS[tone]);
+    dismissNotice: () => {
+      if (store.getState().notice !== undefined)
+        store.setState({ notice: undefined });
     },
+
+    notify: (text: string, tone: NoticeTone = "info", about?: TabRef) => {
+      if (tone === "error") fail(text, about);
+      else passingNotice(text, tone);
+    },
+
+    keyHint: (text: string, tone: NoticeTone) =>
+      passingNotice(text, tone, true),
+
+    dismissKeyHint: () => {
+      if (store.getState().notice?.keyHint)
+        store.setState({ notice: undefined });
+    },
+
+    underway: (
+      label: string,
+      about?: TabRef,
+      over?: () => boolean,
+    ): (() => void) => aboveInput.underway(label, about ?? front(), over),
   };
 }
 

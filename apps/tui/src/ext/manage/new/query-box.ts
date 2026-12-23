@@ -1,3 +1,4 @@
+import type { Part } from "../../../ui/components/layer-view";
 import type { Styles } from "../../../ui/styles";
 import { Input } from "@earendil-works/pi-tui";
 
@@ -9,7 +10,8 @@ export interface QueryOptions {
   idle: () => boolean;
 }
 
-export class QueryBox {
+export class QueryBox implements Part {
+  readonly takes = "text";
   focused = false;
   private readonly input = new Input({ prompt: PROMPT });
   private readonly styles: Styles;

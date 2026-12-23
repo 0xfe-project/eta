@@ -6,7 +6,7 @@ export interface Rows {
   starts: readonly number[];
   counts: readonly number[];
   ready: readonly boolean[];
-  indexOf: ReadonlyMap<string, number>;
+  indexOf: Pick<ReadonlyMap<string, number>, "get">;
   total: number;
   width?: number;
   textOf?: (block: number) => readonly string[];

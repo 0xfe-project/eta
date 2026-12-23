@@ -1,4 +1,5 @@
 import type { Component } from "@earendil-works/pi-tui";
+import type { DraftProblem, DraftStore } from "../config/drafts";
 import type {
   ActionName,
   LoadedConfig,
@@ -14,36 +15,47 @@ import type {
   WireClient,
 } from "../connection/types";
 import type { Registry } from "../extensions/registry";
-import type { ShellContext, View } from "../extensions/types";
+import type { LayerHandle, ShellContext, View } from "../extensions/types";
 import type { Look } from "./components/look";
 import type { Refusal } from "./decision-guard";
 import type { ProcessLaunch } from "./editor";
 import type { EtaScreen } from "./screen";
-import type { PhaseContext } from "./screens/phases";
+import type { PhaseContext, PhaseScreenView } from "./screens/phases";
+import type { Subject } from "./shell/above-input";
 import type { Session } from "./shell/session";
-import { VStack, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import {
+  decodePrintableKey,
+  matchesKey,
+  VStack,
+  wrapTextWithAnsi,
+} from "@earendil-works/pi-tui";
 import { formatKeyBinding } from "../config/keys";
+import { neverSent, wireErrorOf } from "../connection/wire";
 import { chooseLocale } from "../i18n/locale";
 import { translatorFor } from "../i18n/messages";
 import { configProblemsView } from "./config-problems";
 import { decisionGuard } from "./decision-guard";
 import { editorLaunch } from "./editor";
-import { applyKeybindings, matchesAction } from "./keys";
+import { applyKeybindings, matchesAction, movesByWord } from "./keys";
 import { isReport } from "./reports";
+import { choosesAmongThem, lostHostLayer } from "./screens/lost-host";
 import { screenMessages } from "./screens/messages";
 import { createPhaseView, createReconnectingView } from "./screens/phases";
 import { createShellContext } from "./shell-context";
+import { subjectKey } from "./shell/above-input";
 import { Home } from "./shell/home";
 import { shellMessages } from "./shell/messages";
 import { createSession } from "./shell/session";
-import { footerLine, statusLine } from "./shell/status-line";
+import { footerLine, lastingLine, passingText } from "./shell/status-line";
 import { TabBar } from "./shell/tab-bar";
 import { createStyles } from "./styles";
+import { isTyping } from "./typing";
 
 export interface AppDeps {
   controller: ConnectionController;
   registry: Registry;
   paths: TuiPaths;
+  drafts: DraftStore;
   initialConfig: LoadedConfig;
   initialState: TuiState;
   env: NodeJS.ProcessEnv;
@@ -65,9 +77,10 @@ export interface App {
 }
 
 const QUIT_WINDOW_MS = 2_000;
+const PASTE_START = "\u001B[200~";
 const MIN_COLUMNS = 20;
 const MIN_ROWS = 6;
-const SHELL_CHROME_ROWS = 2;
+const TAB_ROWS = 1;
 const HELD_KEY_NAMES: Partial<Record<string, string>> = {
   enter: "Enter",
   escape: "Esc",
@@ -82,6 +95,7 @@ const HELD_MESSAGES = {
   lost: "keysDropped",
 } as const satisfies Record<Refusal, string>;
 const FOOTER_ROWS = 1;
+const LASTING_ROWS = 1;
 
 const GO_TO_ACTIONS: ActionName[] = [
   "tabs.goTo1",
@@ -104,7 +118,7 @@ interface RunningShell {
 
 interface Phased {
   name: ConnectionPhase["name"];
-  view: View;
+  view: PhaseScreenView;
 }
 
 function errorText(error: unknown): string {
@@ -113,6 +127,11 @@ function errorText(error: unknown): string {
 
 function saveProblemReason(problem: SaveProblem, notJson: string): string {
   return problem.reason === "io" ? problem.detail : notJson;
+}
+
+function draftProblemMessage({ takingOver }: DraftProblem) {
+  if (takingOver === undefined) return "draftNotSaved";
+  return takingOver === "busy" ? "draftHeld" : "draftNotTakenOver";
 }
 
 function shellWireOf(state: ConnectionState): WireClient | undefined {
@@ -124,6 +143,17 @@ function shellWireOf(state: ConnectionState): WireClient | undefined {
     default:
       return undefined;
   }
+}
+
+function editsInput(data: string): boolean {
+  return (
+    matchesKey(data, "enter") ||
+    matchesKey(data, "backspace") ||
+    matchesKey(data, "delete") ||
+    data.startsWith(PASTE_START) ||
+    decodePrintableKey(data) !== undefined ||
+    (!data.startsWith("\u001B") && data >= " ")
+  );
 }
 
 function drawn(render: (width: number) => string[]): Component {
@@ -144,7 +174,6 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
   const { controller, registry } = deps;
   let config: TuiConfig = deps.initialConfig.config;
   let locale = chooseLocale(config.locale, deps.env);
-  const session: Session = createSession(deps.initialState);
   const styles = createStyles(() => config.theme, deps.env);
   const look: Look = {
     tui: screen,
@@ -153,15 +182,32 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       translatorFor(catalog, locale)(key, params),
   };
   const shellText = look.messages(shellMessages);
+  let ctx: ShellContext | undefined;
+  const session: Session = createSession(deps.initialState, (about, text) => {
+    const shell = ctx;
+    const kind = shell && registry.view(about.kind);
+    const name = shell && kind ? kind.title(about, shell).get() : about.id;
+    return shellText("failedElsewhere", { name, error: text });
+  });
+  const { aboveInput } = session;
   const guard = decisionGuard(screen);
+  let shownView: View | undefined;
   guard.alsoSends((data) =>
     matchesAction(data, "message.steer", config.keybindings),
   );
+  guard.alsoActs((data) =>
+    (Object.keys(config.keybindings) as ActionName[]).some(
+      (action) =>
+        action !== "help.keys" &&
+        matchesAction(data, action, config.keybindings),
+    ),
+  );
   guard.onHeld((why, key) => {
+    if (why === "lost" && shownView?.isDeafTo?.(key)) return () => false;
     const text = shellText(HELD_MESSAGES[why], {
       key: HELD_KEY_NAMES[key] ?? key,
     });
-    session.notify(text, why === "lost" ? "warning" : "info");
+    session.keyHint(text, why === "lost" ? "warning" : "info");
     return () => session.store.getState().notice?.text === text;
   });
   const uncover = () => {
@@ -170,9 +216,11 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
   const releases: (() => void)[] = [];
   const slot = new VStack();
   let shown: Component | undefined;
-  let shownView: View | undefined;
+  let left: { subject: Subject; hasLine: boolean } = {
+    subject: session.front(),
+    hasLine: false,
+  };
   let ctxShell: number | undefined;
-  let ctx: ShellContext | undefined;
   let running: RunningShell | undefined;
   let phased: Phased | undefined;
   let reconnecting: View | undefined;
@@ -183,6 +231,10 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
   let armed = false;
   let problems: View | undefined;
   let reportedSaveProblem: SaveProblem | undefined;
+  let options:
+    | { handle: LayerHandle; typing: () => boolean; view: View }
+    | undefined;
+  let offered = false;
   let syncing = false;
   let again = false;
   let disposed = false;
@@ -196,6 +248,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     platform: deps.platform,
     version: deps.tuiVersion,
     quit: () => void deps.quit(),
+    released: () => sync(),
   };
 
   if (deps.initialConfig.problems.length > 0)
@@ -230,6 +283,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     locale = chooseLocale(config.locale, deps.env);
     applyKeybindings(config.keybindings);
     screen.setMouse(config.mouse);
+    screen.setNotify(config.notify);
     screen.invalidate();
     sync();
     return next.problems;
@@ -239,6 +293,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     createShellContext({
       controller,
       paths: deps.paths,
+      drafts: deps.drafts,
       commands: registry.commands,
       pinnedTabs: registry.pinnedTabs,
       session,
@@ -259,15 +314,29 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       runInteractive: async (command, args) => runOnTerminal({ command, args }),
       ensureConfigFile: async () => deps.ensureConfigFile(deps.paths.config),
       reloadConfig,
-      reportFailure: (task) => {
-        task.catch((error: unknown) =>
-          session.notify(
-            shellText("actionFailed", { error: errorText(error) }),
-            "error",
-          ),
-        );
+      reportFailure: (task, about) => {
+        const from =
+          about ??
+          (session.store.getState().layers.length > 0
+            ? undefined
+            : session.front());
+        task.catch((error: unknown) => {
+          const code = wireErrorOf(error)?.code;
+          if (neverSent(error))
+            session.notify(shellText("noConnection"), "warning");
+          else if (code === "disconnected" || code === "timeout")
+            session.notify(shellText("noAnswer"), "warning");
+          else
+            session.notify(
+              shellText("actionFailed", { error: errorText(error) }),
+              "error",
+              from,
+            );
+        });
       },
       quit: deps.quit,
+      setTerminalTitle: (title) => screen.setTitle(title),
+      alertUser: (message) => screen.alert(message),
     });
 
   const listenForHello = (wire: WireClient, shell: ShellContext) => {
@@ -302,9 +371,12 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     });
   };
 
+  let lastHome: Home | undefined;
+
   const startShell = (shell: ShellContext): RunningShell => {
     const tabBar = new TabBar(shell, registry, session, styles);
     const home = new Home({
+      previous: lastHome,
       ctx: shell,
       registry,
       version: deps.tuiVersion,
@@ -325,19 +397,69 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       release: () => {
         for (const release of activations) release();
         tabBar.dispose();
-        home.dispose();
       },
     };
   };
 
   const stopShell = () => {
+    lastHome = running?.home ?? lastHome;
     running?.release();
     running = undefined;
   };
 
   const shellShows = (state: ConnectionState) =>
     state.wire !== undefined &&
-    (state.phase.name === "connected" || state.phase.name === "reconnecting");
+    (state.phase.name === "connected" ||
+      (state.phase.name === "reconnecting" && state.phase.hadConnection));
+
+  const held = () =>
+    phased?.name === "unreachable" && phased.view.holds?.() === true;
+
+  const lostConnection = () => {
+    const { phase } = controller.getState();
+    return running && phase.name === "reconnecting" ? phase : undefined;
+  };
+
+  const openOptions = () => {
+    if (ctxShell === undefined || options !== undefined) return;
+    session.openLayer(ctxShell, (handle) => {
+      const view = lostHostLayer(phaseContext, handle, {
+        url: () => {
+          const { phase } = controller.getState();
+          return "url" in phase ? (phase.url ?? "") : "";
+        },
+        retryEveryMs: () => lostConnection()?.stillRetryingEveryMs,
+        closed: () => {
+          options = undefined;
+        },
+      });
+      options = { handle, typing: view.typing, view };
+      return view;
+    });
+  };
+
+  const lostLine = ({
+    stillRetryingEveryMs,
+  }: Extract<ConnectionPhase, { name: "reconnecting" }>) => {
+    const binding = config.keybindings["connection.choices"][0];
+    const said = shellText("connectionLost");
+    return stillRetryingEveryMs === undefined || binding === undefined
+      ? said
+      : `${said} · ${shellText("connectionOptions", { key: formatKeyBinding(binding) })}`;
+  };
+
+  const followConnection = () => {
+    const lost = lostConnection();
+    if (!lost) offered = false;
+    const { name } = controller.getState().phase;
+    if (name === "connected" && options && !options.typing())
+      options.handle.close();
+    aboveInput.lost(lost && lostLine(lost));
+    if (lost?.stillRetryingEveryMs !== undefined && !offered) {
+      offered = true;
+      openOptions();
+    }
+  };
 
   const front = (shell: RunningShell): Component => {
     const { layers, tabs, activeTab } = session.store.getState();
@@ -352,8 +474,9 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
 
   const content = (state: ConnectionState): Component => {
     if (problems) return (shownView = problems);
+    if (held()) return (shownView = phased!.view);
     const { phase } = state;
-    if (running && phase.name === "reconnecting") {
+    if (!running && phase.name === "reconnecting") {
       guard.covered();
       reconnecting ??= createReconnectingView(phaseContext, () => {
         const now = controller.getState().phase;
@@ -376,14 +499,47 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     return (shownView = phased.view);
   };
 
+  const followFront = () => {
+    const subject = session.front();
+    if (subjectKey(subject) !== subjectKey(left.subject)) {
+      if (!left.hasLine) aboveInput.dismiss(left.subject);
+      left = { subject, hasLine: false };
+    }
+    if (session.store.getState().layers.length === 0)
+      left.hasLine = shownView?.drawsAboveInput?.() === true;
+  };
+
   const show = (view: Component) => {
     if (view === shown) return;
-    if (shown !== undefined) guard.replaced();
+    const leaving = shown as View | undefined;
+    if (leaving?.choosesNothing?.() && (view as View).takesOnlyTyping?.())
+      guard.replacedForTypingOnly();
+    else if (leaving !== undefined) guard.replaced();
     screen.closeFloating();
     shown = view;
     slot.clear();
     slot.addChild(view, { basis: 0, grow: 1 });
     screen.setFocus(view);
+  };
+
+  const lasting = (width: number): string | undefined => {
+    const { phase, fallback, versionWarning } = controller.getState();
+    if (
+      !barShown() ||
+      (phase.name !== "connected" && phase.name !== "reconnecting")
+    )
+      return undefined;
+    return lastingLine(
+      styles,
+      shellText,
+      {
+        url: phase.url,
+        temporary: phase.temporary,
+        fallback: fallback?.url === phase.url,
+        versionWarning,
+      },
+      width,
+    );
   };
 
   const update = () => {
@@ -401,7 +557,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       hello = wire && ctx ? { wire, ctx } : undefined;
       if (hello) releaseHello = listenForHello(hello.wire, hello.ctx);
     }
-    if (ctx && shellShows(state)) running ??= startShell(ctx);
+    if (ctx && shellShows(state) && !held()) running ??= startShell(ctx);
     else stopShell();
     if (running) {
       phased?.view.dispose();
@@ -409,14 +565,23 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       running.tabBar.follow();
       if (activeTab !== undefined) running.home.reset();
     }
-    if (state.phase.name !== "reconnecting" || !running) {
+    if (state.phase.name !== "reconnecting" || running) {
       reconnecting?.dispose();
       reconnecting = undefined;
-      uncover();
     }
-    screen.chromeRows = barShown() ? SHELL_CHROME_ROWS : FOOTER_ROWS;
+    followConnection();
+    if (!covered()) uncover();
+    const warned = lasting(screen.terminal.columns) !== undefined;
+    screen.chromeRows = barShown()
+      ? TAB_ROWS + (warned ? LASTING_ROWS : 0)
+      : FOOTER_ROWS;
     show(content(state));
+    followFront();
   };
+
+  function covered(): boolean {
+    return reconnecting !== undefined || options !== undefined;
+  }
 
   function sync(): void {
     if (disposed) return;
@@ -437,11 +602,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
   }
 
   function barShown(): boolean {
-    return (
-      running !== undefined &&
-      !problems &&
-      controller.getState().phase.name === "connected"
-    );
+    return running !== undefined && !problems;
   }
 
   const quitHint = () => {
@@ -453,27 +614,27 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       : undefined;
   };
 
-  const status = (width: number): string => {
-    const state = controller.getState();
-    const passing = {
+  const passing = () => {
+    const onLine = shownView?.drawsAboveInput?.() === true;
+    const subject = session.front();
+    return {
       notice: session.store.getState().notice,
       quitHint: quitHint(),
+      lost:
+        onLine || shownView === options?.view
+          ? undefined
+          : aboveInput.lostText(),
+      failure: onLine ? undefined : aboveInput.failureText(subject),
+      underway: onLine ? undefined : aboveInput.underwayText(subject),
     };
-    const { phase } = state;
-    if (!barShown() || phase.name !== "connected")
-      return footerLine(styles, passing, width);
-    return statusLine(
-      styles,
-      shellText,
-      {
-        url: phase.url,
-        temporary: phase.temporary,
-        fallback: state.fallback?.url === phase.url,
-        versionWarning: state.versionWarning,
-      },
-      passing,
-      width,
-    );
+  };
+
+  const dismissOnEdit = (data: string) => {
+    if (shownView?.drawsAboveInput?.() === true || !editsInput(data)) return;
+    const subject = session.front();
+    const covering = session.store.getState().layers.at(-1)?.id;
+    if (covering === undefined || aboveInput.failureLayer(subject) === covering)
+      aboveInput.dismiss(subject);
   };
 
   const quitKey = () => {
@@ -492,30 +653,64 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     redraw();
   };
 
+  const disarmQuit = () => {
+    clearTimeout(quitTimer);
+    armed = false;
+  };
+
+  const clearsText = (): boolean => {
+    const { columns: width, rows: height } = screen.terminal;
+    const inFront =
+      running !== undefined &&
+      !problems &&
+      !reconnecting &&
+      !screen.hasOverlay() &&
+      fits({ width, height }) &&
+      session.store.getState().layers.length === 0;
+    return inFront && shownView?.clearText?.() === true;
+  };
+
+  const switchTab = (change: () => void) => {
+    session.dismissNotice();
+    change();
+  };
+
   const shellKeys = (data: string): (() => void)[] => {
+    const holdsText = shownView?.holdsText?.() === true;
     const bound = (action: ActionName) =>
-      matchesAction(data, action, config.keybindings);
+      matchesAction(data, action, config.keybindings) &&
+      !(holdsText && movesByWord(data, action, config.keybindings));
     const tabKeys: [ActionName, () => void][] = [
-      ["tabs.next", () => session.stepTab(1)],
-      ["tabs.previous", () => session.stepTab(-1)],
+      ["tabs.next", () => switchTab(() => session.stepTab(1))],
+      ["tabs.previous", () => switchTab(() => session.stepTab(-1))],
       ["tabs.close", () => session.closeActiveTab()],
       ...GO_TO_ACTIONS.map((action, index): [ActionName, () => void] => [
         action,
-        () => session.goToTab(index),
+        () => switchTab(() => session.goToTab(index)),
       ]),
     ];
     return [
       ...tabKeys.filter(([action]) => bound(action)).map(([, run]) => run),
+      ...(bound("connection.choices") &&
+      lostConnection()?.stillRetryingEveryMs !== undefined
+        ? [openOptions]
+        : []),
       ...session.store
         .getState()
-        .bindings.filter((binding) => bound(binding.action))
+        .bindings.filter(
+          (binding) =>
+            bound(binding.action) &&
+            (binding.action !== "help.keys" ||
+              shownView?.inputEmpty?.() === true),
+        )
         .map((binding) => binding.handler),
     ];
   };
 
   const take = (data: string): boolean => {
     if (matchesAction(data, "app.quit", config.keybindings)) {
-      quitKey();
+      if (clearsText()) disarmQuit();
+      else quitKey();
       return true;
     }
     const { columns: width, rows: height } = screen.terminal;
@@ -523,7 +718,9 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       guard.missed(data);
       return true;
     }
-    if (!reconnecting) uncover();
+    if (!covered()) uncover();
+    else if (options && !options.typing() && !choosesAmongThem(data))
+      guard.missed(data);
     if (problems) {
       if (!isReport(data)) problems.handleInput?.(data);
       return true;
@@ -533,6 +730,8 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       guard.missed(data);
       return true;
     }
+    dismissOnEdit(data);
+    if (guard.typingOnly() && isTyping(data)) return false;
     if (running && session.store.getState().layers.length === 0) {
       const handlers = shellKeys(data);
       if (handlers.length > 0) {
@@ -542,6 +741,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       }
     }
     if (!shownView?.takesKey?.(data)) return false;
+    if (shownView.choosesNothing?.()) guard.ranPast(data);
     shownView.handleInput?.(data);
     return true;
   };
@@ -553,7 +753,11 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       return taken;
     },
     selection: (selected) => shownView?.copyText?.(selected) ?? selected,
-    copied: () => shownView?.copiedNotice?.() ?? "Copied!",
+    flashed: (failure) => {
+      if (failure === undefined)
+        session.notify(shownView?.copiedNotice?.() ?? shellText("copied"));
+      else session.notify(failure, "error");
+    },
     searchPlaceholder: () => shellText("searchPlaceholder"),
     noMatches: () => shellText("noMatches"),
     copyFailed: () => shellText("copyFailed"),
@@ -566,7 +770,11 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     ),
   );
   const tabs = () =>
-    drawn((width) => (running ? [running.tabBar.line(width)] : []));
+    drawn((width) =>
+      running
+        ? [running.tabBar.line(width, passingText(styles, passing()))]
+        : [],
+    );
   const bar = (position: TuiConfig["layout"]["tabBar"]) => ({
     shrink: 0,
     visible: (viewport: Viewport) =>
@@ -581,8 +789,16 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
   root.addChild(tabs(), bar("top"));
   root.addChild(slot, { basis: 0, grow: 1, visible: fits });
   root.addChild(
-    drawn((width) => [status(width)]),
-    { shrink: 0, visible: fits },
+    drawn((width) => [lasting(width) ?? ""]),
+    {
+      shrink: 0,
+      visible: (viewport) =>
+        fits(viewport) && lasting(viewport.width) !== undefined,
+    },
+  );
+  root.addChild(
+    drawn((width) => [footerLine(styles, passing(), width)]),
+    { shrink: 0, visible: (viewport) => fits(viewport) && !barShown() },
   );
   root.addChild(tabs(), bar("bottom"));
 
@@ -597,6 +813,7 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
       const snapshot: TuiState = {
         tabs: state.tabs,
         activeTab: state.activeTab,
+        recent: state.recent,
       };
       saving = saving.then(async () => {
         const problem = await deps.saveState(deps.paths.state, snapshot);
@@ -629,11 +846,24 @@ export function createApp(screen: EtaScreen, deps: AppDeps): App {
     sync();
   };
 
+  releases.push(
+    deps.drafts.onProblem((problem) =>
+      session.notify(
+        shellText(draftProblemMessage(problem), {
+          file: problem.file,
+          reason: saveProblemReason(problem, shellText("settingsNotJson")),
+        }),
+        "warning",
+      ),
+    ),
+  );
   applyKeybindings(config.keybindings);
   screen.setMouse(config.mouse);
+  screen.setNotify(config.notify);
   screen.setLayoutRoot(root);
   releases.push(controller.subscribe(followController));
   releases.push(session.store.subscribe(sync));
+  releases.push(aboveInput.subscribe(sync));
   followController();
   screen.take();
 

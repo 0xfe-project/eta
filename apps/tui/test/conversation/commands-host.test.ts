@@ -14,7 +14,7 @@ const REPLYING = "Ada is replying";
 
 /** The status area: the row above the tab bar. */
 const statusLine = (r: { lastFrame: () => string }) =>
-  plain(r).split("\n").at(-2) ?? "";
+  plain(r).split("\n").at(-1) ?? "";
 
 async function enter(
   r: {

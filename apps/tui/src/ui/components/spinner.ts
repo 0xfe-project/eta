@@ -3,6 +3,7 @@ import type { Look } from "./look";
 import { Loader } from "@earendil-works/pi-tui";
 
 export class Spinner implements Part {
+  readonly takes = "nothing";
   private loader: Loader | undefined;
   private message = "";
   private turning = false;
@@ -19,9 +20,9 @@ export class Spinner implements Part {
 
   render(width: number): string[] {
     const message = this.disposed ? undefined : this.waiting();
-    if (message === undefined) {
+    if (message === undefined || message === "") {
       this.stop();
-      return [];
+      return message === undefined ? [] : [""];
     }
     if (this.loader === undefined) {
       this.message = message;

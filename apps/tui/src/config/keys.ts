@@ -53,12 +53,35 @@ function splitKey(text: string): { modifierParts: string[]; key: string } {
   return { modifierParts: parts.slice(0, -1), key: parts.at(-1) ?? "" };
 }
 
-/** The canonical text of a binding: `ctrl`, `alt`, `shift` in that order, then the key. */
+const KEY_CAPS: Readonly<Record<NamedKey, string>> = {
+  left: "←",
+  right: "→",
+  up: "↑",
+  down: "↓",
+  escape: "Esc",
+  enter: "Enter",
+  tab: "Tab",
+  backspace: "Backspace",
+  delete: "Delete",
+  pageup: "PgUp",
+  pagedown: "PgDn",
+  home: "Home",
+  end: "End",
+  space: "Space",
+};
+
 export function formatKeyBinding(binding: KeyBinding): string {
+  const modified = binding.ctrl || binding.alt || binding.shift;
   const parts: string[] = [];
-  if (binding.ctrl) parts.push("ctrl");
-  if (binding.alt) parts.push("alt");
-  if (binding.shift) parts.push("shift");
-  parts.push(binding.key);
+  if (binding.ctrl) parts.push("Ctrl");
+  if (binding.alt) parts.push("Alt");
+  if (binding.shift) parts.push("Shift");
+  parts.push(
+    isNamedKey(binding.key)
+      ? KEY_CAPS[binding.key]
+      : modified
+        ? binding.key.toUpperCase()
+        : binding.key,
+  );
   return parts.join("+");
 }

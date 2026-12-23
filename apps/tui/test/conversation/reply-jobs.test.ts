@@ -3,7 +3,7 @@ import type { AgentView, MemberView, MessageView } from "@eta/client-contracts";
 import type { Pane, PaneOptions } from "./pane";
 import { describe, expect, it } from "vitest";
 import { KEYS, realDelay } from "../ui-support/render";
-import { pane, reply, row, rows } from "./pane";
+import { ID, pane, reply, row, rows } from "./pane";
 
 const READ_MS = 1_100;
 
@@ -90,6 +90,16 @@ describe("/jobs", () => {
     const p = await pane({ messages: rows(1, 2) });
     await command(p, "/jobs");
     expect(p.text()).toContain("Nothing is running");
+  });
+
+  it("moves the mark with j and k", async () => {
+    const p = await pane(options());
+    await command(p, "/jobs");
+    const first = marked(p);
+    await press(p, "j");
+    expect(marked(p)).not.toBe(first);
+    await press(p, "k");
+    expect(marked(p)).toBe(first);
   });
 
   it("stops the reply it shows, and only on x", async () => {
@@ -183,6 +193,74 @@ describe("/jobs", () => {
     expect(p.text()).toMatch(/Ada.*replying/);
     await press(p, "x");
     expect(calls(p, "conversations.cancelWatch")).toEqual([]);
+  });
+
+  it("says that a wait had already ended", async () => {
+    const p = await pane(
+      options({ "conversations.cancelWatch": () => ({ cancelled: false }) }),
+    );
+    await command(p, "/jobs");
+    await press(p, KEYS.down, KEYS.enter, "x");
+    expect(p.text()).toContain("already ended");
+  });
+
+  it("asks for an upgrade, and sends nothing, on a host that cannot stop it", async () => {
+    const p = await pane({ ...options(), ops: ["conversations.send"] });
+    await command(p, "/jobs");
+    await press(p, KEYS.down, KEYS.down, KEYS.enter, "x");
+    expect(p.text()).toContain("upgrade the host");
+    expect(calls(p, "sessions.stopTask")).toEqual([]);
+    expect(p.notices).toEqual([]);
+  });
+
+  it("lists every conversation under its name from elsewhere, and lets go of them on closing", async () => {
+    const p = await pane({ ...options(), front: "home" });
+    const other = "0ther-conversation";
+    const section = (sections: Record<string, unknown>) => ({
+      version: 1,
+      sections,
+      revisions: {},
+    });
+    p.ctx.wire.store.setState((state) => ({
+      targets: {
+        ...state.targets,
+        conversations: section({
+          list: [
+            {
+              id: ID,
+              name: "Release notes",
+              archived: false,
+              participants: [],
+            },
+            {
+              id: other,
+              name: "Night shift",
+              archived: false,
+              participants: [],
+            },
+          ],
+        }),
+        [`conversations.${other}`]: section({
+          members: [member("a1", { status: "working" })],
+          watches: [],
+          timeline: {
+            messages: [reply(1, "a1", { status: "working" })],
+            held: [],
+            hasMore: false,
+          },
+        }),
+      } as unknown as typeof state.targets,
+    }));
+    const before = [...p.followed].sort();
+    await command(p, "/jobs");
+    const lines = p.lines();
+    const at = (text: string) => lines.findIndex((l) => l.includes(text));
+    expect(at("Release notes")).toBeGreaterThanOrEqual(0);
+    expect(at("sleep 60")).toBeGreaterThan(at("Release notes"));
+    expect(at("Night shift")).toBeGreaterThan(at("sleep 60"));
+    expect(p.followed).toContain(`conversations.${other}`);
+    await press(p, "\u001B");
+    expect([...p.followed].sort()).toEqual(before);
   });
 
   it("closes with Esc", async () => {

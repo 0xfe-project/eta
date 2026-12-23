@@ -64,7 +64,10 @@ export class FakeTerminal implements Terminal {
   clearLine(): void {}
   clearFromCursor(): void {}
   clearScreen(): void {}
-  setTitle(): void {}
+  setTitle(title: string): void {
+    this.write(`\u001B]0;${title.replace(/\p{Cc}/gu, " ")}\u0007`);
+  }
+
   setProgress(): void {}
   setProgramStatus(): void {}
 }

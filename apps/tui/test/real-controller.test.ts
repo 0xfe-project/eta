@@ -13,6 +13,7 @@ import { createRegistry } from "../src/extensions/registry";
 import { childEnv, closedPort, SOURCE_HOST } from "./support/host";
 import { tempDir, until } from "./support/temp";
 import { loaded, testConfig } from "./ui-support/config";
+import { noDrafts } from "./ui-support/no-drafts";
 import { flush, KEYS, plain, renderRoot } from "./ui-support/render";
 
 const recordingHost = resolve(
@@ -71,6 +72,7 @@ it("goes from the first start to a temporary host, loses it, starts another and 
     {
       controller,
       registry: createRegistry(extensions),
+      drafts: noDrafts,
       paths,
       initialConfig: loaded(testConfig({ connection: undefined })),
       initialState: { tabs: [], activeTab: undefined },
@@ -110,13 +112,13 @@ it("goes from the first start to a temporary host, loses it, starts another and 
 
   await r.type("/help");
   await r.press(KEYS.enter);
-  await screenShows("Esc to close");
+  await screenShows("Esc close");
 
   process.kill(first);
   await screenShows("The temporary host exited.", 30_000);
   expect(controller.getState().phase.name).toBe("unreachable");
   // The /help layer went with the shell: the choices are on screen and take the keys.
-  expect(plain(r)).not.toContain("Esc to close");
+  expect(plain(r)).not.toContain("Esc close");
   expect(plain(r)).toContain("Use a temporary host");
 
   await r.press("1");

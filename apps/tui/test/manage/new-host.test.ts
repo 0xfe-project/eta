@@ -891,11 +891,11 @@ describe("/new, an agent's own workspace", () => {
   });
 });
 
-/** Rows of the main area on an 80×24 terminal: less the status line and the tab bar. */
-const MAIN_AREA_80X24 = 22;
+/** Rows of the main area on an 80×23 terminal: less the tab bar. */
+const MAIN_AREA = 22;
 
 /**
- * The layer's frame on screen: its height, whether the lines between it and the status line are
+ * The layer's frame on screen: its height, whether the lines between it and the tab bar are
  * blank, and its rows inside the border, footer included.
  */
 function layerBox(r: RenderedApp): {
@@ -907,12 +907,12 @@ function layerBox(r: RenderedApp): {
   const lines = plain(r).split("\n");
   const top = lines.findIndex((line) => line.startsWith("╭"));
   const bottom = lines.findIndex((line) => line.startsWith("╰"));
-  const status = lines.findIndex((line) => line.startsWith("Connected"));
+  const bar = lines.length - 1;
   return {
     top,
     height: bottom - top + 1,
     blankBelow: lines
-      .slice(bottom + 1, status)
+      .slice(bottom + 1, bar)
       .every((line) => line.trim() === ""),
     inside: lines
       .slice(top + 1, bottom)
@@ -930,8 +930,8 @@ function expectAsTallAsContent(r: RenderedApp) {
   expect(blankBelow).toBe(true);
 }
 
-describe("/new on an 80×24 terminal", () => {
-  const SIZE = { columns: 80, rows: 24 };
+describe("/new on an 80×23 terminal", () => {
+  const SIZE = { columns: 80, rows: 23 };
 
   it("the first step's frame is as tall as its rows, the second step's taller with more lines", async () => {
     const { w, projects } = await homeProjects(1);
@@ -944,7 +944,7 @@ describe("/new on an 80×24 terminal", () => {
     await screenShows(r, "New directory");
     await realDelay(50);
     const first = layerBox(r);
-    expect(first.height).toBeLessThan(MAIN_AREA_80X24);
+    expect(first.height).toBeLessThan(MAIN_AREA);
     expectAsTallAsContent(r);
 
     await r.press(KEYS.enter);
@@ -954,7 +954,7 @@ describe("/new on an 80×24 terminal", () => {
     await realDelay(50);
     const second = layerBox(r);
     expect(second.height).toBeGreaterThan(first.height);
-    expect(second.height).toBeLessThan(MAIN_AREA_80X24);
+    expect(second.height).toBeLessThan(MAIN_AREA);
     expectAsTallAsContent(r);
     for (const name of names) expect(lineWith(r, name)).toContain(name);
 
@@ -977,7 +977,7 @@ describe("/new on an 80×24 terminal", () => {
     await way(r, "Search directories");
     await screenShows(r, projects.at(-1)!.display);
     await realDelay(50);
-    expect(layerBox(r).height).toBeLessThanOrEqual(MAIN_AREA_80X24);
+    expect(layerBox(r).height).toBeLessThanOrEqual(MAIN_AREA);
     expectAsTallAsContent(r);
     expect(plain(r).trimEnd().split("\n").length).toBeLessThanOrEqual(24);
     // The oldest is out of the list's window until the cursor gets there.
@@ -986,7 +986,7 @@ describe("/new on an 80×24 terminal", () => {
     for (let i = 0; i < projects.length - 1; i += 1) await r.press(KEYS.down);
     await screenShows(r, oldest);
     expect(cursorRow(r)).toContain(oldest);
-    expect(layerBox(r).height).toBeLessThanOrEqual(MAIN_AREA_80X24);
+    expect(layerBox(r).height).toBeLessThanOrEqual(MAIN_AREA);
     expectAsTallAsContent(r);
   }, 120_000);
 });

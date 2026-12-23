@@ -6,6 +6,7 @@ import { LayerView } from "../../ui/components/layer-view";
 import { List } from "../../ui/components/list";
 import { Spinner } from "../../ui/components/spinner";
 import { kitMessages } from "../kit/messages";
+import { reading } from "../kit/reading";
 import { agentsSource } from "../kit/wire-sources";
 
 export function agentPickerView(
@@ -35,12 +36,16 @@ export function agentPickerView(
       if (agent !== undefined) options.onPick(agent);
     },
   });
-  const loading = new Spinner(ctx, () =>
-    agents.get() === undefined ? t("agentsLoading") : undefined,
+  const loading = new Spinner(
+    ctx,
+    reading(ctx, ["agents"], () =>
+      agents.get() === undefined ? t("agentsLoading") : undefined,
+    ),
   );
   const view = new LayerView(ctx, {
     title: options.title,
-    footer: () => t("pickerFooter"),
+    footer: () =>
+      t(agents.get() === undefined ? "closeFooter" : "pickerFooter"),
     body: () => (agents.get() === undefined ? [loading] : [list]),
     onKey: (data) => {
       if (matchesKey(data, "escape")) handle.close();

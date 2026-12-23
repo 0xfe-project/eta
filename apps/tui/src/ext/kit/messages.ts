@@ -10,8 +10,11 @@ export const kitMessages = defineMessages({
     disconnected: "Not connected to the host",
     timeout: "The host did not answer",
     agentsLoading: "Loading agents…",
+    noSuchData:
+      "The host has no {target} to read; this page fills once it does",
     agentsEmpty: "No agents yet",
-    pickerFooter: "↑↓ to move · Enter to choose · Esc to close",
+    pickerFooter: "↑↓ move · Enter choose · Esc close",
+    closeFooter: "Esc close",
     providersMissing: "This host has no providers plugin",
   },
   zh: {
@@ -20,8 +23,10 @@ export const kitMessages = defineMessages({
     disconnected: "没有连上 host",
     timeout: "host 没有回应",
     agentsLoading: "正在读取智能体…",
+    noSuchData: "host 上没有 {target} 可读；有了之后这一页自己会出现内容",
     agentsEmpty: "还没有智能体",
     pickerFooter: "↑↓ 移动 · Enter 选择 · Esc 关闭",
+    closeFooter: "Esc 关闭",
     providersMissing: "这台 host 没开 providers 插件",
   },
 });

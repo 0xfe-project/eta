@@ -177,10 +177,10 @@ describe("command input", () => {
     expect(inputLine(plain(r))).not.toContain("hello");
   });
 
-  it("takes a paste, turning line breaks into spaces", async () => {
+  it("takes a paste with its line breaks", async () => {
     const r = await app();
     await r.press(KEYS.paste("one\ntwo\r\nthree"));
-    expect(inputLine(plain(r))).toContain("one two three");
+    expect(plain(r)).toMatch(/\none *\ntwo *\nthree *\n─/);
   });
 
   it("lists matching commands with their summaries under the input while a name is typed", async () => {
@@ -241,13 +241,24 @@ describe("command input", () => {
     expect(inputLine(plain(r))).not.toContain("/nope");
   });
 
-  it("says there is no conversation yet when the text is not a command", async () => {
-    const r = await app();
+  it("keeps the words when the host cannot start a conversation", async () => {
+    const r = await app({ columns: 160 });
     await r.type("hello");
     await r.press(KEYS.enter);
-    expect(plain(r)).toContain(
-      "No conversation is open. Type / to see commands.",
-    );
+    expect(plain(r)).toContain("This host is too old for /new");
+    expect(inputLine(plain(r))).toContain("hello");
+  });
+
+  it("says there is no conversation when nothing can start one", async () => {
+    await withoutExtension("manage", async () => {
+      const r = await app();
+      await r.type("hello");
+      await r.press(KEYS.enter);
+      expect(plain(r)).toContain(
+        "No conversation is open. Type / to see commands.",
+      );
+      expect(inputLine(plain(r))).toContain("hello");
+    });
   });
 
   it("refuses a command the host lacks an op for, without running it", async () => {
@@ -303,7 +314,9 @@ describe("home layout", () => {
     expect(all[after + 5]).toMatch(/^\/help +Commands and keys/);
     expect(all[after + 6]).toMatch(/^← +Open pending/);
     // Free space stays under the hints, down to the status line and the tab bar.
-    for (const line of all.slice(after + 7, -2)) expect(line.trim()).toBe("");
+    expect(all[after + 7]).toMatch(/^Ctrl\+P +Find conversations/);
+    expect(all[after + 8]).toMatch(/^\? +Keys/);
+    for (const line of all.slice(after + 9, -2)) expect(line.trim()).toBe("");
   });
 
   it("names the first key bound to panel.open, and leaves the hint out when none is", async () => {
@@ -362,8 +375,8 @@ describe("home layout", () => {
   });
 
   it("drops the hints before the logo on a short terminal", async () => {
-    // 8 logo rows, a blank one and 3 for the input: 12, plus the status line and the tab bar.
-    const r = await app({ rows: 14 });
+    // 8 logo rows, a blank one and 3 for the input: 12, plus the tab bar.
+    const r = await app({ rows: 13 });
     const text = plain(r);
     expect(text).toContain("█");
     expect(inputIndex(text.split("\n"))).toBeGreaterThan(0);
@@ -372,7 +385,7 @@ describe("home layout", () => {
   });
 
   it("falls back to the one-line splash one row shorter, with the hints when they fit", async () => {
-    const r = await app({ rows: 13 });
+    const r = await app({ rows: 12 });
     const all = plain(r).split("\n");
     expect(plain(r)).not.toContain("█");
     expect(all[0]).toContain(`eta dev · ${TEST_URL}`);
@@ -381,7 +394,6 @@ describe("home layout", () => {
   });
 
   it("keeps the input when even the one-line splash and the hints do not fit", async () => {
-    // Four rows for the main area: the splash line and the input.
     const r = await app({ rows: 6 });
     const all = plain(r).split("\n");
     expect(all).toHaveLength(6);
@@ -510,10 +522,10 @@ describe("home completion menu with every real command", () => {
 
   it("shrinks to the rows left on a short terminal, the selection in view", async () => {
     const names = realCommandNames();
-    const r = await app({ rows: 10 });
+    const r = await app({ rows: 9 });
     await r.type("/");
     let all = plain(r).split("\n");
-    expect(all).toHaveLength(10);
+    expect(all).toHaveLength(9);
     expect(isRule(all[0] ?? "")).toBe(true);
     expect(all[1]?.trimEnd()).toBe("/");
     expect(isRule(all[2] ?? "")).toBe(true);
@@ -521,12 +533,12 @@ describe("home completion menu with every real command", () => {
     expect(all[7]).toBe(`  (1/${names.length})`);
     await pressTimes(r, KEYS.down, names.length - 1);
     all = plain(r).split("\n");
-    expect(all).toHaveLength(10);
+    expect(all).toHaveLength(9);
     expect(all.join("\n")).toContain(`❯ /${names.at(-1)} `);
     expect(all[7]).toBe(`  (${names.length}/${names.length})`);
   });
 
-  it("keeps one row for the menu when the terminal has no more", async () => {
+  it("keeps the selection in view in the two rows of a six-row terminal", async () => {
     const names = realCommandNames();
     const r = await app({ rows: 6 });
     await r.type("/");
@@ -536,7 +548,7 @@ describe("home completion menu with every real command", () => {
     expect(all[3]?.startsWith(`❯ /${names[0]} `)).toBe(true);
     await pressTimes(r, KEYS.down, 5);
     all = plain(r).split("\n");
-    expect(all[3]?.startsWith(`❯ /${names[5]} `)).toBe(true);
+    expect(all.join("\n")).toContain(`❯ /${names[5]} `);
   });
 
   it("writes the summaries in Chinese", async () => {

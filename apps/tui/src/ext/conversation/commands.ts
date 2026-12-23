@@ -3,6 +3,7 @@ import type { SlashCommand } from "../../extensions/types";
 import { clearCommand, compactCommand } from "./context-commands";
 import { conversationList, namedMembers } from "./facts";
 import { feedFor } from "./feed/store";
+import { attachCommand, saveCommand } from "./file-commands";
 import { frontConversation, texts, usageError } from "./front";
 import { CONVERSATION_VIEW } from "./kind";
 import { mentionedMembers } from "./model/mentions";
@@ -150,7 +151,7 @@ const stop: SlashCommand = {
   run: async (ctx) => {
     const id = frontConversation(ctx);
     if (id === undefined) return;
-    await stopReplies(ctx.wire, id);
+    await stopReplies(ctx, id);
   },
 };
 
@@ -163,4 +164,6 @@ export const conversationCommands: SlashCommand[] = [
   jobsCommand,
   compactCommand,
   clearCommand,
+  attachCommand,
+  saveCommand,
 ];

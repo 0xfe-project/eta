@@ -35,7 +35,7 @@ const LAYERS: [string, SlashCommand, string, string][] = [
     "has no providers plugin",
     "providers 插件",
   ],
-  ["/edit-host-config", hostFiles.commands![0]!, "Esc to close", "Esc 关闭"],
+  ["/edit-host-config", hostFiles.commands![0]!, "Esc close", "Esc 关闭"],
 ];
 
 describe("an open layer after the settings are reloaded", () => {

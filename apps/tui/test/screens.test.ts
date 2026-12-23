@@ -76,6 +76,18 @@ describe("first-run", () => {
     expect(r.controller.calls).toEqual(["installResident"]);
   });
 
+  it.each([
+    ["j", "j", "k"],
+    ["Ctrl+N and Ctrl+P", "\u000E", "\u0010"],
+  ])("moves the choice with %s", async (_name, down, up) => {
+    const r = await app({ phase: firstRun });
+    await r.press(down);
+    await r.press(down);
+    await r.press(up);
+    await r.press(KEYS.enter);
+    expect(r.controller.calls).toEqual(["startTemporary persist=true"]);
+  });
+
   it("arrows and Enter choose too", async () => {
     const r = await app({ phase: firstRun });
     await r.press(KEYS.down);
@@ -469,13 +481,15 @@ describe("install-failed", () => {
 });
 
 describe("reconnecting", () => {
-  it("covers the screen with Reconnecting, the address and the seconds so far", async () => {
+  it("covers the screen with Reconnecting while no connection was ever made", async () => {
     const r = await app({
       phase: {
         name: "reconnecting",
         url: TEST_URL,
         temporary: false,
         since: Date.now() - 7_000,
+        hadConnection: false,
+        stillRetryingEveryMs: undefined,
       },
     });
     const text = plain(r);
@@ -484,7 +498,7 @@ describe("reconnecting", () => {
     expect(text).toMatch(/\b7s\b/);
   });
 
-  it("swallows other keys while it covers the shell, but two Ctrl+C still quit", async () => {
+  it("swallows other keys while it covers the screen, but two Ctrl+C still quit", async () => {
     const feature = testFeature();
     const r = await app({
       extensions: [feature.extension],
@@ -496,12 +510,13 @@ describe("reconnecting", () => {
         activeTab: 0,
       },
     });
-    expect(plain(r)).toContain("Chat view a");
     r.controller.setPhase({
       name: "reconnecting",
       url: TEST_URL,
       temporary: false,
       since: Date.now(),
+      hadConnection: false,
+      stillRetryingEveryMs: undefined,
     });
     await flush();
     expect(plain(r)).not.toContain("Chat view a");
@@ -526,6 +541,8 @@ describe("reconnecting", () => {
       url: TEST_URL,
       temporary: false,
       since: Date.now(),
+      hadConnection: true,
+      stillRetryingEveryMs: undefined,
     });
     await flush();
     r.controller.setPhase({

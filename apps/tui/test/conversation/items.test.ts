@@ -726,7 +726,14 @@ describe("a running reply with its session in hand", () => {
         members: [member()],
         sessions: new Map([["s-ada", live({ rows, coreStreaming })]]),
       }),
-    ).toEqual([]);
+    ).toEqual([
+      {
+        kind: "notice",
+        key: `${working.id}:replying`,
+        tone: "muted",
+        text: "Replying…",
+      },
+    ]);
     // The events are this run's, behind or not.
     const streamed = assistant(60, [{ type: "text", text: "this run's" }]);
     expect(

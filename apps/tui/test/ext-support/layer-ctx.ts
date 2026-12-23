@@ -112,6 +112,7 @@ export function layerHarness(
       notes.push(text);
       if (tone === "error") errors.push(text);
     },
+    dismissKeyHint: () => {},
     reportFailure: (task: Promise<unknown>) => {
       task.catch((error: unknown) => notes.push(String(error)));
     },

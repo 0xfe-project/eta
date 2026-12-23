@@ -86,6 +86,8 @@ describe("the kept files layer", () => {
     ["Enter", ENTER],
     ["Esc", ESC],
     ["an arrow", DOWN],
+    ["j", "j"],
+    ["k", "k"],
   ])("closes on %s", async (_name, key) => {
     const { shell } = open(["/tmp/a.yaml"]);
     await shell.screen.press(key);
@@ -109,8 +111,9 @@ describe("the agent picker", () => {
     return { shell, picked };
   }
 
-  it("waits for the list, then starts on the initial agent", () => {
+  it("waits for the list, then starts on the initial agent", async () => {
     const { shell } = open(undefined, "b");
+    await realDelay(200);
     expect(shell.text()).toContain("Loading agents");
     shell.update({
       agents: target({ list: [agent("a", "Ada"), agent("b", "Ben")] }),

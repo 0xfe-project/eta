@@ -15,7 +15,7 @@ import { rowOfKey } from "../model/items";
 import { composeBlock } from "./blocks";
 import { estimatedRows } from "./estimate";
 import { frameEnd, frameStart } from "./frame-lines";
-import { drawWidths, frameOwners, shownOwners } from "./frames";
+import { drawWidth, frameOwners, shownOwners } from "./frames";
 import { blockAt, NO_ROWS } from "./index-rows";
 
 export interface ColumnContent {
@@ -49,7 +49,6 @@ interface Plan {
   widths: readonly number[];
   owners: readonly number[];
   replies: readonly number[];
-  indexOf: ReadonlyMap<string, number>;
 }
 
 interface Composed {
@@ -57,6 +56,13 @@ interface Composed {
   shape: BlockShape;
   block: Block;
 }
+
+const NOTHING: RenderedItem = {
+  lines: [],
+  plain: [],
+  source: "",
+  foldable: false,
+};
 
 function sameOptions(a: RenderOptions, b: RenderOptions): boolean {
   return (
@@ -78,14 +84,39 @@ function sameShape(a: BlockShape, b: BlockShape): boolean {
   );
 }
 
-function sameContent(a: ColumnContent, b: ColumnContent): boolean {
+function sameLook(a: ColumnContent, b: ColumnContent): boolean {
   return (
-    a.items === b.items &&
     a.previewLines === b.previewLines &&
     a.theme === b.theme &&
     a.locale === b.locale &&
     a.isExpanded === b.isExpanded
   );
+}
+
+function sharedStart(
+  was: readonly TranscriptItem[],
+  now: readonly TranscriptItem[],
+): number {
+  let at = 0;
+  while (at < now.length && now[at] === was[at]) at += 1;
+  return at;
+}
+
+function indexIn(
+  keys: readonly string[],
+  items: readonly TranscriptItem[],
+): Rows["indexOf"] {
+  return {
+    get: (key) => {
+      const own = keys.lastIndexOf(key);
+      if (own >= 0) return own;
+      const folded = items.findIndex(
+        (item) =>
+          item.kind === "steps" && item.steps.some((step) => step.key === key),
+      );
+      return folded < 0 ? undefined : folded;
+    },
+  };
 }
 
 export class TranscriptColumn implements Component {
@@ -98,19 +129,20 @@ export class TranscriptColumn implements Component {
   private readonly composed = new Map<string, Composed>();
   private blocks: Block[] = [];
   private stale = true;
+  private changedFrom = 0;
   private pending: number[] = [];
   private shownHighlight: Highlight | undefined;
   private shownLines: string[] | undefined;
 
   private readonly renderItem: RenderItem;
   private readonly styles: Styles;
-  private readonly content: () => ColumnContent;
+  private readonly content: (width: number) => ColumnContent;
   private readonly viewport: () => Viewport;
 
   constructor(
     renderItem: RenderItem,
     styles: Styles,
-    content: () => ColumnContent,
+    content: (width: number) => ColumnContent,
     viewport: () => Viewport,
   ) {
     this.renderItem = renderItem;
@@ -121,6 +153,10 @@ export class TranscriptColumn implements Component {
 
   invalidate(): void {}
 
+  get width(): number | undefined {
+    return this.plan?.width;
+  }
+
   get items(): readonly TranscriptItem[] {
     return this.plan?.content.items ?? [];
   }
@@ -130,7 +166,7 @@ export class TranscriptColumn implements Component {
   }
 
   render(width: number): string[] {
-    this.follow(this.content(), width);
+    this.follow(this.content(width), width);
     this.drawViewport();
     if (this.stale) this.assemble();
     return this.highlighted();
@@ -161,7 +197,8 @@ export class TranscriptColumn implements Component {
   }
 
   indexOfKey(key: string): number | undefined {
-    return this.plan?.indexOf.get(key);
+    const at = this.items.findIndex((item) => item.key === key);
+    return at < 0 ? undefined : at;
   }
 
   indexOfBlock(block: number): number | undefined {
@@ -206,35 +243,50 @@ export class TranscriptColumn implements Component {
     return more;
   }
 
+  tail(rows: number): string {
+    return this.lines.slice(-rows).join("\n");
+  }
+
   private follow(content: ColumnContent, width: number): void {
     const was = this.plan;
-    if (
+    const looksAsBefore =
       was !== undefined &&
       was.width === width &&
-      sameContent(was.content, content)
-    )
-      return;
+      sameLook(was.content, content);
+    if (looksAsBefore && was.content.items === content.items) return;
     const { items } = content;
-    const replies = frameOwners(items);
-    this.plan = {
-      content,
-      width,
-      widths: drawWidths(items, width),
-      owners: shownOwners(replies, width),
-      replies,
-      indexOf: new Map(items.map((item, index) => [item.key, index])),
-    };
+    const gone = was?.content.items ?? [];
+    const from = looksAsBefore ? sharedStart(gone, items) : 0;
+    const replies = frameOwners(items, was?.replies.slice(0, from));
+    const owners = shownOwners(replies, width);
+    const widths = was?.widths.slice(0, from) ?? [];
+    for (let index = from; index < items.length; index += 1)
+      widths.push(drawWidth(items[index]!, owners[index]!, width));
+    this.plan = { content, width, widths, owners, replies };
+    this.forget(gone, items, from);
+    this.pending = this.pending.filter((index) => index < from);
+    for (let index = from; index < items.length; index += 1)
+      if (!this.isDrawn(index, this.drawings.get(items[index]!.key)))
+        this.pending.push(index);
     this.stale = true;
-    const kept = new Map<string, Drawing>();
-    this.pending = [];
-    items.forEach((item, index) => {
-      const drawing = this.drawings.get(item.key);
-      if (drawing !== undefined) kept.set(item.key, drawing);
-      if (!this.isDrawn(index, drawing)) this.pending.push(index);
-    });
-    for (const key of this.composed.keys())
-      if (!this.plan.indexOf.has(key)) this.composed.delete(key);
-    this.drawings = kept;
+    this.changedAt(from);
+  }
+
+  private forget(
+    was: readonly TranscriptItem[],
+    now: readonly TranscriptItem[],
+    from: number,
+  ): void {
+    const staying = new Set(now.slice(from).map((item) => item.key));
+    for (const { key } of was.slice(from)) {
+      if (staying.has(key)) continue;
+      this.drawings.delete(key);
+      this.composed.delete(key);
+    }
+  }
+
+  private changedAt(index: number): void {
+    this.changedFrom = Math.min(this.changedFrom, Math.max(0, index - 1));
   }
 
   private optionsOf(index: number): RenderOptions {
@@ -265,6 +317,7 @@ export class TranscriptColumn implements Component {
     const drawn = this.renderItem(item, options);
     this.drawings.set(item.key, { item, options, drawn });
     this.stale = true;
+    this.changedAt(index);
   }
 
   private heightOf(index: number): number {
@@ -286,8 +339,7 @@ export class TranscriptColumn implements Component {
     const { length } = this.items;
     if (length === 0) return;
     const { anchor, height } = this.viewport();
-    const at =
-      anchor === undefined ? undefined : this.plan!.indexOf.get(anchor.key);
+    const at = anchor === undefined ? undefined : this.indexOfKey(anchor.key);
     if (anchor !== undefined && at === undefined)
       this.drawReply(rowOfKey(anchor.key));
     if (anchor === undefined || at === undefined) {
@@ -325,10 +377,12 @@ export class TranscriptColumn implements Component {
     const style: FrameStyle | undefined =
       owner < 0 ? undefined : this.drawings.get(items[owner]!.key)?.drawn.frame;
     const underItsAuthor =
-      items[index - 1]?.kind === "author" && replies[index] === index - 1;
+      items[index - 1]?.kind === "author" &&
+      replies[index]! >= 0 &&
+      replies[index] === replies[index - 1];
     return {
       gap:
-        index === 0 || underItsAuthor
+        index === 0 || underItsAuthor || items[index]!.tight
           ? "none"
           : style !== undefined && owners[index - 1] === owner
             ? "framed"
@@ -336,7 +390,7 @@ export class TranscriptColumn implements Component {
       role:
         style === undefined
           ? "bare"
-          : items[index]!.kind === "author"
+          : items[index]!.kind === "author" && replies[index] === index
             ? "top"
             : "inside",
       closes: style !== undefined && owners[index + 1] !== owner,
@@ -347,9 +401,12 @@ export class TranscriptColumn implements Component {
 
   private blockFor(index: number): Block {
     const item = this.items[index]!;
-    const content: Content =
-      this.drawings.get(item.key)?.drawn ??
-      Math.max(1, this.heightOf(index) - 1);
+    const continued =
+      item.kind === "author" && this.plan!.replies[index] !== index;
+    const content: Content = continued
+      ? NOTHING
+      : (this.drawings.get(item.key)?.drawn ??
+        Math.max(1, this.heightOf(index) - 1));
     const shape = this.shapeOf(index);
     const kept = this.composed.get(item.key);
     if (
@@ -365,36 +422,31 @@ export class TranscriptColumn implements Component {
 
   private assemble(): void {
     const { items } = this.plan!.content;
-    const keys: string[] = [];
-    const starts: number[] = [];
-    const counts: number[] = [];
-    const ready: boolean[] = [];
-    const indexOf = new Map<string, number>();
-    const lines: string[] = [];
-    this.blocks = [];
-    items.forEach((item, index) => {
+    const was = this.rows;
+    const from = Math.min(this.changedFrom, was.keys.length, items.length);
+    const keys = was.keys.slice(0, from);
+    const starts = was.starts.slice(0, from);
+    const counts = was.counts.slice(0, from);
+    const ready = was.ready.slice(0, from);
+    const lines = this.lines.slice(0, was.starts[from] ?? was.total);
+    const blocks = this.blocks.slice(0, from);
+    for (let index = from; index < items.length; index += 1) {
+      const item = items[index]!;
       const block = this.blockFor(index);
-      indexOf.set(item.key, index);
       keys.push(item.key);
       starts.push(lines.length);
       counts.push(block.lines.length);
       ready.push(this.isDrawn(index, this.drawings.get(item.key)));
-      this.blocks.push(block);
+      blocks.push(block);
       for (const line of block.lines) lines.push(line);
-    });
-    for (const item of items) {
-      if (item.kind !== "steps") continue;
-      for (const step of item.steps)
-        if (!indexOf.has(step.key))
-          indexOf.set(step.key, indexOf.get(item.key)!);
     }
-    const { blocks } = this;
+    this.blocks = blocks;
     this.rows = {
       keys,
       starts,
       counts,
       ready,
-      indexOf,
+      indexOf: indexIn(keys, items),
       total: lines.length,
       width: this.plan!.width,
       textOf: (block) => blocks[block]!.plain,
@@ -402,6 +454,7 @@ export class TranscriptColumn implements Component {
     this.lines = lines;
     this.shownLines = undefined;
     this.stale = false;
+    this.changedFrom = Number.POSITIVE_INFINITY;
   }
 
   private highlighted(): string[] {

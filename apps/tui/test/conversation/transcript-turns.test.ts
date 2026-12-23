@@ -7,6 +7,7 @@ const stepsItem = (row: string, steps: string[] = []): TranscriptItem => ({
   kind: "steps",
   key: `${row}:steps`,
   replying: false,
+  keepsSentence: false,
   steps: steps.map((key) => ({
     kind: "thinking",
     key,

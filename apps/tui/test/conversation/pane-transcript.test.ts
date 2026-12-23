@@ -110,14 +110,14 @@ describe("where the transcript stays", () => {
     p.push(rows(101, 170));
     await p.settle();
     expect(top(p)).toBe(reading);
-    expect(p.text()).toContain("to go to the bottom");
+    expect(p.text()).toContain("Ctrl+End bottom");
     p.push(rows(90, 170));
     await p.settle();
     expect(top(p)).toBe(reading);
     await p.press(BOTTOM);
     await p.settle();
     expect(shown(p.text()).at(-1)).toBe(170);
-    expect(p.text()).not.toContain("to go to the bottom");
+    expect(p.text()).not.toContain("Ctrl+End bottom");
   });
 
   it("keeps the line being read across a change of width", async () => {
@@ -195,6 +195,98 @@ describe("where the transcript stays", () => {
   });
 });
 
+describe("the mouse wheel over the conversation", () => {
+  const scrollable = () =>
+    pane({
+      messages: rows(101, 130),
+      rows: 20,
+      hasMore: true,
+      answers: {
+        "conversations.history": () => ({
+          messages: rows(51, 100),
+          hasMore: false,
+        }),
+      },
+    });
+
+  it("moves three rows a step", async () => {
+    const p = await scrollable();
+    const before = p.lines();
+    await p.wheel(-1);
+    await p.settle();
+    expect(p.lines().slice(3, 10)).toEqual(before.slice(0, 7));
+  });
+
+  it("reads older messages on reaching the top", async () => {
+    const p = await scrollable();
+    await p.wheel(-30);
+    await p.settle();
+    expect(
+      p.calls.filter((c) => c.op === "conversations.history"),
+    ).toHaveLength(1);
+    await p.wheel(-4);
+    await p.settle();
+    expect(shown(p.text())[0]).toBeLessThan(101);
+  });
+});
+
+describe("going to a message of a conversation", () => {
+  const history = "conversations.history";
+  const older = {
+    [history]: () => ({ messages: rows(51, 100), hasMore: false }),
+  };
+
+  it("does not call it gone before the conversation has arrived", async () => {
+    const p = await pane({ messages: rows(101, 110), rows: 20 });
+    p.ctx.wire.store.setState({ targets: {} });
+    jumpToMessage(p.ctx.wire, ID, {
+      messageId: "m111",
+      seq: 111,
+      needle: "line 111",
+    });
+    await p.settle();
+    expect(p.notices).toEqual([]);
+    p.push(rows(101, 111));
+    await p.settle();
+    expect(p.text()).toContain("line 111");
+    expect(p.notices).toEqual([]);
+  });
+
+  it("waits to be in front before reading older pages", async () => {
+    const p = await pane({
+      messages: rows(101, 160),
+      rows: 20,
+      hasMore: true,
+      answers: older,
+    });
+    const asked = () => p.calls.filter((c) => c.op === history);
+    p.view.setVisible?.(false);
+    jumpToMessage(p.ctx.wire, ID, {
+      messageId: "m60",
+      seq: 60,
+      needle: "line 60",
+    });
+    await p.settle();
+    expect(asked()).toEqual([]);
+    p.view.setVisible?.(true);
+    await p.settle(200);
+    expect(asked()).toHaveLength(1);
+    expect(p.text()).toContain("line 60");
+  });
+});
+
+describe("the conversation with Captain", () => {
+  it("is followed once however often it changes", async () => {
+    const p = await pane({
+      messages: rows(1, 2),
+      info: { kind: "captain" },
+    });
+    for (const last of [3, 4, 5]) p.push(rows(1, last));
+    await p.settle();
+    expect(p.followed.filter((target) => target === "captain")).toHaveLength(1);
+  });
+});
+
 describe("selecting with the keyboard", () => {
   it("moves by message and code block and copies the markdown", async () => {
     const written: string[] = [];
@@ -229,6 +321,33 @@ describe("selecting with the keyboard", () => {
     await p.press(KEYS.escape);
     await p.press("z");
     expect(p.text()).toContain("z");
+  });
+
+  it.each([
+    ["k and j", "k", "j"],
+    ["Ctrl+K and Ctrl+J", "\u000B", "\n"],
+  ])("moves with %s as with the arrows", async (_name, up, down) => {
+    const written: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation(((chunk: string) => {
+      written.push(String(chunk));
+      return true;
+    }) as never);
+    const p = await pane({
+      messages: [row(1, { text: "first" }), row(2, { text: "second" })],
+      info: { kind: "captain" },
+    });
+    const copied = () =>
+      written
+        .flatMap((w) => [...w.matchAll(/\]52;c;([A-Za-z0-9+/=]*)/g)])
+        .map((m) => Buffer.from(m[1]!, "base64").toString("utf8"));
+    await p.press(SELECT);
+    await p.press(up);
+    expect(copied()).toEqual([]);
+    await p.press(KEYS.enter);
+    expect(copied().at(-1)).toBe("first");
+    await p.press(down);
+    await p.press(KEYS.enter);
+    expect(copied().at(-1)).toBe("second");
   });
 
   it("colours the selected message and brings it on screen", async () => {
@@ -328,7 +447,7 @@ describe("selecting with the mouse", () => {
       .map((m) => Buffer.from(m[1]!, "base64").toString("utf8"));
     expect(p.lines()[row]).toMatch(/^│ framed words +│$/);
     expect(copied.at(-1)).toBe("framed words");
-    expect(p.text()).toContain("已复制");
+    expect(p.notices).toContain("已复制");
     await p.press(at(0, 5));
     await p.press(at(32, 20));
     await p.press(at(0, 20, "m"));
@@ -382,7 +501,7 @@ describe("the hint and the edges", () => {
     await p.press(SELECT);
     await p.settle();
     expect(p.text()).toContain("Write a message");
-    expect(p.text()).not.toContain("to go to the bottom");
+    expect(p.text()).not.toContain("Ctrl+End bottom");
   });
 
   it("opens a long conversation at its newest line and jumps to its oldest", async () => {
@@ -696,5 +815,65 @@ describe("more than a page arriving while disconnected", () => {
     await p.settle(100);
     expect(shown(p.text()).at(-1)).toBe(250);
     expect(p.notices).toEqual([]);
+  });
+});
+
+describe("scrolling back down as far as up", () => {
+  const PAGE_DOWN = "\u001B[6~";
+  const LINE_UP = "\u001B[1;2A";
+  const LINE_DOWN = "\u001B[1;2B";
+  const HINT = "Ctrl+End bottom";
+
+  const ways: [
+    string,
+    (p: Awaited<ReturnType<typeof pane>>) => Promise<void>,
+  ][] = [
+    [
+      "with the wheel",
+      async (p) => {
+        await p.wheel(-2);
+        await p.settle();
+        expect(p.text()).toContain(HINT);
+        await p.wheel(2);
+      },
+    ],
+    [
+      "by lines",
+      async (p) => {
+        for (let i = 0; i < 4; i += 1) await p.press(LINE_UP);
+        expect(p.text()).toContain(HINT);
+        for (let i = 0; i < 4; i += 1) await p.press(LINE_DOWN);
+      },
+    ],
+    [
+      "by pages",
+      async (p) => {
+        await p.press(PAGE_UP);
+        await p.press(PAGE_UP);
+        expect(p.text()).toContain(HINT);
+        await p.press(PAGE_DOWN);
+        await p.press(PAGE_DOWN);
+      },
+    ],
+  ];
+
+  it.each(ways)("follows the newest line again, %s", async (_name, scroll) => {
+    const p = await pane({ messages: rows(1, 80), rows: 20 });
+    await p.settle(200);
+    await scroll(p);
+    await p.settle();
+    expect(p.text()).not.toContain(HINT);
+    p.push(rows(1, 81));
+    await p.settle();
+    expect(shown(p.text()).at(-1)).toBe(81);
+  });
+
+  it("stays put two lines above the end", async () => {
+    const p = await pane({ messages: rows(1, 80), rows: 20 });
+    for (let i = 0; i < 3; i += 1) await p.press(LINE_UP);
+    await p.press(LINE_DOWN);
+    await p.settle();
+    expect(p.text()).toContain(HINT);
+    expect(shown(p.text()).at(-1)).toBe(79);
   });
 });

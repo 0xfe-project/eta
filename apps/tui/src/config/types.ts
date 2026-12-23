@@ -23,6 +23,7 @@ export const ACTION_NAMES = [
   "panel.open",
   "review.open",
   "palette.open",
+  "connection.choices",
   /** Closes the tab, not the conversation. */
   "tabs.close",
   /** Stops the reply of the conversation on screen, while one is running. */
@@ -48,8 +49,11 @@ export const ACTION_NAMES = [
   "message.newline",
   /** Send the message into the reply that is running, instead of queueing it after. */
   "message.steer",
+  /** Attach the file whose path was just pasted into the input box. */
+  "attachment.add",
   /** In the layer that holds one waiting item: open the conversation it belongs to, in a tab. */
   "pending.openConversation",
+  "help.keys",
 ] as const;
 
 export type ActionName = (typeof ACTION_NAMES)[number];
@@ -120,6 +124,8 @@ export type ConnectionSetting =
     }
   | { mode: "temporary" };
 
+export type NotifySetting = "off" | "bell" | "desktop";
+
 /** The settings in effect: the user's values over the defaults, key by key. */
 export interface TuiConfig {
   /** Absent: chosen from the environment's locale. */
@@ -143,6 +149,7 @@ export interface TuiConfig {
    * the terminal's own selection takes Shift. Off, the terminal keeps the mouse to itself.
    */
   mouse: boolean;
+  notify: NotifySetting;
 }
 
 export type ConfigProblemReason =
@@ -187,6 +194,7 @@ export interface TuiState {
   tabs: TabRef[];
   /** Index into `tabs`; absent when the home screen is in front. */
   activeTab: number | undefined;
+  recent?: TabRef[];
 }
 
 /** Why the settings file could not be written; the change stays in memory. */

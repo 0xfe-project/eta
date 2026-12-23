@@ -19,7 +19,9 @@ import type { ViewScreen } from "../ui-support/view";
 import { createStore } from "zustand/vanilla";
 import extension from "../../src/ext/conversation";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
+import { createAboveInput } from "../../src/ui/shell/above-input";
 import { testConfig } from "../ui-support/config";
+import { noDrafts } from "../ui-support/no-drafts";
 import { realDelay } from "../ui-support/render";
 import { viewScreen } from "../ui-support/view";
 
@@ -141,6 +143,7 @@ export function scriptedWire(
     error: undefined,
   }));
   const calls: Call[] = [];
+  const followed: string[] = [];
   const wire: WireClient = {
     store,
     can: (op) => store.getState().ops.includes(op),
@@ -150,7 +153,12 @@ export function scriptedWire(
       calls.push({ op, args: given });
       return (await (answers[op] ?? (() => ({})))(given)) as never;
     },
-    subscribe: () => () => {},
+    subscribe: (target) => {
+      followed.push(target);
+      return () => {
+        followed.splice(followed.indexOf(target), 1);
+      };
+    },
     onEvent: () => () => {},
   };
   const push = (messages: MessageView[], held: MessageView[] = []) => {
@@ -187,7 +195,7 @@ export function scriptedWire(
   };
   const status = (value: WireState["status"]) =>
     store.setState({ status: value });
-  return { wire, calls, push, change, status };
+  return { wire, calls, push, change, status, followed };
 }
 
 export interface Pane extends ViewScreen {
@@ -197,6 +205,8 @@ export interface Pane extends ViewScreen {
   change: ReturnType<typeof scriptedWire>["change"];
   status: ReturnType<typeof scriptedWire>["status"];
   notices: string[];
+  /** The targets subscribed to and not released, once per subscription. */
+  followed: readonly string[];
   panels: () => number;
   ctx: ShellContext;
   /** Lets data, menus and idle drawing settle, then draws. */
@@ -208,25 +218,29 @@ export interface PaneOptions extends Conversation {
   rows?: number;
   locale?: "en" | "zh";
   answers?: Record<string, Answer>;
+  /** The kind of the tab in front; the conversation's own unless set. */
+  front?: string;
   config?: Parameters<typeof testConfig>[0];
 }
 
 export async function pane(options: PaneOptions): Promise<Pane> {
+  const notices: string[] = [];
   const screen = viewScreen({
     columns: options.columns,
     rows: options.rows,
     locale: options.locale,
     config: testConfig(options.config),
+    flashed: (text) => notices.push(text),
   });
-  const { wire, calls, push, change, status } = scriptedWire(
+  const { wire, calls, push, change, status, followed } = scriptedWire(
     options,
     options.answers,
   );
-  const notices: string[] = [];
   let panels = 0;
   let main: View | undefined;
   const ctx = {
     wire,
+    drafts: noDrafts,
     get config() {
       return screen.settings.config;
     },
@@ -237,10 +251,12 @@ export async function pane(options: PaneOptions): Promise<Pane> {
     styles: screen.look.styles,
     messages: screen.look.messages,
     commands: extension.commands ?? [],
-    activeTab: { kind: CONVERSATION_VIEW, id: ID },
+    activeTab: { kind: options.front ?? CONVERSATION_VIEW, id: ID },
     notify: (text: string) => {
       notices.push(text);
     },
+    underway: () => () => {},
+    aboveInput: createAboveInput(),
     selectPinnedTab: () => {
       panels += 1;
     },
@@ -280,6 +296,7 @@ export async function pane(options: PaneOptions): Promise<Pane> {
     change,
     status,
     notices,
+    followed,
     panels: () => panels,
     ctx,
     settle,

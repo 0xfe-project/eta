@@ -3,6 +3,7 @@ import type {
   ShellContext,
   SlashCommand,
 } from "../../extensions/types";
+import { connectionUrl } from "../kit/connection";
 import { needsSetup, readSetupFacts } from "./first-run";
 import { setupMessages } from "./messages";
 import { setupView } from "./view";
@@ -12,12 +13,6 @@ const CHECK_TIMEOUT_MS = 10_000;
 
 function openSetup(ctx: ShellContext): void {
   ctx.openLayer((handle) => setupView(ctx, handle));
-}
-
-/** The host's address, which the check on connecting is done once per. */
-function hostAddress(ctx: ShellContext): string {
-  const { phase } = ctx.connection.getState();
-  return "url" in phase && phase.url !== undefined ? phase.url : "";
 }
 
 const setupCommand: SlashCommand = {
@@ -51,7 +46,7 @@ export function createSetupExtension(): Extension {
     messages: setupMessages,
     commands: [setupCommand],
     onConnected: async (ctx) => {
-      const address = hostAddress(ctx);
+      const address = connectionUrl(ctx.connection) ?? "";
       if (checked.has(address)) return;
       checked.add(address);
       const facts = await readSetupFacts(

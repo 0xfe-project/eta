@@ -4,6 +4,7 @@ import type { Screen } from "../kit/screens";
 import type { PersonaCardSummary } from "./first-run";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { Lines } from "../../ui/components/lines";
+import { quietAtFirst } from "../../ui/components/loading";
 import { usableModels } from "../kit/models";
 import { screenLayer } from "../kit/screens";
 import {
@@ -72,10 +73,11 @@ export function setupView(ctx: ShellContext, handle: LayerHandle): LayerView {
     });
   }
 
+  const waiting = quietAtFirst(ctx);
   const reading = new Lines(() => {
     const found = problem.get();
     return found === undefined
-      ? ctx.styles.muted(t("loading"))
+      ? ctx.styles.muted(waiting(t("loading")) ?? "")
       : ctx.styles.error(t("providersProblem", { problem: found }));
   });
   screens.show({

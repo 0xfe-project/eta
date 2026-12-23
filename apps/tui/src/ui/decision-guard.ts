@@ -12,6 +12,7 @@ const REPEAT_MS = 300;
 const AUTO_REPEAT_MS = 80;
 const BURST_PAUSE_MS = 1_000;
 const WORD_GAP_MS = 250;
+const SELF_CLOSED_MS = 2_000;
 
 export type Refusal = "lost" | "wait" | "again";
 
@@ -20,17 +21,23 @@ export interface DecisionGuard {
   appeared: () => void;
   stepped: () => void;
   replaced: () => void;
+  replacedForTypingOnly: () => void;
+  typingOnly: () => boolean;
   navigated: () => void;
   claim: () => void;
   decline: () => void;
   takes: () => boolean;
   takesLetter: (act: () => void, over: () => void) => boolean;
+  stopsAtOnce: () => boolean;
   unheard: (data: string) => void;
   covered: () => void;
   missed: (data: string) => void;
+  ranPast: (data: string) => void;
   uncovered: () => boolean;
   alsoSends: (predicate: (data: string) => boolean) => void;
+  alsoActs: (predicate: (data: string) => boolean) => void;
   onHeld: (listener: HeldListener) => void;
+  readyIn: () => number;
 }
 
 export type HeldListener = (why: Refusal, key: string) => () => boolean;
@@ -103,11 +110,15 @@ function createGuard(tui: TUI): DecisionGuard {
   let waiting: Waiting | undefined;
   let handlingKey = false;
   let openLayers = 0;
+  let selfClosedAt = Number.NEGATIVE_INFINITY;
+  let stopAsked = false;
   let covering = false;
   let lost = false;
   const pressed = new Map<string, number>();
   const refusedAt = new Map<string, number>();
   let sendsToo: (data: string) => boolean = () => false;
+  let acts: (data: string) => boolean = () => false;
+  let forTypingOnly = false;
   let held: HeldListener = () => () => false;
 
   const isSend = (data: string) =>
@@ -141,15 +152,27 @@ function createGuard(tui: TUI): DecisionGuard {
     if (stopped !== undefined) held("again", stopped.key.name);
   };
 
+  const justClosedItself = () =>
+    performance.now() - selfClosedAt < SELF_CLOSED_MS;
+
   const changed = (another: boolean) => {
     const now = performance.now();
     surface += 1;
     shownAt = now;
+    forTypingOnly = false;
     dropWaiting();
     if (handlingKey) {
       burst = undefined;
       swappedAt = Number.NEGATIVE_INFINITY;
     } else if (another) swappedAt = now;
+  };
+
+  const typingOnly = () => {
+    if (!forTypingOnly) return false;
+    const now = performance.now();
+    const runsOn =
+      burst !== undefined && now < burst.until && burst.screen !== surface;
+    return now - swappedAt < READING_MS || runsOn;
   };
 
   const navigated = () => {
@@ -212,6 +235,7 @@ function createGuard(tui: TUI): DecisionGuard {
     keyed();
     const now = performance.now();
     const name = parseKey(data) ?? data;
+    const typingPasses = typingOnly();
     const { send, text } = ofRun(data, name, now);
     if (waiting && matchesKey(data, "enter") && !key.repeated) {
       confirmWaiting();
@@ -220,7 +244,9 @@ function createGuard(tui: TUI): DecisionGuard {
     const early = now - swappedAt < READING_MS;
     if (!text && !send) {
       if (!leaves(data)) return undefined;
-      if (early && movesAway(data)) {
+      const toStop =
+        openLayers === 0 && justClosedItself() && matchesKey(data, "escape");
+      if (early && movesAway(data) && !toStop) {
         if (!key.repeated) held("wait", name);
         return { consume: true };
       }
@@ -235,14 +261,15 @@ function createGuard(tui: TUI): DecisionGuard {
     const carried =
       send &&
       now - (refusedAt.get(name) ?? Number.NEGATIVE_INFINITY) < REPEAT_MS;
-    if (stale || early || carried) {
+    const passes = typingPasses && text && !acts(data);
+    if (!passes && (stale || early || carried)) {
       if (send) refusedAt.set(name, now);
       if (!key.repeated || text) drop(key, text, stale || key.tooSoon, now);
       return { consume: true };
     }
     if (send && key.unusedBefore.length > 0) return undefined;
     burst = {
-      screen: surface,
+      screen: passes && stale ? burst?.screen : surface,
       until: now + BURST_PAUSE_MS,
       unused: burst?.unused ?? new Set(),
       stillSaid: burst?.stillSaid,
@@ -279,11 +306,19 @@ function createGuard(tui: TUI): DecisionGuard {
       appeared();
       return () => {
         openLayers -= 1;
+        if (handlingKey && key.name === "escape") return;
+        selfClosedAt = performance.now();
+        stopAsked = false;
       };
     },
     appeared,
     stepped: () => changed(false),
     replaced: () => changed(true),
+    replacedForTypingOnly: () => {
+      changed(true);
+      forTypingOnly = true;
+    },
+    typingOnly,
     navigated,
     claim,
     decline: () => void refuse("wait"),
@@ -312,6 +347,14 @@ function createGuard(tui: TUI): DecisionGuard {
       };
       return true;
     },
+    stopsAtOnce: () => {
+      if (justClosedItself() && !stopAsked) {
+        stopAsked = true;
+        return false;
+      }
+      selfClosedAt = Number.NEGATIVE_INFINITY;
+      return true;
+    },
     unheard: (data) => {
       if (key.claimed) return;
       if (isKeyRelease(data) || !(isSend(data) || isTyping(data))) return;
@@ -337,6 +380,15 @@ function createGuard(tui: TUI): DecisionGuard {
         stillSaid: burst?.stillSaid,
       };
     },
+    ranPast: (data) => {
+      if (isKeyRelease(data) || isSend(data) || !isTyping(data)) return;
+      burst = {
+        screen: burst ? burst.screen : surface,
+        until: performance.now() + BURST_PAUSE_MS,
+        unused: burst?.unused ?? new Set(),
+        stillSaid: burst?.stillSaid,
+      };
+    },
     uncovered: () => {
       if (!covering) return false;
       covering = false;
@@ -348,8 +400,17 @@ function createGuard(tui: TUI): DecisionGuard {
     alsoSends: (predicate) => {
       sendsToo = predicate;
     },
+    alsoActs: (predicate) => {
+      acts = predicate;
+    },
     onHeld: (listener) => {
       held = listener;
+    },
+    readyIn: () => {
+      const now = performance.now();
+      const stale =
+        burst !== undefined && burst.screen !== surface ? burst.until - now : 0;
+      return Math.max(0, shownAt + READING_MS - now, stale);
     },
   };
 }

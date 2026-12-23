@@ -159,6 +159,19 @@ describe("/web", () => {
   });
 
   it.each([
+    ["the arrows", "\u001B[B", "\u001B[A"],
+    ["j and k", "j", "k"],
+  ])("reads on in a short terminal with %s", async (_name, down, up) => {
+    const h = world({ opens: false, columns: 40, rows: 8 });
+    await h.open(h.command, "usage");
+    const top = h.text();
+    await h.press(down);
+    expect(h.text()).not.toBe(top);
+    await h.press(up);
+    expect(h.text()).toBe(top);
+  });
+
+  it.each([
     ["typed", (h: ReturnType<typeof world>) => h.press("x")],
     [
       "switched away",

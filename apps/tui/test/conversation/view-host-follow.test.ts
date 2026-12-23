@@ -42,7 +42,7 @@ const KEY = {
 } as const;
 
 /** The hint a view scrolled away from the newest line shows on its last row, with the test keys. */
-const AWAY_HINT = "to go to the bottom";
+const AWAY_HINT = "Ctrl+End bottom";
 
 type Message = ReturnType<typeof assistantMessage>;
 
@@ -398,14 +398,13 @@ describe("coming back to the newest line without scrolling", () => {
     await screenShows(world.r, "line 30");
     await world.send("go");
     await screenShows(world.r, "first done");
-    // A three-line draft takes two rows from the transcript.
     await world.r.type("a");
     await world.r.press(KEY.newline);
     await world.r.type("b");
     await world.r.press(KEY.newline);
     await world.r.type("c");
     await screenShows(world.r, (screen) => /^ *c *$/m.test(screen));
-    await world.r.press(KEY.lineUp);
+    await world.r.press("\u001B[1;2A");
     await screenShows(world.r, AWAY_HINT);
     // Clearing the draft gives the rows back, and the last line is on screen again.
     for (let i = 0; i < 5; i += 1) await world.r.press(KEYS.backspace);

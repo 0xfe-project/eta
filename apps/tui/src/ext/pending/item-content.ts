@@ -11,6 +11,7 @@ import {
 import { formatKeyBinding } from "../../config/keys";
 import { areaRows } from "../../ui/components/area";
 import { Lines } from "../../ui/components/lines";
+import { quietAtFirst } from "../../ui/components/loading";
 import { Spinner } from "../../ui/components/spinner";
 import { decisionGuard } from "../../ui/decision-guard";
 import { matchesAction } from "../../ui/keys";
@@ -18,6 +19,7 @@ import { oneLine } from "../../ui/text-width";
 import { ActionRows } from "./action-rows";
 import { createItemFlow } from "./item-flow";
 import { lineText } from "./labels";
+import { oneLetter } from "./letters";
 import { pendingMessages } from "./messages";
 
 const TITLE_CHROME = 5;
@@ -34,6 +36,7 @@ export interface ItemContentOptions {
 }
 
 export interface ItemContent {
+  deafTo: (key: string) => boolean;
   title: () => string;
   footer: () => string;
   body: () => readonly Part[];
@@ -50,11 +53,11 @@ export function createItemContent(
   const t = ctx.messages(pendingMessages);
   const { styles, tui } = ctx;
   const guard = decisionGuard(tui);
-  let settled: (reason?: string) => void = () => {};
+  let settled: (reason?: string, receipt?: string) => void = () => {};
   const flow = createItemFlow(ctx, {
     item: options.item,
     mode: options.mode,
-    onFinished: (reason) => settled(reason),
+    onFinished: (reason, receipt) => settled(reason, receipt),
   });
 
   const conversationKey = () => {
@@ -64,8 +67,18 @@ export function createItemContent(
       : undefined;
   };
 
+  let lightUp: ReturnType<typeof setTimeout> | undefined;
+  const ready = () => {
+    clearTimeout(lightUp);
+    const wait = guard.readyIn();
+    if (wait > 0)
+      lightUp = setTimeout(() => tui.requestRender(), Math.ceil(wait) + 1);
+    return wait === 0 && !flow.sending() && flow.card()?.loading !== true;
+  };
+
   const rows = new ActionRows(ctx, {
     rows: () => flow.card()?.rows ?? [],
+    ready,
     sending: flow.sending,
     onAct: flow.act,
   });
@@ -73,13 +86,15 @@ export function createItemContent(
   let stranded: { title: string; reason: string; typed: string } | undefined;
   const finish = (reason?: string) => {
     guard.replaced();
+    ctx.dismissKeyHint();
     options.onFinished(reason);
   };
-  settled = (reason) => {
+  settled = (reason, receipt) => {
     if (reason === undefined) {
-      finish();
+      finish(receipt);
       return;
     }
+    ctx.dismissKeyHint();
     const card = flow.card();
     stranded = {
       title: card === undefined ? "" : oneLine(card.title.name),
@@ -162,8 +177,9 @@ export function createItemContent(
     if (card.cut) blocks.push(more());
     return blocks.length === 0 ? [] : blocks.join("\n\n");
   });
+  const quiet = quietAtFirst(ctx);
   const loading = new Spinner(ctx, () =>
-    flow.card()?.loading ? t("loading") : undefined,
+    quiet(flow.card()?.loading ? t("loading") : undefined),
   );
   const route = new Lines(() => {
     const text = flow.sending() ? undefined : flow.hint(rows.selected);
@@ -195,7 +211,7 @@ export function createItemContent(
   const heard = new Lines(() =>
     heardKey === undefined ? [] : styles.muted(t("heard", { key: heardKey })),
   );
-  const ready = (row: Row | undefined) =>
+  const complete = (row: Row | undefined) =>
     flow.card()?.loading !== true && !leavesWordsUnsaid(row);
   const pressLetter = (hot: Row) => {
     if (flow.card()?.loading === true) {
@@ -204,7 +220,7 @@ export function createItemContent(
     }
     const waits = guard.takesLetter(
       () => {
-        if (ready(hot)) rows.press(hot);
+        if (complete(hot)) rows.press(hot);
         tui.requestRender();
       },
       () => {
@@ -222,6 +238,7 @@ export function createItemContent(
   });
 
   flow.own(() => {
+    clearTimeout(lightUp);
     loading.dispose();
     busy.dispose();
   });
@@ -267,7 +284,20 @@ export function createItemContent(
           )
       : undefined;
 
+  const deafTo = (key: string) => {
+    const card = flow.card();
+    if (stranded !== undefined || flow.sending() || card === undefined)
+      return false;
+    return (
+      oneLetter(key) &&
+      card.rows.every(
+        (row) => row.input === undefined && row.hotkey?.key !== key,
+      )
+    );
+  };
+
   return {
+    deafTo,
     title: () => {
       if (options.frameTitle !== undefined) return options.frameTitle();
       const card = flow.card();
@@ -306,7 +336,7 @@ export function createItemContent(
       else if (hot !== undefined) pressLetter(hot);
       else if (!decides || guard.takes()) {
         if (decides && flow.card()?.loading === true) guard.decline();
-        else if (!decides || ready(rows.selected)) {
+        else if (!decides || complete(rows.selected)) {
           if (!decides) unsentSaid = undefined;
           rows.handleInput(data);
           guard.unheard(data);
@@ -315,6 +345,7 @@ export function createItemContent(
       }
     },
     start: () => {
+      ctx.dismissKeyHint();
       flow.start(changed);
       guard.appeared();
       changed();

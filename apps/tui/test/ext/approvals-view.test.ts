@@ -15,8 +15,8 @@ async function leftWhileSaving(): Promise<LayerHarness> {
   expect(h.calls.map((call) => call.args)).toEqual([
     { tools: ["alpha", "beta"] },
   ]);
-  expect(h.text()).toContain("Esc to go back");
-  expect(h.text()).not.toContain("Enter to add");
+  expect(h.text()).toContain("Esc back");
+  expect(h.text()).not.toContain("Enter add");
   await h.press(KEYS.escape);
   expect(h.text()).not.toContain("Tool name");
   expect(h.text()).toContain("↑↓ move · Esc close");

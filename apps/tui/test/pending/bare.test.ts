@@ -69,7 +69,7 @@ describe("a question outside any conversation", () => {
     expect(plain(r)).not.toContain("Line 13");
     expect(plain(r)).not.toContain("press");
     expect(plain(r)).toMatch(/^[^\w\u2026]*\u2026\W*$/m);
-    expect(plain(r)).not.toContain("alt+o");
+    expect(plain(r)).not.toContain("Alt+O");
     await r.press(PENDING_KEYS.openConversation);
     await flush();
     expect(plain(r)).toContain("Decline");

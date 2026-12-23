@@ -26,6 +26,7 @@ const keybindings: Record<ActionName, KeyBinding[]> = {
   "panel.open": key("left"),
   "review.open": key("r", { alt: true }),
   "palette.open": key("p", { ctrl: true }),
+  "connection.choices": key("h", { alt: true }),
   "tabs.close": key("w", { alt: true }),
   "reply.stop": key("escape"),
   "app.quit": key("c", { ctrl: true }),
@@ -45,7 +46,9 @@ const keybindings: Record<ActionName, KeyBinding[]> = {
     ...key("enter", { shift: true }),
   ],
   "message.steer": key("tab"),
+  "attachment.add": key("a", { alt: true }),
   "pending.openConversation": key("o", { alt: true }),
+  "help.keys": key("?"),
 };
 
 /**
@@ -77,4 +80,5 @@ export const DEFAULT_CONFIG: TuiConfig = {
   toolOutput: { previewLines: 5 },
   transcript: { toolCalls: "collapsed" },
   mouse: true,
+  notify: "off",
 };

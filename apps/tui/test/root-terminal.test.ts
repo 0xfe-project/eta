@@ -10,6 +10,7 @@ import { ViewBase } from "../src/extensions/view";
 import { createApp } from "../src/ui/app";
 import { runInterface } from "../src/ui/run-interface";
 import { appDoubles, TEST_URL } from "./ui-support/app";
+import { noDrafts } from "./ui-support/no-drafts";
 import { flush, KEYS, realDelay } from "./ui-support/render";
 import { TestScreen } from "./ui-support/screen";
 import { RESTORED, terminalModes } from "./ui-support/terminal-modes";
@@ -97,6 +98,7 @@ async function start(
     },
     deadlineMs: 500,
     screen,
+    drafts: noDrafts,
     startProgram: (launch) => {
       programs.push(launch);
       return {
@@ -180,6 +182,23 @@ async function expectLeft(r: Running, code: number) {
   expect(r.modes()).toMatchObject(RESTORED);
   expect(r.left()).not.toContain("Connected");
   expect(r.left()).not.toContain("Connecting");
+  expectTitleGivenBack(r.tty.written());
+}
+
+const PUSH_TITLE = "\u001B[22;0t";
+const POP_TITLE = "\u001B[23;0t";
+const CLEAR_TITLE = "\u001B]0;\u0007";
+const ETA_TITLE = "\u001B]0;eta\u0007";
+
+function expectTitleGivenBack(written: string) {
+  const count = (part: string) => written.split(part).length - 1;
+  expect(count(PUSH_TITLE)).toBe(count(POP_TITLE));
+  expect(written.lastIndexOf(CLEAR_TITLE)).toBeGreaterThan(
+    written.lastIndexOf(ETA_TITLE),
+  );
+  expect(written.lastIndexOf(POP_TITLE)).toBeGreaterThan(
+    written.lastIndexOf(CLEAR_TITLE),
+  );
 }
 
 async function handOver(r: Running) {
@@ -195,6 +214,7 @@ describe("the terminal while eta draws", () => {
       mouse: true,
       bracketedPaste: true,
     });
+    expect(r.tty.written()).toContain(`${PUSH_TITLE}${ETA_TITLE}`);
   });
 
   it("asks for the mouse after raw input is on, each time it takes the terminal", async () => {
@@ -282,6 +302,7 @@ describe("the terminal while another program has it", () => {
     const r = await start();
     await handOver(r);
     expect(r.modes()).toMatchObject(RESTORED);
+    expectTitleGivenBack(r.tty.written());
   });
 
   it("is not written to by what changes behind the program", async () => {
@@ -294,6 +315,8 @@ describe("the terminal while another program has it", () => {
       url: TEST_URL,
       temporary: false,
       since: Date.now(),
+      hadConnection: true,
+      stillRetryingEveryMs: undefined,
     });
     await realDelay(60);
     expect(r.tty.written().slice(before)).toBe("");
@@ -312,6 +335,9 @@ describe("the terminal while another program has it", () => {
     expect(stripVTControlCharacters(r.tty.written().slice(before))).toContain(
       TEST_URL,
     );
+    expect(r.tty.written().slice(before)).toContain(
+      `${PUSH_TITLE}${ETA_TITLE}`,
+    );
   });
 
   it.each(ENDINGS.slice(1))(
@@ -326,6 +352,26 @@ describe("the terminal while another program has it", () => {
       await expectLeft(r, code);
     },
   );
+
+  it("is taken back when giving it up for the program fails", async () => {
+    const r = await start();
+    vi.spyOn(r.screen, "stop").mockImplementationOnce(() => {
+      throw new Error("stop broke");
+    });
+    const before = r.tty.written().length;
+    void r.ctx().runInteractive("ssh", ["box"]);
+    await realDelay(80);
+    await flush();
+    r.screen.renderNow();
+    expect(r.programs).toEqual([]);
+    expect(r.modes()).toMatchObject({ alternateScreen: true, mouse: true });
+    expect(stripVTControlCharacters(r.tty.written().slice(before))).toContain(
+      "stop broke",
+    );
+    await r.type("still here");
+    r.screen.renderNow();
+    expect(stripVTControlCharacters(r.screen.text())).toContain("still here");
+  });
 
   it("swallows what arrives late before handing over", async () => {
     const r = await start();

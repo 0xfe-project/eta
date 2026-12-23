@@ -4,6 +4,7 @@ export const paletteMessages = defineMessages({
   en: {
     title: "Go to",
     footer: "↑↓ move · Enter open · Esc close",
+    closeFooter: "Esc close",
     pending: "Waiting on you",
     conversations: "Conversations",
     commands: "Commands",
@@ -23,6 +24,7 @@ export const paletteMessages = defineMessages({
   zh: {
     title: "跳转",
     footer: "↑↓ 移动 · Enter 打开 · Esc 关闭",
+    closeFooter: "Esc 关闭",
     pending: "等着你的",
     conversations: "对话",
     commands: "命令",

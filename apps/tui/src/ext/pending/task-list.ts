@@ -4,6 +4,7 @@ import { LayerView } from "../../ui/components/layer-view";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
 import { graphText, statusPaint, statusText } from "./labels";
+import { oneLetter } from "./letters";
 import { pendingMessages } from "./messages";
 import { isWaitingTask, openTasks, taskList } from "./model";
 import { openItemLayer } from "./open";
@@ -46,6 +47,7 @@ export function taskListView(
         t("footerSeparator"),
       ),
     body: () => [list, closed],
+    deafTo: oneLetter,
     onKey: (data) => {
       if (matchesKey(data, "escape")) handle.close();
       else list.handleInput(data);

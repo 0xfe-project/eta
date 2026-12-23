@@ -10,6 +10,7 @@ const failedRun = (routine: RoutineSummary) =>
 
 export const routineFailureKind: ItemKind = {
   id: "routine-failure",
+  source: "routines",
   targets: ["routines", "conversations"],
   waiting: (state) =>
     routines(state)
@@ -19,6 +20,7 @@ export const routineFailureKind: ItemKind = {
         return {
           id: routine.id,
           since: run?.finishedAt ?? run?.startedAt ?? routine.updatedAt,
+          conversationId: routine.conversationId,
         };
       }),
   line: (id, state, t) => {
@@ -76,7 +78,10 @@ export const routineFailureKind: ItemKind = {
                     env.send(
                       "routines.seen",
                       { routineId: id },
-                      { leaves: true },
+                      {
+                        leaves: true,
+                        receipt: () => t("receiptSeen", { name: known.name }),
+                      },
                     ),
                 },
               ]

@@ -297,6 +297,54 @@ describe("unfolding", () => {
   });
 });
 
+describe("a reply with long words between its calls", () => {
+  const list = "- kept one\n- kept two";
+  const split = () => [
+    row(1, { text: "go" }),
+    row(2, {
+      author: "agent",
+      agentId: "a1",
+      data: {
+        process: [
+          { type: "tool", id: "t1" },
+          { type: "text", text: list },
+          { type: "tool", id: "t2" },
+        ],
+        activity: ["t1", "t2"].map((id) => ({
+          id,
+          name: "bash",
+          input: { command: `run ${id}` },
+          output: `out ${id}`,
+          status: "completed",
+        })),
+      },
+    }),
+  ];
+  const heads = (screen: string, mark: string) =>
+    screen.split(`${mark} Used 1 tool`).length - 1;
+
+  it("folds and unfolds the whole turn on the toggle key", async () => {
+    const r = await show(split());
+    expect(heads(plain(r), "▸")).toBe(2);
+    await press(r, KEY.toggleTurn);
+    expect(heads(plain(r), "▾")).toBe(2);
+    expect(plain(r)).toContain("$ run t1");
+    expect(plain(r)).toContain("$ run t2");
+    await press(r, KEY.toggleTurn);
+    expect(heads(plain(r), "▸")).toBe(2);
+    expect(plain(r)).not.toContain("$ run");
+  });
+
+  it("unfolds only the stretch the selection is on", async () => {
+    const r = await show(split());
+    await press(r, KEY.select);
+    await press(r, KEYS.up);
+    await press(r, " ");
+    expect(plain(r)).toContain("$ run t2");
+    expect(plain(r)).not.toContain("$ run t1");
+  });
+});
+
 describe("the selection on the steps line", () => {
   // The transcript's last lines: the steps line, a blank line, the reply's words.
   async function onStepsLine() {

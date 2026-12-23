@@ -85,7 +85,7 @@ describe("layers belong to the shell", () => {
     ]);
   });
 
-  it("keeps running when a layer that uses useShell() is open as the connection is given up", async () => {
+  it("closes an open layer as the connection is given up", async () => {
     const r = await app({ extensions: [panelExtension] });
     await run(r, "/panel");
     expect(plain(r)).toContain("Panel for en");
@@ -102,7 +102,6 @@ describe("layers belong to the shell", () => {
     await flush();
     expect(plain(r)).toContain("Cannot connect");
     expect(plain(r)).not.toContain("Panel for");
-    expect(plain(r)).not.toContain("useShell");
   });
 
   it("does not bring an old layer back when the shell shows again", async () => {
@@ -131,6 +130,8 @@ describe("layers belong to the shell", () => {
       url: TEST_URL,
       temporary: false,
       since: Date.now(),
+      hadConnection: true,
+      stillRetryingEveryMs: undefined,
     });
     await flush();
     r.controller.setPhase({
@@ -282,7 +283,7 @@ describe("an extension's activate", () => {
     expect(events).toEqual(["on", "review in en"]);
   });
 
-  it("is deaf behind the reconnecting cover", async () => {
+  it("keeps its keys while a lost connection is retried", async () => {
     const events: string[] = [];
     const r = await app({ extensions: [activated(events)] });
     r.controller.setPhase({
@@ -290,10 +291,12 @@ describe("an extension's activate", () => {
       url: TEST_URL,
       temporary: false,
       since: Date.now(),
+      hadConnection: true,
+      stillRetryingEveryMs: undefined,
     });
     await flush();
     await r.press("\u0012");
-    expect(events).toEqual(["on"]);
+    expect(events).toEqual(["on", "review in en"]);
   });
 
   it("is released when the shell goes away", async () => {

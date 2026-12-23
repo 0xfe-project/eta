@@ -16,6 +16,7 @@ import { decisionGuard } from "../../ui/decision-guard";
 import { oneLine } from "../../ui/text-width";
 import { CONVERSATION_VIEW } from "../conversation/kind";
 import { createHostCall } from "../kit/host-call";
+import { reading } from "../kit/reading";
 import { targetSource } from "../kit/wire-sources";
 import {
   failuresFirst,
@@ -174,12 +175,12 @@ export function routinesView(
     );
   });
   const webNote = new Lines(() => ctx.styles.muted(t("web")));
-  const spinner = new Spinner(ctx, () =>
-    listSource.get() === undefined
-      ? t("loading")
-      : call.busy
-        ? t("working")
-        : undefined,
+  const waiting = reading(ctx, ["routines"], () =>
+    listSource.get() === undefined ? t("loading") : undefined,
+  );
+  const spinner = new Spinner(
+    ctx,
+    () => waiting() ?? (call.busy ? t("working") : undefined),
   );
   const failure = new Lines(() =>
     call.error === undefined ? [] : ctx.styles.error(call.error),

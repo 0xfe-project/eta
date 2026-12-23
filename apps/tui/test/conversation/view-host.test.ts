@@ -19,8 +19,7 @@ vi.hoisted(() => {
   globalThis.process.env.FORCE_COLOR = "3";
 });
 
-const REPLYING =
-  /Ada is replying \d+s(?: · .+?)? · escape to stop · tab to steer/;
+const REPLYING = /Ada is replying \d+s(?: · .+?)? · Esc stop · Tab steer/;
 const isReplying = (screen: string) => REPLYING.test(screen);
 const HINT = "Write a message";
 
@@ -105,18 +104,18 @@ describe("sending", () => {
       columns: 120,
       rows: 24,
     });
-    await screenShows(r, HINT);
+    await screenShows(r, "@ a member to reach someone");
     await r.type("anyone?");
     await r.press(KEYS.enter);
     await screenShows(
       r,
       "Nobody was @mentioned and this group has no steward. Name a member with @, or choose a steward",
     );
-    const bar = r.lastFrame().split("\n").at(-2)!;
+    const bar = r.lastFrame().split("\n").at(-1)!;
     expect(bar).toContain("\u001B[33m"); // warning, yellow in the test theme
   });
 
-  it("puts the words back in an empty input when the send fails, and says so", async () => {
+  it("keeps the words in the input and asks nothing while there is no connection", async () => {
     const world = await withAda(() => say("ok"));
     const r = await world.showConversation(world.group.id);
     await screenShows(r, HINT);
@@ -129,8 +128,8 @@ describe("sending", () => {
     await r.type("lost words");
     await r.press(KEYS.enter);
     await screenShows(r, (s) => /^lost words/m.test(s));
-    expect(askedFor(world.wire, "conversations.send")).toHaveLength(1);
-    expect(screenLines(r).at(-2)).toMatch(/^Failed: /);
+    await screenShows(r, "Not sent: no connection");
+    expect(askedFor(world.wire, "conversations.send")).toEqual([]);
   });
 
   it("sends a folded paste with its place, and draws it folded", async () => {
@@ -338,7 +337,7 @@ describe("coming back to a tab", () => {
     await screenShows(r, "row 30");
     await r.type("half written");
     await r.press(KEY.pageUp);
-    await screenShows(r, "to go to the bottom");
+    await screenShows(r, "Ctrl+End bottom");
     const before = plain(r);
     const firstLine = before.split("\n")[0];
     expect(before).not.toContain("row 30");
@@ -357,7 +356,7 @@ describe("coming back to a tab", () => {
 
     await r.press(KEYS.altLeft);
     await screenShows(r, (s) => /^half written/m.test(s));
-    await screenShows(r, "to go to the bottom");
+    await screenShows(r, "Ctrl+End bottom");
     expect(plain(r).split("\n")[0]).toBe(firstLine);
     expect(holders(world.group.id)).toBe(2);
   });
@@ -383,7 +382,7 @@ describe("the read mark", () => {
     ]);
 
     await r.press(KEY.pageUp);
-    await screenShows(r, "to go to the bottom");
+    await screenShows(r, "Ctrl+End bottom");
     await world.send(world.group.id, "row 31");
     await until(
       () => world.listed(world.group.id)?.lastSeq === 31,

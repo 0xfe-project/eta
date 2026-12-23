@@ -1,57 +1,16 @@
-import type { ActionName } from "../../config/types";
 import type {
   LayerHandle,
   ShellContext,
   SlashCommand,
 } from "../../extensions/types";
-import { matchesKey, visibleWidth } from "@earendil-works/pi-tui";
-import { formatKeyBinding } from "../../config/keys";
+import { matchesKey } from "@earendil-works/pi-tui";
 import { commandUsage } from "../../extensions/usage";
 import { localize } from "../../i18n/messages";
 import { LayerView } from "../../ui/components/layer-view";
 import { Lines } from "../../ui/components/lines";
+import { CONVERSATION_VIEW } from "../conversation/kind";
+import { keyLines } from "./keys";
 import { helpMessages } from "./messages";
-
-type HelpKey = keyof (typeof helpMessages)["en"];
-
-const CONVERSATION_KEYS: [HelpKey, ActionName[]][] = [
-  [
-    "keysScroll",
-    [
-      "transcript.pageUp",
-      "transcript.pageDown",
-      "transcript.lineUp",
-      "transcript.lineDown",
-      "transcript.top",
-      "transcript.bottom",
-    ],
-  ],
-  ["keysSearch", ["transcript.search"]],
-  ["keysSelect", ["transcript.select"]],
-  ["keysExpandAll", ["transcript.expandAll"]],
-  ["keysToggleTurn", ["transcript.toggleTurn"]],
-  ["keysNewline", ["message.newline"]],
-  ["keysSteer", ["message.steer"]],
-  ["keysStop", ["reply.stop"]],
-];
-
-function keyRows(ctx: ShellContext): string[] {
-  const t = ctx.messages(helpMessages);
-  const rows = CONVERSATION_KEYS.map(([label, actions]) => ({
-    label: t(label),
-    keys: actions.flatMap((action) => {
-      const first = ctx.config.keybindings[action][0];
-      return first === undefined ? [] : [formatKeyBinding(first)];
-    }),
-  }));
-  const width = Math.max(...rows.map((row) => visibleWidth(row.label)));
-  return rows.map(
-    (row) =>
-      row.label +
-      " ".repeat(width - visibleWidth(row.label) + 2) +
-      ctx.styles.accent(row.keys.join(" ")),
-  );
-}
 
 function helpView(
   ctx: ShellContext,
@@ -75,23 +34,68 @@ export function commandListView(
   handle: LayerHandle,
 ): LayerView {
   const t = ctx.messages(helpMessages);
+  const keys = new Lines((width) => {
+    const { bold } = ctx.styles;
+    return [
+      bold(t("keys")),
+      ...keyLines(ctx, ["everywhere"], width),
+      "",
+      bold(t("keysInConversation")),
+      ...keyLines(ctx, ["conversation"], width),
+      "",
+      bold(t("keysOnItem")),
+      ...keyLines(ctx, ["item"], width),
+      "",
+    ];
+  });
   const commands = new Lines(() => {
     const width = Math.max(...ctx.commands.map((c) => commandUsage(c).length));
-    return [
-      ...ctx.commands.map(
-        (command) =>
-          ctx.styles.accent(commandUsage(command).padEnd(width + 2)) +
-          localize(command.summary, ctx.locale),
-      ),
-      "",
-      ctx.styles.bold(t("keys")),
-      ...keyRows(ctx),
-    ];
+    return ctx.commands.map(
+      (command) =>
+        ctx.styles.accent(commandUsage(command).padEnd(width + 2)) +
+        localize(command.summary, ctx.locale),
+    );
   });
   const mouse = new Lines(() =>
     ctx.styles.muted(ctx.config.mouse ? t("mouseOn") : t("mouseOff")),
   );
-  return helpView(ctx, handle, () => t("title"), [commands, mouse]);
+  return helpView(ctx, handle, () => t("title"), [keys, commands, mouse]);
+}
+
+class KeyList extends LayerView {
+  private readonly close: () => void;
+
+  constructor(ctx: ShellContext, handle: LayerHandle) {
+    const t = ctx.messages(helpMessages);
+    const here = ctx.activeTab?.kind === CONVERSATION_VIEW;
+    const keys = new Lines((width) =>
+      keyLines(
+        ctx,
+        here ? ["everywhere", "conversation"] : ["everywhere"],
+        width,
+      ),
+    );
+    super(ctx, {
+      title: () => t("keys"),
+      footer: () => t("close"),
+      body: () => [keys],
+    });
+    this.close = handle.close;
+  }
+
+  override handleInput(data: string): void {
+    const scrolls =
+      this.overflows &&
+      (["up", "down", "pageUp", "pageDown"] as const).some((key) =>
+        matchesKey(data, key),
+      );
+    if (scrolls) super.handleInput(data);
+    else this.close();
+  }
+}
+
+export function keyListView(ctx: ShellContext, handle: LayerHandle): LayerView {
+  return new KeyList(ctx, handle);
 }
 
 export function commandDetailView(

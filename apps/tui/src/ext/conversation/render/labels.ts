@@ -3,10 +3,13 @@ import type { DrawContext, DrawnItem } from "./context";
 import type { RenderMessageKey } from "./messages";
 import { agentColour } from "./agent-colour";
 import { frameStyle } from "./frame-style";
-import { prefixed, wrapped } from "./lines";
+import { concat, NO_LINES, prefixed, slice, wrapped } from "./lines";
+import { providerError } from "./provider-error";
 
 type OutcomeItem = Extract<TranscriptItem, { kind: "outcome" }>;
 type NoticeItem = Extract<TranscriptItem, { kind: "notice" }>;
+
+const ERROR_LINES = 3;
 
 export function drawAuthor(
   item: AuthorItem,
@@ -42,15 +45,42 @@ export function drawOutcome(
   item: OutcomeItem,
   context: DrawContext,
 ): DrawnItem {
-  const { styles, t } = context;
-  const words = item.retry
-    ? `${outcomeWords(item, t)} · ${t("retryHint")}`
-    : outcomeWords(item, t);
+  const { styles, t, width, expanded } = context;
   const paint = item.outcome === "stopped" ? styles.warning : styles.error;
+  const summary = providerError(item.text);
+  const words = outcomeWords(
+    summary === undefined ? item : { ...item, text: summary },
+    t,
+  );
+  const hint = item.retry === true ? t("retryHint") : undefined;
+  const whole = wrapped(words, width, paint);
+  const hidden = expanded ? 0 : whole.plain.length - ERROR_LINES;
+  const original =
+    expanded && summary !== undefined
+      ? wrapped(item.text, width, styles.muted)
+      : NO_LINES;
+  const body =
+    hidden > 0
+      ? concat(
+          slice(whole, 0, ERROR_LINES),
+          wrapped(
+            hidden === 1 ? t("moreLine") : t("moreLines", { count: hidden }),
+            width,
+            styles.muted,
+          ),
+        )
+      : whole;
+  const lines =
+    hint === undefined
+      ? concat(body, original)
+      : hidden > 0 || original.plain.length > 0
+        ? concat(body, original, wrapped(hint, width, paint))
+        : wrapped(`${words} · ${hint}`, width, paint);
+  const full = outcomeWords(item, t);
   return {
-    lines: wrapped(words, context.width, paint),
-    source: words,
-    foldable: false,
+    lines,
+    source: hint === undefined ? full : `${full} · ${hint}`,
+    foldable: summary !== undefined || whole.plain.length > ERROR_LINES,
   };
 }
 

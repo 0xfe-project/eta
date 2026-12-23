@@ -17,7 +17,7 @@ async function app(columns: number, rows: number): Promise<RenderedApp> {
   return r;
 }
 
-const FOOTER = "Esc to close";
+const FOOTER = "Esc close";
 const TOP = /^╭─ Commands ─*╮$/;
 const BOTTOM = /^╰(?:─+ ([↑↓].*more) )?─+╯$/;
 const FRAME_SETTLES_MS = 40;
@@ -143,12 +143,12 @@ function layerBox(frame: string): {
   const lines = frameLines(frame);
   const top = lines.findIndex((line) => line.startsWith("╭"));
   const bottom = lines.findIndex((line) => line.startsWith("╰"));
-  const status = lines.findIndex((line) => line.startsWith("Connected"));
+  const bar = lines.length - 1;
   return {
     top,
     height: bottom - top + 1,
     blankBelow: lines
-      .slice(bottom + 1, status)
+      .slice(bottom + 1, bar)
       .every((line) => line.trim() === ""),
   };
 }
@@ -161,9 +161,9 @@ function expectEveryRowAndNoMore(frame: string, whole: string[]) {
   expect(shown?.rows.filter((row) => row !== "")).toEqual(whole);
 }
 
-/** Rows of the main area: the terminal less the status line and the tab bar under it. */
+/** Rows of the main area: the terminal less the tab bar under it. */
 function mainArea(rows: number): number {
-  return rows - 2;
+  return rows - 1;
 }
 
 describe("/help as tall as its content", () => {

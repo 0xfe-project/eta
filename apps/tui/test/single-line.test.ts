@@ -139,6 +139,12 @@ describe("a view that hands over a line with a line break", () => {
     expect(rowsOf(r)).toHaveLength(12);
   });
 
+  it("is written as one line when the break is a next line control", async () => {
+    const { r, written } = await layerDrawing(() => ["first\u0085second"]);
+    expect(plain(r)).toContain("first second");
+    expect(written()).not.toContain("\u0085");
+  });
+
   it("is still cut at the width of the screen", async () => {
     const { r } = await layerDrawing((width) => [
       `${"a".repeat(width - 1)}\nZ`,

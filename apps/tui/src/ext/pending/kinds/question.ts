@@ -1,6 +1,7 @@
 import type { InboxResponse, InteractionView } from "@eta/client-contracts";
 import type { Action } from "../rules";
 import type { Entered, ItemEnv, ItemKind, Row, Targets } from "./types";
+import { APPROVAL_PREFIX } from "../../kit/approval";
 import {
   firstLine,
   inboxList,
@@ -24,12 +25,41 @@ function refusal(env: ItemEnv, result: unknown): string | undefined {
   );
 }
 
-function answer(env: ItemEnv, id: string, response: InboxResponse): void {
+const APPROVAL_PROMPT = /^Approve running (.+)\?$/;
+
+function receiptOf(
+  env: ItemEnv,
+  question: InteractionView,
+  response: InboxResponse,
+): string {
+  const { t } = env;
+  if (response.kind === "none") return t("receiptDeclined");
+  if (response.kind === "freeform")
+    return t("receiptAnswered", { text: response.text });
+  if (question.questionId.startsWith(APPROVAL_PREFIX)) {
+    const prompt = firstLine(question.prompt);
+    const what = APPROVAL_PROMPT.exec(prompt)?.[1] ?? prompt;
+    const allowed = response.selections.some(
+      (selection) => selection.toLowerCase() === "allow",
+    );
+    return t(allowed ? "receiptApproved" : "receiptDenied", { what });
+  }
+  return t("receiptChose", {
+    answer: response.selections.join(t("receiptList")),
+  });
+}
+
+function answer(
+  env: ItemEnv,
+  question: InteractionView,
+  response: InboxResponse,
+): void {
   env.send(
     "inbox.answer",
-    { id, response },
+    { id: question.id, response },
     {
       leaves: true,
+      receipt: () => receiptOf(env, question, response),
       refusal: (result) => refusal(env, result),
       onLanded: (result) => {
         const refused = refusal(env, result);
@@ -50,7 +80,7 @@ function answerRow(
     question.options.filter((_, index) => checked.has(index));
   const run = (entered: Entered) => {
     if (action.kind === "decline") {
-      answer(env, question.id, { kind: "none" });
+      answer(env, question, { kind: "none" });
       return;
     }
     const typed = entered.text.trim();
@@ -61,13 +91,13 @@ function answerRow(
           ? ticked(entered.checked)
           : [action.label];
     if (selections.length > 0)
-      answer(env, question.id, {
+      answer(env, question, {
         kind: "selection",
         selections,
         ...(typed === "" ? {} : { comment: typed }),
       });
     else if (typed !== "")
-      answer(env, question.id, { kind: "freeform", text: typed });
+      answer(env, question, { kind: "freeform", text: typed });
   };
   if (action.kind === "option")
     return {
@@ -88,11 +118,16 @@ function answerRow(
 
 export const questionKind: ItemKind = {
   id: "question",
+  source: "inbox",
   targets: ["inbox", "agents", "conversations"],
   waiting: (state) =>
     inboxList(state)
       .filter(isPendingQuestion)
-      .map((one) => ({ id: one.id, since: one.createdAt })),
+      .map((one) => ({
+        id: one.id,
+        since: one.createdAt,
+        conversationId: one.conversationId,
+      })),
   line: (id, state) => {
     const question = listed(state, id);
     if (question === undefined) return undefined;

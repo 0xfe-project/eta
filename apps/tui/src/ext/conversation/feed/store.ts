@@ -14,10 +14,12 @@ import type { StoreApi } from "zustand/vanilla";
 import type { Locale } from "../../../config/types";
 import type { WireClient, WireState } from "../../../connection/types";
 import type { TranscriptItem } from "../contract";
-import type { SessionLive } from "../model/items";
+import type { ItemsInput, SessionLive } from "../model/items";
+import type { NextLine } from "../model/next-line";
 import type { TranscriptUi } from "../transcript/ui";
 import { createStore } from "zustand/vanilla";
 import { transcriptItems } from "../model/items";
+import { receivedNextLine } from "../model/next-line";
 import { mergeRows } from "../model/timeline";
 import { INITIAL_TRANSCRIPT_UI } from "../transcript/ui";
 import { emptyLive, sessionTarget, watchSession } from "./live";
@@ -42,6 +44,7 @@ export interface FeedState {
   /** Messages written but not in the conversation yet. */
   held: readonly MessageView[];
   watches: readonly ConversationWatchView[];
+  nextLine: NextLine | undefined;
   /** The live run of each member session watched now or before, by session id. */
   sessions: ReadonlyMap<string, SessionLive>;
   /**
@@ -79,6 +82,7 @@ export interface Feed {
    */
   loadOlder: () => Promise<void>;
   setUi: (update: Partial<FeedUi>) => void;
+  withdrawNextLine: () => void;
 }
 
 /** How many rows `conversations.history` is asked for at a time. */
@@ -108,6 +112,11 @@ export function feedFor(wire: WireClient, conversationId: string): Feed {
   return feed;
 }
 
+export function inheritFeeds(from: WireClient, to: WireClient): void {
+  for (const [id, feed] of feeds.get(from) ?? [])
+    feedFor(to, id).setUi(feed.store.getState().ui);
+}
+
 /**
  * The transcript of a feed's state, in the reader's language. `reviewKey`, the review key named
  * for the user, ends the line that says a member waits on the user. With `stepsOpen` each reply's
@@ -118,6 +127,7 @@ export function feedItems(
   locale: Locale,
   reviewKey?: string,
   stepsOpen?: (key: string) => boolean,
+  widths?: ItemsInput["widths"],
 ): TranscriptItem[] {
   return transcriptItems({
     rows: state.rows,
@@ -128,6 +138,7 @@ export function feedItems(
     locale,
     reviewKey,
     stepsOpen,
+    widths,
   });
 }
 
@@ -145,6 +156,7 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     rows: [],
     held: [],
     watches: [],
+    nextLine: undefined,
     sessions: new Map(),
     hasOlder: false,
     restarted: 0,
@@ -187,7 +199,12 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
 
   const readConversation = (state: WireState) => {
     const sections = state.targets[target]?.sections as
-      | Partial<Record<"info" | "members" | "timeline" | "watches", unknown>>
+      | Partial<
+          Record<
+            "info" | "members" | "timeline" | "watches" | "nextLine",
+            unknown
+          >
+        >
       | undefined;
     if (sections === undefined) return;
     const timeline = sections.timeline as TimelineSection | undefined;
@@ -205,13 +222,19 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     const watches =
       (sections.watches as ConversationWatchView[] | undefined) ??
       current.watches;
+    const nextLine = receivedNextLine(
+      current.nextLine,
+      sections.nextLine,
+      current.rows,
+    );
     if (
       !current.loaded ||
+      nextLine !== current.nextLine ||
       info !== current.info ||
       members !== current.members ||
       watches !== current.watches
     )
-      store.setState({ loaded: true, info, members, watches });
+      store.setState({ loaded: true, info, members, watches, nextLine });
   };
 
   const readAgents = (state: WireState) => {
@@ -327,6 +350,11 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     setUi(update) {
       store.setState((state) => ({ ui: { ...state.ui, ...update } }));
     },
+    withdrawNextLine() {
+      const { nextLine } = store.getState();
+      if (nextLine === undefined) return;
+      store.setState({ nextLine: { ...nextLine, follows: undefined } });
+    },
   };
 }
 
@@ -364,12 +392,14 @@ function sessionRead(
   const rows = sections.transcript?.messages ?? live.rows;
   const coreStreaming: AgentMessage | undefined = sections.core?.streaming;
   const question = sections.ask?.pending?.question;
+  const questionId = sections.ask?.pending?.questionId;
   if (
     rows === live.rows &&
     coreStreaming === live.coreStreaming &&
     question === live.question &&
+    questionId === live.questionId &&
     unreadable === live.unreadable
   )
     return live;
-  return { ...live, rows, coreStreaming, question, unreadable };
+  return { ...live, rows, coreStreaming, question, questionId, unreadable };
 }

@@ -15,6 +15,7 @@ export interface CallsState {
   /** How many calls for the item landed; a layer showing the item closes when this grows. */
   landed: Readonly<Record<string, number>>;
   refusals: Readonly<Record<string, string>>;
+  receipts: Readonly<Record<string, string>>;
   /** The item's last failure and its number in `failures`, until its next call starts. */
   errors: Readonly<Record<string, { error: unknown; number: number }>>;
   /** How many calls failed on this connection: a layer shows only the failures after it opened. */
@@ -33,6 +34,7 @@ export function callsFor(wire: WireClient): StoreApi<CallsState> {
       ours: {},
       landed: {},
       refusals: {},
+      receipts: {},
       errors: {},
       failures: 0,
       shown: {},
@@ -69,6 +71,7 @@ export interface CallRequest {
   since: number | undefined;
   leaves: boolean;
   refusal: (result: unknown) => string | undefined;
+  receipt: (result: unknown) => string | undefined;
   /** After the call landed, whether or not a layer shows the item. */
   onLanded: (result: unknown) => void;
   /**
@@ -125,12 +128,18 @@ export function startCall(request: CallRequest): boolean {
   wire.call(request.target, request.action, request.args).then(
     (result) => {
       const refused = request.refusal(result);
+      const receipt =
+        refused === undefined ? request.receipt(result) : undefined;
       store.setState((s) => ({
         sending: without(s.sending, key),
         refusals:
           refused === undefined
             ? without(s.refusals, key)
             : { ...s.refusals, [key]: refused },
+        receipts:
+          receipt === undefined
+            ? without(s.receipts, key)
+            : { ...s.receipts, [key]: receipt },
         ours:
           request.leaves && request.since !== undefined
             ? { ...s.ours, [key]: request.since }

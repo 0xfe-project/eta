@@ -9,7 +9,7 @@ import { oneLine } from "../text-width";
 const SEPARATOR = "  ";
 const FOOTER_INDENT = 2;
 
-export interface StatusFacts {
+export interface LastingFacts {
   url: string;
   temporary: boolean;
   fallback: boolean;
@@ -19,45 +19,55 @@ export interface StatusFacts {
 export interface Passing {
   notice: Notice | undefined;
   quitHint: string | undefined;
+  lost?: string | undefined;
+  failure?: string | undefined;
+  underway?: string | undefined;
 }
 
-function passing(styles: Styles, { notice, quitHint }: Passing): string {
+export function passingText(
+  styles: Styles,
+  { notice, quitHint, lost, failure, underway }: Passing,
+): string {
   if (quitHint !== undefined) return styles.warning(quitHint);
-  if (notice === undefined) return "";
   const paint = {
     info: styles.text,
     warning: styles.warning,
     error: styles.error,
-  }[notice.tone];
-  return paint(oneLine(notice.text).trim());
+  };
+  return [
+    ...(lost === undefined ? [] : [styles.warning(lost)]),
+    ...(failure === undefined ? [] : [styles.error(failure)]),
+    ...(underway === undefined ? [] : [styles.muted(underway)]),
+    ...(notice === undefined
+      ? []
+      : [paint[notice.tone](oneLine(notice.text).trim())]),
+  ].join(SEPARATOR);
 }
 
-export function statusLine(
+export function lastingLine(
   styles: Styles,
   t: Translate<keyof (typeof shellMessages)["en"]>,
-  facts: StatusFacts,
-  shown: Passing,
+  { url, temporary, fallback, versionWarning }: LastingFacts,
   width: number,
-): string {
-  const { url, temporary, fallback, versionWarning } = facts;
-  const first = passing(styles, shown);
+): string | undefined {
   const parts = [
-    ...(first === "" ? [] : [first]),
-    styles.muted(t("connected", { url })),
-    ...(fallback ? [styles.warning(t("fallbackWarning", { url }))] : []),
-    ...(temporary ? [styles.warning(t("temporaryWarning"))] : []),
+    ...(fallback ? [t("fallbackWarning", { url })] : []),
+    ...(temporary ? [t("temporaryWarning")] : []),
     ...(versionWarning === undefined
       ? []
       : [
-          styles.warning(
-            t("versionWarning", {
-              host: versionWarning.host,
-              tui: versionWarning.tui,
-            }),
-          ),
+          t("versionWarning", {
+            host: versionWarning.host,
+            tui: versionWarning.tui,
+          }),
         ]),
   ];
-  return truncateToWidth(parts.join(SEPARATOR), width, "…");
+  if (parts.length === 0) return undefined;
+  return truncateToWidth(
+    parts.map((part) => styles.warning(part)).join(SEPARATOR),
+    width,
+    "…",
+  );
 }
 
 export function footerLine(
@@ -65,7 +75,7 @@ export function footerLine(
   shown: Passing,
   width: number,
 ): string {
-  const text = passing(styles, shown);
+  const text = passingText(styles, shown);
   return text === ""
     ? ""
     : `${" ".repeat(FOOTER_INDENT)}${truncateToWidth(text, Math.max(1, width - FOOTER_INDENT * 2), "…")}`;

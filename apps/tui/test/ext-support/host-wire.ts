@@ -11,8 +11,12 @@ import { until } from "../support/temp";
 export async function withHostWire<T>(
   host: Host,
   task: (wire: WireClient) => Promise<T>,
+  token?: string,
 ): Promise<T> {
-  const wire = new Wire({ url: `ws://127.0.0.1:${host.port}/ws` });
+  const wire = new Wire({
+    url: `ws://127.0.0.1:${host.port}/ws`,
+    ...(token === undefined ? {} : { token }),
+  });
   wire.connect();
   try {
     await until(

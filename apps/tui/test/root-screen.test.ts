@@ -201,7 +201,7 @@ describe("a terminal that also reports a key let go", () => {
     await r.press(CTRL_C_DOWN);
     await r.press(CTRL_C_UP);
     expect(r.quits()).toBe(0);
-    expect(plain(r)).toContain("ctrl+c again to quit");
+    expect(plain(r)).toContain("Ctrl+C again to quit");
     await r.press(CTRL_C_DOWN);
     expect(r.quits()).toBe(1);
   });
@@ -346,6 +346,9 @@ describe("the pi-tui internals eta reaches into", () => {
     "updateAutocomplete",
     "tryTriggerAutocomplete",
     "submitValue",
+    "history",
+    "historyDraft",
+    "navigateHistory",
   ])("still has Editor's %s", (name) => {
     const editor = new Editor(made(), {
       borderColor: (text) => text,
@@ -537,6 +540,8 @@ describe("the screen shown while reconnecting", () => {
         url: TEST_URL,
         temporary: false,
         since: Date.now(),
+        hadConnection: false,
+        stillRetryingEveryMs: undefined,
       });
       await flush();
       expect(counting.size).toBe(1);

@@ -20,6 +20,7 @@ export function keptFilesView(
     return paths.join("\n");
   });
   const listed: Part = {
+    takes: "any",
     render: (width) => lines.render(width),
     invalidate: () => {},
     page: () => handle.close(),

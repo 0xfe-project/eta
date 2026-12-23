@@ -1,5 +1,6 @@
 import type { Styles } from "../styles";
 import { getKeybindings } from "@earendil-works/pi-tui";
+import { letterStep } from "../keys";
 
 export interface Choice {
   label: string;
@@ -11,22 +12,34 @@ const HINT_INDENT = "     ";
 export class Choices {
   private marked = 0;
   private readonly choices: () => readonly Choice[];
-  private readonly choose: (index: number) => void;
+  private readonly act: (index: number) => void;
 
-  constructor(
-    choices: () => readonly Choice[],
-    choose: (index: number) => void,
-  ) {
+  constructor(choices: () => readonly Choice[], act: (index: number) => void) {
     this.choices = choices;
-    this.choose = choose;
+    this.act = act;
+  }
+
+  get count(): number {
+    return this.choices().length;
+  }
+
+  choose(index: number): void {
+    this.act(index);
+  }
+
+  markedRow(): number {
+    return this.choices()
+      .slice(0, this.marked)
+      .reduce((rows, { hint }) => rows + (hint === undefined ? 1 : 2), 0);
   }
 
   handleInput(data: string): void {
     const keys = getKeybindings();
     const count = this.choices().length;
-    if (keys.matches(data, "tui.select.up"))
+    const letter = letterStep(data);
+    if (keys.matches(data, "tui.select.up") || letter === -1)
       this.marked = Math.max(0, this.marked - 1);
-    else if (keys.matches(data, "tui.select.down"))
+    else if (keys.matches(data, "tui.select.down") || letter === 1)
       this.marked = Math.min(count - 1, this.marked + 1);
     else if (keys.matches(data, "tui.select.confirm")) this.choose(this.marked);
     else if (/^[1-9]$/.test(data) && Number(data) <= count)

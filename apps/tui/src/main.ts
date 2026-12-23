@@ -1,7 +1,9 @@
 import type { Locale } from "./config/types";
 import os from "node:os";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { ProcessTerminal } from "@earendil-works/pi-tui";
+import { createDraftStore } from "./config/drafts";
 import { loadConfig } from "./config/load";
 import { resolvePaths } from "./config/paths";
 import { ensureConfigFile } from "./config/save";
@@ -69,18 +71,20 @@ async function openInterface(): Promise<void> {
     tuiVersion: TUI_VERSION,
   });
   const screen = new EtaScreen(new ProcessTerminal(), loaded.config.mouse);
-
+  const drafts = createDraftStore(join(dirname(paths.state), "tui-drafts"));
   runInterface({
     process,
     controller,
     deadlineMs: CRASH_STOP_DEADLINE_MS,
     screen,
+    drafts,
     startProgram: runOnTerminal,
     draw: ({ quit, runProcess }) => {
       createApp(screen, {
         controller,
         registry,
         paths,
+        drafts,
         initialConfig: loaded,
         initialState: state,
         env: process.env,

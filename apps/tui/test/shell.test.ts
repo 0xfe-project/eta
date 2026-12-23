@@ -152,21 +152,22 @@ describe("tab bar", () => {
     expect([...bar].length).toBe(100);
   });
 
-  it("goes to the top with layout.tabBar top, the status area staying at the bottom", async () => {
+  it("goes to the top with layout.tabBar top, nothing taking its place at the bottom", async () => {
     const { r } = await shellWith(
       { tabs: chats("a"), activeTab: 0 },
       { config: testConfig({ layout: { tabBar: "top" } }) },
     );
     const all = lines(plain(r));
     expect(all[0]).toContain("1:a");
-    expect(all.at(-1)).toContain(`Connected to ${TEST_URL}`);
+    expect(all.join("\n")).not.toContain("Connected to");
   });
 
-  it("draws the status area just above the tab bar at the bottom by default", async () => {
+  it("draws only the tab bar under the view by default", async () => {
     const { r } = await shellWith({ tabs: chats("a"), activeTab: 0 });
     const all = lines(plain(r));
     expect(all.at(-1)).toContain("1:a");
-    expect(all.at(-2)).toContain(`Connected to ${TEST_URL}`);
+    expect(all.at(-2)).toBe("");
+    expect(all.join("\n")).not.toContain("Connected to");
   });
 });
 
@@ -212,17 +213,29 @@ describe("tabs", () => {
     await r.press(KEYS.ctrlW);
     await flush();
     expect(plain(r)).toContain("Chat view a");
-    expect(r.saved.at(-1)).toEqual({ tabs: chats("a", "c"), activeTab: 0 });
+    expect(r.saved.at(-1)).toEqual({
+      tabs: chats("a", "c"),
+      activeTab: 0,
+      recent: chats("a", "b"),
+    });
   });
 
   it("closing the first tab moves to the new first one, and the last tab back home", async () => {
     const { r } = await shellWith({ tabs: chats("a", "b"), activeTab: 0 });
     await r.press(KEYS.ctrlW);
     await flush();
-    expect(r.saved.at(-1)).toEqual({ tabs: chats("b"), activeTab: 0 });
+    expect(r.saved.at(-1)).toEqual({
+      tabs: chats("b"),
+      activeTab: 0,
+      recent: chats("b", "a"),
+    });
     await r.press(KEYS.ctrlW);
     await flush();
-    expect(r.saved.at(-1)).toEqual({ tabs: [], activeTab: undefined });
+    expect(r.saved.at(-1)).toEqual({
+      tabs: [],
+      activeTab: undefined,
+      recent: chats("b", "a"),
+    });
     expect(plain(r)).toContain("/help");
   });
 
@@ -237,11 +250,19 @@ describe("tabs", () => {
     ctx.openTab({ kind: "chat", id: "a" });
     await flush();
     expect(plain(r)).toContain("Chat view a");
-    expect(r.saved.at(-1)).toEqual({ tabs: chats("a"), activeTab: 0 });
+    expect(r.saved.at(-1)).toEqual({
+      tabs: chats("a"),
+      activeTab: 0,
+      recent: chats("a"),
+    });
     ctx.openTab({ kind: "chat", id: "z" });
     await flush();
     expect(plain(r)).toContain("Chat view z");
-    expect(r.saved.at(-1)).toEqual({ tabs: chats("a", "z"), activeTab: 1 });
+    expect(r.saved.at(-1)).toEqual({
+      tabs: chats("a", "z"),
+      activeTab: 1,
+      recent: chats("z", "a"),
+    });
   });
 
   it("closeTab closes a tab that is not in front, keeping the front one", async () => {
@@ -257,10 +278,18 @@ describe("tabs", () => {
     ctx.closeTab({ kind: "chat", id: "a" });
     await flush();
     expect(plain(r)).toContain("Chat view c");
-    expect(r.saved.at(-1)).toEqual({ tabs: chats("b", "c"), activeTab: 1 });
+    expect(r.saved.at(-1)).toEqual({
+      tabs: chats("b", "c"),
+      activeTab: 1,
+      recent: chats("c"),
+    });
     ctx.closeTab({ kind: "chat", id: "nope" });
     await flush();
-    expect(r.saved.at(-1)).toEqual({ tabs: chats("b", "c"), activeTab: 1 });
+    expect(r.saved.at(-1)).toEqual({
+      tabs: chats("b", "c"),
+      activeTab: 1,
+      recent: chats("c"),
+    });
   });
 
   it("only the tab in front receives keys", async () => {
@@ -361,9 +390,10 @@ describe("layers", () => {
 });
 
 describe("status area", () => {
-  it("says which address it is connected to", async () => {
+  it("names the address only on the home screen's splash", async () => {
     const r = await app();
-    expect(plain(r)).toContain(`Connected to ${TEST_URL}`);
+    expect(plain(r)).toContain(TEST_URL);
+    expect(plain(r)).not.toContain("Connected to");
   });
 
   it("warns in yellow, all the time, that a temporary host stops with eta", async () => {
@@ -449,7 +479,7 @@ describe("status area", () => {
     expect(plain(r)).toContain("EACCES: permission denied");
   });
 
-  it("clears an info notice after 5 seconds and a warning or error after 8", async () => {
+  it("clears an info notice after 5 seconds and a warning after 8, and leaves an error", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const { r } = await shellWith({ tabs: [], activeTab: undefined });
     await r.type("/say info hello there");
@@ -473,12 +503,9 @@ describe("status area", () => {
 
     await r.type("/say error it broke");
     await r.press(KEYS.enter);
-    await vi.advanceTimersByTimeAsync(7_900);
+    await vi.advanceTimersByTimeAsync(60_000);
     await flush();
-    expect(plain(r)).toContain("it broke");
-    await vi.advanceTimersByTimeAsync(200);
-    await flush();
-    expect(plain(r)).not.toContain("it broke");
+    expect(plain(r)).toContain("✗ it broke");
   });
 
   it("replaces an old notice with a new one, and the old one's timer does not clear the new", async () => {
@@ -504,7 +531,7 @@ describe("quitting", () => {
   it("asks for a second press, naming the key, and quits on it", async () => {
     const r = await app();
     await r.press(KEYS.ctrlC);
-    expect(plain(r)).toContain("Press ctrl+c again to quit");
+    expect(plain(r)).toContain("Press Ctrl+C again to quit");
     expect(r.quits()).toBe(0);
     await r.press(KEYS.ctrlC);
     expect(r.quits()).toBe(1);
@@ -516,10 +543,10 @@ describe("quitting", () => {
     await r.press(KEYS.ctrlC);
     await vi.advanceTimersByTimeAsync(1_900);
     await flush();
-    expect(plain(r)).toContain("Press ctrl+c again to quit");
+    expect(plain(r)).toContain("Press Ctrl+C again to quit");
     await vi.advanceTimersByTimeAsync(200);
     await flush();
-    expect(plain(r)).not.toContain("Press ctrl+c again to quit");
+    expect(plain(r)).not.toContain("Press Ctrl+C again to quit");
     await r.press(KEYS.ctrlC);
     expect(r.quits()).toBe(0);
     await r.press(KEYS.ctrlC);
@@ -540,7 +567,7 @@ describe("quitting", () => {
       phase: { name: "first-run", suggestedUrl: undefined },
     });
     await r.press(KEYS.ctrlC);
-    expect(plain(r)).toContain("Press ctrl+c again to quit");
+    expect(plain(r)).toContain("Press Ctrl+C again to quit");
     await r.press(KEYS.ctrlC);
     expect(r.quits()).toBe(1);
   });

@@ -109,20 +109,6 @@ describe("tokens", () => {
   });
 });
 
-describe("attributes", () => {
-  const styles = createStyles(() => themed(), {});
-
-  it.each([
-    ["bold", 1, 22],
-    ["dim", 2, 22],
-    ["italic", 3, 23],
-    ["underline", 4, 24],
-    ["inverse", 7, 27],
-  ] as const)("%s", (name, open, close) => {
-    expect(styles[name]("x")).toBe(`${E}[${open}mx${E}[${close}m`);
-  });
-});
-
 describe("composition", () => {
   const styles = createStyles(
     () => themed({ accent: "cyan", muted: "gray" }),

@@ -158,6 +158,7 @@ const items: [string, TranscriptItem][] = [
       kind: "steps",
       key: "s",
       replying: false,
+      keepsSentence: true,
       steps: [tool("bash", { command: "x" }, { status: "failed" }) as never],
     },
   ],
@@ -167,6 +168,7 @@ const items: [string, TranscriptItem][] = [
       kind: "steps",
       key: "s",
       replying: true,
+      keepsSentence: true,
       steps: [tool("bash", { command: WIDE }, { status: "running" }) as never],
     },
   ],
@@ -253,7 +255,7 @@ describe("open styles", () => {
 });
 
 describe("a reply being written", () => {
-  it("is drawn the same as the finished text, at every step and after other replies", () => {
+  it("is drawn the same as by itself at every step and after other replies, and at the end as the finished text", () => {
     const theme = testConfig().theme;
     const at = (key: string, text: string, streaming: boolean) =>
       renderItem(
@@ -262,9 +264,10 @@ describe("a reply being written", () => {
       ).lines;
     for (let end = 0; end <= MARKDOWN.length; end += 37) {
       const text = MARKDOWN.slice(0, end) || "x";
-      expect(at("a", text, true)).toEqual(at("a", text, false));
-      const other = `${"other ".repeat(end % 11)}${end}`;
+      expect(at("a", text, true)).toEqual(at(`alone ${end}`, text, true));
+      const other = `${"other ".repeat(end % 11)}reply ${end}`;
       expect(at("b", other, true)).toEqual(at("b", other, false));
     }
+    expect(at("a", MARKDOWN, true)).toEqual(at("a", MARKDOWN, false));
   });
 });

@@ -31,7 +31,7 @@ describe("review mode", () => {
       "Ship it",
       "Make the release",
     );
-    const r = await w.showConversations([w.ada.group.id]);
+    const r = await w.showConversations([w.ben.group.id]);
     await screenShows(r, () => tabBar(r).endsWith("Pending 2"));
     await r.press(PENDING_KEYS.review);
     await screenShows(r, "Review · 2 left");
@@ -53,7 +53,7 @@ describe("review mode", () => {
       { taskId: task.id, status: "done" },
     ]);
     // The user stayed where they were.
-    expect(tabBar(r)).toContain("1:Ada room");
+    expect(tabBar(r)).toContain("1:Ben room");
   }, 120_000);
 
   it("skips with Tab, and closes saying the rest was skipped when only skipped items are left", async () => {
@@ -232,7 +232,7 @@ describe("a task title or an option that holds a line break", () => {
       choices: ["deep\nred", "blue"],
     });
     await w.reviewTask("Ada", w.ada.group.id, "Ship\nit", "Make the release");
-    const r = await w.showConversations([w.ada.group.id]);
+    const r = await w.showConversations([w.ben.group.id]);
     await screenShows(r, () => tabBar(r).endsWith("Pending 2"));
     await r.press(PENDING_KEYS.review);
     await screenShows(r, "Review · 2 left");

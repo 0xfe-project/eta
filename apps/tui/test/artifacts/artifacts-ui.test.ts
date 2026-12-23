@@ -197,6 +197,7 @@ describe("/artifacts while the host has not answered", () => {
   it("says it is loading, and Esc goes back before the answer comes", async () => {
     const { r, answers } = await showHeld({ columns: 80, rows: 24 });
     await r.press(KEYS.enter);
+    await realDelay(200);
     expect(plain(r)).toContain("Loading…");
     await r.press(KEYS.escape);
     expect(plain(r)).toContain("Dashboard");
@@ -249,4 +250,26 @@ describe("/artifacts while the host has not answered", () => {
       expect(plain(r)).toContain(locale === "en" ? "Esc back" : "Esc 返回");
     },
   );
+});
+
+describe("moving in the artifacts layer", () => {
+  it.each([
+    ["the arrows", KEYS.down, KEYS.up],
+    ["j and k", "j", "k"],
+  ])("moves the mark with %s", async (_name, down, up) => {
+    const now = Date.now();
+    const { r } = await show([
+      artifact("a", "Newer", now - MINUTE, "iframe"),
+      artifact("b", "Older", now - 2 * MINUTE, "iframe"),
+    ]);
+    const marked = () =>
+      plain(r)
+        .split("\n")
+        .find((line) => line.includes("❯ "));
+    expect(marked()).toContain("Newer");
+    await r.press(down);
+    expect(marked()).toContain("Older");
+    await r.press(up);
+    expect(marked()).toContain("Newer");
+  });
 });

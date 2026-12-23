@@ -22,7 +22,6 @@ export type WireClient = Pick<
 
 /** Why the controller stopped trying and asks the user what to do. */
 export type UnreachableReason =
-  /** The host did not answer for the whole grace period. */
   | "timeout"
   /** The temporary host never said which port it listens on. */
   | "temporary-failed"
@@ -60,16 +59,22 @@ export type ConnectionPhase =
     }
   | { name: "connecting"; url: string; temporary: boolean }
   | { name: "connected"; url: string; temporary: boolean }
-  /** The connection dropped or the first attempt failed; retries are running. `since` is epoch ms. */
-  | { name: "reconnecting"; url: string; temporary: boolean; since: number }
+  | {
+      name: "reconnecting";
+      url: string;
+      temporary: boolean;
+      since: number;
+      hadConnection: boolean;
+      stillRetryingEveryMs: number | undefined;
+    }
   /** The host refused the token. */
   | { name: "unauthorized"; url: string }
-  /** Retries stopped: the three choices. `output` is the temporary host's, when it is the one that failed. */
   | {
       name: "unreachable";
       url: string | undefined;
       reason: UnreachableReason;
       output: string | undefined;
+      stillRetryingEveryMs?: number | undefined;
     }
   | { name: "stopped" };
 
@@ -128,6 +133,8 @@ export interface ConnectionController {
   subscribe: (listener: () => void) => () => void;
   /** Read the settings and connect, start a temporary host, or ask (`first-run`). Once. */
   start: () => Promise<void>;
+  /** `GET` a path of the current host, with its token. Rejects when there is no connection. */
+  fetchFile: (path: string) => Promise<Response>;
   /** Normalise an address and see whether a host answers there, and whether it wants a token. */
   checkAddress: (url: string, token?: string) => Promise<AddressCheck>;
   /** Connect to a host at an address and save it as the connection. */

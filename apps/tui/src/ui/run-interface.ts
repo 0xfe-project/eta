@@ -1,3 +1,4 @@
+import type { DraftStore } from "../config/drafts";
 import type { ProcessLaunch } from "./editor";
 import type { ShutdownSignal } from "./shutdown";
 import { spawn } from "node:child_process";
@@ -53,6 +54,7 @@ export function runInterface(options: {
   };
   deadlineMs: number;
   screen: InterfaceScreen;
+  drafts: Pick<DraftStore, "flush">;
   startProgram: (launch: ProcessLaunch) => TerminalProgram;
   draw: (hooks: InterfaceHooks) => void;
 }): void {
@@ -66,10 +68,20 @@ export function runInterface(options: {
     exit: (code) => proc.exit(code),
     deadlineMs: options.deadlineMs,
   });
-  const crash = (error: unknown) => void shutdown.crash(error);
-  proc.on("exit", () => controller.killTemporaryNow());
+  const keepDrafts = () => options.drafts.flush();
+  const crash = (error: unknown) => {
+    keepDrafts();
+    void shutdown.crash(error);
+  };
+  proc.on("exit", () => {
+    keepDrafts();
+    controller.killTemporaryNow();
+  });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-    proc.on(signal, () => shutdown.onSignal(signal));
+    proc.on(signal, () => {
+      keepDrafts();
+      shutdown.onSignal(signal);
+    });
   proc.on("uncaughtException", crash);
   proc.on("unhandledRejection", crash);
 

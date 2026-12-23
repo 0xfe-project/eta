@@ -18,6 +18,8 @@ function placeholdersOf(text: string): string[] {
   ].sort();
 }
 
+const HINT_KEY =
+  /footer$|keys$|key$|^key|^close$|back$|^confirm$|^stop|^cancel/i;
 const srcDir = resolve(import.meta.dirname, "../src");
 // The entry point runs the program when imported.
 const NOT_IMPORTED = new Set(["main.ts"]);
@@ -145,4 +147,20 @@ describe("interface texts in both languages", () => {
         expect(text.trim(), `key ${key}`).not.toBe("");
     },
   );
+
+  const hints = all.flatMap(({ where, en, zh }) =>
+    where.includes("ui/screens/") || where.includes("ui/shell/")
+      ? []
+      : Object.keys(en)
+          .filter((key) => HINT_KEY.test(key) || en[key]!.includes(" · "))
+          .map((key) => [`${where} ${key}`, en[key]!, zh[key]!] as const),
+  );
+
+  it.each(hints)("%s: writes its keys one way", (_where, en, zh) => {
+    expect(en).not.toMatch(/\b(esc|enter|space|tab)\b/);
+    expect(en).not.toMatch(/\b(Esc|Enter|Tab|Space|↑↓) to\b|\{key\} to\b/);
+    expect(en).not.toMatch(/\S {2,}\S/);
+    expect(zh).not.toMatch(/回车|空格|\b(esc|enter|space|tab)\b/);
+    expect(zh).not.toMatch(/\S {2,}\S/);
+  });
 });

@@ -236,7 +236,7 @@ describe("/providers with the gateway", () => {
       await markLine(r, "Connect Codex");
       await r.press(KEYS.enter);
       await r.waitFor("Login failed. Try again.", GATEWAY_MS);
-      expect(r.screen()).toContain("Enter to try again");
+      expect(r.screen()).toContain("Enter retry");
       const asked = () =>
         openai.sent.filter(
           (path) => path === "/api/accounts/deviceauth/usercode",

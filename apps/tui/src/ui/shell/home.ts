@@ -1,5 +1,7 @@
-import type { KeyBinding } from "../../config/types";
-import type { ComposerHost } from "../../ext/conversation/composer/editor";
+import type {
+  ComposerHost,
+  Written,
+} from "../../ext/conversation/composer/editor";
 import type { Registry } from "../../extensions/registry";
 import type { ShellContext, View } from "../../extensions/types";
 import {
@@ -11,6 +13,7 @@ import {
 import { formatKeyBinding } from "../../config/keys";
 import { ComposerEditor } from "../../ext/conversation/composer/editor";
 import { runCommandLine } from "../../extensions/command-line";
+import { hostHas } from "../../extensions/host-ops";
 import { areaRows } from "../components/area";
 import { splashLine, splashLogo } from "../splash";
 import { SPLASH_LOGO_ROWS, splashLogoFits } from "../splash-size";
@@ -20,26 +23,12 @@ const INPUT_ROWS = 3;
 const LOGO_HEADER_ROWS = SPLASH_LOGO_ROWS + 1;
 const LINE_HEADER_ROWS = 1;
 const HINT_GAP = 2;
-const PASTE_START = "\u001B[200~";
-const ARROW_KEYS: Record<string, string> = {
-  left: "←",
-  right: "→",
-  up: "↑",
-  down: "↓",
-};
-
-function hintKey(binding: KeyBinding): string {
-  return formatKeyBinding({
-    ...binding,
-    key: ARROW_KEYS[binding.key] ?? binding.key,
-  });
-}
-
 type Header = "logo" | "line" | "none";
 
 interface HomeLayout {
   header: Header;
   below: "hints" | "menu" | "nothing";
+  hintRows: number;
   menuRows: number;
 }
 
@@ -52,13 +41,13 @@ const HEADER_ROWS: Record<Header, number> = {
 function homeLayout({
   columns,
   mainRows,
-  hintRows,
+  hintCounts,
   inputRows,
   menuRows,
 }: {
   columns: number;
   mainRows: number;
-  hintRows: number;
+  hintCounts: readonly number[];
   inputRows: number;
   menuRows: number;
 }): HomeLayout {
@@ -76,13 +65,16 @@ function homeLayout({
     return {
       header,
       below: "menu",
+      hintRows: 0,
       menuRows: Math.max(1, Math.min(menuRows, left)),
     };
   }
   const header = headerBeside(0);
+  const hintRows = hintCounts.find((count) => fits(header, count)) ?? 0;
   return {
     header,
-    below: fits(header, hintRows) ? "hints" : "nothing",
+    below: hintRows > 0 ? "hints" : "nothing",
+    hintRows,
     menuRows: 0,
   };
 }
@@ -97,46 +89,60 @@ export interface HomeOptions {
   registry: Registry;
   version: string;
   host: () => { url: string; temporary: boolean };
+  previous?: Home | undefined;
 }
 
-class CommandInput extends ComposerEditor {
+class HomeInput extends ComposerEditor {
   override handleInput(data: string): void {
     if (matchesKey(data, "escape")) {
-      this.setText("");
+      this.clearDraft();
       return;
     }
-    super.handleInput(
-      data.startsWith(PASTE_START) ? data.replaceAll("\n", " ") : data,
-    );
+    super.handleInput(data);
   }
 }
 
 export class Home implements View {
-  private readonly editor: CommandInput;
+  private readonly editor: HomeInput;
   private readonly options: HomeOptions;
 
   constructor(options: HomeOptions) {
     this.options = options;
     const { ctx, registry } = options;
-    const notCommand = () =>
-      ctx.notify(ctx.messages(shellMessages)("noConversation"));
+    const startConversation = (message: Written) => {
+      this.editor.place(message);
+      const command = registry.command("new");
+      if (!command?.startWith)
+        return ctx.notify(ctx.messages(shellMessages)("noConversation"));
+      const needed = [...command.requiredOps, "conversations.send"];
+      if (needed.every((op) => hostHas(ctx, op, command.name)))
+        command.startWith(ctx, message);
+    };
     const host: ComposerHost = {
       keybindings: () => ctx.config.keybindings,
       locale: () => ctx.locale,
-      hint: () => " ",
+      hint: () => ctx.messages(shellMessages)("homeHint"),
       completeCommand: (prefix) => registry.complete(prefix),
       members: () => [],
       loadFiles: () => Promise.resolve([]),
       replying: () => false,
-      send: notCommand,
-      command: (line) => void runCommandLine(line, registry, ctx),
+      send: ({ written }) => {
+        startConversation(written);
+        return Promise.resolve({ delivered: true });
+      },
+      command: (line) => runCommandLine(line, registry, ctx),
       stop: () => {},
+      hintWhile: () => {},
+      ready: () => true,
       panel: () => ctx.selectPinnedTab(),
       recall: () => false,
       dropFile: () => {},
+      moreFiles: () => "",
       filesLine: () => "",
     };
-    this.editor = new CommandInput(ctx.tui, ctx.styles, host);
+    this.editor =
+      options.previous?.editor ?? new HomeInput(ctx.tui, ctx.styles, host);
+    this.editor.host = host;
   }
 
   get focused(): boolean {
@@ -155,17 +161,31 @@ export class Home implements View {
     this.editor.handleInput(data);
   }
 
+  holdsText(): boolean {
+    return this.editor.getText() !== "";
+  }
+
+  clearText(): boolean {
+    return this.editor.clearDraft();
+  }
+
+  takesOnlyTyping(): boolean {
+    return true;
+  }
+
+  inputEmpty(): boolean {
+    return this.editor.getText() === "";
+  }
+
   reset(): void {
-    this.editor.setText("");
+    this.editor.clearDraft();
   }
 
   invalidate(): void {
     this.editor.invalidate();
   }
 
-  dispose(): void {
-    this.editor.setText("");
-  }
+  dispose(): void {}
 
   render(width: number): string[] {
     const { ctx, version, host } = this.options;
@@ -181,11 +201,12 @@ export class Home implements View {
       : drawn.length;
     const input = drawn.slice(0, menuStart);
     const menu = drawn.slice(menuStart);
-    const hints = this.hints();
+    const { base, more } = this.hints();
+    const hints = [...base, ...more];
     const layout = homeLayout({
       columns: width,
       mainRows: rows,
-      hintRows: hints.length,
+      hintCounts: [hints.length, base.length],
       inputRows: Math.max(INPUT_ROWS, input.length),
       menuRows: menu.length,
     });
@@ -216,12 +237,12 @@ export class Home implements View {
       layout.below === "menu"
         ? windowed(menu, layout.menuRows)
         : layout.below === "hints"
-          ? this.drawHints(hints, width)
+          ? this.drawHints(hints.slice(0, layout.hintRows), width)
           : [];
     return [...header, ...input, ...below];
   }
 
-  private hints(): Hint[] {
+  private hints(): { base: Hint[]; more: Hint[] } {
     const { ctx, registry } = this.options;
     const t = ctx.messages(shellMessages);
     const hints = [
@@ -232,8 +253,17 @@ export class Home implements View {
     );
     const panelKey = ctx.config.keybindings["panel.open"][0];
     if (panelKey !== undefined && registry.pinnedTabs.length > 0)
-      hints.push({ name: hintKey(panelKey), text: t("hintPending") });
-    return hints;
+      hints.push({ name: formatKeyBinding(panelKey), text: t("hintPending") });
+    const more: Hint[] = [];
+    for (const [action, text] of [
+      ["palette.open", t("hintGoTo")],
+      ["help.keys", t("hintKeys")],
+    ] as const) {
+      const binding = ctx.config.keybindings[action][0];
+      if (binding !== undefined && registry.command("help"))
+        more.push({ name: formatKeyBinding(binding), text });
+    }
+    return { base: hints, more };
   }
 
   private drawHints(hints: readonly Hint[], width: number): string[] {

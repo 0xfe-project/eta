@@ -2,7 +2,7 @@ import type { ConfigProblem } from "../config/types";
 import type { LayerHandle } from "../extensions/types";
 import type { LayerView } from "./components/layer-view";
 import type { Look } from "./components/look";
-import { anyKeyLayer } from "../ext/kit/any-key-layer";
+import { anyKeyLayer } from "./components/any-key-layer";
 import { Lines } from "./components/lines";
 import { configProblemLine } from "./config-problem-line";
 import { configProblemMessages } from "./shell/messages";

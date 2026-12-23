@@ -72,6 +72,7 @@ describe("/machines view", () => {
 
   it("says it is loading until the list comes, then lists it", async () => {
     const h = await opened(undefined);
+    await realDelay(200);
     expect(h.text()).toContain("Loading…");
     await h.push({ machines: { list: [machine("box")] } });
     expect(h.text()).toMatch(/❯ box\s+daemon · offline · linux/);
@@ -128,8 +129,8 @@ describe("/machines view", () => {
     await h.press(KEYS.enter, KEYS.enter);
     await h.press(KEYS.paste("abc"), KEYS.enter);
     expect(h.text()).toContain("Approving…");
-    expect(h.text()).toContain("Esc to go back");
-    expect(h.text()).not.toContain("Enter to approve");
+    expect(h.text()).toContain("Esc back");
+    expect(h.text()).not.toContain("Enter approve");
     await h.press(KEYS.escape);
     expect(marked(h)).toContain("Approve");
     return h;
@@ -168,15 +169,15 @@ describe("/machines view", () => {
   const removing = async () => {
     const h = await opened([machine("box")]);
     await h.press(KEYS.enter, KEYS.enter);
-    expect(h.text()).toContain("Esc to cancel");
-    expect(h.text()).not.toContain("Enter to remove");
+    expect(h.text()).toContain("Esc cancel");
+    expect(h.text()).not.toContain("Enter remove");
     await h.calls[0]!.answer(PREVIEW);
-    expect(h.text()).toContain("Enter to remove");
+    expect(h.text()).toContain("Enter remove");
     await read();
     await h.press(KEYS.enter);
     expect(h.text()).toContain("Removing…");
-    expect(h.text()).toContain("Esc to go back");
-    expect(h.text()).not.toContain("Enter to remove");
+    expect(h.text()).toContain("Esc back");
+    expect(h.text()).not.toContain("Enter remove");
     return h;
   };
 

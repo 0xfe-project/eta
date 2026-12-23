@@ -169,6 +169,7 @@ describe("with another kind of tab in front", () => {
         locale: "en",
         activeTab: { kind: "chat", id: "x" },
         notify: (text: string) => notices.push(text),
+        underway: () => () => {},
       } as unknown as ShellContext;
       const command = conversationCommands.find((c) => c.name === name)!;
       await command.run(ctx, argText);
@@ -188,7 +189,7 @@ describe("/help lists the conversation keys", () => {
   });
 
   async function helpLines(config = testConfig()) {
-    const r = await renderApp({ config, columns: 100, rows: 50 });
+    const r = await renderApp({ config, columns: 100, rows: 90 });
     open.push(r);
     await r.type("/help");
     await r.press(KEYS.enter);
@@ -197,19 +198,19 @@ describe("/help lists the conversation keys", () => {
       .map((line) => line.replace(/^│ /, "").replace(/\s*│\s*$/, ""));
   }
 
-  it("one kind a line, with the keys the settings bind, after the commands", async () => {
+  it("one kind a line, with the keys the settings bind, above the commands", async () => {
     const lines = await helpLines();
     const at = (prefix: string) =>
       lines.findIndex((line) => line.startsWith(prefix));
     expect(lines[at("Scroll")]).toMatch(
-      /^Scroll\s+pageup pagedown shift\+up shift\+down ctrl\+home ctrl\+end$/,
+      /^Scroll\s+PgUp PgDn Shift\+↑ Shift\+↓ Ctrl\+Home Ctrl\+End$/,
     );
-    expect(lines[at("Search")]).toMatch(/^Search\s+ctrl\+f$/);
-    expect(lines[at("Select lines")]).toMatch(/^Select lines\s+alt\+v$/);
-    expect(lines[at("Expand all")]).toMatch(/^Expand all\s+ctrl\+o$/);
-    expect(lines[at("New line")]).toMatch(/^New line\s+alt\+enter$/);
-    expect(lines[at("Steer")]).toMatch(/^Steer\s+tab$/);
-    expect(lines[at("Stop the reply")]).toMatch(/^Stop the reply\s+escape$/);
+    expect(lines[at("Search")]).toMatch(/^Search\s+Ctrl\+F$/);
+    expect(lines[at("Select lines")]).toMatch(/^Select lines\s+Alt\+V$/);
+    expect(lines[at("Expand all")]).toMatch(/^Expand all\s+Ctrl\+O$/);
+    expect(lines[at("New line")]).toMatch(/^New line\s+Alt\+Enter$/);
+    expect(lines[at("Steer")]).toMatch(/^Steer\s+Tab$/);
+    expect(lines[at("Stop the reply")]).toMatch(/^Stop the reply\s+Esc$/);
     expect(
       lines.some((line) =>
         line.includes(
@@ -217,8 +218,8 @@ describe("/help lists the conversation keys", () => {
         ),
       ),
     ).toBe(true);
-    expect(at("Scroll")).toBeGreaterThan(at("/help"));
-    expect(at("Scroll")).toBeGreaterThan(at("/stop"));
+    expect(at("Scroll")).toBeLessThan(at("/help"));
+    expect(at("Scroll")).toBeLessThan(at("/stop"));
   });
 
   it("follows rebinding", async () => {
@@ -232,16 +233,16 @@ describe("/help lists the conversation keys", () => {
       },
     });
     expect(lines.find((l) => l.startsWith("Search"))).toMatch(
-      /^Search\s+ctrl\+shift\+g$/,
+      /^Search\s+Ctrl\+Shift\+G$/,
     );
     expect(lines.find((l) => l.startsWith("Stop the reply"))).toMatch(
-      /^Stop the reply\s+ctrl\+x$/,
+      /^Stop the reply\s+Ctrl\+X$/,
     );
   });
 
   it("says it in Chinese when the settings say so", async () => {
     const lines = await helpLines(testConfig({ locale: "zh" }));
-    expect(lines.some((l) => /^滚动\s+pageup/.test(l))).toBe(true);
+    expect(lines.some((l) => /^滚动\s+PgUp/.test(l))).toBe(true);
     expect(
       lines.some((l) =>
         l.includes("滚轮滚动对话。要用鼠标选取文字，按住 Shift 拖动"),

@@ -18,23 +18,9 @@ import { paletteEntries } from "./entries";
 import { paletteMessages } from "./messages";
 import { createSearch } from "./search";
 
-const RECENT_KEPT = 50;
 const PROMPT = "› ";
 const LINE_END = "\u0005";
 const LIST_KEYS = ["up", "down", "enter"] as const;
-
-const recentByWire = new WeakMap<object, string[]>();
-
-function remember(ctx: ShellContext, conversationId: string): void {
-  const before = recentByWire.get(ctx.wire) ?? [];
-  recentByWire.set(
-    ctx.wire,
-    [conversationId, ...before.filter((id) => id !== conversationId)].slice(
-      0,
-      RECENT_KEPT,
-    ),
-  );
-}
 
 function pendingEntries(ctx: ShellContext): PendingEntry[] {
   const state = ctx.wire.store.getState();
@@ -56,7 +42,9 @@ export function paletteView(ctx: ShellContext, handle: LayerHandle): View {
   const t = ctx.messages(paletteMessages);
   const front =
     ctx.activeTab?.kind === CONVERSATION_VIEW ? ctx.activeTab.id : undefined;
-  if (front !== undefined) remember(ctx, front);
+  const recent = ctx.recentTabs.flatMap((tab) =>
+    tab.kind === CONVERSATION_VIEW ? [tab.id] : [],
+  );
   const input = new Input({ prompt: PROMPT });
   let moved: string | undefined;
   let redraw = () => {};
@@ -81,7 +69,7 @@ export function paletteView(ctx: ShellContext, handle: LayerHandle): View {
       state,
       locale: ctx.locale,
       commands: ctx.commands,
-      recent: recentByWire.get(ctx.wire) ?? [],
+      recent,
       front,
       search: search.state(),
       bold: ctx.styles.bold,
@@ -125,12 +113,13 @@ export function paletteView(ctx: ShellContext, handle: LayerHandle): View {
     const id =
       target.kind === "conversation" ? target.id : target.conversationId;
     if (target.kind === "message") jumpToMessage(ctx.wire, id, target);
-    remember(ctx, id);
     ctx.openTab({ kind: CONVERSATION_VIEW, id });
   };
 
   const firstKey = () => {
-    for (const item of entries().items) if ("key" in item) return item.key;
+    const { items, start } = entries();
+    if (start !== undefined) return start;
+    for (const item of items) if ("key" in item) return item.key;
     return undefined;
   };
 
@@ -151,6 +140,7 @@ export function paletteView(ctx: ShellContext, handle: LayerHandle): View {
   });
 
   const box: Part & { focused: boolean } = {
+    takes: "text",
     get focused() {
       return input.focused;
     },
@@ -161,6 +151,7 @@ export function paletteView(ctx: ShellContext, handle: LayerHandle): View {
     render: (width) => input.render(width),
   };
   const status: Part = {
+    takes: "nothing",
     invalidate: () => {},
     render: (width) => {
       const text = entries().status;
@@ -172,7 +163,7 @@ export function paletteView(ctx: ShellContext, handle: LayerHandle): View {
 
   const view: LayerView = new LayerView(ctx, {
     title: () => t("title"),
-    footer: () => t("footer"),
+    footer: () => t(entries().targets.size === 0 ? "closeFooter" : "footer"),
     body: () => [box, list, status],
     onKey: (data) => {
       if (

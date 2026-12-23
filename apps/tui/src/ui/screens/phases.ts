@@ -21,7 +21,10 @@ import { isReport } from "../reports";
 import { splash } from "../splash";
 import { AddressForm } from "./address-form";
 import { Choices } from "./choices";
+import { LostHost } from "./lost-host";
 import { screenMessages } from "./messages";
+
+export type PhaseScreenView = View & { holds?: () => boolean };
 
 type PhaseName = ConnectionPhase["name"];
 type PhaseOf<N extends PhaseName> = Extract<ConnectionPhase, { name: N }>;
@@ -35,6 +38,7 @@ export interface PhaseContext extends Look {
   platform: NodeJS.Platform;
   version: string;
   quit: () => void;
+  released: () => void;
 }
 
 type FormOptions = Omit<
@@ -52,7 +56,9 @@ interface Screen {
   lines: (width: number, rows: number) => string[];
   key?: (data: string) => void;
   focus?: (focused: boolean) => void;
+  lists?: () => boolean;
   dispose?: () => void;
+  holds?: () => boolean;
 }
 
 class PhaseView extends ViewBase {
@@ -70,8 +76,20 @@ class PhaseView extends ViewBase {
     return !isReport(data);
   }
 
+  takesListKeys(): boolean {
+    return this.screen.lists?.() === true;
+  }
+
+  choosesNothing(): boolean {
+    return this.screen.key === undefined;
+  }
+
   handleInput(data: string): void {
     this.screen.key?.(data);
+  }
+
+  holds(): boolean {
+    return this.screen.holds?.() ?? false;
   }
 
   override render(width: number): string[] {
@@ -207,6 +225,7 @@ function formScreen(
     key: (data) =>
       form.current ? form.current.handleInput(data) : choices.handleInput(data),
     focus: (focused) => form.focus(focused),
+    lists: () => form.current === undefined,
   };
 }
 
@@ -214,7 +233,7 @@ export function createPhaseView<N extends PhaseName>(
   context: PhaseContext,
   first: PhaseOf<N>,
   current: () => ConnectionPhase,
-): View {
+): PhaseScreenView {
   const { controller, styles } = context;
   const t = context.messages(screenMessages);
   const name: PhaseName = first.name;
@@ -430,57 +449,60 @@ export function createPhaseView<N extends PhaseName>(
       });
     }
     case "unreachable": {
-      const address: Form = form(() => ({
-        initialUrl: phase<"unreachable">().url ?? "",
-        withToken: true,
-        onBack: () => address.close(),
-      }));
-      const choices = new Choices(
-        () => [
-          {
-            label: t("choiceUseTemporary"),
-            hint: t("choiceUseTemporaryHint"),
-          },
-          { label: t("choiceChangeAddress") },
-          { label: t("choiceQuit") },
-        ],
-        (index) => {
-          if (index === 0) void controller.startTemporary({ persist: false });
-          else if (index === 1) address.open();
-          else context.quit();
+      const first = phase<"unreachable">();
+      const shown = () => {
+        const now = current();
+        return now.name === "unreachable" ? now : first;
+      };
+      const lost = new LostHost(context, {
+        url: () => shown().url ?? "",
+        retryEveryMs: () => shown().stillRetryingEveryMs,
+        dismiss: context.released,
+      });
+      return view({
+        lines: (width) => {
+          const { url, reason, output } = shown();
+          const why =
+            reason === "temporary-failed"
+              ? t("unreachableTemporaryFailed")
+              : reason === "temporary-exited"
+                ? t("unreachableTemporaryExited")
+                : undefined;
+          const status = lost.status();
+          const inner = width - PADDING * 2;
+          return [
+            ...padded(
+              [
+                red(
+                  `${t("unreachableTitle")}${url === undefined ? "" : `  ${url}`}`,
+                ),
+                ...(why === undefined ? [] : [why]),
+                ...(status === undefined ? [] : [styles.muted(status)]),
+                "",
+              ],
+              width,
+            ),
+            ...(output === undefined || output === ""
+              ? []
+              : [...outputTail(styles, output, width), ""]),
+            ...padded(
+              lost.typing
+                ? lost.lines(inner)
+                : [
+                    ...lost.lines(inner),
+                    "",
+                    styles.muted(t("choicesHelp", { count: 3 })),
+                  ],
+              width,
+            ).slice(1),
+          ];
         },
-      );
-      return view(
-        formScreen(
-          address,
-          choices,
-          (width) => {
-            const { url, reason, output } = phase<"unreachable">();
-            const why =
-              reason === "temporary-failed"
-                ? t("unreachableTemporaryFailed")
-                : reason === "temporary-exited"
-                  ? t("unreachableTemporaryExited")
-                  : undefined;
-            return [
-              ...padded(
-                [
-                  red(
-                    `${t("unreachableTitle")}${url === undefined ? "" : `  ${url}`}`,
-                  ),
-                  ...(why === undefined ? [] : [why]),
-                  "",
-                ],
-                width,
-              ),
-              ...(output === undefined || output === ""
-                ? []
-                : [...outputTail(styles, output, width), ""]),
-            ];
-          },
-          () => withChoices(choices, t, styles, 3),
-        ),
-      );
+        key: (data) => lost.handleInput(data),
+        focus: (focused) => {
+          lost.focused = focused;
+        },
+        holds: () => lost.typing,
+      });
     }
   }
 }

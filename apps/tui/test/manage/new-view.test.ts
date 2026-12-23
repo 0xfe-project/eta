@@ -303,7 +303,7 @@ describe("/new, drawing", () => {
     const shell = world(five, { locale: "zh" });
     await newCommand(shell, "~/lib");
     expect(shell.text()).toContain("新建对话");
-    expect(shell.text()).toContain("空格 勾选");
+    expect(shell.text()).toContain("Space 勾选");
   });
 
   it("follows members added and removed while open", async () => {

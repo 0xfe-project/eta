@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import process from "node:process";
 import { getNativeClipboard } from "@earendil-works/pi-tui";
+import { throughTmux } from "./tmux";
 
 const ESC = "\u001B";
 const BEL = "\u0007";
@@ -9,11 +10,7 @@ function sendOsc52(text: string): boolean {
   const sequence = `${ESC}]52;c;${Buffer.from(text, "utf8").toString("base64")}${BEL}`;
   const insideTmux = Boolean(process.env.TMUX);
   try {
-    process.stdout.write(
-      insideTmux
-        ? `${ESC}Ptmux;${sequence.replaceAll(ESC, ESC + ESC)}${ESC}\\`
-        : sequence,
-    );
+    process.stdout.write(insideTmux ? throughTmux(sequence) : sequence);
     return true;
   } catch {
     return false;

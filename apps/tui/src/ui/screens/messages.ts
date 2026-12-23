@@ -69,6 +69,11 @@ export const screenMessages = defineMessages({
     choiceUseTemporaryHint: "For this run only; the settings keep the address",
     choiceChangeAddress: "Change the address",
     choiceQuit: "Quit",
+    retrying: "Retrying every {seconds}s",
+    connectedAgain: "Connected again · Esc returns",
+    lostKeys: "1–3 or ↑↓ choose · Enter confirm · Esc close",
+    lostHeard: "{key} received",
+    lostPassed: "Not chosen: you typed on after {key}",
 
     quitHint: "Press {key} again to quit",
   },
@@ -136,6 +141,11 @@ export const screenMessages = defineMessages({
     choiceUseTemporaryHint: "只用这一次，设定里仍是原来的地址",
     choiceChangeAddress: "更改地址",
     choiceQuit: "退出",
+    retrying: "正在后台重试，每 {seconds} 秒一次",
+    connectedAgain: "已经连上了 · 按 Esc 回去",
+    lostKeys: "1–3 或 ↑↓ 选择 · Enter 确认 · Esc 关闭",
+    lostHeard: "已收到 {key}",
+    lostPassed: "没有选：{key} 后面还接着打字",
 
     quitHint: "再按一次 {key} 退出",
   },

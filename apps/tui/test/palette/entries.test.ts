@@ -178,4 +178,87 @@ describe("the palette's entries", () => {
       expect(made.status).toContain(phase === "failed" ? "gone" : "Searching");
     }
   });
+
+  const waiting = {
+    key: "q1",
+    ref: { kind: "question", id: "q1" } as never,
+    name: "Which login flow",
+    rest: " · Ada",
+  };
+
+  it("puts a conversation whose name holds what was typed above what waits", () => {
+    const list = [summary("a", "登录改版")];
+    const made = paletteEntries(
+      input(list, {
+        query: "登录",
+        pending: [{ ...waiting, name: "登录要不要短信" }],
+      }),
+    );
+    expect(labels(made)).toEqual([
+      "# Conversations",
+      "<登录>改版",
+      "# Waiting on you",
+      "<登录>要不要短信 · Ada",
+    ]);
+  });
+
+  it("orders names that are the query, start with it, hold it, then only match", () => {
+    const list = [
+      summary("loose", "l o g i n", { updatedAt: 9 }),
+      summary("holds", "somewhereverylonglogin", { updatedAt: 8 }),
+      summary("starts", "login rework", { updatedAt: 7 }),
+      summary("same", "Login", { updatedAt: 1 }),
+    ];
+    const made = paletteEntries(input(list, { query: "login" }));
+    expect([...made.targets.keys()]).toEqual([
+      "conversation:same",
+      "conversation:starts",
+      "conversation:holds",
+      "conversation:loose",
+    ]);
+  });
+
+  it("leaves what waits on top when a name only matches loosely", () => {
+    const list = [summary("a", "l-o-g-i-n")];
+    const made = paletteEntries(
+      input(list, { query: "login", pending: [waiting] }),
+    );
+    expect(labels(made)[0]).toBe("# Waiting on you");
+  });
+
+  it("leaves what waits on top with nothing typed", () => {
+    const list = [summary("a", "Alpha")];
+    const made = paletteEntries(input(list, { pending: [waiting] }));
+    expect(labels(made)[0]).toBe("# Waiting on you");
+  });
+
+  it("keeps the first row what it was when hits arrive", () => {
+    const list = [summary("a", "Login rework")];
+    const before = input(list, { query: "login", pending: [waiting] });
+    const after = paletteEntries({
+      ...before,
+      search: {
+        phase: "ready",
+        hits: [
+          {
+            conversationId: "a",
+            messageId: "m1",
+            seq: 1,
+            author: "user",
+            createdAt: 1,
+            archived: false,
+            snippet: {
+              text: "login",
+              before: false,
+              after: false,
+              match: [0, 5],
+            },
+          },
+        ],
+      },
+    });
+    expect([...after.targets.keys()].slice(0, 2)).toEqual([
+      ...paletteEntries(before).targets.keys(),
+    ]);
+  });
 });

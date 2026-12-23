@@ -2,7 +2,7 @@
 
 The `eta` command: a host client drawn on the terminal's alternate screen with pi-tui. Its parts, connection, settings files, screens and extension interface are in [`docs/architecture/tui.md`](../../docs/architecture/tui.md); the commands are in [`docs/tui/commands.md`](../../docs/tui/commands.md).
 
-Guideline: **do not copy the desktop app**. Show one thing at a time; bring up anything else on demand and put it away when done. Completeness is the desktop app's job. Be no more intrusive than the desktop app: no automatic layers, no bell, no terminal notifications.
+Guideline: **do not copy the desktop app**. Show one thing at a time; bring up anything else on demand and put it away when done. Completeness is the desktop app's job. Be no more intrusive than the desktop app: no automatic layers, and no bell or terminal notification unless the user turns `notify` on.
 
 ## Conventions
 

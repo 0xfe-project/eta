@@ -32,6 +32,7 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export class Prompt implements Part {
   focused = false;
+  readonly takes = "text";
   private readonly input = new Input({ prompt: PROMPT });
   private inputRow = 0;
 

@@ -64,6 +64,22 @@ List what the agents published, and get an address to preview it
 
 - `/artifacts`: Show the artifacts
 
+## /attach
+
+```text
+/attach <path>
+```
+
+Attach a file to the next message
+
+### Arguments
+
+- `path` (required): The file, from the directory eta was started in; Tab completes it
+
+### Examples
+
+- `/attach notes.txt`: Upload notes.txt and send it with the next message
+
 ## /captain
 
 ```text
@@ -361,6 +377,22 @@ See the automations, run one or switch it off
 ### Examples
 
 - `/routines`: List the automations, failed ones first
+
+## /save
+
+```text
+/save [name]
+```
+
+Save a file of this conversation to the current directory
+
+### Arguments
+
+- `name` (optional): Part of the file's name; left out, the newest file
+
+### Examples
+
+- `/save report.pdf`: Save report.pdf, without replacing a file already there
 
 ## /setup
 

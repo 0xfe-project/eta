@@ -22,7 +22,7 @@ function frameLines(frame: string): string[] {
 }
 
 describe("the first-time setup on terminals too short for it", () => {
-  const SETUP_TITLE = "Setup · Esc to leave";
+  const SETUP_TITLE = "Setup · Esc leave";
   const LIST_POSITION = /^\s*\(\d+\/\d+\)$/;
 
   /** The setup layer's rows under its title, border and padding off; undefined without the layer. */
@@ -103,7 +103,7 @@ describe("the first-time setup on terminals too short for it", () => {
   );
 });
 
-describe("/new on a 60×7 terminal", () => {
+describe("/new on a 60×6 terminal", () => {
   it("enter after PageUp took the cursor out of view brings it back and starts nothing; the next Enter starts", async () => {
     const home = await realpath(await tempDir("eta-tui-home-"));
     const r = await renderWithHost({
@@ -112,7 +112,7 @@ describe("/new on a 60×7 terminal", () => {
         overrides: { places: new Places({ home, os: process.platform }) },
       },
       columns: 60,
-      rows: 7,
+      rows: 6,
     });
     await r.wire.call<{ agent: AgentView }>("agents", "create", {
       name: "Ada",

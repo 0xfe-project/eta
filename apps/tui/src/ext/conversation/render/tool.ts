@@ -4,10 +4,12 @@ import type {
   PlanItem,
   ToolShape,
 } from "@eta/client-contracts/tool-shape";
+import type { Locale } from "../../../config/types";
 import type { Paint } from "../../../ui/styles";
 import type { ToolItem } from "../contract";
 import type { DrawContext, DrawnItem } from "./context";
 import type { Lines } from "./lines";
+import type { ScriptAction, ScriptRun } from "./script";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import {
   exitCodeOf,
@@ -17,6 +19,8 @@ import {
   summarizeArgs,
 } from "@eta/client-contracts/tool-shape";
 import { terminalOutput } from "../../../connection/clean";
+import { translatorFor } from "../../../i18n/messages";
+import { toolPhrase } from "../model/tool-words";
 import { drawDiff } from "./diff";
 import {
   concat,
@@ -28,6 +32,8 @@ import {
   trimBlank,
   wrapped,
 } from "./lines";
+import { renderMessages } from "./messages";
+import { scriptRunOf, scriptSaid } from "./script";
 import { countLines, expandTabs, imageLabel, linesLabel } from "./text";
 
 interface Printed {
@@ -84,8 +90,8 @@ function titleFor(
   item: ToolItem,
   context: DrawContext,
 ): string {
-  const { styles, t } = context;
-  const title = styles.text(titleOf(shape, item.tool, t));
+  const { styles } = context;
+  const title = styles.text(titleOf(shape, item, context.locale));
   if (shape.kind !== "command") return title;
   const exitCode = exitCodeOf(item.tool);
   return typeof exitCode === "number" && exitCode !== 0
@@ -93,15 +99,13 @@ function titleFor(
     : title;
 }
 
-export function toolTitle(tool: ToolBlock, t: DrawContext["t"]): string {
-  return titleOf(shapeOf(tool), tool, t);
+export function toolTitle(item: ToolItem, locale: Locale): string {
+  return titleOf(shapeOf(item.tool), item, locale);
 }
 
-function titleOf(
-  shape: ToolShape,
-  tool: ToolBlock,
-  t: DrawContext["t"],
-): string {
+function titleOf(shape: ToolShape, item: ToolItem, locale: Locale): string {
+  const { tool } = item;
+  const t = translatorFor(renderMessages, locale);
   switch (shape.kind) {
     case "command": {
       const [firstLine = ""] = shape.command.split("\n");
@@ -115,9 +119,32 @@ function titleOf(
     case "plan":
       return t("plan");
     case "other": {
+      const run = scriptRunOf(tool);
+      const told = run === undefined ? undefined : scriptTitle(run);
+      if (told !== undefined) return told;
+      const phrase = toolPhrase(tool, item.agents ?? [], locale);
+      if (phrase !== undefined) return phrase;
       const summary = summarizeArgs(tool.input);
       return summary === "" ? tool.name : `${tool.name} ${summary}`;
     }
+  }
+}
+
+const TITLED_ACTIONS = 2;
+
+function scriptTitle(run: ScriptRun): string | undefined {
+  const { actions, settled } = run;
+  if (!settled || actions.length === 0 || actions.length > TITLED_ACTIONS)
+    return undefined;
+  return actions.map(actionTitle).join(" · ");
+}
+
+function actionTitle(action: ScriptAction): string {
+  switch (action.kind) {
+    case "unseen":
+      return `${action.mark} ${action.path}`;
+    case "call":
+      return action.line;
   }
 }
 
@@ -179,7 +206,9 @@ function drawShape(
       return drawWrite(shape, context, width);
     case "plan":
       return drawPlan(shape.items, context, width);
-    case "other":
+    case "other": {
+      const run = scriptRunOf(item.tool);
+      if (run !== undefined) return drawScript(run, item.tool, context, width);
       return {
         body: printedOutput(
           expandTabs(terminalOutput(item.tool.output ?? "")),
@@ -188,7 +217,49 @@ function drawShape(
         ),
         after: NO_LINES,
       };
+    }
   }
+}
+
+function drawScript(
+  run: ScriptRun,
+  tool: ToolBlock,
+  context: DrawContext,
+  width: number,
+): Omit<ToolDrawing, "title"> {
+  const { styles, t } = context;
+  const { actions, omitted } = run;
+  const titled = scriptTitle(run) !== undefined && actions.length === 1;
+  const said = scriptSaid(expandTabs(terminalOutput(tool.output ?? "")));
+  const body = concat(
+    ...actions.map((action) => drawAction(action, titled, context, width)),
+    trimBlank(
+      wrapped(
+        said,
+        width,
+        tool.status === "failed" ? styles.error : styles.text,
+      ),
+    ),
+    omitted > 0
+      ? wrapped(t("scriptOmitted", { count: omitted }), width, styles.muted)
+      : NO_LINES,
+  );
+  return { body, after: NO_LINES };
+}
+
+function drawAction(
+  action: ScriptAction,
+  titled: boolean,
+  context: DrawContext,
+  width: number,
+): Lines {
+  const { styles, t } = context;
+  const header = titled
+    ? NO_LINES
+    : wrapped(actionTitle(action), width, styles.text);
+  return action.kind === "call"
+    ? header
+    : concat(header, wrapped(t("noChangeContent"), width, styles.muted));
 }
 
 function drawPatch(

@@ -143,6 +143,20 @@ describe("/clear", () => {
     expect(p.notices.join()).toContain("Context cleared");
   });
 
+  it("says why, not that it cleared, when the host refuses", async () => {
+    const p = await pane({
+      ...options(),
+      answers: {
+        "conversations.resetContext": () =>
+          Promise.reject(new Error("a reply is running")),
+      },
+    });
+    await command(p, "/clear");
+    await press(p, KEYS.down, KEYS.enter);
+    expect(p.notices.join()).toContain("a reply is running");
+    expect(p.notices.join()).not.toContain("Context cleared");
+  });
+
   it("does not ask while a reply is running", async () => {
     const p = await pane(options({ status: "working" }));
     await command(p, "/clear");

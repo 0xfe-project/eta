@@ -1,3 +1,4 @@
+import type { RenderedApp } from "../ui-support/app";
 /**
  * `/rename`, `/archive`, `/unarchive`, `/invite`, `/remove` and `/steward` typed into the
  * interface on a real host, with their arguments: what the host holds afterwards, what the status
@@ -11,6 +12,11 @@ import { plain, realDelay } from "../ui-support/render";
 import { askedStarting, enter, manageWorld, statusLine, tabBar } from "./world";
 
 /** Ada and Ben in a group named "Release notes", Ada its steward (the first member); Cleo outside it. */
+const changesAsked = (wire: Parameters<typeof askedStarting>[0]) =>
+  askedStarting(wire, "conversations.").filter(
+    (asked) => asked.op !== "conversations.skills",
+  );
+
 async function group() {
   const world = await manageWorld();
   const ada = await world.agent("Ada");
@@ -61,7 +67,7 @@ describe("/rename", () => {
     await enter(r, "/rename Other");
     await screenShows(r, "Open a conversation first");
     await realDelay(100);
-    expect(askedStarting(w.wire, "conversations.")).toEqual([]);
+    expect(changesAsked(w.wire)).toEqual([]);
     expect(w.listed(w.chat.id)?.name).toBe("Release notes");
   });
 
@@ -70,8 +76,7 @@ describe("/rename", () => {
     w.failOn("conversations.update", "a conversation needs a name");
     const r = await w.showFront(w.chat.id);
     await enter(r, "/rename Other");
-    await screenShows(r, "a conversation needs a name");
-    expect(statusLine(r)).toContain("a conversation needs a name");
+    await screenShows(r, (s) => /^✗ .*a conversation needs a name/m.test(s));
     expect(w.listed(w.chat.id)?.name).toBe("Release notes");
   });
 });
@@ -88,7 +93,7 @@ describe("/archive", () => {
       "the archive",
     );
     await screenShows(r, "Archived Release notes");
-    expect(tabBar(r)).not.toContain("Release notes");
+    expect(tabBar(r)).not.toMatch(/\d:Release notes/);
     expect(askedStarting(w.wire, "conversations.update")).toEqual([
       {
         op: "conversations.update",
@@ -116,7 +121,7 @@ describe("/archive", () => {
     );
     await screenShows(r, "Archived Release notes");
     expect(tabBar(r)).toContain("1:Planning");
-    expect(tabBar(r)).not.toContain("Release notes");
+    expect(tabBar(r)).not.toMatch(/\d:Release notes/);
     expect(w.listed(other.id)?.archived).toBe(false);
   });
 
@@ -160,6 +165,56 @@ describe("/archive", () => {
     await screenShows(r, "the host is busy");
     expect(tabBar(r)).toContain("1:Release notes");
     expect(w.listed(w.chat.id)?.archived).toBe(false);
+  });
+});
+
+describe("the receipt of /archive", () => {
+  const bringBack = (r: RenderedApp) =>
+    /Bring back: (\/unarchive .+?)(?: {2}|$)/m.exec(plain(r))?.[1] ?? "";
+
+  it("names a command that brings back a conversation whose name has spaces", async () => {
+    const w = await group();
+    const r = await w.showFront(w.chat.id);
+    await screenShows(r, "1:Release notes");
+    await enter(r, "/archive");
+    await screenShows(
+      r,
+      "Archived Release notes · Bring back: /unarchive Release notes",
+    );
+    const typed = bringBack(r);
+    await realDelay(900);
+    await enter(r, typed);
+    await until(
+      () => w.listed(w.chat.id)?.archived === false,
+      10_000,
+      "the unarchive",
+    );
+    await screenShows(r, "1:Release notes");
+  });
+
+  it("names the id when another archived conversation has the same name", async () => {
+    const w = await group();
+    await w.raw.call("conversations", "update", {
+      conversationId: w.chat.id,
+      archived: true,
+    });
+    const second = await w.conversation(
+      w.project.id,
+      [w.ada.id],
+      "Release notes",
+    );
+    const r = await w.showFront(second.id);
+    await screenShows(r, "1:Release notes");
+    await enter(r, "/archive");
+    await screenShows(r, `Bring back: /unarchive ${second.id}`);
+    await realDelay(900);
+    await enter(r, `/unarchive ${second.id}`);
+    await until(
+      () => w.listed(second.id)?.archived === false,
+      10_000,
+      "the unarchive",
+    );
+    expect(w.listed(w.chat.id)?.archived).toBe(true);
   });
 });
 
@@ -325,7 +380,7 @@ describe("before the conversation's details arrive", () => {
       const w = await group();
       const r = await w.showFront(w.chat.id);
       await w.agentsArrived(3);
-      await screenShows(r, "Write a message");
+      await screenShows(r, "To Ada");
       // The list as it is before the conversation is in it.
       const { conversations } = w.raw.store.getState().targets;
       w.raw.store.setState({
@@ -343,7 +398,7 @@ describe("before the conversation's details arrive", () => {
         "The conversation's details have not arrived yet; try again in a moment",
       );
       await realDelay(50);
-      expect(askedStarting(w.wire, "conversations.")).toEqual([]);
+      expect(changesAsked(w.wire)).toEqual([]);
       expect(plain(r)).not.toContain("Invite to");
       expect(plain(r)).not.toContain("Remove from");
     },
@@ -386,7 +441,7 @@ describe("in Captain's conversation", () => {
         "Captain's conversation is just Captain and you; members cannot be added or removed",
       );
       await realDelay(50);
-      expect(askedStarting(wire, "conversations.")).toEqual([]);
+      expect(changesAsked(wire)).toEqual([]);
       expect(plain(r)).not.toContain("Invite to");
       expect(plain(r)).not.toContain("Steward of");
     },

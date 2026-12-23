@@ -1,8 +1,23 @@
 import type { TaskDraftData } from "@eta/client-contracts";
+import type { Block, ItemEnv } from "./types";
 import { draftStatus } from "@eta/client-contracts";
 import { agentName, taskList } from "../model";
 import { draftKind } from "./draft";
 import { byline, fields } from "./shared";
+
+const COMPOSED =
+  /^## Goal\n\n([\s\S]*?)\n\n## Decided\n\n([\s\S]*?)\n\n## Acceptance criteria\n\n([\s\S]*)$/;
+
+function described(t: ItemEnv["t"], description: string): Block[] {
+  const match = COMPOSED.exec(description);
+  if (match === null) return [{ text: description }];
+  const [, goal = "", decided = "", acceptance = ""] = match;
+  return [
+    { heading: t("headingGoal"), text: goal.trim() },
+    { heading: t("headingDecided"), text: decided.trim() },
+    { heading: t("headingAcceptance"), text: acceptance.trim() },
+  ];
+}
 
 export const taskDraftKind = draftKind({
   id: "task-draft",
@@ -26,7 +41,7 @@ export const taskDraftKind = draftKind({
       conversationId: row.conversationId,
       blocks: [
         byline(state, row.agentId, row.conversationId),
-        { text: draft.description.trim() },
+        ...described(t, draft.description.trim()),
         fields(t, [
           [
             "fieldAssignee",

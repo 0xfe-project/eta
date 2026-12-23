@@ -3,10 +3,11 @@ import type { TuiConfig } from "../../../config/types";
 import type { Styles } from "../../../ui/styles";
 import type { RenderItem, TranscriptItem } from "../contract";
 import type { ColumnContent } from "./column";
+import type { Covering } from "./scroll";
 import type { TranscriptUi } from "./ui";
 import type { Unit, UnitRef } from "./units";
 import { getKeybindings, matchesKey } from "@earendil-works/pi-tui";
-import { matchesAction } from "../../../ui/keys";
+import { controlStep, letterStep, matchesAction } from "../../../ui/keys";
 import { rowOfKey } from "../model/items";
 import { TranscriptColumn } from "./column";
 import { blockAt } from "./index-rows";
@@ -20,12 +21,14 @@ export interface PaneHost {
   styles: Styles;
   renderItem: RenderItem;
   keybindings: () => TuiConfig["keybindings"];
-  content: () => ColumnContent;
+  content: (width: number) => ColumnContent;
   ui: () => TranscriptUi;
   setUi: (update: Partial<TranscriptUi>) => void;
   reachedTop: () => void;
   dragging: () => boolean;
   laidOut: () => void;
+  countsBelow: () => boolean;
+  covering: () => Covering;
   copy: (text: string) => void;
 }
 
@@ -65,12 +68,14 @@ export class TranscriptPane {
       reachedTop: () => this.reachedTop(),
       laidOut: () => this.laidOut(),
       redraw: () => host.tui.requestRender(),
+      countsBelow: () => host.countsBelow(),
+      covering: () => host.covering(),
     });
     this.scroll.restore(host.ui().anchor);
   }
 
   get following(): boolean {
-    return this.scroll.isFollowingEnd;
+    return this.scroll.following;
   }
 
   get selecting(): boolean {
@@ -93,13 +98,13 @@ export class TranscriptPane {
     const wanted = needle.toLowerCase();
     const holds = (item: TranscriptItem) =>
       wanted !== "" && textOf(item).toLowerCase().includes(wanted);
-    const own = this.host
-      .content()
+    const own = this.content()
       .items.flatMap<TranscriptItem>((item) =>
         item.kind === "steps" ? [item, ...item.steps] : [item],
       )
       .filter((item) => rowOfKey(item.key) === rowId);
-    const item = own.find(holds) ?? own[0];
+    const item =
+      own.find(holds) ?? own.find((each) => each.kind !== "author") ?? own[0];
     if (item === undefined) return false;
     this.unfoldTo(item);
     this.scroll.reveal({
@@ -142,11 +147,18 @@ export class TranscriptPane {
   dispose(): void {
     this.save();
     this.disposed = true;
+    this.scroll.stopGlide();
     clearTimeout(this.idle);
   }
 
+  private content(): ColumnContent {
+    return this.host.content(
+      this.column.width ?? this.host.tui.terminal.columns,
+    );
+  }
+
   private unfoldTo(target: TranscriptItem): void {
-    const { items, isExpanded } = this.host.content();
+    const { items, isExpanded } = this.content();
     const around = items.find(
       (item) =>
         item.kind === "steps" &&
@@ -190,7 +202,15 @@ export class TranscriptPane {
 
   private toggleTurn(): void {
     const key = turnToToggle(this.column.items, this.shownItems());
-    if (key !== undefined) this.toggle(key);
+    if (key === undefined) return;
+    const turn = this.column.items.flatMap((item) =>
+      item.kind === "steps" && rowOfKey(item.key) === rowOfKey(key)
+        ? [item.key]
+        : [],
+    );
+    const { isExpanded } = this.content();
+    const open = turn.some((each) => !isExpanded(each));
+    for (const each of turn) if (isExpanded(each) !== open) this.toggle(each);
   }
 
   private clicked(index: number, offset: number): boolean {
@@ -222,7 +242,10 @@ export class TranscriptPane {
 
   private selectionKey(data: string, ref: UnitRef): void {
     const bindings = getKeybindings();
-    if (matchesKey(data, "up")) this.select(stepUnit(this.column, ref, -1));
+    const step = controlStep(data) ?? letterStep(data);
+    if (step !== undefined) this.select(stepUnit(this.column, ref, step));
+    else if (matchesKey(data, "up"))
+      this.select(stepUnit(this.column, ref, -1));
     else if (matchesKey(data, "down"))
       this.select(stepUnit(this.column, ref, 1));
     else if (matchesKey(data, "escape")) this.leave();

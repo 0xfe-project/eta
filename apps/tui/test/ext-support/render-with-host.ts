@@ -26,6 +26,7 @@ import { createConnectionController } from "../../src/connection/controller";
 import { createRegistry } from "../../src/extensions/registry";
 import { baseUrl, closedPort, closeHost, testHost } from "../support/host";
 import { tempDir } from "../support/temp";
+import { noDrafts } from "../ui-support/no-drafts";
 import {
   flush,
   KEYS,
@@ -225,6 +226,7 @@ export async function renderWithHost(
     {
       controller,
       registry: createRegistry(options.extensions),
+      drafts: noDrafts,
       paths,
       initialConfig: loaded,
       initialState: await loadState(paths.state),

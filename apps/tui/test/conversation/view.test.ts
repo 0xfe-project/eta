@@ -196,11 +196,12 @@ const frameLines = (r: { lastFrame: () => string }) =>
 const COMPOSER_HINT = "Write a message";
 
 describe("before and without the conversation", () => {
-  it("says it is loading until the conversation's target arrives, and offers no input", async () => {
+  it("says it is loading until the conversation's target arrives, with the input under it", async () => {
     const { r } = await show({ undelivered: true });
+    await realDelay(200);
     const lines = frameLines(r);
     expect(lines[0]).toBe("Loading…");
-    expect(lines.some((line) => line.startsWith(COMPOSER_HINT))).toBe(false);
+    expect(lines.some((line) => line.startsWith(COMPOSER_HINT))).toBe(true);
   });
 
   it("says the conversation is not there when the host answered target:missing, and offers no input", async () => {
@@ -256,9 +257,9 @@ describe("messages waiting their turn", () => {
     );
     expect(second).toBeGreaterThan(transcript);
     expect(third).toBe(second + 1);
-    // The input's upper rule sits between the last held message and the input.
-    expect(lines[third + 1]).toMatch(/^─+$/);
-    expect(input).toBe(third + 2);
+    expect(lines[third + 1]).toBe("");
+    expect(lines[third + 2]).toMatch(/^─+$/);
+    expect(input).toBe(third + 3);
     expect(plain(r)).not.toContain("with more lines");
     const raw = r.lastFrame().split("\n");
     expect(raw[second]).toContain("\u001B[90m");
@@ -311,7 +312,7 @@ describe("reply status line", () => {
     const { r } = await show(replying("working"));
     const lines = frameLines(r);
     const status = lines.findIndex((line) =>
-      /^Ada is replying \S.* · escape to stop · tab to steer$/.test(line),
+      /^Ada is replying \S.* · Esc stop · Tab steer$/.test(line),
     );
     const input = lines.findIndex((line) => line.startsWith(COMPOSER_HINT));
     expect(status).toBeGreaterThan(-1);
@@ -330,16 +331,15 @@ describe("reply status line", () => {
   });
 
   it.each(["queued", "done", "stopped", "failed"] as const)(
-    "takes no row while the reply is %s",
+    "leaves the line above the input empty while the reply is %s",
     async (status) => {
       const { r } = await show(replying(status));
       expect(plain(r)).not.toContain("is replying");
       const lines = frameLines(r);
       const input = lines.findIndex((line) => line.startsWith(COMPOSER_HINT));
-      // The row above the input's upper rule belongs to the transcript, not to an empty status line.
       expect(input).toBeGreaterThan(1);
       expect(lines[input - 1]).toMatch(/^─+$/);
-      expect(lines[input - 2]).not.toBe("");
+      expect(lines[input - 2]).toBe("");
     },
   );
 
@@ -362,9 +362,7 @@ describe("reply status line", () => {
         },
       },
     });
-    expect(plain(r)).toContain(
-      "Ada is replying · ctrl+x to stop · alt+s to steer",
-    );
+    expect(plain(r)).toMatch(/Ada is replying .*· Ctrl\+X stop · Alt\+S steer/);
   });
 
   it("names every agent replying at once", async () => {
@@ -377,7 +375,7 @@ describe("reply status line", () => {
       members: [member("a1", "working"), member("a2", "working")],
       agents: [agent("a1", "Ada"), agent("a2", "Bob")],
     });
-    expect(plain(r)).toContain("Ada, Bob are replying");
+    expect(plain(r)).toMatch(/Ada \d+h \d+m, Bob \d+h \d+m/);
   });
 });
 

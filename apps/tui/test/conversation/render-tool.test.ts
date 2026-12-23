@@ -1,3 +1,4 @@
+import type * as PiTui from "@earendil-works/pi-tui";
 import type { ToolBlock } from "@eta/client-contracts";
 /**
  * How a tool call is drawn: the title by the shape of the call, the body under it, how a long body
@@ -6,17 +7,28 @@ import type { ToolBlock } from "@eta/client-contracts";
 import type {
   RenderedItem,
   RenderOptions,
+  ToolItem,
   TranscriptItem,
 } from "../../src/ext/conversation/contract";
 import { stripVTControlCharacters } from "node:util";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 import { renderItem } from "../../src/ext/conversation/render";
+import { toolTitle } from "../../src/ext/conversation/render/tool";
 import { testConfig } from "../ui-support/config";
 
 vi.hoisted(() => {
   // chalk picks its colour level when it is first imported; without this the lines carry no SGR.
   globalThis.process.env.FORCE_COLOR = "1";
+});
+
+vi.mock("@earendil-works/pi-tui", async (importOriginal) => {
+  const real = await importOriginal<typeof PiTui>();
+  return {
+    ...real,
+    visibleWidth: vi.fn(real.visibleWidth),
+    wrapTextWithAnsi: vi.fn(real.wrapTextWithAnsi),
+  };
 });
 
 const RED = "\u001B[31m";
@@ -50,7 +62,7 @@ function block(input: unknown, extra: Partial<ToolBlock> = {}): ToolBlock {
 function toolItem(
   tool: ToolBlock,
   progress: string | undefined = undefined,
-): TranscriptItem {
+): ToolItem {
   return { kind: "tool", key: "k", tool, progress };
 }
 
@@ -464,16 +476,24 @@ describe("other", () => {
   });
 });
 
+function drawCounting(item: TranscriptItem) {
+  vi.mocked(visibleWidth).mockClear();
+  vi.mocked(wrapTextWithAnsi).mockClear();
+  const drawn = renderItem(item, options());
+  return {
+    drawn,
+    measured: vi.mocked(visibleWidth).mock.calls.length,
+    wrapped: vi.mocked(wrapTextWithAnsi).mock.calls.length,
+  };
+}
+
 describe("long outputs, folded", () => {
   const lines = (count: number) =>
     Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n");
 
-  it("draws a folded card of 20 000 lines in tens of milliseconds", () => {
+  it("draws only the rows it shows of a folded card of 20 000 lines", () => {
     const item = toolItem(block({ command: "big" }, { output: lines(20_000) }));
-    draw(item);
-    const started = performance.now();
-    const drawn = draw(item);
-    const ms = performance.now() - started;
+    const { drawn, measured, wrapped } = drawCounting(item);
     expect(drawn.plain).toEqual([
       "✓ $ big",
       "  line 1",
@@ -481,19 +501,16 @@ describe("long outputs, folded", () => {
       "  line 3",
       "  … 19997 more lines",
     ]);
-    // Drawing every line took over a second and a half; 50 ms is the aim, the bound leaves room.
-    expect(ms).toBeLessThan(250);
+    expect(wrapped).toBeLessThan(20);
+    expect(measured).toBeLessThan(20_100);
   });
 
-  it("draws the last lines of a running command of 20 000 lines as fast", () => {
+  it("draws only the last rows of a running command of 20 000 lines", () => {
     const item = toolItem(
       block({ command: "big" }, { status: "running" }),
       lines(20_000),
     );
-    draw(item);
-    const started = performance.now();
-    const drawn = draw(item);
-    const ms = performance.now() - started;
+    const { drawn, measured, wrapped } = drawCounting(item);
     expect(drawn.plain).toEqual([
       "… $ big",
       "  … 19997 more lines",
@@ -501,7 +518,8 @@ describe("long outputs, folded", () => {
       "  line 19999",
       "  line 20000",
     ]);
-    expect(ms).toBeLessThan(250);
+    expect(wrapped).toBeLessThan(20);
+    expect(measured).toBeLessThan(20_100);
   });
 
   it("counts the lines the output wraps to, not the lines it printed", () => {
@@ -539,5 +557,178 @@ describe("long outputs, folded", () => {
       "  line 3",
       "  … 2 more lines",
     ]);
+  });
+});
+
+describe("a script run", () => {
+  // As the host sends it: `edit`, `view` and `node:fs` leave a row in `effects` naming the path,
+  // and nothing about the content.
+  const effect = (name: string, detail: string, status = "ok") => ({
+    name,
+    detail,
+    status,
+    ms: 1,
+    at: { identifier: "r.js", line: 1, column: 1 },
+  });
+
+  function run(
+    effects: unknown[],
+    extra: Partial<ToolBlock> & {
+      omitted?: Record<string, number>;
+    } = {},
+  ): ToolBlock {
+    const { omitted, ...rest } = extra;
+    return block(
+      { script: 'await edit("src/parse.ts", "a", "b")\n' },
+      {
+        name: "esmrun",
+        output: "undefined",
+        details: {
+          file: "r.js",
+          effects,
+          calls: [],
+          asks: [],
+          stack: [],
+          ...(omitted === undefined ? {} : { omitted }),
+        },
+        ...rest,
+      },
+    );
+  }
+
+  it("says which file a script edited, and that the content did not arrive", () => {
+    const drawn = draw(
+      toolItem(
+        run([effect("edit", "src/parse.ts")], {
+          output: "undefined\n\neffects:\nedit src/parse.ts (line 1)",
+        }),
+      ),
+    );
+    expect(drawn.plain).toEqual([
+      "✓ ± src/parse.ts",
+      "  no change content received",
+    ]);
+  });
+
+  it("says it in Chinese under zh", () => {
+    const drawn = draw(toolItem(run([effect("edit", "a.ts")])), {
+      locale: "zh",
+    });
+    expect(drawn.plain[1]).toBe("  没有收到改动内容");
+  });
+
+  it("lists a platform call by the tool's name, a failed one marked", () => {
+    const drawn = draw(
+      toolItem(
+        run([
+          effect("eta.platform.memory_write", '{"text":"a"}'),
+          effect("eta.platform.tasks_create", "{}", "failed"),
+        ]),
+      ),
+      { expanded: true },
+    );
+    expect(drawn.plain.slice(1)).toEqual([
+      '  memory_write {"text":"a"}',
+      "  [failed] tasks_create {}",
+    ]);
+  });
+
+  it("titles a script that did one or two things by them", () => {
+    const view = draw(toolItem(run([effect("view", "src/parse.ts")])));
+    expect(view.plain).toEqual(["✓ view src/parse.ts"]);
+    const two = draw(
+      toolItem(run([effect("view", "a.ts"), effect("edit", "b.ts")])),
+      { expanded: true },
+    );
+    expect(two.plain).toEqual([
+      "✓ view a.ts · ± b.ts",
+      "  view a.ts",
+      "  ± b.ts",
+      "  no change content received",
+    ]);
+  });
+
+  it("keeps the script's first line as the title when it did more, and lists each thing", () => {
+    const drawn = draw(
+      toolItem(
+        run([
+          effect("path.join", "a, b"),
+          effect("view", "a.ts"),
+          effect("view", "b.ts"),
+          effect("fs.writeFile", "out.json, {\n}"),
+        ]),
+      ),
+      { expanded: true },
+    );
+    expect(drawn.plain).toEqual([
+      '✓ esmrun await edit("src/parse.ts", "a", "b")',
+      "  view a.ts",
+      "  view b.ts",
+      "  ✎ out.json",
+      "  no change content received",
+    ]);
+  });
+
+  it("shows what the script returned and logged, but not undefined", () => {
+    const drawn = draw(
+      toolItem(
+        run([effect("view", "a.ts")], {
+          output: "3 files\n\nconsole:\nhi\n\neffects:\nview a.ts (line 1)",
+        }),
+      ),
+      { expanded: true },
+    );
+    expect(drawn.plain).toEqual([
+      "✓ view a.ts",
+      "  3 files",
+      "",
+      "  console:",
+      "  hi",
+    ]);
+  });
+
+  it("shows nothing under a script that did nothing and returned nothing", () => {
+    const drawn = draw(toolItem(run([])));
+    expect(drawn.plain).toEqual([
+      '✓ esmrun await edit("src/parse.ts", "a", "b")',
+    ]);
+  });
+
+  it("does not claim a change that failed, and shows the error", () => {
+    const drawn = draw(
+      toolItem(
+        run([effect("edit", "src/parse.ts", "failed")], {
+          status: "failed",
+          output:
+            "Error: edit: no match found\n\neffects:\n[failed] edit src/parse.ts (line 1)",
+        }),
+      ),
+      { expanded: true },
+    );
+    expect(drawn.plain).toEqual([
+      '✗ esmrun await edit("src/parse.ts", "a", "b")',
+      "  [failed] edit src/parse.ts",
+      "  Error: edit: no match found",
+    ]);
+  });
+
+  it("says when the host left entries out", () => {
+    const drawn = draw(
+      toolItem(run([effect("view", "a.ts")], { omitted: { effects: 7 } })),
+      { expanded: true },
+    );
+    expect(drawn.plain.at(-1)).toBe("  7 more were not sent by the host");
+  });
+
+  it("names a tool call by its title in the line that sums up a reply", () => {
+    expect(toolTitle(toolItem(run([effect("view", "src/a.ts")])), "en")).toBe(
+      "view src/a.ts",
+    );
+    expect(
+      toolTitle(
+        toolItem(run([], { status: "running", details: undefined })),
+        "en",
+      ),
+    ).toBe('esmrun await edit("src/parse.ts", "a", "b")');
   });
 });

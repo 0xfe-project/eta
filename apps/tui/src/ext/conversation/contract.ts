@@ -41,16 +41,15 @@ export interface ToolItem {
   key: string;
   tool: ToolBlock;
   progress: string | undefined;
+  agents?: readonly { id: string; name: string }[];
 }
 
 /** An item a reply's steps are made of. */
 export type StepItem = ThinkingItem | TextItem | ToolItem;
 
-/**
- * One thing in the transcript, oldest first. `key` is stable for as long as the thing is on
- * screen (a streamed text keeps its key when its row lands), and is what folding is keyed by.
- */
-export type TranscriptItem =
+export type TranscriptItem = Item & { tight?: boolean };
+
+type Item =
   /** What the user said; pastes the sender folded are drawn folded. */
   | {
       kind: "user";
@@ -90,13 +89,17 @@ export type TranscriptItem =
   | ThinkingItem
   | TextItem
   | ToolItem
-  /**
-   * The steps of one reply as one line, where its first step stands: its tool calls and the
-   * thinking and text from the start of the reply up to its last tool call, in order. Folded,
-   * the steps are not items of their own; unfolded, they follow as they were, each folding on
-   * its own. `replying` while the reply is still running.
-   */
-  | { kind: "steps"; key: string; steps: StepItem[]; replying: boolean }
+  | {
+      kind: "steps";
+      key: string;
+      steps: StepItem[];
+      replying: boolean;
+      keepsSentence: boolean;
+      approval?: string;
+      silent?: string;
+      echoed?: boolean;
+      asking?: boolean;
+    }
   /**
    * How a reply ended when the text does not say it: stopped, or failed with the host's `code`
    * (`restart`, `run_failed`, `unavailable`, `gone`, or one this TUI does not know) and its words.

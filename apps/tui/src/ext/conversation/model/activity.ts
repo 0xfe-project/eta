@@ -7,10 +7,10 @@ import type { Locale } from "../../../config/types";
 import type { FeedState } from "../feed/store";
 import { translatorFor } from "../../../i18n/messages";
 import { conversationMessages } from "../messages";
-import { renderMessages } from "../render/messages";
 import { toolTitle } from "../render/tool";
 import { liveStepsOf } from "./items";
-import { RUNNING_STATUSES } from "./timeline";
+import { runningReplies } from "./timeline";
+import { isExchange } from "./tool-words";
 
 export interface RunningReply {
   rowId: string;
@@ -58,8 +58,12 @@ function doingOf(
   const step = liveStepsOf(state, row).at(-1);
   if (step?.kind === "thinking") return t("thinking");
   if (step?.kind === "text") return t("writing");
-  if (step?.kind === "tool" && step.tool.status === "running")
-    return toolTitle(step.tool, translatorFor(renderMessages, locale));
+  if (
+    step?.kind === "tool" &&
+    step.tool.status === "running" &&
+    !isExchange(step.tool.name)
+  )
+    return toolTitle({ ...step, agents: state.agents }, locale);
   return undefined;
 }
 
@@ -73,25 +77,14 @@ export function activityOf(state: ActivityState, locale: Locale): Activity {
     state.agents.find((agent) => agent.id === agentId)?.name ??
     agentId.slice(0, ID_PREFIX);
   return {
-    running: state.rows.flatMap((row) =>
-      row.author === "agent" &&
-      row.agentId !== null &&
-      RUNNING_STATUSES.has(row.status)
-        ? [
-            {
-              rowId: row.id,
-              agentId: row.agentId,
-              name: nameOf(row.agentId),
-              since: row.createdAt,
-              state: replyState(row),
-              doing:
-                row.status === "working"
-                  ? doingOf(state, row, locale)
-                  : undefined,
-            },
-          ]
-        : [],
-    ),
+    running: runningReplies(state.rows).map((row) => ({
+      rowId: row.id,
+      agentId: row.agentId,
+      name: nameOf(row.agentId),
+      since: row.createdAt,
+      state: replyState(row),
+      doing: row.status === "working" ? doingOf(state, row, locale) : undefined,
+    })),
     waits: state.watches.map((watch: ConversationWatchView) => ({
       id: watch.id,
       agentId: watch.agentId,

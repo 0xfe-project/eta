@@ -1,8 +1,11 @@
 /** Taking a queued message back into the box with ↑. */
 import type { MessageView } from "@eta/client-contracts";
 import type { Pane, PaneOptions } from "./pane";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { WireError } from "../../src/connection/wire";
+import { tempDir } from "../support/temp";
 import { KEYS, realDelay } from "../ui-support/render";
 import { pane, row, rows } from "./pane";
 
@@ -39,19 +42,19 @@ async function up(p: Pane) {
 describe("taking a queued message back", () => {
   it("says ↑ takes back the newest queued one, only while the box is empty", async () => {
     const p = await pane(queued());
-    const hinted = p.lines().filter((l) => l.includes("↑ to take back"));
+    const hinted = p.lines().filter((l) => l.includes("↑ take back"));
     expect(hinted).toHaveLength(1);
     expect(hinted[0]).toContain("queued 4");
     await typed(p, "x");
     await p.settle();
-    expect(p.text()).not.toContain("↑ to take back");
+    expect(p.text()).not.toContain("↑ take back");
   });
 
   it("keeps the hint in sight on a narrow screen", async () => {
     const p = await pane(
       queued({ columns: 36, held: [held(3, { text: "long ".repeat(30) })] }),
     );
-    expect(p.text()).toContain("↑ to take back");
+    expect(p.text()).toContain("↑ take back");
   });
 
   it("puts the newest of the user's queued messages in the box", async () => {
@@ -80,8 +83,9 @@ describe("taking a queued message back", () => {
     await up(p);
     expect(box(p)).toContain("queued 4");
     await up(p);
-    await up(p);
     expect(box(p)).toContain("sent before");
+    await up(p);
+    expect(box(p)).toContain("line 2");
     expect(calls(p, "conversations.recall")).toHaveLength(1);
   });
 
@@ -172,7 +176,7 @@ describe("taking a queued message back", () => {
 
   it("is the history key on a host without recall", async () => {
     const p = await pane(queued({ ops: ["conversations.send"] }));
-    expect(p.text()).not.toContain("↑ to take back");
+    expect(p.text()).not.toContain("↑ take back");
     await up(p);
     expect(calls(p, "conversations.recall")).toEqual([]);
   });
@@ -204,7 +208,7 @@ describe("taking a queued message back", () => {
   it("brings its files along and sends them again", async () => {
     const p = await pane(withFiles("see these"));
     await up(p);
-    expect(p.text()).toContain("log.txt, shot.png");
+    expect(p.text()).toContain("log.txt (0 KB), shot.png (0 KB)");
     await p.press(KEYS.enter);
     await p.settle();
     expect(calls(p, "conversations.send")).toMatchObject([
@@ -235,6 +239,86 @@ describe("taking a queued message back", () => {
     expect(attached).toHaveLength(1);
     expect(attached[0]).toContain("log.txt");
     expect(attached[0]).not.toContain("shot.png");
+  });
+
+  it("puts the file back and says why when the host does not drop it", async () => {
+    const options = withFiles("");
+    const p = await pane({
+      ...options,
+      answers: {
+        ...options.answers,
+        "conversations.unattach": () => Promise.reject(new Error("link down")),
+      },
+    });
+    await up(p);
+    await p.press("\u007F");
+    await p.settle();
+    expect(p.text()).toContain("log.txt (0 KB), shot.png (0 KB)");
+    expect(p.notices.join()).toContain("link down");
+  });
+
+  it("keeps the paste and the file added meanwhile, each paste with its own words", async () => {
+    let answer: (value: unknown) => void = () => {};
+    const folded = (tag: string) =>
+      Array.from({ length: 14 }, (_, i) => `${tag} ${i}`).join("\n");
+    const returned = folded("queued");
+    const pasted = folded("typed");
+    const p = await pane(
+      queued({
+        ops: [
+          "conversations.send",
+          "conversations.recall",
+          "conversations.attach",
+        ],
+        held: [
+          held(3, {
+            text: returned,
+            data: {
+              held: true,
+              blocks: [[0, returned.length]],
+              attachments: files,
+            },
+          }),
+        ],
+        answers: {
+          "conversations.recall": () =>
+            new Promise((resolve) => (answer = resolve)),
+          "conversations.attach": (args) => ({
+            attachment: args.last
+              ? {
+                  id: "f3",
+                  name: "notes.txt",
+                  size: 5,
+                  contentType: "text/plain",
+                }
+              : null,
+          }),
+        },
+      }),
+    );
+    const notes = join(await tempDir("eta-tui-recall-"), "notes.txt");
+    await writeFile(notes, "notes");
+    await p.press(KEYS.up);
+    await typed(p, `/attach ${notes}`);
+    await p.press(KEYS.enter);
+    await realDelay(30);
+    await p.settle();
+    await p.press(KEYS.paste(pasted));
+    answer({ recalled: true });
+    await p.settle();
+    await p.press(KEYS.enter);
+    await p.settle();
+    const text = `${returned}\n${pasted}`;
+    expect(calls(p, "conversations.send")).toMatchObject([
+      {
+        text,
+        blocks: [
+          [0, returned.length],
+          [returned.length + 1, text.length],
+        ],
+        attachments: ["f1", "f2", "f3"],
+      },
+    ]);
   });
 
   it("keeps the files when sending fails", async () => {

@@ -8,7 +8,7 @@ import { createItemContent } from "./item-content";
 import { pendingMessages } from "./messages";
 import { panelView } from "./panel";
 import { pendingQueue } from "./queue";
-import { reviewView } from "./review";
+import { reviewOrder, reviewView } from "./review";
 import { taskListView } from "./task-list";
 
 const panels = new WeakMap<ShellContext, true>();
@@ -24,12 +24,14 @@ export function openPanel(ctx: ShellContext): void {
 }
 
 export function openReview(ctx: ShellContext): void {
-  const first = pendingQueue(ctx.wire.store.getState())[0];
+  const front =
+    ctx.activeTab?.kind === CONVERSATION_VIEW ? ctx.activeTab.id : undefined;
+  const first = reviewOrder(pendingQueue(ctx.wire.store.getState()), front)[0];
   if (first === undefined) {
     ctx.notify(ctx.messages(pendingMessages)("nothingWaiting"), "info");
     return;
   }
-  ctx.openLayer((handle) => reviewView(ctx, handle, first));
+  ctx.openLayer((handle) => reviewView(ctx, handle, first, front));
 }
 
 export function openTaskList(ctx: ShellContext): void {

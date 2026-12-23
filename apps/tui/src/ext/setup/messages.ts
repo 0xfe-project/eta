@@ -2,7 +2,7 @@ import { defineMessages } from "../../i18n/messages";
 
 export const setupMessages = defineMessages({
   en: {
-    title: "Setup · Esc to leave; come back later with /setup",
+    title: "Setup · Esc leave · /setup returns",
     loading: "Reading the host…",
     providersProblem:
       "The setup cannot read the host's models: {problem}. Press Esc to leave.",
@@ -21,14 +21,13 @@ export const setupMessages = defineMessages({
     createFailed: "{name} was not created: {error}",
     agentsUnread:
       "Cannot read the host's agents right now. Press Enter to try again.",
-    agentsFooter:
-      "Space to tick · Enter to create · ← back to accounts · Esc to leave",
-    creatingFooter: "↑↓ move · Esc to leave",
+    agentsFooter: "Space tick · Enter create · ← accounts · Esc leave",
+    creatingFooter: "↑↓ move · Esc leave",
     done: "Agents created: {count}. Type /new to start your first conversation.",
     left: "Setup left. Type /setup to come back.",
   },
   zh: {
-    title: "首次设置 · 按 Esc 离开，之后用 /setup 回来",
+    title: "首次设置 · Esc 离开 · /setup 回来",
     loading: "正在读取 host…",
     providersProblem: "首次设置读不到 host 的模型：{problem}。按 Esc 离开。",
     stepAccounts: "第 1 步，共 2 步：绑模型账号",

@@ -147,7 +147,7 @@ describe("the /tasks command", () => {
     await screenShows(r, "Here is the plan.");
     expect(plain(r)).toContain("Comment…");
     expect(plain(r)).not.toContain("Accept (mark done)");
-    expect(plain(r)).toContain("alt+o");
+    expect(plain(r)).toContain("Alt+O");
 
     await r.type("noted");
     await r.press(KEYS.enter);

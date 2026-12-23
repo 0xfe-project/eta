@@ -12,7 +12,7 @@ import { createSetupExtension } from "../../src/ext/setup";
 import { readSetupFacts } from "../../src/ext/setup/first-run";
 import { layerHarness } from "../ext-support/layer-ctx";
 import { fakeWire } from "../ui-support/fake-wire";
-import { flush, KEYS } from "../ui-support/render";
+import { flush, KEYS, realDelay } from "../ui-support/render";
 
 function target(sections: Record<string, unknown>): TargetState {
   return { sections, revisions: {}, version: 1 };
@@ -164,6 +164,7 @@ describe("the setup layer without the providers' config", () => {
         { name: "providers", source: "bundled" },
       ] as WireState["mounted"],
     });
+    await realDelay(200);
     expect(h.text()).toContain("Reading the host");
     await h.press(KEYS.escape);
     expect(h.closed()).toBe(1);
@@ -238,9 +239,9 @@ describe("the agents step while it creates", () => {
     expect(line("Bea")).toContain("[ ]");
     await h.press(KEYS.down, KEYS.enter);
     expect(names()).toEqual(["Ann"]);
-    expect(h.text()).toContain("↑↓ move · Esc to leave");
-    expect(h.text()).not.toContain("Enter to create");
-    expect(h.text()).not.toContain("Space to tick");
+    expect(h.text()).toContain("↑↓ move · Esc leave");
+    expect(h.text()).not.toContain("Enter create");
+    expect(h.text()).not.toContain("Space tick");
     expect(h.text()).toContain("Creating Ann…");
 
     // Ann's create hangs: Space on Cat changes nothing, and ← does not leave.

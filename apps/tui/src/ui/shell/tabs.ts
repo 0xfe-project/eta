@@ -17,6 +17,21 @@ export function restoreTabs(saved: TuiState): TabsState {
   return { tabs: saved.tabs, activeTab: valid ? saved.activeTab : undefined };
 }
 
+const RECENT_KEPT = 50;
+
+export function viewed(
+  recent: readonly TabRef[],
+  { tabs, activeTab }: TabsState,
+): TabRef[] | undefined {
+  const tab = activeTab === undefined ? undefined : tabs[activeTab];
+  if (tab === undefined) return undefined;
+  if (recent[0] !== undefined && sameTab(recent[0], tab)) return undefined;
+  return [tab, ...recent.filter((one) => !sameTab(one, tab))].slice(
+    0,
+    RECENT_KEPT,
+  );
+}
+
 /** Brings an open tab to the front, or appends it and brings it to the front. */
 export function openTab(state: TabsState, tab: TabRef): TabsState {
   const index = state.tabs.findIndex((t) => sameTab(t, tab));

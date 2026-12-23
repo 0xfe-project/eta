@@ -16,6 +16,7 @@ import { qualifiersToShow } from "./tab-names";
 
 const TITLE_COLUMNS = 20;
 const TAB_GAP = 2;
+const LEAST_NOTICE_COLUMNS = 16;
 const QUALIFIER_SEPARATOR = " · ";
 const NO_QUALIFIERS: readonly string[] = Object.freeze([]);
 
@@ -101,7 +102,7 @@ export class TabBar {
     this.releasePinned();
   }
 
-  line(width: number): string {
+  line(width: number, passing: string): string {
     const { tabs, activeTab } = this.session.store.getState();
     const keys = tabs.map((tab) => JSON.stringify([tab.kind, tab.id]));
     const names = new Map<string, TabName>();
@@ -115,28 +116,121 @@ export class TabBar {
         });
     });
     const qualified = qualifiersToShow(names);
-    const open = keys
-      .map((key, index) =>
-        this.drawn(
-          index + 1,
-          names.get(key)?.shown ??
-            truncateToWidth(tabs[index]!.id, TITLE_COLUMNS),
-          qualified.get(key) ?? NO_QUALIFIERS,
-          this.labels.get(key)?.status.get(),
-          index === activeTab,
-        ),
-      )
-      .join(" ".repeat(TAB_GAP));
+    const open = keys.map((key, index) =>
+      this.drawn(
+        index + 1,
+        names.get(key)?.shown ??
+          truncateToWidth(tabs[index]!.id, TITLE_COLUMNS),
+        qualified.get(key) ?? NO_QUALIFIERS,
+        this.labels.get(key)?.status.get(),
+        index === activeTab,
+      ),
+    );
     const right = this.pinned
       .map(({ label, attention }) => {
         const paint = attention.get() ? this.styles.warning : this.styles.muted;
         return `${" ".repeat(TAB_GAP)}${paint(oneLine(label.get()))}`;
       })
       .join("");
+    const all = open.join(" ".repeat(TAB_GAP));
+    const front = activeTab === undefined ? "" : (open[activeTab] ?? "");
+    const marked =
+      activeTab === undefined
+        ? this.hidden(open.length, "…")
+        : this.window(open, activeTab, 0);
+    return passing === ""
+      ? this.justified(
+          this.window(open, activeTab, width - visibleWidth(right)),
+          right,
+          width,
+        )
+      : this.withPassing({ all, front, marked, passing, right }, width);
+  }
+
+  private window(
+    open: readonly string[],
+    active: number | undefined,
+    room: number,
+  ): string {
+    const gap = " ".repeat(TAB_GAP);
+    const drawn = (from: number, to: number) =>
+      [
+        this.hidden(from, "‹"),
+        ...open.slice(from, to),
+        this.hidden(open.length - to, "›"),
+      ]
+        .filter((part) => part !== "")
+        .join(gap);
+    let from = active ?? 0;
+    let to = Math.min(open.length, from + 1);
+    const fits = (nextFrom: number, nextTo: number) =>
+      visibleWidth(drawn(nextFrom, nextTo)) <= room;
+    for (let grew = true; grew; ) {
+      grew = false;
+      if (to < open.length && fits(from, to + 1)) {
+        to += 1;
+        grew = true;
+      }
+      if (from > 0 && fits(from - 1, to)) {
+        from -= 1;
+        grew = true;
+      }
+    }
+    if (fits(from, to) || room <= 0) return drawn(from, to);
+    const before = this.hidden(from, "‹");
+    const after = this.hidden(open.length - to, "›");
+    const around = [before, after].filter((part) => part !== "");
+    const spare =
+      room -
+      around.reduce((sum, part) => sum + visibleWidth(part) + TAB_GAP, 0);
+    return [before, cut(open[from] ?? "", Math.max(1, spare), "…"), after]
+      .filter((part) => part !== "")
+      .join(gap);
+  }
+
+  private hidden(count: number, mark: "‹" | "›" | "…"): string {
+    if (count === 0) return "";
+    return this.styles.muted(
+      mark === "›" ? `${count}${mark}` : `${mark}${count}`,
+    );
+  }
+
+  private withPassing(
+    parts: {
+      all: string;
+      front: string;
+      marked: string;
+      passing: string;
+      right: string;
+    },
+    width: number,
+  ): string {
+    const { all, front, marked, passing, right } = parts;
+    const gap = " ".repeat(TAB_GAP);
+    const after = (tabs: string) => (tabs === "" ? "" : `${tabs}${gap}`);
+    const needed = visibleWidth(passing);
+    const whole = `${after(all)}${passing}`;
+    if (visibleWidth(whole) + visibleWidth(right) <= width)
+      return this.justified(whole, right, width);
+    const lead = after(front);
+    const spare = width - visibleWidth(lead);
+    const beside = spare - visibleWidth(right);
+    const yields =
+      beside < Math.min(needed, LEAST_NOTICE_COLUMNS) ||
+      (beside < needed && needed <= spare);
+    const pinned = yields ? "" : right;
+    const counted = `${after(marked)}${passing}`;
+    if (visibleWidth(counted) + visibleWidth(pinned) <= width)
+      return this.justified(counted, pinned, width);
+    const room = Math.max(0, spare - visibleWidth(pinned));
+    return this.justified(`${lead}${cut(passing, room, "…")}`, pinned, width);
+  }
+
+  private justified(left: string, right: string, width: number): string {
     const room = Math.max(0, width - visibleWidth(right));
-    const left = cut(open, room, "");
-    const gap = " ".repeat(Math.max(0, room - visibleWidth(left)));
-    return cut(`${left}${gap}${right}`, width, "");
+    const shown = cut(left, room, "");
+    const gap = " ".repeat(Math.max(0, room - visibleWidth(shown)));
+    return cut(`${shown}${gap}${right}`, width, "");
   }
 
   private drawn(

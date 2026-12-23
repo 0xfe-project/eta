@@ -135,6 +135,8 @@ describe("the Tab right after a covered screen comes back", () => {
       url: TEST_URL,
       temporary: false,
       since: Date.now(),
+      hadConnection: true,
+      stillRetryingEveryMs: 5_000,
     });
     await flush();
     await typing(r, later, " except the logs");
@@ -218,7 +220,7 @@ describe("esc right after a layer closed by itself", () => {
     await r.hasty(KEYS.escape);
     await flush();
     expect(askedFor(w.wire, "conversations.stop")).toEqual([]);
-    expect(plain(r)).toContain("press Esc");
+    expect(plain(r)).toContain("Press Esc again to stop the reply");
     later(READING_MS);
     await r.hasty(KEYS.escape);
     await until(() => askedFor(w.wire, "conversations.stop").length === 1);

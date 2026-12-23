@@ -49,8 +49,8 @@ const line = (activity: Activity, width = 200, locale: "en" | "zh" = "en") =>
     now: NOW,
     width,
     locale,
-    stopKey: "escape",
-    steerKey: "tab",
+    stopKey: "Esc",
+    steerKey: "Tab",
   });
 
 const all: Activity = {
@@ -66,13 +66,13 @@ describe("the activity line", () => {
 
   it("names who runs, for how long, doing what, then waits, background and keys", () => {
     expect(line(all)).toBe(
-      "Ada is replying 1m 12s · $ bun test test/conversation · Cy waits for staging deploy status 3m · 2 background tasks · escape to stop · tab to steer",
+      "Ada is replying 1m 12s · $ bun test test/conversation · Cy waits for staging deploy status 3m · 2 background tasks · Esc stop · Tab steer",
     );
   });
 
   it("gives each of several repliers its own time and doing", () => {
     expect(line({ ...none, running: [ada, ben] })).toBe(
-      "Ada 1m 12s ($ bun test test/conversation), Ben 12s (writing) · escape to stop · tab to steer",
+      "Ada 1m 12s ($ bun test test/conversation), Ben 12s (writing) · Esc stop · Tab steer",
     );
   });
 
@@ -82,13 +82,31 @@ describe("the activity line", () => {
         ...none,
         running: [{ ...ada, state: "waiting", doing: undefined }],
       }),
-    ).toBe("Ada waits for your answer 1m 12s · escape to stop · tab to steer");
+    ).toBe("Ada waits for your answer 1m 12s · Esc stop · Tab steer");
     expect(
       line({
         ...none,
         running: [{ ...ada, state: "stopping", doing: undefined }],
       }),
-    ).toBe("Ada is stopping 1m 12s · escape to stop · tab to steer");
+    ).toBe("Ada is stopping 1m 12s · Tab steer");
+  });
+
+  it.each([
+    ["replying", ben],
+    ["waiting for an answer", { ...ben, state: "waiting" as const }],
+  ])("keeps the stop key while another reply is %s", (_name, other) => {
+    const leaving = { ...ada, state: "stopping" as const, doing: undefined };
+    expect(line({ ...none, running: [leaving, other] })).toContain("Esc stop");
+  });
+
+  it("offers no stop key when every running reply is already stopping", () => {
+    const leaving = [ada, ben].map((reply) => ({
+      ...reply,
+      state: "stopping" as const,
+      doing: undefined,
+    }));
+    for (const width of [200, 60, 40])
+      expect(line({ ...none, running: leaving }, width)).not.toContain("Esc");
   });
 
   it("points to /jobs when nothing is replying, with no stop or steer key", () => {
@@ -120,18 +138,18 @@ describe("the activity line", () => {
     const noWaits = at(95);
     expect(noWaits).not.toContain("Cy");
     expect(noWaits).toContain("$ bun test");
-    expect(noWaits).toContain("escape to stop · tab to steer");
+    expect(noWaits).toContain("Esc stop · Tab steer");
     const cut = at(66);
     expect(cut).toContain("…");
     expect(cut).toContain("1m 12s");
-    expect(at(52)).toBe("Ada is replying · escape to stop · tab to steer");
-    expect(at(36)).toBe("Ada is replying · escape to stop");
+    expect(at(44)).toBe("Ada is replying · Esc stop · Tab steer");
+    expect(at(36)).toBe("Ada is replying · Esc stop");
     expect(at(20)).toBe("Ada is replying");
   });
 
   it("speaks Chinese", () => {
     expect(line({ ...none, running: [ada] }, 200, "zh")).toBe(
-      "Ada 正在回复 1分12秒 · $ bun test test/conversation · escape 停止 · tab 插话",
+      "Ada 正在回复 1分12秒 · $ bun test test/conversation · Esc 停止 · Tab 插话",
     );
   });
 

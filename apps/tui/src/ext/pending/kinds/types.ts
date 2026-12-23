@@ -56,6 +56,7 @@ export interface Card {
 export interface SendOptions {
   leaves: boolean;
   refusal?: (result: unknown) => string | undefined;
+  receipt?: (result: unknown) => string | undefined;
   onLanded?: (result: unknown) => void;
 }
 
@@ -85,10 +86,12 @@ export interface Item {
 export interface Waiting {
   id: string;
   since: number;
+  conversationId?: string | null | undefined;
 }
 
 export interface ItemKind {
   id: KindId;
+  source: string;
   targets: readonly string[];
   waiting: (state: Targets) => Waiting[];
   line: (

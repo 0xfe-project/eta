@@ -1,14 +1,16 @@
+import type { Markdown } from "@earendil-works/pi-tui";
 import type { Paint, Styles } from "../../../ui/styles";
 import type { Lines } from "./lines";
-import { Markdown } from "@earendil-works/pi-tui";
 import { linesOf, trimBlank } from "./lines";
+import { partialMarkdown } from "./partial-markdown";
+import { TableMarkdown } from "./table";
 
 const STREAMS_KEPT = 8;
 
 const streams = new WeakMap<Styles, Map<string, Markdown>>();
 
 function component(text: string, styles: Styles, paint: Paint): Markdown {
-  return new Markdown(text, 0, 0, styles.markdown, { color: paint });
+  return new TableMarkdown(text, styles.markdown, { color: paint });
 }
 
 function streamComponent(key: string, styles: Styles): Markdown {
@@ -45,6 +47,6 @@ export function drawStreaming(
   styles: Styles,
 ): Lines {
   const markdown = streamComponent(key, styles);
-  markdown.setText(text);
+  markdown.setText(partialMarkdown(text));
   return lines(markdown, width);
 }

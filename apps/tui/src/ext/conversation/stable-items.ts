@@ -10,15 +10,23 @@ import { isDeepStrictEqual } from "node:util";
 export function createItemKeeper(): (
   items: readonly TranscriptItem[],
 ) => readonly TranscriptItem[] {
-  let kept = new Map<string, TranscriptItem>();
+  let kept: readonly TranscriptItem[] = [];
   return (items) => {
-    const next = items.map((item) => {
-      const before = kept.get(item.key);
+    let byKey: Map<string, TranscriptItem> | undefined;
+    const next = items.map((item, at) => {
+      const there = kept[at];
+      if (there === item) return item;
+      const before =
+        there?.key === item.key
+          ? there
+          : (byKey ??= new Map(kept.map((each) => [each.key, each]))).get(
+              item.key,
+            );
       return before !== undefined && isDeepStrictEqual(before, item)
         ? before
         : item;
     });
-    kept = new Map(next.map((item) => [item.key, item]));
+    kept = next;
     return next;
   };
 }

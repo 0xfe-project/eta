@@ -11,6 +11,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { decisionGuard } from "../decision-guard";
+import { letterStep } from "../keys";
 import { oneLine } from "../text-width";
 import { keptIndex } from "./selection";
 
@@ -51,6 +52,7 @@ const MARKER = "❯ ";
 const keyOfItem = (item: ListItem) => ("key" in item ? item.key : undefined);
 
 export class List implements Part {
+  readonly takes = "rows";
   private selected: string | undefined;
   private index = 0;
   private moved = false;
@@ -80,6 +82,10 @@ export class List implements Part {
     this.rows = rows;
   }
 
+  vacant(): boolean {
+    return !this.options.items().some((item) => "key" in item);
+  }
+
   follow(): Followed | undefined {
     return this.followed;
   }
@@ -104,9 +110,10 @@ export class List implements Part {
       return true;
     }
     const last = items.length - 1;
-    if (keys.matches(data, "tui.select.up"))
+    const letter = letterStep(data);
+    if (keys.matches(data, "tui.select.up") || letter === -1)
       this.select(items, this.index > 0 ? this.index - 1 : last, -1);
-    else if (keys.matches(data, "tui.select.down"))
+    else if (keys.matches(data, "tui.select.down") || letter === 1)
       this.select(items, this.index < last ? this.index + 1 : 0, 1);
     else if (keys.matches(data, "tui.select.pageUp")) this.page(-1);
     else if (keys.matches(data, "tui.select.pageDown")) this.page(1);

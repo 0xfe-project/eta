@@ -42,7 +42,7 @@ export class FakeController implements ConnectionController {
 
   patch(patch: Partial<ConnectionState>): void {
     this.state = { ...this.state, ...patch };
-    for (const listener of this.listeners) listener();
+    for (const listener of [...this.listeners]) listener();
   }
 
   getState = (): ConnectionState => this.state;
@@ -53,6 +53,11 @@ export class FakeController implements ConnectionController {
 
   start = async (): Promise<void> => {
     this.calls.push("start");
+  };
+
+  fetchFile = async (path: string): Promise<Response> => {
+    this.calls.push(`fetchFile ${path}`);
+    return new Response("", { status: 404 });
   };
 
   checkAddress = async (url: string, token?: string): Promise<AddressCheck> => {

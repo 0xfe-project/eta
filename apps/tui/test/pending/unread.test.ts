@@ -366,11 +366,13 @@ async function cover(r: Screen) {
     url: "http://127.0.0.1:1",
     temporary: false,
     since: Date.now(),
+    hadConnection: true,
+    stillRetryingEveryMs: 5_000,
   });
-  await screenShows(r, "Reconnecting");
+  await screenShows(r, "Change the address");
   return async () => {
     r.controller.setPhase(up);
-    await screenShows(r, (screen) => !screen.includes("Reconnecting"));
+    await screenShows(r, (screen) => !screen.includes("Change the address"));
   };
 }
 

@@ -7,10 +7,20 @@ import { pendingMessages } from "./messages";
 import { goToConversation } from "./open";
 import { pendingQueue } from "./queue";
 
+export function reviewOrder(
+  queue: readonly QueueEntry[],
+  front: string | undefined,
+): QueueEntry[] {
+  const elsewhere = (item: QueueEntry) =>
+    front === undefined || item.conversationId !== front ? 1 : 0;
+  return [...queue].sort((a, b) => elsewhere(a) - elsewhere(b));
+}
+
 export function reviewView(
   ctx: ShellContext,
   handle: LayerHandle,
   first: QueueEntry,
+  front: string | undefined,
 ): LayerView {
   const t = ctx.messages(pendingMessages);
   const skipped = new Set<string>();
@@ -18,7 +28,7 @@ export function reviewView(
   let shown = first;
 
   const left = () =>
-    pendingQueue(ctx.wire.store.getState()).filter(
+    reviewOrder(pendingQueue(ctx.wire.store.getState()), front).filter(
       (item) => !handled.has(item.key),
     );
   const count = () => left().filter((item) => !skipped.has(item.key)).length;
@@ -31,6 +41,7 @@ export function reviewView(
     body: () => content.body(),
     pinned: () => content.pinned(),
     onKey: (data) => content.onKey(data),
+    deafTo: (key) => content.deafTo(key),
   });
 
   function contentFor(item: QueueEntry): ItemContent {

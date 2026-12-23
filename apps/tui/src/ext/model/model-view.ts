@@ -20,6 +20,7 @@ import { callErrorText } from "../kit/errors";
 import { createHostCall } from "../kit/host-call";
 import { kitMessages } from "../kit/messages";
 import { usableModels } from "../kit/models";
+import { reading } from "../kit/reading";
 import { agentSource, agentsSource, modelsSource } from "../kit/wire-sources";
 import {
   choicesOfModels,
@@ -256,15 +257,21 @@ export function modelView(
     return modelStep.list;
   };
 
-  const loading = new Spinner(ctx, () =>
-    agentList.get() === undefined ? kit("agentsLoading") : undefined,
+  const loading = new Spinner(
+    ctx,
+    reading(ctx, ["agents"], () =>
+      agentList.get() === undefined ? kit("agentsLoading") : undefined,
+    ),
   );
-  const modelWaiting = new Spinner(ctx, () => {
-    const agent = liveAgent();
-    return chosen === undefined && agent !== undefined
-      ? modelState(agent).waiting
-      : undefined;
-  });
+  const modelWaiting = new Spinner(
+    ctx,
+    reading(ctx, ["providers"], () => {
+      const agent = liveAgent();
+      return chosen === undefined && agent !== undefined
+        ? modelState(agent).waiting
+        : undefined;
+    }),
+  );
   const saving = new Spinner(ctx, () => (call.busy ? t("saving") : undefined));
   const missed = new Lines(() => {
     const found = resolved();
@@ -343,6 +350,7 @@ export function modelView(
     },
     footer: () => {
       const now = stage();
+      if (now === "loading") return t("savingFooter");
       if (now === "thinking")
         return t(call.busy ? "savingFooter" : "thinkingFooter");
       return t(now === "model" ? "modelFooter" : "agentFooter");

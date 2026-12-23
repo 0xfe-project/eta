@@ -26,7 +26,7 @@ const marked = (screen: string) =>
   screen.split("\n").find((line) => line.includes("❯ ")) ?? "";
 
 describe("the palette", () => {
-  it("opens on ctrl+p, lists recent conversations and closes on a second press", async () => {
+  it("opens on ctrl+p, lists recent conversations and closes with Esc", async () => {
     const { r } = await world();
     await r.press(CTRL_P);
     await shows(r, "Go to");
@@ -34,9 +34,23 @@ describe("the palette", () => {
     expect(plain(r)).not.toContain("Old notes");
     expect(plain(r)).not.toContain("/help");
     expect(marked(plain(r))).toContain("Release room");
-    await r.press(CTRL_P);
+    await r.press(KEYS.escape);
     await realDelay(50);
     expect(plain(r)).not.toContain("Go to");
+  });
+
+  it("moves in its own list on ctrl+p and ctrl+n, and types j and k", async () => {
+    const { r } = await world();
+    await r.press(CTRL_P);
+    await shows(r, "Go to");
+    const first = marked(plain(r));
+    await r.press("\u000E");
+    expect(marked(plain(r))).not.toBe(first);
+    await r.press(CTRL_P);
+    expect(marked(plain(r))).toBe(first);
+    expect(plain(r)).toContain("Go to");
+    await r.type("jk");
+    expect(plain(r)).toContain("› jk");
   });
 
   it("goes to the conversation whose name is typed, in Chinese too", async () => {
@@ -124,8 +138,8 @@ describe("the palette", () => {
     await r.press(CTRL_P);
     await r.type("/help");
     await r.press(KEYS.enter);
-    await shows(r, "/open");
-    expect(plain(r)).not.toContain("Go to");
+    await shows(r, "Commands");
+    expect(plain(r)).not.toContain("› ");
   });
 
   it("opens a waiting item", async () => {
@@ -150,6 +164,7 @@ describe("the palette", () => {
     }));
     await r.press(CTRL_P);
     await shows(r, "Waiting on you");
+    await r.press(KEYS.up);
     expect(marked(plain(r))).toContain("Nightly check");
     await r.press(KEYS.enter);
     await shows(r, "Automation failed: Nightly check");

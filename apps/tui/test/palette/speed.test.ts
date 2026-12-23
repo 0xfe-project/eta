@@ -49,6 +49,7 @@ async function mostNameReads(count: number): Promise<number> {
       config: testConfig(),
       commands: [],
       activeTab: undefined,
+      recentTabs: [],
     } as never,
     { close: () => {} },
   );

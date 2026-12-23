@@ -8,6 +8,7 @@ import { List } from "../../ui/components/list";
 import { participantsStatus } from "../conversation/facts";
 import { CONVERSATION_VIEW } from "../conversation/kind";
 import { lineText } from "./labels";
+import { oneLetter } from "./letters";
 import { pendingMessages } from "./messages";
 import { panelConversations } from "./model";
 import { openItemLayer } from "./open";
@@ -100,6 +101,7 @@ export function panelView(ctx: ShellContext, handle: LayerHandle): LayerView {
         t("footerSeparator"),
       ),
     body: () => [list],
+    deafTo: oneLetter,
     onKey: (data) => {
       if (matchesKey(data, "escape")) handle.close();
       else list.handleInput(data);

@@ -13,6 +13,7 @@ import { LLM_PROVIDER_ID } from "@eta/client-contracts";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
 import { usableModels } from "../kit/models";
+import { reading } from "../kit/reading";
 import { screenLayer } from "../kit/screens";
 import { modelsSource, mountedSource, targetSource } from "../kit/wire-sources";
 import { accountScreen, removeScreen } from "./account-screens";
@@ -190,11 +191,14 @@ export function providersPanel(
       initialKey: lastKey,
       onPick: pick,
     });
+    const waiting = reading(ctx, ["providers"], () =>
+      models.get() === undefined ? t("modelsLoading") : undefined,
+    );
     const count = new Lines(() => {
       const found = models.get();
       return `${
         found === undefined
-          ? t("modelsLoading")
+          ? waiting()
           : t("usableModels", { count: usableModels(found).length })
       }\n `;
     });

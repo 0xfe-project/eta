@@ -2,9 +2,9 @@ import { defineMessages } from "../../../i18n/messages";
 
 export const transcriptMessages = defineMessages({
   en: {
-    bottomKey: "↓ {key} to go to the bottom",
+    bottomKey: "↓ {key} bottom",
     below: "↓ {count} lines below",
-    selectKeys: "↑↓ choose  Enter copy  space fold  Esc done",
+    selectKeys: "↑↓ choose · Enter copy · Space fold · Esc done",
     copied: "Copied",
     loadingOlder: "Loading earlier messages…",
     drawingOlder: "Drawing earlier messages…",
@@ -16,7 +16,7 @@ export const transcriptMessages = defineMessages({
   zh: {
     bottomKey: "↓ {key} 回到最下面",
     below: "↓ {count} 行在下面",
-    selectKeys: "↑↓ 选择  Enter 复制  空格 折叠  Esc 退出",
+    selectKeys: "↑↓ 选择 · Enter 复制 · Space 折叠 · Esc 退出",
     copied: "已复制",
     loadingOlder: "正在读更早的消息…",
     drawingOlder: "正在画更早的消息…",

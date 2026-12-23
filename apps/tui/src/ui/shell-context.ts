@@ -1,4 +1,5 @@
 import type { TUI } from "@earendil-works/pi-tui";
+import type { DraftStore } from "../config/drafts";
 import type { Locale, TuiConfig, TuiPaths } from "../config/types";
 import type { ConnectionController, WireClient } from "../connection/types";
 import type {
@@ -13,6 +14,7 @@ import { translatorFor } from "../i18n/messages";
 export interface ShellContextSources {
   controller: ConnectionController;
   paths: TuiPaths;
+  drafts: DraftStore;
   commands: readonly SlashCommand[];
   /** In tab bar order: the rightmost is the last. */
   pinnedTabs: readonly PinnedTab[];
@@ -29,6 +31,8 @@ export interface ShellContextSources {
   reloadConfig: ShellContext["reloadConfig"];
   reportFailure: ShellContext["reportFailure"];
   quit: ShellContext["quit"];
+  setTerminalTitle: ShellContext["setTerminalTitle"];
+  alertUser: ShellContext["alertUser"];
 }
 
 /**
@@ -50,6 +54,7 @@ export function createShellContext(sources: ShellContextSources): ShellContext {
       return sources.getConfig();
     },
     paths: sources.paths,
+    drafts: sources.drafts,
     get locale() {
       return sources.getLocale();
     },
@@ -62,6 +67,10 @@ export function createShellContext(sources: ShellContextSources): ShellContext {
     bindAction: (action, handler) =>
       session.bindAction(sources.shell, action, handler),
     notify: session.notify,
+    underway: session.underway,
+    aboveInput: session.aboveInput,
+    keyHint: session.keyHint,
+    dismissKeyHint: session.dismissKeyHint,
     get activeTab() {
       const { tabs, activeTab } = session.store.getState();
       return activeTab === undefined ? undefined : tabs[activeTab];
@@ -69,8 +78,14 @@ export function createShellContext(sources: ShellContextSources): ShellContext {
     get tabs() {
       return session.store.getState().tabs;
     },
+    get recentTabs() {
+      return session.store.getState().recent ?? [];
+    },
     openTab: session.openTab,
     closeTab: session.closeTab,
+    watchTabs: session.watchTabs,
+    setTerminalTitle: sources.setTerminalTitle,
+    alertUser: sources.alertUser,
     editFile: sources.editFile,
     runInteractive: sources.runInteractive,
     ensureConfigFile: sources.ensureConfigFile,

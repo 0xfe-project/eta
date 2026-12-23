@@ -144,7 +144,7 @@ describe("answering a question", () => {
     expect(screen).toContain("Line 1");
     expect(screen).toContain("Line 12");
     expect(screen).not.toContain("Line 13");
-    expect(screen).toContain("… (press alt+o for the whole conversation)");
+    expect(screen).toContain("… (Alt+O whole conversation)");
     const raw = r.lastFrame().split("\n");
     const first = raw.find((line) => line.includes("Line 1"))!;
     const second = raw.find((line) => line.includes("Line 2"))!;
@@ -259,7 +259,7 @@ describe("going to the item's conversation", () => {
       choices: ["red", "blue"],
     });
     const r = await openFirstItem(w, "Ben · Ben room");
-    expect(plain(r)).toContain("alt+o");
+    expect(plain(r)).toContain("Alt+O");
     await r.press(PENDING_KEYS.openConversation);
     await screenShows(r, () => tabBar(r).includes("1:Ben room"));
     await screenShows(r, (s) => !s.includes(PANEL) && !s.includes("Decline"));
@@ -345,6 +345,7 @@ describe("a task in review", () => {
     );
     w.wire.holdingTargets.add(`tasks.${task.id}`);
     const r = await openFirstItem(w, "#1 Ship it · in review");
+    await realDelay(200);
     expect(plain(r)).toContain("Loading…");
     expect(plain(r)).not.toContain("Make the release");
     expect(w.wire.subscribed.get(`tasks.${task.id}`)).toBe(1);
@@ -436,9 +437,9 @@ describe("the conversation key as the settings bind it", () => {
     const footer = plain(r)
       .split("\n")
       .find((line) => line.includes("Esc"))!;
-    expect(footer).toContain("alt+g conversation");
-    expect(plain(r)).toContain("… (press alt+g for the whole conversation)");
-    expect(plain(r)).not.toContain("alt+o");
+    expect(footer).toContain("Alt+G conversation");
+    expect(plain(r)).toContain("… (Alt+G whole conversation)");
+    expect(plain(r)).not.toContain("Alt+O");
     await r.press("\u001Bg");
     await screenShows(r, () => tabBar(r).includes("1:Ben room"));
   });
@@ -591,7 +592,13 @@ describe("an answer the host settles otherwise", () => {
 
   // The host expires a question it can no longer deliver to (the run gave up first), which a
   // test cannot bring about on purpose; the wire here answers as the host does then.
-  async function answerWith(status: InteractionView["status"]) {
+  async function answerWith(
+    status: InteractionView["status"],
+    {
+      asked = question(),
+      answered = false,
+    }: { asked?: InteractionView; answered?: boolean } = {},
+  ) {
     const target = (list: unknown) => ({
       sections: { list },
       revisions: {},
@@ -600,7 +607,7 @@ describe("an answer the host settles otherwise", () => {
     const base = fakeWire({
       ops: ["inbox.answer"],
       targets: {
-        inbox: target([question()]),
+        inbox: target([asked]),
         agents: target([{ id: "a1", name: "Ada" }]),
         conversations: target([]),
         tasks: target([]),
@@ -610,8 +617,8 @@ describe("an answer the host settles otherwise", () => {
       ...base,
       call: async <T>() =>
         ({
-          interaction: { ...question(), status },
-          answered: false,
+          interaction: { ...asked, status },
+          answered,
         }) as T,
     };
     const r = afterReading(
@@ -619,10 +626,24 @@ describe("an answer the host settles otherwise", () => {
     );
     await r.press(KEYS.left);
     await r.press(KEYS.enter);
-    await screenShows(r, "Still there?");
+    await screenShows(r, asked.prompt);
     await r.press(KEYS.enter);
     return r;
   }
+
+  it("says an approval was approved, naming what", async () => {
+    const r = await answerWith("answered", {
+      asked: {
+        ...question(),
+        questionId: "approval:call-1",
+        prompt: "Approve running edit?",
+        options: ["allow", "deny"],
+      },
+      answered: true,
+    });
+    await screenShows(r, () => tabBar(r).includes("Approved: edit"));
+    r.unmount();
+  });
 
   it("says the question expired when the host expired it", async () => {
     const r = await answerWith("expired");
@@ -751,7 +772,7 @@ describe("where a failure is told", () => {
   /** The status line: the line over the tab bar. */
   const statusLines = (r: RenderedApp) =>
     r.stdout.frames.map(
-      (frame) => stripVTControlCharacters(frame).split("\n").at(-2) ?? "",
+      (frame) => stripVTControlCharacters(frame).split("\n").at(-1) ?? "",
     );
 
   it("is only in the item while it is open, not in the status line", async () => {

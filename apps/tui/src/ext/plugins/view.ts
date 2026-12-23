@@ -7,6 +7,7 @@ import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
 import { callErrorText } from "../kit/errors";
 import { createHostCall } from "../kit/host-call";
+import { reading } from "../kit/reading";
 import { screenLayer } from "../kit/screens";
 import { agentsSource, targetSource } from "../kit/wire-sources";
 import { pluginsMessages } from "./messages";
@@ -28,6 +29,12 @@ export function pluginsView(ctx: ShellContext, handle: LayerHandle): LayerView {
   const source = targetSource(wire, "plugins");
   const agents = agentsSource(wire);
   const plugins = () => source.get()?.sections.list as PluginView[] | undefined;
+  const agentsWaiting = reading(ctx, ["agents"], () =>
+    agents.get() === undefined ? t("loading") : undefined,
+  );
+  const pluginsWaiting = reading(ctx, ["plugins"], () =>
+    plugins() === undefined ? t("loading") : undefined,
+  );
 
   function detailScreen(name: string): Screen {
     const plugin = () => plugins()?.find((entry) => entry.name === name);
@@ -97,7 +104,7 @@ export function pluginsView(ctx: ShellContext, handle: LayerHandle): LayerView {
           disabled: found === undefined || (needsConfig() && !hasOn(agent)),
         }));
       },
-      empty: () => (agents.get() === undefined ? t("loading") : t("noAgents")),
+      empty: () => agentsWaiting() ?? t("noAgents"),
       onPick: () => {},
       check: {
         checked: () =>
@@ -172,7 +179,7 @@ export function pluginsView(ctx: ShellContext, handle: LayerHandle): LayerView {
                 : t("rowProblem", { ...facts, problem: plugin.problem }),
           };
         }),
-      empty: () => (plugins() === undefined ? t("loading") : t("empty")),
+      empty: () => pluginsWaiting() ?? t("empty"),
       onPick: (name) => screens.show(detailScreen(name)),
     });
     return {

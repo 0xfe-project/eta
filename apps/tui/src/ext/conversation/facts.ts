@@ -12,7 +12,7 @@ import type { TabStatus } from "../../extensions/types";
 import type { FeedState } from "./feed/store";
 import { agentsOf } from "../../extensions/eager-lists";
 import { withoutCaptainConversation } from "../kit/captain";
-import { RUNNING_STATUSES } from "./model/timeline";
+import { runningReplies } from "./model/timeline";
 
 /** A member as mentions and the composer's `@` menu know it. */
 export interface NamedMember {
@@ -40,18 +40,23 @@ export function namedMembers(
   }));
 }
 
+export function messageArrived(
+  { rows, held }: Pick<FeedState, "rows" | "held">,
+  clientId: string,
+): boolean {
+  return [...rows, ...held].some(
+    (row) =>
+      row.id === clientId ||
+      (Array.isArray(row.data.mergedIds) &&
+        row.data.mergedIds.includes(clientId)),
+  );
+}
+
 /** The names of the agents whose reply is running now, each once, in row order. */
 export function replyingNames(
   state: Pick<FeedState, "rows" | "agents">,
 ): string[] {
-  const ids = state.rows
-    .filter(
-      (row: MessageView) =>
-        row.author === "agent" &&
-        row.agentId !== null &&
-        RUNNING_STATUSES.has(row.status),
-    )
-    .map((row) => row.agentId!);
+  const ids = runningReplies(state.rows).map((row) => row.agentId);
   return [...new Set(ids)].map((id) => agentName(state, id));
 }
 

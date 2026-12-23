@@ -27,6 +27,10 @@ export interface ViewScreen {
   raw: () => readonly string[];
   cursor: () => { row: number; col: number } | undefined;
   press: (data: string) => Promise<void>;
+  /** Bytes from the terminal, without drawing or waiting. */
+  input: (data: string) => void;
+  /** How many times the screen has drawn something new. */
+  frames: () => number;
   /** A wheel step at a cell, zero-based; negative steps go up. */
   wheel: (steps: number, at?: { x: number; y: number }) => Promise<void>;
   resize: (columns: number, rows: number) => void;
@@ -39,6 +43,7 @@ afterEach(() => {
   for (const stop of stops.splice(0)) stop();
 });
 
+const GLIDE_SETTLES_MS = 200;
 const PAGE_KEYS = new Set(["\u001B[5~", "\u001B[6~"]);
 
 class Holder extends VStack implements View {
@@ -72,6 +77,7 @@ export function viewScreen(
     rows?: number;
     locale?: Locale;
     config?: TuiConfig;
+    flashed?: (text: string) => void;
   } = {},
 ): ViewScreen {
   const settings = {
@@ -91,7 +97,8 @@ export function viewScreen(
       return true;
     },
     selection: (selected) => shown?.copyText?.(selected) ?? selected,
-    copied: () => shown?.copiedNotice?.() ?? "Copied!",
+    flashed: (failure) =>
+      options.flashed?.(failure ?? shown?.copiedNotice?.() ?? "Copied!"),
   };
   screen.setLayoutRoot(new VStack());
   screen.take();
@@ -119,6 +126,8 @@ export function viewScreen(
     text: () => lines().join("\n"),
     raw,
     cursor: () => screen.cursorCell,
+    input: (data) => terminal.input(data),
+    frames: () => screen.frames.length,
     press: async (data) => {
       terminal.input(data);
       if (data === "\u001B") await realDelay(30);
@@ -130,6 +139,7 @@ export function viewScreen(
         terminal.input(`\u001B[<${button};${at.x + 1};${at.y + 1}M`);
         await realDelay(2);
       }
+      await realDelay(GLIDE_SETTLES_MS);
       draw();
     },
     resize: (columns, rows) => {

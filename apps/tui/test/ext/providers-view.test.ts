@@ -83,7 +83,7 @@ async function onDeviceLogin(): Promise<LayerHarness> {
 
 describe("/providers view", () => {
   it.each([
-    ["en", "This host is not running the model gateway", "Esc to close"],
+    ["en", "This host is not running the model gateway", "Esc close"],
     ["zh", "这台 host 没有在跑模型网关", "Esc 关闭"],
   ] as const)("says there is no gateway, in %s", async (locale, text, foot) => {
     const h = layerHarness({
@@ -107,8 +107,8 @@ describe("/providers view", () => {
       ["llm.setEnabled", { id: "a1", enabled: false }],
     ]);
     expect(h.text()).toContain("Working…");
-    expect(h.text()).toContain("↑↓ to move · Esc to go back");
-    expect(h.text()).not.toContain("Enter to choose");
+    expect(h.text()).toContain("↑↓ move · Esc back");
+    expect(h.text()).not.toContain("Enter choose");
     await h.calls[0]!.fail(refused("the gateway said no"));
     expect(h.text()).toContain("the gateway said no");
     expect(h.text()).not.toContain("Working…");
@@ -156,8 +156,8 @@ describe("/providers view", () => {
     expect(h.calls.map((c) => [c.op, c.args])).toEqual([
       ["llm.remove", { id: "a2" }],
     ]);
-    expect(h.text()).not.toContain("Enter to remove");
-    expect(h.text()).toContain("Esc to go back");
+    expect(h.text()).not.toContain("Enter remove");
+    expect(h.text()).toContain("Esc back");
     await h.calls[0]!.answer();
     expect(h.notes).toEqual(["Removed two"]);
     expect(h.text()).toContain("Connect Codex");
@@ -240,8 +240,8 @@ describe("/providers view", () => {
     await h.press(KEYS.paste("sk-very-secret-123"), KEYS.enter);
     await h.calls[0]!.answer({ login: { id: "l1" } });
     expect(h.text()).toContain("Checking the key…");
-    expect(h.text()).toContain("Esc to go back");
-    expect(h.text()).not.toContain("Enter to check");
+    expect(h.text()).toContain("Esc back");
+    expect(h.text()).not.toContain("Enter check");
     await h.press(KEYS.escape);
     expect(h.text()).toContain("Connect Codex");
     return h;
@@ -297,7 +297,7 @@ describe("/providers view", () => {
     const h = await onDeviceLogin();
     await h.calls[0]!.fail(refused("no codes today"));
     expect(h.text()).toContain("no codes today");
-    expect(h.text()).toContain("Enter to try again");
+    expect(h.text()).toContain("Enter retry");
     await h.press(KEYS.enter);
     expect(h.calls.map((c) => c.op)).toEqual([
       "llm.loginStart",

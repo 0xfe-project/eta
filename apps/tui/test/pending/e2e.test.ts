@@ -23,6 +23,7 @@ import { baseUrl, childEnv, closedPort, testHost } from "../support/host";
 import { tempDir, until } from "../support/temp";
 import { loaded, testConfig } from "../ui-support/config";
 import { afterReading } from "../ui-support/frame";
+import { noDrafts } from "../ui-support/no-drafts";
 import {
   flush,
   KEYS,
@@ -106,6 +107,7 @@ it("answers a question from another conversation without leaving the one in fron
     {
       controller,
       registry: createRegistry(extensions),
+      drafts: noDrafts,
       paths,
       initialConfig: loaded(config),
       initialState: { tabs: [], activeTab: undefined },

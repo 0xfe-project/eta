@@ -7,6 +7,7 @@ import type { PersonaCardSummary } from "./first-run";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { Lines } from "../../ui/components/lines";
 import { List } from "../../ui/components/list";
+import { quietAtFirst } from "../../ui/components/loading";
 import { keepTogether } from "../../ui/text-width";
 import { callErrorText } from "../kit/errors";
 import { cardsWithAgents, readAgentsNow } from "./first-run";
@@ -146,7 +147,10 @@ export function agentsScreen(
           });
     return `${text}\n `;
   });
-  const reading = new Lines(() => ctx.styles.muted(t("loading")));
+  const waiting = quietAtFirst(ctx);
+  const reading = new Lines(() =>
+    ctx.styles.muted(waiting(t("loading")) ?? ""),
+  );
 
   return {
     leave: () => {

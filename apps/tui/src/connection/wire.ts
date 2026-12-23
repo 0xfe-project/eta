@@ -11,11 +11,13 @@ import {
   fromWebSocket,
   initialWireState,
   Wire as SharedWire,
+  WireError,
+  wireErrorOf,
 } from "@eta/client-contracts/wire";
 import { createStore } from "zustand/vanilla";
 import { cleanFrame } from "./clean";
 
-export { WireError } from "@eta/client-contracts/wire";
+export { WireError, wireErrorOf };
 export type { WireObserver } from "@eta/client-contracts/wire";
 
 /** The part of a WebSocket the client uses; tests supply their own. */
@@ -43,6 +45,13 @@ function bunSocket(url: string, token: string | undefined): WireSocket {
       });
 }
 
+const unsent = new WeakSet<WireError>();
+
+export function neverSent(error: unknown): boolean {
+  const failure = wireErrorOf(error);
+  return failure !== undefined && unsent.has(failure);
+}
+
 /** One host's `/ws`, kept open across drops until `close`. Call `connect` once to begin. */
 export class Wire extends SharedWire<StoreApi<WireState>> {
   constructor({
@@ -52,15 +61,42 @@ export class Wire extends SharedWire<StoreApi<WireState>> {
     maxRetryMs = 5_000,
     ...rest
   }: WireOptions) {
+    const sent = { frames: 0 };
     super({
       ...rest,
       maxRetryMs,
       store: createStore<WireState>(initialWireState),
-      open: (events) =>
-        fromWebSocket(createSocket(url, token), {
+      open: (events) => {
+        const socket = fromWebSocket(createSocket(url, token), {
           ...events,
           message: (text) => events.message(cleanFrame(text)),
-        }),
+        });
+        return {
+          close: () => socket.close(),
+          send: (text) => {
+            socket.send(text);
+            sent.frames += 1;
+          },
+        };
+      },
+    });
+    this.sent = sent;
+  }
+
+  private readonly sent: { frames: number };
+
+  override call<T = unknown>(
+    target: string,
+    action: string,
+    args?: unknown,
+    options?: { timeoutMs?: number },
+  ): Promise<T> {
+    const before = this.sent.frames;
+    const reply = super.call<T>(target, action, args, options);
+    if (this.sent.frames !== before) return reply;
+    return reply.catch((error: unknown) => {
+      if (error instanceof WireError) unsent.add(error);
+      throw error;
     });
   }
 

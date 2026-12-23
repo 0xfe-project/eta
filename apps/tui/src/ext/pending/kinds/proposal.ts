@@ -14,6 +14,11 @@ const TITLES: Readonly<Record<string, PendingMessageKey>> = {
 const operations = (state: Targets) =>
   sectionOf<CaptainOperationView>(state, "captain", "operations");
 
+const originOf = ({ payload }: CaptainOperationView) =>
+  typeof payload.originConversationId === "string"
+    ? payload.originConversationId
+    : undefined;
+
 const isWaiting = (operation: CaptainOperationView) =>
   operation.requiresApproval && operation.status === "pending";
 
@@ -82,11 +87,16 @@ function details(operation: CaptainOperationView, env: ItemEnv): Block {
 
 export const proposalKind: ItemKind = {
   id: "proposal",
+  source: "captain",
   targets: ["captain", "agents", "conversations"],
   waiting: (state) =>
     operations(state)
       .filter(isWaiting)
-      .map((one) => ({ id: one.id, since: one.createdAt })),
+      .map((one) => ({
+        id: one.id,
+        since: one.createdAt,
+        conversationId: originOf(one),
+      })),
   line: (id, state, t) => {
     const operation = operations(state).find((one) => one.id === id);
     return operation && title(operation, t);
@@ -98,33 +108,41 @@ export const proposalKind: ItemKind = {
       lastSeen = current() ?? lastSeen;
       return lastSeen;
     };
-    const decide = (decision: "approve" | "reject") =>
+    const decide = (decision: "approve" | "reject") => {
+      const known = operation();
+      const done = (result: unknown) =>
+        (result as { operation?: CaptainOperationView } | undefined)?.operation;
       env.send(
         "captain.decideOperation",
         { operationId: id, decision },
         {
           leaves: true,
+          receipt: (result) =>
+            known === undefined || done(result)?.status === "failed"
+              ? undefined
+              : env.t(
+                  decision === "approve"
+                    ? "receiptConfirmed"
+                    : "receiptDiscarded",
+                  { name: title(known, env.t).name },
+                ),
           onLanded: (result) => {
-            const done = (
-              result as { operation?: CaptainOperationView } | undefined
-            )?.operation;
-            if (done?.status === "failed")
+            const operationDone = done(result);
+            if (operationDone?.status === "failed")
               env.notify(
-                env.t("proposalFailed", { error: done.error ?? "" }),
+                env.t("proposalFailed", { error: operationDone.error ?? "" }),
                 "error",
               );
           },
         },
       );
+    };
     const card = decisionCard(env, {
       ops: ["captain.decideOperation"],
       facts: () => {
         const known = operation();
         if (known === undefined) return undefined;
-        const origin =
-          typeof known.payload.originConversationId === "string"
-            ? known.payload.originConversationId
-            : undefined;
+        const origin = originOf(known);
         return {
           title: title(known, env.t),
           conversationId: origin,

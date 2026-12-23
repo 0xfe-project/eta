@@ -97,6 +97,7 @@ export async function paletteWorld(
     answer?: (op: string, args: Record<string, unknown>) => unknown;
     size?: { columns: number; rows: number };
     tabs?: string[];
+    recent?: string[];
   } = {},
 ) {
   const conversations = options.conversations ?? [
@@ -147,7 +148,18 @@ export async function paletteWorld(
     await renderApp({
       patch: { wire },
       ops: [],
-      state: { tabs, activeTab: tabs.length > 0 ? 0 : undefined },
+      state: {
+        tabs,
+        activeTab: tabs.length > 0 ? 0 : undefined,
+        ...(options.recent === undefined
+          ? {}
+          : {
+              recent: options.recent.map((id) => ({
+                kind: "conversation",
+                id,
+              })),
+            }),
+      },
       columns: options.size?.columns ?? 80,
       rows: options.size?.rows ?? 24,
     }),

@@ -74,6 +74,37 @@ describe("/retry", () => {
     expect(calls(p, "conversations.send")).toMatchObject([{ text: "ask 1" }]);
   });
 
+  it.each([
+    [
+      "the user's message before the reply, not a later one",
+      [prompt(1), failed(2, { replyToId: null }), prompt(3)],
+      "ask 1",
+    ],
+    [
+      "the message that started the thread of a reply another agent called for",
+      [
+        prompt(1),
+        prompt(2),
+        failed(3, { replyToId: "m9", rootMessageId: "m1" }),
+      ],
+      "ask 1",
+    ],
+  ])("sends %s", async (_name, messages, text) => {
+    const p = await pane({ agents, messages });
+    await command(p, "/retry");
+    expect(calls(p, "conversations.send")).toMatchObject([{ text }]);
+  });
+
+  it("sends nothing for a prompt that was only files", async () => {
+    const p = await pane({
+      agents,
+      messages: [prompt(1, { text: "" }), failed(2)],
+    });
+    await command(p, "/retry");
+    expect(calls(p, "conversations.send")).toEqual([]);
+    expect(p.notices).toHaveLength(1);
+  });
+
   it("says when there is nothing to retry", async () => {
     const p = await pane({ messages: [prompt(1), reply(2, "a1")] });
     await command(p, "/retry");

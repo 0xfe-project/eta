@@ -14,6 +14,7 @@ import { Spinner } from "../../ui/components/spinner";
 import { decisionGuard } from "../../ui/decision-guard";
 import { shellMessages } from "../../ui/shell/messages";
 import { callErrorText } from "../kit/errors";
+import { reading } from "../kit/reading";
 import { targetSource } from "../kit/wire-sources";
 import { artifactMessages } from "./messages";
 import { relativeTime } from "./relative-time";
@@ -107,12 +108,13 @@ export function artifactsView(
     onPick: open,
   });
 
-  const loading = new Spinner(ctx, () =>
+  const waiting = reading(ctx, ["artifacts"], () =>
     (opened === undefined && listed === undefined) ||
     opened?.state.kind === "loading"
       ? t("loading")
       : undefined,
   );
+  const loading = new Spinner(ctx, waiting);
 
   const detail = new Lines(() => {
     if (opened === undefined) return [];

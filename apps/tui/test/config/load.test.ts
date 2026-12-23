@@ -563,6 +563,20 @@ describe("parseConfig: layout and tool output", () => {
     });
   });
 
+  it("takes off, bell or desktop for notify and is off unless said", () => {
+    expect(defaults().notify).toBe("off");
+    for (const notify of ["off", "bell", "desktop"] as const)
+      expect(parse({ notify }).config.notify).toBe(notify);
+    expect(parse({ notify: "sound" })).toEqual({
+      config: defaults(),
+      problems: [problem("notify", "invalid-value", '"sound"')],
+    });
+    expect(parse({ notify: true })).toEqual({
+      config: defaults(),
+      problems: [problem("notify", "wrong-type", "true")],
+    });
+  });
+
   it("reports sections that are not objects and keys they do not have", () => {
     expect(parse({ transcript: "collapsed", mouse: 1 })).toEqual({
       config: defaults(),

@@ -1,4 +1,4 @@
-import type { Theme } from "../../../config/types";
+import type { Locale, Theme } from "../../../config/types";
 import type { Translate } from "../../../i18n/messages";
 import type { Styles } from "../../../ui/styles";
 import type { RenderOptions } from "../contract";
@@ -14,6 +14,7 @@ export interface DrawContext {
   expanded: boolean;
   theme: Theme;
   styles: Styles;
+  locale: Locale;
   t: Translate<RenderMessageKey>;
 }
 
@@ -41,6 +42,7 @@ export function contextFor(options: RenderOptions): DrawContext {
     expanded: options.expanded,
     theme: options.theme,
     styles: stylesFor(options.theme),
+    locale: options.locale,
     t: translatorFor(renderMessages, options.locale),
   };
 }

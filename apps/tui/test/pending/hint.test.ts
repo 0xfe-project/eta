@@ -13,7 +13,7 @@ import { screenShows, twoRooms } from "./world";
  */
 function waitingLine(r: { lastFrame: () => string }): string {
   for (const line of plain(r).split("\n")) {
-    const start = line.search(/Waiting for your answer|等你回答/);
+    const start = line.search(/Waiting for you\b|等你回答/);
     if (start !== -1) return line.slice(start).replace(/│\s*$/, "").trim();
   }
   return "";
@@ -24,10 +24,9 @@ describe("the waiting line in a conversation", () => {
     const w = await twoRooms();
     await w.askIn("Ben", w.ben.group.id, "Which colour?");
     const r = await w.showConversations([w.ben.group.id]);
-    await screenShows(r, "Waiting for your answer: Which colour?");
-    expect(waitingLine(r)).toBe(
-      "Waiting for your answer: Which colour? (ctrl+r to answer)",
-    );
+    await screenShows(r, "Waiting for you");
+    expect(plain(r)).toContain("Which colour?");
+    expect(waitingLine(r)).toBe("Waiting for you (Ctrl+R answer)");
   });
 
   it("has no key part when the key is unbound", async () => {
@@ -39,7 +38,8 @@ describe("the waiting line in a conversation", () => {
         keybindings: { ...base.keybindings, "review.open": [] },
       }),
     });
-    await screenShows(r, "Waiting for your answer: Which colour?");
-    expect(waitingLine(r)).toBe("Waiting for your answer: Which colour?");
+    await screenShows(r, "Waiting for you");
+    expect(plain(r)).toContain("Which colour?");
+    expect(waitingLine(r)).toBe("Waiting for you");
   });
 });

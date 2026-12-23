@@ -45,7 +45,7 @@ describe("/approvals", () => {
     await r.waitFor("None: every tool runs without asking.");
     expect(r.screen()).toContain("Applies to every conversation");
     expect(r.screen()).toContain("a add");
-    expect(r.screen()).toContain("d delete");
+    expect(r.screen()).not.toContain("d delete");
     expect(r.screen()).toContain("Esc close");
   });
 

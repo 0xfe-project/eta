@@ -3,7 +3,7 @@ import { defineMessages } from "../../i18n/messages";
 export const editHostConfigMessages = defineMessages({
   en: {
     pickTitle: "Edit which of the host's files?",
-    pickFooter: "↑↓ or a digit to choose · Enter to open · Esc to close",
+    pickFooter: "↑↓/1-9 choose · Enter open · Esc close",
     configHint: "The host's model providers",
     mcpHint: "The MCP servers every session on the host gets",
     unknownFile: "Unknown file {name}: choose config.json or mcp.json",

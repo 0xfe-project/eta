@@ -74,28 +74,18 @@ describe("parseKeyBinding", () => {
 });
 
 describe("formatKeyBinding", () => {
-  it("writes modifiers as ctrl, alt, shift, in lower case", () => {
-    expect(
-      formatKeyBinding(key("left", { shift: true, alt: true, ctrl: true })),
-    ).toBe("ctrl+alt+shift+left");
-    expect(formatKeyBinding(key("left", { ctrl: true, alt: true }))).toBe(
-      "ctrl+alt+left",
-    );
-    expect(formatKeyBinding(key("r", { shift: true }))).toBe("shift+r");
-    expect(formatKeyBinding(key("escape"))).toBe("escape");
-  });
-
-  it("reads back to the same binding", () => {
-    const keys = [...NAMED_KEYS, "a", "1", "/", "+", "é"];
-    for (const name of keys) {
-      for (let mask = 0; mask < 8; mask += 1) {
-        const binding = key(name, {
-          ctrl: (mask & 1) !== 0,
-          alt: (mask & 2) !== 0,
-          shift: (mask & 4) !== 0,
-        });
-        expect(parseKeyBinding(formatKeyBinding(binding))).toEqual(binding);
-      }
-    }
+  it.each([
+    [key("left", { shift: true, alt: true, ctrl: true }), "Ctrl+Alt+Shift+←"],
+    [key("p", { ctrl: true }), "Ctrl+P"],
+    [key("o", { alt: true }), "Alt+O"],
+    [key("tab", { shift: true }), "Shift+Tab"],
+    [key("escape"), "Esc"],
+    [key("tab"), "Tab"],
+    [key("pageup"), "PgUp"],
+    [key("pagedown", { ctrl: true }), "Ctrl+PgDn"],
+    [key("y"), "y"],
+    [key("←"), "←"],
+  ])("names %o as a key cap: %s", (binding, shown) => {
+    expect(formatKeyBinding(binding)).toBe(shown);
   });
 });

@@ -1,5 +1,6 @@
 // The host's timeline rows, merged.
 import type { MessageStatus, MessageView } from "@eta/client-contracts";
+import { createMemory } from "./remember";
 
 // A conversation's timeline, as rows the page has seen: the newest window the host publishes,
 // older pages fetched on demand, and what our own `send` and `stop` calls answered with. A row
@@ -12,6 +13,22 @@ export const RUNNING_STATUSES: ReadonlySet<MessageStatus> = new Set([
   "waiting_for_input",
   "stopping",
 ]);
+
+const runningOfRows = createMemory<
+  readonly MessageView[],
+  readonly (MessageView & { agentId: string })[]
+>();
+
+export function runningReplies(rows: readonly MessageView[]) {
+  return runningOfRows(rows, [], () =>
+    rows.filter(
+      (row): row is MessageView & { agentId: string } =>
+        row.author === "agent" &&
+        row.agentId !== null &&
+        RUNNING_STATUSES.has(row.status),
+    ),
+  );
+}
 
 /**
  * `known` with `incoming` folded in: a row we already hold at the same or a later revision stays

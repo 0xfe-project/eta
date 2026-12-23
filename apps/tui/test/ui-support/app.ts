@@ -2,6 +2,7 @@
  * Renders the whole interface against test doubles: a hand-driven controller, a fake wire,
  * in-memory settings and state, and a process runner that records what it was asked to start.
  */
+import type { DraftStore } from "../../src/config/drafts";
 import type {
   ConfigProblem,
   LoadedConfig,
@@ -22,6 +23,7 @@ import { createRegistry } from "../../src/extensions/registry";
 import { loaded, testConfig } from "./config";
 import { FakeController } from "./fake-controller";
 import { fakeWire } from "./fake-wire";
+import { noDrafts } from "./no-drafts";
 import { flush, renderRoot } from "./render";
 
 export const TEST_PATHS = {
@@ -55,6 +57,7 @@ export interface AppOptions {
   runProcess?: (launch: ProcessLaunch) => Promise<number | null>;
   which?: (command: string) => string | null;
   tuiVersion?: string;
+  drafts?: DraftStore;
 }
 
 export interface RenderedApp extends RenderedRoot {
@@ -88,6 +91,7 @@ export function appDoubles(options: AppOptions = {}) {
       ...(options.extensions ?? []),
     ]),
     paths: TEST_PATHS,
+    drafts: options.drafts ?? noDrafts,
     initialConfig: loaded(config, options.problems),
     initialState: options.state ?? { tabs: [], activeTab: undefined },
     env: options.env ?? {},

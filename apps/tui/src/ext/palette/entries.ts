@@ -54,6 +54,7 @@ export interface Entries {
   items: ListItem[];
   targets: Map<string, Target>;
   status: string | undefined;
+  start?: string | undefined;
 }
 
 const RECENT_SHOWN = 10;
@@ -122,6 +123,25 @@ function byRecency(
     one.id === front ? recent.length + 1 : (used.get(one.id) ?? recent.length);
   return [...conversations].sort(
     (a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt,
+  );
+}
+
+const NOT_DIRECT = 3;
+
+function directness(name: string, query: string): number {
+  const lower = name.toLowerCase();
+  const wanted = query.trim().toLowerCase();
+  if (lower === wanted) return 0;
+  if (lower.startsWith(wanted)) return 1;
+  return lower.includes(wanted) ? 2 : NOT_DIRECT;
+}
+
+function byDirectness(
+  matched: readonly ConversationSummary[],
+  query: string,
+): ConversationSummary[] {
+  return [...matched].sort(
+    (a, b) => directness(a.name, query) - directness(b.name, query),
   );
 }
 
@@ -206,7 +226,13 @@ export function paletteEntries(input: EntriesInput): Entries {
       ? sorted.filter((one) => !one.archived).slice(0, RECENT_SHOWN)
       : commandsOnly
         ? []
-        : matching(sorted, query, (one) => one.name).slice(0, MATCHES_SHOWN);
+        : byDirectness(
+            matching(sorted, query, (one) => one.name),
+            query,
+          ).slice(0, MATCHES_SHOWN);
+  const named =
+    query !== "" &&
+    conversations.some((one) => directness(one.name, query) < NOT_DIRECT);
   const groups: [string, Row[]][] = [
     [
       t("pending"),
@@ -243,6 +269,10 @@ export function paletteEntries(input: EntriesInput): Entries {
       }),
     ],
   ];
+  if (named) {
+    const [waiting, found, ...rest] = groups;
+    groups.splice(0, groups.length, found!, waiting!, ...rest);
+  }
   const targets = new Map<string, Target>();
   const items: ListItem[] = [];
   for (const [heading, rows] of groups) {
@@ -253,5 +283,11 @@ export function paletteEntries(input: EntriesInput): Entries {
       targets.set(item.key, target);
     }
   }
-  return { items, targets, status: searchStatus(search, t) };
+  const latest = query === "" ? conversations[0] : undefined;
+  return {
+    items,
+    targets,
+    start: latest && `conversation:${latest.id}`,
+    status: searchStatus(search, t),
+  };
 }

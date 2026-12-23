@@ -161,8 +161,9 @@ describe("a finished reply", () => {
         key: `${done.id}:steps`,
         steps: [all[0], all[1]],
         replying: false,
+        keepsSentence: false,
       },
-      all[2],
+      { ...all[2], tight: true },
     ]);
     expect(all.map((item) => item.kind)).toEqual(["thinking", "tool", "text"]);
   });
@@ -223,7 +224,12 @@ describe("a finished reply", () => {
     const all = unfoldedOf({ rows: [done] });
     const out = items({ rows: [done], stepsOpen: OPEN });
     expect(out[0]).toMatchObject({ kind: "steps", key: `${done.id}:steps` });
-    expect(out.slice(1)).toEqual(all);
+    expect(out.slice(1)).toEqual([
+      { ...all[0], tight: true },
+      all[1],
+      all[2],
+      all[3],
+    ]);
   });
 });
 
@@ -341,8 +347,9 @@ describe("a running reply", () => {
         key: `${target.id}:steps`,
         steps: all.slice(0, 4),
         replying: true,
+        keepsSentence: false,
       },
-      all[4],
+      { ...all[4], tight: true },
     ]);
   });
 

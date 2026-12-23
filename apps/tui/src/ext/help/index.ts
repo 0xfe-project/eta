@@ -1,7 +1,7 @@
 import type { Extension, SlashCommand } from "../../extensions/types";
 import { translatorFor } from "../../i18n/messages";
 import { helpMessages } from "./messages";
-import { commandDetailView, commandListView } from "./views";
+import { commandDetailView, commandListView, keyListView } from "./views";
 
 const help: SlashCommand = {
   name: "help",
@@ -52,6 +52,10 @@ const extension: Extension = {
   id: "help",
   messages: helpMessages,
   commands: [help],
+  activate: (ctx) =>
+    ctx.bindAction("help.keys", () => {
+      ctx.openLayer((handle) => keyListView(ctx, handle));
+    }),
 };
 
 export default extension;

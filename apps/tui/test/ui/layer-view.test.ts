@@ -1,3 +1,4 @@
+import type { Part } from "../../src/ui/components/layer-view";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import { LayerView } from "../../src/ui/components/layer-view";
@@ -345,4 +346,57 @@ describe("a key that acts while the cursor is out of view", () => {
       expect(acted).toEqual([key]);
     },
   );
+});
+
+describe("what a part says it takes", () => {
+  const part = (takes: Part["takes"]): Part => ({
+    takes,
+    invalidate: () => {},
+    render: () => rowNames(30),
+  });
+
+  function layer(takes: Part["takes"]) {
+    const screen = viewScreen({ columns: 80, rows: 10 });
+    const got: string[] = [];
+    screen.show(
+      new LayerView(screen.look, {
+        title: () => "Title",
+        footer: () => "Esc to close",
+        body: () => [part(takes)],
+        onKey: (data) => got.push(data),
+      }),
+    );
+    return { screen, got };
+  }
+
+  const KEYS_PRESSED = [DOWN, UP, "j", "k"];
+
+  it.each([
+    { takes: "nothing", left: [] },
+    { takes: "rows", left: [DOWN, UP, "j", "k"] },
+    { takes: "text", left: ["j", "k"] },
+    { takes: "any", left: [DOWN, UP, "j", "k"] },
+  ] as const)(
+    "leaves to a layer of $takes the keys that are not for scrolling",
+    async ({ takes, left }) => {
+      const { screen, got } = layer(takes);
+      for (const key of KEYS_PRESSED) await screen.press(key);
+      expect(got).toEqual(left);
+    },
+  );
+
+  it.each(["nothing", "text"] as const)(
+    "scrolls a layer of %s with the arrows",
+    async (takes) => {
+      const { screen } = layer(takes);
+      await screen.press(DOWN);
+      expect(shownRows(screen)[0]).toBe("row001");
+    },
+  );
+
+  it("cannot be left unsaid", () => {
+    // @ts-expect-error a part that does not say which keys it takes
+    const unsaid: Part = { invalidate: () => {}, render: () => [] };
+    expect(unsaid.takes).toBeUndefined();
+  });
 });

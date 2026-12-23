@@ -62,6 +62,17 @@ describe("the input box", () => {
     expect(sent(p)).toMatchObject([{ text: "one\ntwo\nthree" }]);
   });
 
+  it("breaks the line on Ctrl+J as a plain terminal sends it", async () => {
+    const p = await pane({ messages: rows(1, 2) });
+    await typed(p, "one");
+    await p.press("\n");
+    await typed(p, "two");
+    expect(sent(p)).toEqual([]);
+    await p.press(KEYS.enter);
+    await p.settle();
+    expect(sent(p)).toMatchObject([{ text: "one\ntwo" }]);
+  });
+
   it("steers on Tab and stops on Esc only while a reply runs", async () => {
     const idle = await pane({ messages: rows(1, 2) });
     await typed(idle, "x");
@@ -189,7 +200,7 @@ describe("the input box", () => {
     fail(new WireError("server", "offline"));
     await p.settle();
     expect(p.text()).toContain("[paste #1 +12 lines]");
-    expect(p.notices).toContain("offline");
+    expect(p.notices).toContain("Not sent: offline");
     await p.press(KEYS.enter);
     await p.settle();
     expect(sent(p)).toHaveLength(2);
@@ -536,7 +547,7 @@ describe("pastes recalled from the history", () => {
     await typed(p, "x");
     await send(p);
     await send(p, 2);
-    await send(p, 3);
+    await send(p, 4);
     expect(sent(p).map((args) => args.text)).toEqual([
       `FIRST ${block("FIRST")}`,
       `SECOND ${block("SECOND")}`,
@@ -699,12 +710,22 @@ describe("the keys of the input box", () => {
 
   it("does not steer a command into a running reply", async () => {
     const p = await pane(replying);
-    await typed(p, "/etc/hosts is wrong");
+    await typed(p, "/clear it all");
     await p.press(KEYS.tab);
     await p.settle();
     expect(sent(p)).toEqual([]);
     expect(p.notices).toEqual([]);
-    expect(p.text()).toContain("/etc/hosts is wrong");
+    expect(p.text()).toContain("/clear it all");
+  });
+
+  it("steers a line that starts with a path", async () => {
+    const p = await pane(replying);
+    await typed(p, "/etc/hosts is wrong");
+    await p.press(KEYS.tab);
+    await p.settle();
+    expect(sent(p)).toMatchObject([
+      { text: "/etc/hosts is wrong", mode: "steer" },
+    ]);
   });
 
   it("shows which letters of a completion matched", async () => {

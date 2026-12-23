@@ -117,8 +117,8 @@ describe("/mcp view", () => {
     await h.calls[0]!.answer(PENDING);
     await h.press(KEYS.paste("https://back?code=1"), KEYS.enter);
     expect(h.text()).toContain("Sending…");
-    expect(h.text()).toContain("Esc to give up");
-    expect(h.text()).not.toContain("Enter to send");
+    expect(h.text()).toContain("Esc give up");
+    expect(h.text()).not.toContain("Enter send");
     await h.press(KEYS.escape);
     expect(h.text()).toContain("Declared in: ~/.eta/mcp.json");
     expect(h.text()).not.toContain("Connecting…");

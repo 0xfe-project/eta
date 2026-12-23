@@ -12,7 +12,7 @@ export const installServiceMessages = defineMessages({
     reply: "Replies: {count}",
     task: "Tasks: {count}",
     routine: "Routines: {count}",
-    confirm: "Enter to install · Esc to cancel",
+    confirm: "Enter install · Esc cancel",
   },
   zh: {
     alreadyResident: "已经连着常驻 host，不用安装。",
@@ -22,6 +22,6 @@ export const installServiceMessages = defineMessages({
     reply: "回复：{count}",
     task: "任务：{count}",
     routine: "定时任务：{count}",
-    confirm: "回车安装 · Esc 取消",
+    confirm: "Enter 安装 · Esc 取消",
   },
 });

@@ -6,6 +6,7 @@ import { createSession } from "../../src/ui/shell/session";
 import { testConfig } from "../ui-support/config";
 import { FakeController } from "../ui-support/fake-controller";
 import { fakeWire } from "../ui-support/fake-wire";
+import { noDrafts } from "../ui-support/no-drafts";
 import { realDelay } from "../ui-support/render";
 import { viewScreen } from "../ui-support/view";
 
@@ -77,6 +78,7 @@ export function stubShell(
   const ctx = createShellContext({
     controller,
     paths: { config: "/test/tui.json", state: "/test/tui-state.json" },
+    drafts: noDrafts,
     commands: [],
     pinnedTabs: [],
     session,
@@ -94,6 +96,8 @@ export function stubShell(
         session.notify(String(failure), "error"),
       );
     },
+    setTerminalTitle: () => {},
+    alertUser: () => {},
     quit: async () => {},
   });
   const showTop = () => {
@@ -115,7 +119,12 @@ export function stubShell(
       return handle;
     },
     layers: () => session.store.getState().layers.length,
-    notices: () => session.store.getState().notice,
+    notices: () => {
+      const failure = session.aboveInput.failureText(session.front());
+      return failure === undefined
+        ? session.store.getState().notice
+        : { text: failure, tone: "error" as const };
+    },
     tabs: () => session.store.getState().tabs,
     ops: () => calls.map((call) => call.op),
     update: (targets: Record<string, TargetState>) => {

@@ -9,6 +9,7 @@ import { Prompt } from "../../ui/components/prompt";
 import { Spinner } from "../../ui/components/spinner";
 import { decisionGuard } from "../../ui/decision-guard";
 import { createHostCall } from "../kit/host-call";
+import { reading } from "../kit/reading";
 import { targetSource } from "../kit/wire-sources";
 import { approvalsMessages } from "./messages";
 
@@ -30,9 +31,12 @@ export function approvalsView(
   );
   const saving = () => (call.busy ? t("saving") : undefined);
 
+  const waiting = reading(ctx, ["inbox"], () =>
+    tools === undefined ? t("loading") : undefined,
+  );
   const list = new List(ctx, {
     items: () => (tools ?? []).map((tool) => ({ key: tool, label: tool })),
-    empty: () => (tools === undefined ? t("loading") : t("empty")),
+    empty: () => waiting() ?? t("empty"),
     onPick: () => {},
   });
   const explain = new Lines(() => `${ctx.styles.muted(t("explain"))}\n `);

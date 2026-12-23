@@ -450,6 +450,8 @@ const newCommand: SlashCommand = {
   run: (ctx, argText) => {
     openNewConversation(ctx, argText === "" ? undefined : argText);
   },
+  startWith: (ctx, opening) =>
+    openNewConversation(ctx, undefined, { ...opening, files: [] }),
 };
 
 export const manageCommands: SlashCommand[] = [

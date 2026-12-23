@@ -146,21 +146,87 @@ describe("text", () => {
     expect(drawn.lines.join("|")).toContain(`${CYAN}print`);
   });
 
-  it("draws a table with borders, the header bold", () => {
+  it("draws a table as its header, one rule and its rows, with no outer frame", () => {
     const drawn = markdown(
       "| Name | Size |\n|---|---|\n| a.txt | 12 |\n| 中文名 | 3 |",
     );
-    expect(drawn.plain[0]).toMatch(/^┌─+┬─+┐$/);
-    expect(drawn.plain[1]).toMatch(/^│ Name +│ Size +│$/);
-    expect(drawn.plain[2]).toMatch(/^├─+┼─+┤$/);
-    expect(drawn.plain[3]).toMatch(/^│ a\.txt +│ 12 +│$/);
-    expect(drawn.plain[4]).toMatch(/^├─+┼─+┤$/);
-    expect(drawn.plain[5]).toMatch(/^│ 中文名 +│ 3 +│$/);
-    expect(drawn.plain[6]).toMatch(/^└─+┴─+┘$/);
-    // Every row of a table is as wide as its border.
-    const widths = new Set(drawn.plain.map((line) => visibleWidth(line)));
-    expect(widths.size).toBe(1);
-    expect(drawn.lines[1]).toContain(BOLD);
+    expect(drawn.plain).toEqual([
+      "Name   │ Size",
+      "───────┼─────",
+      "a.txt  │ 12",
+      "中文名 │ 3",
+    ]);
+    expect(drawn.lines[0]).toContain(`${BOLD}Name`);
+  });
+
+  it("rules off rows only beside a row whose cells wrap", () => {
+    const table = [
+      "| K | V |",
+      "|---|---|",
+      "| a | 1 |",
+      "| b | one two three four five six seven |",
+      "| c | 3 |",
+      "| d | 4 |",
+    ].join("\n");
+    expect(markdown(table, { width: 20 }).plain).toEqual([
+      "K │ V",
+      "──┼─────────────────",
+      "a │ 1",
+      "──┼─────────────────",
+      "b │ one two three",
+      "  │ four five six",
+      "  │ seven",
+      "──┼─────────────────",
+      "c │ 3",
+      "d │ 4",
+    ]);
+  });
+
+  it("aligns columns as the delimiter row says", () => {
+    const drawn = markdown(
+      "| left | mid | right |\n|:---|:---:|---:|\n| a | b | 1 |\n| `c` | dd | 22 |",
+    );
+    expect(drawn.plain).toEqual([
+      "left │ mid │ right",
+      "─────┼─────┼──────",
+      "a    │  b  │     1",
+      "c    │ dd  │    22",
+    ]);
+    expect(drawn.lines[3]).toContain(`${CYAN}c`);
+  });
+
+  it("keeps wide characters and links in cells under their columns", () => {
+    setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+    const drawn = markdown(
+      "| 文件 | 说明 |\n|---:|---|\n| [文档](https://example.com/d) | 中文 |\n| ab | x |",
+    );
+    expect(drawn.plain).toEqual([
+      "文件 │ 说明",
+      "─────┼─────",
+      "文档 │ 中文",
+      "  ab │ x",
+    ]);
+    expect(drawn.lines[2]).toContain(`${ESC}]8;;https://example.com/d`);
+  });
+
+  it("gives the width of the missing frame to the cells", () => {
+    // Two columns cost three columns of rules, not seven: both words fit 13 columns.
+    expect(
+      markdown("| aaaaa | bbbbb |\n|---|---|", { width: 13 }).plain,
+    ).toEqual(["aaaaa │ bbbbb", "──────┼──────"]);
+  });
+
+  it("keeps the table inside a quote, and the text after it apart", () => {
+    expect(
+      markdown("> | a | b |\n> |---|---|\n> | 1 | 2 |\n\nafter").plain,
+    ).toEqual(["│ a │ b", "│ ──┼──", "│ 1 │ 2", "", "after"]);
+  });
+
+  it("reads row by row when there is no room for a column each", () => {
+    expect(
+      markdown("| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |", { width: 8 })
+        .plain,
+    ).toEqual(["1", "  b: 2", "  c: 3", "────────"]);
   });
 
   it("wraps a table's cells to fit a narrow width", () => {

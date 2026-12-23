@@ -5,6 +5,14 @@ import {
   completionText,
   mentionItems,
 } from "../../src/ext/conversation/composer/completion";
+import { inputBox, settle, typingApp } from "../typing/world";
+import { plain } from "../ui-support/render";
+import { rows } from "./pane";
+
+const ALT_BACKSPACE = "\u001B\u007F";
+const CTRL_U = "\u0015";
+const CTRL_A = "\u0001";
+const UNDO = "\u001F";
 
 const members = [
   { id: "a1b2c3d4", name: "Alice" },
@@ -120,5 +128,37 @@ describe("the mention menu", () => {
     expect(completionText({ kind: "everyone", label: "所有人" })).toBe(
       "@所有人 ",
     );
+  });
+});
+
+describe("the completion menu follows the text", () => {
+  async function app() {
+    const r = await typingApp({ messages: rows(1, 2) });
+    const type = async (...keys: string[]) => {
+      for (const key of keys) await r.press(key);
+      await settle();
+    };
+    const menu = () => /❯ \/\w|\(1\/\d+\)/.test(plain(r));
+    return { ...r, type, menu };
+  }
+
+  it.each([
+    ["Alt+Backspace on a lone slash", ["/"], [ALT_BACKSPACE]],
+    ["deleting to the start of the line", ["/", "o", "p"], [CTRL_U]],
+    ["undoing what was typed", ["/"], [UNDO]],
+  ])("is gone after %s", async (_name, before, erase) => {
+    const r = await app();
+    await r.type(...before);
+    expect(r.menu()).toBe(true);
+    await r.type(...erase);
+    expect(inputBox(r).startsWith("/")).toBe(false);
+    expect(r.menu()).toBe(false);
+  });
+
+  it("is gone once the cursor has left what it completes", async () => {
+    const r = await app();
+    await r.type("/", "o", "p");
+    await r.type(CTRL_A);
+    expect(r.menu()).toBe(false);
   });
 });

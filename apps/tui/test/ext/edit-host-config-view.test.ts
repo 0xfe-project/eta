@@ -33,7 +33,7 @@ describe("/edit-host-config views", () => {
       await h.open(remote());
       expect(h.text()).toContain("❯ 1. config.json");
       expect(h.text()).toContain("2. mcp.json");
-      expect(h.text()).toContain(locale === "en" ? "Esc to close" : "Esc 关闭");
+      expect(h.text()).toContain(locale === "en" ? "Esc close" : "Esc 关闭");
       await h.press(KEYS.escape);
       expect(h.closed()).toBe(1);
     },

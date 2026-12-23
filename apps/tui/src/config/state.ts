@@ -15,6 +15,12 @@ function tabOf(value: unknown): TabRef | undefined {
   return nonEmptyString(kind) && nonEmptyString(id) ? { kind, id } : undefined;
 }
 
+const tabsOf = (values: unknown[]): TabRef[] =>
+  values.map(tabOf).filter((tab) => tab !== undefined);
+
+const refsOf = (tabs: readonly TabRef[]) =>
+  tabs.map(({ kind, id }) => ({ kind, id }));
+
 /**
  * Read the state. Never throws: a missing or broken file is no tabs; tabs that are not a kind
  * and an id are dropped, and an active tab that does not point at one of the rest is undefined.
@@ -28,12 +34,18 @@ export async function loadState(file: string): Promise<TuiState> {
   }
   if (typeof parsed !== "object" || parsed === null)
     return { ...EMPTY, tabs: [] };
-  const { tabs: rawTabs, activeTab } = parsed as {
+  const {
+    tabs: rawTabs,
+    activeTab,
+    recent: rawRecent,
+  } = parsed as {
     tabs?: unknown;
     activeTab?: unknown;
+    recent?: unknown;
   };
   if (!Array.isArray(rawTabs)) return { ...EMPTY, tabs: [] };
-  const tabs = rawTabs.map(tabOf).filter((tab) => tab !== undefined);
+  const tabs = tabsOf(rawTabs);
+  const recent = Array.isArray(rawRecent) ? tabsOf(rawRecent) : [];
   const active =
     typeof activeTab === "number" &&
     Number.isInteger(activeTab) &&
@@ -41,7 +53,11 @@ export async function loadState(file: string): Promise<TuiState> {
     activeTab < tabs.length
       ? activeTab
       : undefined;
-  return { tabs, activeTab: active };
+  return {
+    tabs,
+    activeTab: active,
+    ...(recent.length === 0 ? {} : { recent }),
+  };
 }
 
 /** Write the state, all at once and private to the user. Never throws. */
@@ -50,8 +66,11 @@ export async function saveState(
   state: TuiState,
 ): Promise<SaveProblem | undefined> {
   const written = {
-    tabs: state.tabs.map(({ kind, id }) => ({ kind, id })),
+    tabs: refsOf(state.tabs),
     ...(state.activeTab === undefined ? {} : { activeTab: state.activeTab }),
+    ...(state.recent === undefined || state.recent.length === 0
+      ? {}
+      : { recent: refsOf(state.recent) }),
   };
   try {
     await writeFileAtomically(file, `${JSON.stringify(written, null, 2)}\n`);

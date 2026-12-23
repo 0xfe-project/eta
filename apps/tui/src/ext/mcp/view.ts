@@ -10,6 +10,7 @@ import type { Detail } from "./detail";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { List } from "../../ui/components/list";
 import { withoutCaptainRows } from "../kit/captain";
+import { reading } from "../kit/reading";
 import { screenLayer } from "../kit/screens";
 import { targetSource } from "../kit/wire-sources";
 import { detailScreen } from "./detail";
@@ -35,6 +36,9 @@ export function mcpView(ctx: ShellContext, handle: LayerHandle): LayerView {
           agents.get()?.sections.list as AgentView[] | undefined,
         );
   };
+  const waiting = reading(ctx, ["mcp"], () =>
+    servers() === undefined ? t("loading") : undefined,
+  );
   const find = (key: string) =>
     servers()?.find((server) => keyOf(server) === key);
 
@@ -68,7 +72,7 @@ export function mcpView(ctx: ShellContext, handle: LayerHandle): LayerView {
           }),
           ...(server.auth === "needs_login" ? { tag: t("needsLogin") } : {}),
         })),
-      empty: () => (servers() === undefined ? t("loading") : t("empty")),
+      empty: () => waiting() ?? t("empty"),
       onPick: open,
     });
     return {

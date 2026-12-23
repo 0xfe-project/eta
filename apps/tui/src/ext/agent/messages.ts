@@ -28,7 +28,7 @@ export const agentMessages = defineMessages({
       "Enter opens the file again with the host's values; your version is kept at {path}",
     guideSavedEdit:
       "Changed on the host while you edited. Your version is kept at {path}; copy from it what you still want.",
-    problemsFooter: "Enter to edit the file again · Esc to discard the changes",
+    problemsFooter: "Enter edit the file again · Esc discard the changes",
     syntax: "line {line}, column {column}: {message}",
     duplicateKey:
       "line {line}, column {column}: {key} is written more than once",

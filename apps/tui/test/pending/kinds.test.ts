@@ -271,6 +271,60 @@ describe.each([
   );
 });
 
+describe("a task draft's own headings", () => {
+  const composed = [
+    "## Goal",
+    "Sign in by text message",
+    "## Decided",
+    "## Goal of the author",
+    "## Acceptance criteria",
+    "Four tests pass",
+    "Source: conversation “Launch room”, message 3.",
+  ].join("\n\n");
+
+  const shown = (description: string, locale: "en" | "zh") => {
+    const state = sections({
+      agents,
+      conversations,
+      tasks: { drafts: [draftRow("d1", { description })] },
+    });
+    const item = taskDraftKind.open(
+      "d1",
+      env(state, { locale }).env,
+      "pending",
+    );
+    return card(item)
+      .blocks.flatMap((block) => [block.heading, block.text])
+      .filter((part) => part !== undefined && part !== "")
+      .join("\n");
+  };
+
+  it("are read in the interface language, the author's left as written", () => {
+    const zh = shown(composed, "zh");
+    expect(zh).toContain("目标\nSign in by text message");
+    expect(zh).toContain("已定\n## Goal of the author");
+    expect(zh).toContain("验收标准\nFour tests pass\n\nSource:");
+    expect(zh).not.toContain("## Decided");
+    expect(zh).not.toContain("## Acceptance");
+    const en = shown(composed, "en");
+    expect(en).toContain("Goal\nSign in by text message");
+    expect(en).toContain("Acceptance criteria\nFour tests pass");
+  });
+
+  it("keeps a heading over a section nobody filled", () => {
+    const empty =
+      "## Goal\n\ng\n\n## Decided\n\n\n\n## Acceptance criteria\n\nok";
+    expect(shown(empty, "zh")).toContain("已定\n验收标准");
+  });
+
+  it.each([
+    "## Goal\n\nmy own notes",
+    "Intro\n\n## Goal\n\na\n\n## Decided\n\nb\n\n## Acceptance criteria\n\nc",
+  ])("leaves a description written by hand as it is", (description) => {
+    expect(shown(description, "zh")).toContain(description);
+  });
+});
+
 describe("a task draft in detail", () => {
   it("says who will work on it and whether it starts at once", () => {
     const now = open(taskDraftKind, "d1");
@@ -484,8 +538,8 @@ describe("a question", () => {
         ],
       },
     });
-  const ask = (extra: object = {}) => {
-    const world = env(asked(extra));
+  const ask = (extra: object = {}, options: { locale?: "en" | "zh" } = {}) => {
+    const world = env(asked(extra), options);
     return { ...world, item: questionKind.open("q1", world.env, "pending") };
   };
 
@@ -532,6 +586,26 @@ describe("a question", () => {
     });
     expect(keys(item)).toEqual(["option:0", "option:1", "decline"]);
   });
+
+  it.each([
+    ["en", 0, "Approved: edit"],
+    ["en", 1, "Denied: edit"],
+    ["zh", 0, "已批准：edit"],
+  ] as const)(
+    "says what an approval decided (%s, row %i)",
+    (locale, row, receipt) => {
+      const { item, sent } = ask(
+        {
+          questionId: "approval:call-1",
+          prompt: "Approve running edit?",
+          options: ["allow", "deny"],
+        },
+        { locale },
+      );
+      card(item).rows[row]!.run({ checked: new Set(), text: "" });
+      expect(sent[0]!.options.receipt?.(undefined)).toBe(receipt);
+    },
+  );
 
   it("counts a question declined elsewhere as answered", () => {
     const world = ask();

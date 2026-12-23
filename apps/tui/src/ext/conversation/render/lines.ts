@@ -37,7 +37,7 @@ function closerOf(code: number): number | undefined {
   return CLOSERS.get(code);
 }
 
-function closeOpenStyles(line: string): string {
+export function closeOpenStyles(line: string): string {
   const open = new Set<number>();
   for (const [, parameters = ""] of line.matchAll(SGR)) {
     const codes = parameters.split(";").map(Number);
@@ -53,7 +53,7 @@ function closeOpenStyles(line: string): string {
   return line + [...open].map((code) => `\u001B[${code}m`).join("");
 }
 
-function trimEndStyled(line: string): string {
+export function trimEndStyled(line: string): string {
   let rest = line;
   for (;;) {
     const closing = ESCAPES_AT_END.exec(rest)?.[0] ?? "";

@@ -10,7 +10,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Locale } from "../../../config/types";
 import type { Translate } from "../../../i18n/messages";
-import type { TranscriptItem } from "../contract";
+import type { ToolItem, TranscriptItem } from "../contract";
 import {
   captainProposalOf,
   isCaptainOutcome,
@@ -24,12 +24,16 @@ import {
   systemNoticeOf,
 } from "@eta/client-contracts";
 import { translatorFor } from "../../../i18n/messages";
+import { APPROVAL_PREFIX } from "../../kit/approval";
 import { feedMessages } from "../feed/messages";
+import { answerRecord } from "./answers";
 import { attachmentsOf } from "./attachments";
 import { pasteBlocksOf } from "./paste-blocks";
+import { createMemory } from "./remember";
 import { retryTarget } from "./retry";
 import { foldSteps } from "./steps";
 import { RUNNING_STATUSES } from "./timeline";
+import { isExchange, namesById } from "./tool-words";
 import { voiceOf } from "./voices";
 
 /** What the TUI holds of one member session's run in flight. */
@@ -44,6 +48,7 @@ export interface SessionLive {
   progress: ReadonlyMap<string, string>;
   /** The text of the question the session is waiting on the user for (`ask.pending`). */
   question: string | undefined;
+  questionId?: string | undefined;
   /**
    * The host answered `target:missing`, or `sessions.resync` failed and no sections came since;
    * a running reply says so instead of "Replying…".
@@ -68,9 +73,12 @@ export interface ItemsInput {
    * key. Without it every reply shows all of its items.
    */
   stepsOpen?: ((key: string) => boolean) | undefined;
+  widths?: { framed: number; bare: number } | undefined;
 }
 
 type Texts = Translate<keyof (typeof feedMessages)["en"]>;
+
+const MARK_COLUMNS = 2;
 
 interface Context {
   input: ItemsInput;
@@ -78,6 +86,16 @@ interface Context {
   decisions: Decisions;
   retryId: string | undefined;
 }
+
+interface RowsFacts {
+  decisions: Decisions;
+  retryId: string | undefined;
+  rows: readonly MessageView[];
+  additions: ReadonlyMap<string, readonly MessageView[]>;
+}
+
+const factsOfRows = createMemory<readonly MessageView[], RowsFacts>();
+const itemsOfRow = createMemory<MessageView, readonly TranscriptItem[]>();
 
 interface Decisions {
   drafts: ReadonlyMap<string, "confirmed" | "confirmedTimeout">;
@@ -139,23 +157,63 @@ export function rowOfKey(key: string): string {
 
 /** The transcript, one item per thing drawn, oldest first. */
 export function transcriptItems(input: ItemsInput): TranscriptItem[] {
+  const { decisions, retryId, rows, additions } = factsOfRows(
+    input.rows,
+    [],
+    () => ({
+      decisions: decisionsIn(input.rows),
+      retryId: retryTarget(input.rows)?.id,
+      ...indexInserts(input.rows),
+    }),
+  );
   const context: Context = {
     input,
     t: translatorFor(feedMessages, input.locale),
-    decisions: decisionsIn(input.rows),
-    retryId: retryTarget(input.rows)?.id,
+    decisions,
+    retryId,
   };
-  const { rows, additions } = indexInserts(input.rows);
-  return rows.flatMap((row) => {
-    const own = rowItems(context, row);
-    const added = additions.get(row.id);
-    return added === undefined
-      ? own
-      : [
-          ...own,
-          ...added.flatMap((addition) => insertedItems(context, addition)),
-        ];
-  });
+  const everyRow = [
+    input.locale,
+    input.kind,
+    input.members.map((member) => member.agentId).join(),
+    input.agents,
+    input.reviewKey,
+    input.widths?.framed,
+    input.widths?.bare,
+  ];
+  const items: TranscriptItem[] = [];
+  for (const row of rows) {
+    const added = additions.get(row.id) ?? [];
+    const made = () => [
+      ...rowItems(context, row),
+      ...added.flatMap((addition) => insertedItems(context, addition)),
+    ];
+    const own = RUNNING_STATUSES.has(row.status)
+      ? made()
+      : itemsOfRow(
+          row,
+          [...everyRow, ...rowInputs(context, row), ...added],
+          made,
+        );
+    for (const item of own) items.push(item);
+  }
+  return items;
+}
+
+function rowInputs(context: Context, row: MessageView): unknown[] {
+  const operationId = captainProposalOf(row)?.operationId;
+  const calls = Array.isArray(row.data.activity) ? row.data.activity.length : 0;
+  const keys = Array.from({ length: Math.max(1, calls) }, (_, at) =>
+    at === 0 ? `${row.id}:steps` : `${row.id}:steps:${at}`,
+  );
+  return [
+    ...keys.map((key) => context.input.stepsOpen?.(key)),
+    context.decisions.drafts.get(row.id),
+    operationId === undefined
+      ? undefined
+      : context.decisions.proposals.get(operationId),
+    row.id === context.retryId,
+  ];
 }
 
 function isAnchorRow(row: MessageView): boolean {
@@ -393,47 +451,136 @@ function replyItems(context: Context, row: MessageView): TranscriptItem[] {
           },
         ]
       : [];
-  return [...author, ...foldedBody(context, row)];
+  return [...author, ...foldedBody(context, row, author.length > 0)];
 }
 
-/** The reply's own items, its steps folded when the input asks for it. */
-function foldedBody(context: Context, row: MessageView): TranscriptItem[] {
+interface Body {
+  items: TranscriptItem[];
+  approval?: { tool: string; text: string } | undefined;
+  silent?: string | undefined;
+}
+
+function foldedBody(
+  context: Context,
+  row: MessageView,
+  framed: boolean,
+): TranscriptItem[] {
+  const { stepsOpen, widths } = context.input;
   const body = replyBody(context, row);
-  const { stepsOpen } = context.input;
-  if (stepsOpen === undefined) return body;
-  const key = `${row.id}:steps`;
-  return foldSteps(body, key, RUNNING_STATUSES.has(row.status), stepsOpen(key));
+  const items = body.items.flatMap((item) => asSaid(context, item));
+  if (stepsOpen === undefined) return items;
+  const width =
+    widths === undefined
+      ? Number.POSITIVE_INFINITY
+      : widths[framed ? "framed" : "bare"];
+  return foldSteps(items, {
+    key: `${row.id}:steps`,
+    replying: RUNNING_STATUSES.has(row.status),
+    open: stepsOpen,
+    room: width - MARK_COLUMNS,
+    approval: body.approval,
+    silent: body.silent,
+  });
 }
 
-function replyBody(context: Context, row: MessageView): TranscriptItem[] {
+const isShown = (item: TranscriptItem) =>
+  item.kind !== "tool" || !isExchange(item.tool.name);
+
+function asSaid(context: Context, item: TranscriptItem): TranscriptItem[] {
+  if (item.kind !== "tool") return [item];
+  if (isShown(item))
+    return [
+      namesById(item.tool.name)
+        ? { ...item, agents: context.input.agents }
+        : item,
+    ];
+  const record = answerRecord(item, context.t);
+  return record === undefined ? [] : [record];
+}
+
+function replyBody(context: Context, row: MessageView): Body {
   const { t } = context;
-  if (row.status === "queued") return [notice(`${row.id}:queued`, t("queued"))];
+  if (row.status === "queued")
+    return { items: [notice(`${row.id}:queued`, t("queued"))] };
   if (!RUNNING_STATUSES.has(row.status))
-    return finishedItems(row, context.retryId);
+    return { items: finishedItems(row, context.retryId) };
   const session = sessionOf(context.input, row);
-  const live =
-    session?.rows === undefined ? undefined : liveItems(row, session);
-  if (row.status !== "waiting_for_input")
-    return (
-      live ?? [
-        notice(
-          `${row.id}:replying`,
-          session?.unreadable === true ? t("unreadable") : t("replying"),
-        ),
-      ]
+  const all = session?.rows === undefined ? [] : liveItems(row, session);
+  const live = all.filter(
+    (item) => !("text" in item) || item.text.trim() !== "",
+  );
+  if (row.status !== "waiting_for_input") {
+    const shown = live.some(
+      (item) => isShown(item) || asSaid(context, item).length > 0,
     );
+    return {
+      items: shown
+        ? live
+        : [
+            notice(
+              `${row.id}:replying`,
+              session?.unreadable === true ? t("unreadable") : t("replying"),
+            ),
+          ],
+    };
+  }
+  return waitingBody(context, row, session, live);
+}
+
+function waitingBody(
+  context: Context,
+  row: MessageView,
+  session: SessionLive | undefined,
+  live: TranscriptItem[],
+): Body {
+  const { t, input } = context;
   const question = session?.question;
-  const reviewKey = context.input.reviewKey;
+  const { reviewKey } = input;
+  const tools = live.filter((item): item is ToolItem => item.kind === "tool");
+  const approved = session?.questionId?.startsWith(APPROVAL_PREFIX)
+    ? tools.find(
+        (item) =>
+          item.tool.id === session.questionId!.slice(APPROVAL_PREFIX.length),
+      )
+    : undefined;
+  if (
+    approved !== undefined &&
+    question !== undefined &&
+    input.stepsOpen !== undefined
+  )
+    return {
+      items: live,
+      approval: {
+        tool: approved.key,
+        text:
+          reviewKey === undefined
+            ? t("waiting", { question, hint: "" })
+            : t("waitingKeyed", { key: reviewKey, question }),
+      },
+    };
+  const last = tools.at(-1)?.tool;
+  const asking = last !== undefined && isExchange(last.name);
+  if (question === undefined && asking && last.status !== "running")
+    return { items: live };
   const hint =
     reviewKey === undefined ? "" : t("reviewHint", { key: reviewKey });
   const waiting = notice(
     `${row.id}:waiting`,
     question === undefined
       ? t("waitingBare", { hint })
-      : t("waiting", { question, hint }),
+      : asking
+        ? `${question}\n${t("waitingUnder", { hint })}`
+        : t("waiting", { question, hint }),
     "warning",
   );
-  return [...(live ?? []), waiting];
+  const quoted =
+    question === undefined ? undefined : JSON.stringify(question).slice(1, -1);
+  const silent = tools.find(
+    (item) =>
+      quoted !== undefined &&
+      (JSON.stringify(item.tool.input) ?? "").includes(quoted),
+  );
+  return { items: [...live, waiting], silent: silent?.key };
 }
 
 function sessionOf(

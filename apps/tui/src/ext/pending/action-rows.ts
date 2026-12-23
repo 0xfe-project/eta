@@ -1,4 +1,4 @@
-import type { Component } from "@earendil-works/pi-tui";
+import type { Part } from "../../ui/components/layer-view";
 import type { Look } from "../../ui/components/look";
 import type { Entered, Row } from "./kinds/types";
 import {
@@ -10,19 +10,22 @@ import {
 import { windowStart } from "../../ui/components/list-window";
 import { keptIndex } from "../../ui/components/selection";
 import { decisionGuard } from "../../ui/decision-guard";
+import { letterStep } from "../../ui/keys";
 import { oneLine } from "../../ui/text-width";
 
 export interface ActionRowsOptions {
   rows: () => readonly Row[];
   sending: () => boolean;
+  ready: () => boolean;
   onAct: (row: Row, entered: Entered) => void;
 }
 
 const MARKER = "❯ ";
 const PASTE_START = "\u001B[200~";
 
-export class ActionRows implements Component {
+export class ActionRows implements Part {
   focused = false;
+  readonly takes = "rows";
   private readonly look: Look;
   private readonly options: ActionRowsOptions;
   private readonly input = new Input({ prompt: "" });
@@ -73,7 +76,13 @@ export class ActionRows implements Component {
   handleInput(data: string): void {
     const selected = this.selected;
     const rows = this.options.rows();
-    if (matchesKey(data, "up")) this.move(rows, -1);
+    const letter = rows.some((row) => row.input !== undefined)
+      ? undefined
+      : letterStep(data);
+    if (letter !== undefined) {
+      decisionGuard(this.look.tui).claim();
+      this.move(rows, letter);
+    } else if (matchesKey(data, "up")) this.move(rows, -1);
     else if (matchesKey(data, "down")) this.move(rows, 1);
     else if (selected === undefined) return;
     else if (matchesKey(data, "enter")) this.press(selected);
@@ -147,6 +156,7 @@ export class ActionRows implements Component {
       line += this.input.render(room)[0]?.trimEnd() ?? "";
     }
     const cut = truncateToWidth(line, width, "…");
+    if (!this.options.ready()) return this.look.styles.muted(cut);
     return here ? this.look.styles.accent(cut) : cut;
   }
 }

@@ -18,7 +18,7 @@ import type {
   ProjectView,
   SendResult,
 } from "@eta/client-contracts";
-import type { HANG, Request } from "../../../eta/test/support/models";
+import type { Answer, Request } from "../../../eta/test/support/models";
 import type { TuiConfig, TuiState } from "../../src/config/types";
 import type { WireClient } from "../../src/connection/types";
 import type { Extension, ShellContext } from "../../src/extensions/types";
@@ -57,9 +57,7 @@ export interface Held {
   fail: (message: string) => void;
 }
 
-export type Behaviour = (
-  request: Request,
-) => ReturnType<typeof say> | typeof HANG;
+export type Behaviour = (request: Request) => Answer | Promise<Answer>;
 
 /** The interface's wire: records calls, and holds back what the test asks it to. */
 export interface TestWire extends WireClient {

@@ -8,6 +8,7 @@ import { renderApp, TEST_PATHS, TEST_URL } from "./ui-support/app";
 import { testConfig } from "./ui-support/config";
 import { FakeController } from "./ui-support/fake-controller";
 import { fakeWire } from "./ui-support/fake-wire";
+import { noDrafts } from "./ui-support/no-drafts";
 import { flush, plain, realDelay } from "./ui-support/render";
 import { FakeTerminal } from "./ui-support/screen";
 
@@ -24,6 +25,7 @@ function contextOn(controller: FakeController) {
   return createShellContext({
     controller,
     paths: TEST_PATHS,
+    drafts: noDrafts,
     commands: [],
     pinnedTabs: [],
     session,
@@ -37,6 +39,8 @@ function contextOn(controller: FakeController) {
     ensureConfigFile: async () => undefined,
     reloadConfig: async () => [],
     reportFailure: () => {},
+    setTerminalTitle: () => {},
+    alertUser: () => {},
     quit: async () => {},
   });
 }

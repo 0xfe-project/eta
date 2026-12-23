@@ -8,6 +8,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
 import { runInterface, runOnTerminal } from "../src/ui/run-interface";
 import { EtaScreen } from "../src/ui/screen";
+import { noDrafts } from "./ui-support/no-drafts";
 import { realDelay } from "./ui-support/render";
 import { FakeTerminal } from "./ui-support/screen";
 
@@ -44,6 +45,7 @@ function setup(
   const events: string[] = [];
   const screen: string[] = [];
   const proc = new FakeProcess();
+  const flushed: number[] = [];
   let hooks: InterfaceHooks | undefined;
   const launches: ProcessLaunch[] = [];
   runInterface({
@@ -57,6 +59,7 @@ function setup(
       killTemporaryNow: () => events.push("killTemporaryNow"),
     },
     deadlineMs: 1_000,
+    drafts: { flush: () => flushed.push(events.length) },
     screen: {
       releaseMouse: () => screen.push("release"),
       end: () => {
@@ -74,7 +77,7 @@ function setup(
     },
   });
   if (!hooks) throw new Error("runInterface did not draw");
-  return { events, proc, hooks, launches, screen };
+  return { events, proc, hooks, launches, screen, flushed };
 }
 
 const EDITOR: ProcessLaunch = { command: "vi", args: ["/test/eta/tui.json"] };
@@ -84,6 +87,20 @@ describe("runInterface", () => {
     const { events, proc } = setup();
     proc.emit("exit", 0);
     expect(events).toEqual(["killTemporaryNow"]);
+  });
+
+  it.each([
+    "exit",
+    "SIGINT",
+    "SIGTERM",
+    "SIGHUP",
+    "uncaughtException",
+    "unhandledRejection",
+  ])("saves the drafts before anything else on %s", async (event) => {
+    const { proc, flushed } = setup();
+    proc.emit(event, new Error("x"));
+    await realDelay(20);
+    expect(flushed[0]).toBe(0);
   });
 
   it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)(
@@ -220,6 +237,7 @@ describe("once eta is leaving", () => {
       },
       deadlineMs: 1_000,
       screen,
+      drafts: noDrafts,
       startProgram: (launch) => {
         launches.push(launch);
         return { ...held.program, kill: () => held.finish(1) };

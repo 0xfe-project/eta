@@ -1,7 +1,7 @@
 import type { LayerHandle } from "../../extensions/types";
-import type { Part } from "../../ui/components/layer-view";
-import type { Look } from "../../ui/components/look";
-import { LayerView } from "../../ui/components/layer-view";
+import type { Part } from "./layer-view";
+import type { Look } from "./look";
+import { LayerView } from "./layer-view";
 
 class AnyKeyLayer extends LayerView {
   private readonly close: () => void;

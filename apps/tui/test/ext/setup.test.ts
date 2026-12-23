@@ -18,7 +18,7 @@ import { baseUrl, closeHost, testHost } from "../support/host";
 import { until } from "../support/temp";
 import { KEYS } from "../ui-support/render";
 
-const TITLE = "Esc to leave; come back later with /setup";
+const TITLE = "Esc leave · /setup returns";
 const STEP_ONE = "Step 1 of 2";
 const STEP_TWO = "Step 2 of 2";
 const BUILTIN = ["Thinker", "Insighter", "Executor", "Artist"];

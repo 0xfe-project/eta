@@ -8,6 +8,7 @@ import type {
 } from "@eta/client-contracts";
 import type { PendingMessageKey } from "./messages";
 import type { ItemFacts } from "./model";
+import { APPROVAL_PREFIX } from "../kit/approval";
 
 export type ItemMode = "pending" | "read";
 
@@ -91,8 +92,6 @@ function text(send: TextRole, reply = false): Action {
   return { kind: "text", send, reply };
 }
 
-const APPROVAL_QUESTION = "approval:";
-
 const ACTIVE_RUNS: ReadonlySet<TaskRunStatus> = new Set([
   "queued",
   "starting",
@@ -134,7 +133,7 @@ export function itemActions(
       index,
       label,
     }));
-    if (answers.length === 0 || !questionId.startsWith(APPROVAL_QUESTION))
+    if (answers.length === 0 || !questionId.startsWith(APPROVAL_PREFIX))
       answers.push(text("freeform"));
     return [...answers, { kind: "decline" }];
   }

@@ -6,6 +6,7 @@ import type {
   TaskMoveAnswer,
   TaskRunChoices,
 } from "@eta/client-contracts";
+import type { PendingMessageKey } from "../messages";
 import type { Action, Asking, ItemMode } from "../rules";
 import type { Block, Entered, ItemEnv, ItemKind, Row, Targets } from "./types";
 import { graphText, statusText } from "../labels";
@@ -91,12 +92,30 @@ function openTask(id: string, env: ItemEnv, mode: ItemMode) {
     env.changed();
   };
 
+  const receipt = (key: PendingMessageKey, status?: BoardTaskStatus) => {
+    const known = task();
+    const text =
+      known === undefined
+        ? undefined
+        : t(key, {
+            task: titleOf(known),
+            ...(status === undefined ? {} : { status: t(statusText(status)) }),
+          });
+    return () => text;
+  };
+
   const moveTo = (status: BoardTaskStatus, choices: TaskRunChoices) => {
     if (env.alive()) ask(undefined);
     env.send(
       "tasks.update",
       { taskId: id, status, ...choices },
-      { leaves: mode === "pending" },
+      {
+        leaves: mode === "pending",
+        receipt:
+          status === "done"
+            ? receipt("receiptAccepted")
+            : receipt("receiptMoved", status),
+      },
     );
   };
 
@@ -149,18 +168,25 @@ function openTask(id: string, env: ItemEnv, mode: ItemMode) {
           env.send(
             "tasks.interrupt",
             { taskId: id, runId: run.id },
-            { leaves: false },
+            { leaves: false, receipt: receipt("receiptInterrupted") },
           );
         return;
       }
       case "rerun":
-        env.send("tasks.rerun", { taskId: id }, { leaves: true });
+        env.send(
+          "tasks.rerun",
+          { taskId: id },
+          { leaves: true, receipt: receipt("receiptRerun") },
+        );
         return;
       case "text": {
         const typed = text.trim();
         if (typed !== "" && action.send !== "freeform")
           env.send("tasks.comment", commentArgs(id, typed, action.send), {
             leaves: false,
+            receipt: receipt(
+              action.send === "note" ? "receiptNoted" : "receiptCommented",
+            ),
           });
         break;
       }
@@ -391,11 +417,16 @@ function openTask(id: string, env: ItemEnv, mode: ItemMode) {
 
 export const taskKind: ItemKind = {
   id: "task",
+  source: "tasks",
   targets: ["tasks", "agents", "conversations"],
   waiting: (state) =>
     taskList(state)
       .filter(isWaitingTask)
-      .map((task) => ({ id: task.id, since: task.updatedAt })),
+      .map((task) => ({
+        id: task.id,
+        since: task.updatedAt,
+        conversationId: task.conversationId,
+      })),
   line: (id, state, t) => {
     const task = listed(state, id);
     return (

@@ -27,7 +27,7 @@ async function run(r: Awaited<ReturnType<typeof app>>, line: string) {
 
 describe("/help", () => {
   it("lists every command with its usage and summary, and closes on Esc", async () => {
-    const r = await app({ columns: 140 });
+    const r = await app({ columns: 140, rows: 60 });
     await run(r, "/help");
     const text = plain(r);
     expect(text).toContain("/config");
@@ -68,7 +68,11 @@ describe("/help", () => {
   });
 
   it("lists in Chinese", async () => {
-    const r = await app({ config: testConfig({ locale: "zh" }), columns: 140 });
+    const r = await app({
+      config: testConfig({ locale: "zh" }),
+      columns: 140,
+      rows: 60,
+    });
     await run(r, "/help");
     expect(plain(r)).toContain("用编辑器打开设定文件");
   });
@@ -100,7 +104,7 @@ describe("/config", () => {
     });
     await run(r, "/config");
     expect(plain(r)).toContain("设定已重新载入");
-    expect(plain(r)).toContain(`已连接 ${TEST_URL}`);
+    expect(plain(r)).toContain("新建对话");
   });
 
   it("applies new key bindings at once", async () => {
@@ -120,7 +124,7 @@ describe("/config", () => {
     await r.press(KEYS.ctrlC);
     expect(plain(r)).not.toContain("again to quit");
     await r.press("\u0011");
-    expect(plain(r)).toContain("Press ctrl+q again to quit");
+    expect(plain(r)).toContain("Press Ctrl+Q again to quit");
   });
 
   it("lists the problems of the reloaded file instead of the reloaded notice", async () => {

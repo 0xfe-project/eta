@@ -12,6 +12,7 @@ export interface ActivityLineOptions {
   locale: Locale;
   stopKey: string | undefined;
   steerKey: string | undefined;
+  whole?: boolean;
 }
 
 const SEPARATOR = " · ";
@@ -89,7 +90,9 @@ export function activityLine(
             ? t("backgroundOne")
             : t("backgroundMany", { count: background.length }),
         ];
-  const stop = stopKey === undefined ? [] : [t("stopKey", { key: stopKey })];
+  const stoppable = running.some((reply) => reply.state !== "stopping");
+  const stop =
+    stopKey === undefined || !stoppable ? [] : [t("stopKey", { key: stopKey })];
   const steer =
     steerKey === undefined ? [] : [t("steerKey", { key: steerKey })];
   const join = (parts: readonly string[]) => oneLine(parts.join(SEPARATOR));
@@ -127,5 +130,7 @@ export function activityLine(
   const last = candidates.at(-1);
   if (last === undefined) return undefined;
   const found = candidates.map(join).find(fits);
-  return found ?? truncateToWidth(join(last), width);
+  return (
+    found ?? (options.whole ? undefined : truncateToWidth(join(last), width))
+  );
 }

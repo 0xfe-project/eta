@@ -1,3 +1,4 @@
+import type { SessionSkillView } from "@eta/client-contracts";
 import type { Locale } from "../../../config/types";
 import type { SlashCommand } from "../../../extensions/types";
 import { mentionLabel } from "../model/mentions";
@@ -15,6 +16,7 @@ export type CompletionQuery =
 
 export type CompletionItem =
   | { kind: "command"; command: SlashCommand }
+  | { kind: "skill"; name: string; description: string; shadowed: boolean }
   | { kind: "member"; id: string; label: string }
   | { kind: "everyone"; label: string }
   | { kind: "file"; path: string };
@@ -63,10 +65,45 @@ export function mentionItems(
   return [...memberItems, ...everyone, ...fileItems].slice(0, MENTION_LIMIT);
 }
 
+export function slashItems(
+  query: string,
+  commands: readonly SlashCommand[],
+  skills: readonly SessionSkillView[],
+  isCommand: (name: string) => boolean,
+): CompletionItem[] {
+  const wanted = query.toLowerCase();
+  const startsWithQuery = (name: string) =>
+    name.toLowerCase().startsWith(wanted);
+  const commandItems: CompletionItem[] = commands.map((command) => ({
+    kind: "command",
+    command,
+  }));
+  const skillItems: CompletionItem[] = [
+    ...skills.filter((skill) => startsWithQuery(skill.name)),
+    ...skills.filter(
+      (skill) =>
+        !startsWithQuery(skill.name) &&
+        skill.name.toLowerCase().includes(wanted),
+    ),
+  ].map(({ name, description }) => ({
+    kind: "skill",
+    name,
+    description: description.replace(/\s+/g, " ").trim(),
+    shadowed: isCommand(name),
+  }));
+  const exact = (item: CompletionItem) =>
+    (item.kind === "command" && item.command.name === query) ||
+    (item.kind === "skill" && item.name === query);
+  const all = [...commandItems, ...skillItems];
+  return [...all.filter(exact), ...all.filter((item) => !exact(item))];
+}
+
 export function completionText(item: CompletionItem): string {
   switch (item.kind) {
     case "command":
       return `/${item.command.name} `;
+    case "skill":
+      return `${item.shadowed ? "//" : "/"}${item.name} `;
     case "member":
     case "everyone":
       return `@${item.label} `;
