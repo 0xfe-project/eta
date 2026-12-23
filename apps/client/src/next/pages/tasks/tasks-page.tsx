@@ -6,6 +6,8 @@ import type {
   TaskViewMode,
 } from "../../../shared/task-facts";
 import { effect, signal, View, windowSize } from "nsh";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -142,6 +144,11 @@ export function NextTasksPage(props: {
 
   const columns = () => buildBoardColumns(visible(), showDone());
 
+  const update = useSubmit(tasksApi.mutations.updateAfterAnswer, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+
   async function moveTask(task: BoardTaskView, status: BoardTaskStatus) {
     if (task.status === status) return;
     const execId = taskExecutorId(task);
@@ -156,13 +163,7 @@ export function NextTasksPage(props: {
       executorName,
     });
     if (!res.confirmed) return;
-    await host.action(() =>
-      host.call("tasks", "update", {
-        taskId: task.id,
-        status,
-        ...res.choices,
-      }),
-    );
+    await update.run({ taskId: task.id, status, ...res.choices });
   }
 
   function toggleFold(key: string) {

@@ -1,11 +1,13 @@
 import type {
   BoardTaskDetail,
+  BoardTaskStatus,
   TaskActivityView,
   TaskArgs,
+  TaskRunChoices,
 } from "@eta/client-contracts";
 import type { ApiTransport } from "../transport";
 import type { SubscriptionReader } from "../use-subscription";
-import { etaMutationOptions } from "../eta-query";
+import { etaMutationOptions, mutationOf } from "../eta-query";
 
 export const tasksApi = {
   subscriptions: {
@@ -48,12 +50,77 @@ export const tasksApi = {
         errorPolicy: "global" as const,
       }),
 
-    cancelWatch: (transport: ApiTransport) =>
+    create: mutationOf((trpc) => trpc.tasks.create),
+
+    comment: mutationOf((trpc) => trpc.tasks.comment),
+
+    /** `update` for a change that shows only once the host has it. */
+    updateAfterAnswer: mutationOf((trpc) => trpc.tasks.update),
+
+    /** `choose` asks what the move does to the task's runs; `undefined` leaves the task alone. */
+    move: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
-        mutationFn: (vars: TaskArgs["cancelWatch"]) =>
-          transport.trpc.tasks.cancelWatch.mutate(vars),
-        errorPolicy: "global" as const,
+        mutationFn: async (vars: {
+          taskId: string;
+          status: BoardTaskStatus;
+          choose: () => Promise<TaskRunChoices | undefined>;
+        }) => {
+          const { taskId, status } = vars;
+          const choices = await vars.choose();
+          if (choices === undefined) return;
+          await transport.host.optimistic(taskId, { status }, () =>
+            transport.trpc.tasks.update.mutate({ taskId, status, ...choices }),
+          );
+        },
       }),
+
+    /** `archive` for one that shows only once the host has stopped the runs. */
+    archiveAfterAnswer: mutationOf((trpc) => trpc.tasks.archive),
+
+    addDependency: mutationOf((trpc) => trpc.tasks.addDependency),
+
+    removeDependency: mutationOf((trpc) => trpc.tasks.removeDependency),
+
+    /** Adds `add`, then removes each of `remove` one by one, stopping at the first refusal. */
+    changeWaits: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: async (vars: {
+          taskId: string;
+          add?: string;
+          remove: readonly string[];
+        }) => {
+          const { taskId } = vars;
+          if (vars.add)
+            await transport.trpc.tasks.addDependency.mutate({
+              taskId,
+              dependsOn: vars.add,
+            });
+          for (const dependsOn of vars.remove)
+            await transport.trpc.tasks.removeDependency.mutate({
+              taskId,
+              dependsOn,
+            });
+        },
+      }),
+
+    /** Comments what is missing, then sends the task back to its executor. */
+    sendBack: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: async (vars: {
+          taskId: string;
+          body: string;
+          clientId: string;
+        }) => {
+          await transport.trpc.tasks.comment.mutate(vars);
+          await transport.trpc.tasks.update.mutate({
+            taskId: vars.taskId,
+            status: "in_progress",
+            start: true,
+          });
+        },
+      }),
+
+    cancelWatch: mutationOf((trpc) => trpc.tasks.cancelWatch),
 
     archive: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
@@ -77,25 +144,10 @@ export const tasksApi = {
         errorPolicy: "global" as const,
       }),
 
-    rerun: (transport: ApiTransport) =>
-      etaMutationOptions(transport, {
-        mutationFn: (vars: TaskArgs["rerun"]) =>
-          transport.trpc.tasks.rerun.mutate(vars),
-        errorPolicy: "global" as const,
-      }),
+    rerun: mutationOf((trpc) => trpc.tasks.rerun),
 
-    interrupt: (transport: ApiTransport) =>
-      etaMutationOptions(transport, {
-        mutationFn: (vars: TaskArgs["interrupt"]) =>
-          transport.trpc.tasks.interrupt.mutate(vars),
-        errorPolicy: "global" as const,
-      }),
+    interrupt: mutationOf((trpc) => trpc.tasks.interrupt),
 
-    remove: (transport: ApiTransport) =>
-      etaMutationOptions(transport, {
-        mutationFn: (vars: TaskArgs["delete"]) =>
-          transport.trpc.tasks.delete.mutate(vars),
-        errorPolicy: "global" as const,
-      }),
+    remove: mutationOf((trpc) => trpc.tasks.delete),
   },
 };

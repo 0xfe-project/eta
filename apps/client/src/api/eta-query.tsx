@@ -455,6 +455,26 @@ export function etaMutationOptions<
   };
 }
 
+/** The mutation factory of an operation that only forwards its variables to one procedure. */
+export function mutationOf<TData, TVariables>(
+  procedure: (trpc: ApiTransport["trpc"]) => {
+    mutate: (
+      vars: TVariables,
+      options?: { context?: { timeoutMs: number } },
+    ) => Promise<TData>;
+  },
+  { timeoutMs }: { timeoutMs?: number } = {},
+) {
+  return (transport: ApiTransport) =>
+    etaMutationOptions(transport, {
+      mutationFn: (vars: TVariables) =>
+        procedure(transport.trpc).mutate(
+          vars,
+          timeoutMs === undefined ? undefined : { context: { timeoutMs } },
+        ),
+    });
+}
+
 /** Anti-flash settled status helper bridging Option B `UseQueryResult` signals to Eta `EmptyStatus`. */
 export function useSettledQueryStatus(query: {
   readonly isPending: () => boolean;
