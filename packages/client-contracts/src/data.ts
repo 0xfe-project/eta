@@ -29,6 +29,8 @@ export interface ToolCall {
   name: string;
   arguments: Record<string, JsonValue>;
   thoughtSignature?: string;
+  /** Fingerprint of the Chat endpoint that supplied the opaque signature. */
+  thoughtSignatureSource?: string;
   /** OpenAI Responses namespace for calls to dynamically loaded or namespaced tools. */
   namespace?: string;
 }

@@ -88,6 +88,8 @@ export interface ToolCall {
   name: string;
   arguments: Record<string, any>;
   thoughtSignature?: string;
+  /** Fingerprint of the Chat endpoint that supplied the opaque signature. */
+  thoughtSignatureSource?: string;
 }
 
 export interface Usage {
