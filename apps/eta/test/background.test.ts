@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   backgroundCommand,
   readBackground,
@@ -30,6 +30,10 @@ let calls: string[];
 beforeEach(async () => {
   dataDir = await tempDir("eta-background-");
   calls = [];
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 const manager = {
@@ -94,6 +98,15 @@ describe("asking for it", () => {
   ])("changes nothing for a host it is not for: %s", async (_, change, why) => {
     await expect(switching(change)).rejects.toThrow(why);
     expect(calls).toEqual([]);
+  });
+
+  it("keeps a credential from the environment off the disk, and says so", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://me:secret@proxy.example:8080");
+    await expect(switching({})).rejects.toThrow(/HTTPS_PROXY/);
+    expect(calls).toEqual([]);
+    vi.stubEnv("HTTPS_PROXY", "http://proxy.example:8080");
+    await switching({});
+    expect(calls).toContain("register");
   });
 
   it("leaves the host running when Windows refuses the tasks", async () => {
@@ -168,5 +181,8 @@ describe("the worker", () => {
       state: "failed",
       error: "no",
     });
+    expect(
+      readFileSync(join(dataDir, "background-status.json"), "utf8"),
+    ).not.toContain(String(port));
   }, 90_000);
 });

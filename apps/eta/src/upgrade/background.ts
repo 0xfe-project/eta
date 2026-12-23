@@ -61,6 +61,15 @@ const CARRIED_ENV = [
   "NO_PROXY",
 ] as const;
 
+/** A credential this host was given in its environment alone: a start at sign-in would lack it. */
+function heldCredential(): string | undefined {
+  if (startEnv.ETA_TUNNEL_TOKEN !== undefined) return "ETA_TUNNEL_TOKEN";
+  return ["HTTP_PROXY", "HTTPS_PROXY"].find((name) =>
+    /^\w+:\/\/[^/]*@/.test(process.env[name] ?? ""),
+  );
+}
+
+/** What there is to do while a switch runs, gone once it has ended: the flags may hold a token. */
 interface Stored extends UpgradeBackgroundView {
   /** The worker; 0 until it has started. */
   pid: number;
@@ -72,7 +81,7 @@ interface Stored extends UpgradeBackgroundView {
 const statusPath = (dataDir: string): string =>
   join(dataDir, "background-status.json");
 
-function write(dataDir: string, status: Stored): void {
+function write(dataDir: string, status: Stored | UpgradeBackgroundView): void {
   mkdirSync(dataDir, { recursive: true });
   const part = `${statusPath(dataDir)}.${process.pid}.part`;
   writeFileSync(part, JSON.stringify(status), { mode: 0o600 });
@@ -112,7 +121,7 @@ const taskHost = (cwd: string): TaskManager =>
   backgroundManager(
     {
       ...HOST_UNIT,
-      env: { ...installedEnv(), ...passedValues(CARRIED_ENV), ...startEnv },
+      env: { ...installedEnv(), ...passedValues(CARRIED_ENV) },
     },
     cwd,
   );
@@ -163,6 +172,11 @@ export async function runInBackground(options: BackgroundStart): Promise<void> {
     );
   if (!(options.ownHome ?? inOwnHome)())
     throw new Error("this Host was started with another home folder");
+  const credential = heldCredential();
+  if (credential !== undefined)
+    throw new Error(
+      `${credential} was set for this Host's window alone, and holds a credential that is not kept on disk`,
+    );
   // Throws for a host on any free port: nobody could tell where it went.
   await upUrl(args);
   if (readBackground(dataDir)?.state === "running")
@@ -243,13 +257,7 @@ export async function backgroundCommand(
   const { args, host } = stored;
   write(dataDir, { ...stored, pid: process.pid });
   const say = (state: "done" | "failed", error: string | null): void =>
-    write(dataDir, {
-      ...stored,
-      pid: process.pid,
-      state,
-      error,
-      at: Date.now(),
-    });
+    write(dataDir, { state, error, at: Date.now() });
 
   const manager = options.manager ?? backgroundManager();
   const up = async () => (options.up ?? askUp)(await upUrl(args));
