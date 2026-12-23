@@ -68,7 +68,11 @@ const stepperBottomRailMin = space[4];
 export function NextTaskTimeline(props: {
   entries: TaskActivityView[];
   runs: TaskRunView[];
-  createdBy: TaskActor;
+  /**
+   * The task's executor, for a host that does not say who works in a run. A run's events read as
+   * the agent that ran them, never as the task's maker or last commenter.
+   */
+  executorAgentId?: string | null;
   fallbackSeed?: string;
   compact?: boolean;
   bubbleVariant?: "surface" | "card";
@@ -286,7 +290,11 @@ export function NextTaskTimeline(props: {
     first: boolean;
     last: boolean;
   }) => {
-    const actor = () => lineActor(line.entry, props.createdBy);
+    const actor = () =>
+      lineActor(line.entry, {
+        runs: props.runs,
+        executorAgentId: props.executorAgentId,
+      });
     const parts = () => sentenceAround(line.entry);
     const target = () => activityTarget(line.entry);
     const canOpen = () => {

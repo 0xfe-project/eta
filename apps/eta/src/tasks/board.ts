@@ -55,7 +55,7 @@ import {
 import { validateBaseRef } from "./branch";
 import { nameOf, TaskGraph } from "./graph";
 import { finished, workable } from "./status";
-import { executorOf } from "./store";
+import { executorOf, workingAgentOf } from "./store";
 
 /** A dependency as a caller names it: the task (`#N` or id), and whether only done resolves it. */
 export interface DependencyInput {
@@ -852,7 +852,9 @@ export class TaskBoard {
   /**
    * The executor's run failed and will not be tried again: the task is blocked, its entry naming
    * the failure, for the user to look at. A task that is not being worked on any more (backlog,
-   * done, cancelled) is left where it is.
+   * done, cancelled) is left where it is. The block is the executor's doing, so the entry is
+   * written by the agent that ran (the assignee, else the maker), not by the system and never by
+   * whoever made or last commented on the task.
    */
   blockOnRunFailure(
     taskId: string,
@@ -865,7 +867,9 @@ export class TaskBoard {
       task.status === "blocked"
     )
       return;
-    const system: TaskActor = { kind: "system", agentId: null };
+    const executor = executorOf(task);
+    const actor: TaskActor =
+      executor === null ? SYSTEM : { kind: "agent", agentId: executor };
     this.#commit(
       taskId,
       "changed",
@@ -881,7 +885,7 @@ export class TaskBoard {
               ...(failure.retried ? { retried: true } : {}),
             },
           },
-          system,
+          actor,
         );
       },
       [task.parentId],
@@ -892,7 +896,7 @@ export class TaskBoard {
         task: after,
         from: task.status,
         to: after.status,
-        actor: system,
+        actor,
         reason: RUN_FAILED,
       });
       this.#statusMoved(taskId);
@@ -2197,7 +2201,10 @@ export class TaskBoard {
         branch: worktreeBranch,
       },
       artifacts: this.#deps.artifactsOf(task.id),
-      runs: this.#deps.runs.ofTask(task.id).map(({ taskId: _, ...run }) => run),
+      runs: this.#deps.runs.ofTask(task.id).map(({ taskId: _, ...run }) => ({
+        ...run,
+        workingAgentId: workingAgentOf(task, run),
+      })),
       dependents: graph
         .dependentsOf(task.id)
         .map((edge) => endOf(graph, edge, edge.taskId)),

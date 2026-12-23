@@ -484,12 +484,50 @@ export function activityTone(
   return "muted";
 }
 
-/** Who a run's events read as when the host wrote them: the task's maker. */
+/** What a run-level entry needs to say whose it is: the task's runs, and its executor. */
+export interface RunAttribution {
+  /** The task's runs, as its detail carries them. */
+  runs?: readonly TaskRunView[] | undefined;
+  /**
+   * The task's executor (`assigneeAgentId ?? createdBy.agentId`), read only for a host that does
+   * not say who works in a run. Never the maker or the last commenter as such.
+   */
+  executorAgentId?: string | null | undefined;
+}
+
+/** The run an entry is about: the one it names, or the one a failed-run block names in its data. */
+function entryRunId(entry: TaskActivityView): string | null {
+  if (entry.runId) return entry.runId;
+  return typeof entry.data.runId === "string" ? entry.data.runId : null;
+}
+
+/** Whether an entry is a run's own: its life, or the block its failure put on the task. */
+function isRunEntry(entry: TaskActivityView): boolean {
+  return (
+    entry.kind.startsWith("run_") ||
+    (entry.kind === "status" && entry.data.reason === "run_failed")
+  );
+}
+
+/**
+ * Who a run's events read as: the agent that works in the run. An entry the host wrote with an
+ * agent of its own keeps it; one written as the system (before the host named the executor) takes
+ * the agent from the run it names (`workingAgentId`), and only a host that says nothing of it
+ * falls back to the task's executor. The task's maker and its last commenter are never read here:
+ * a failed run reads as the agent that ran it.
+ */
 export function lineActor(
   entry: TaskActivityView,
-  createdBy: TaskActor,
+  attribution: RunAttribution,
 ): TaskActor {
-  return entry.kind.startsWith("run_") && entry.actor.kind !== "agent"
-    ? createdBy
-    : entry.actor;
+  if (!isRunEntry(entry) || entry.actor.kind === "agent") return entry.actor;
+  const runId = entryRunId(entry);
+  const run = runId
+    ? attribution.runs?.find((candidate) => candidate.id === runId)
+    : undefined;
+  const agentId =
+    run?.workingAgentId !== undefined
+      ? run.workingAgentId
+      : (run?.agentId ?? attribution.executorAgentId ?? null);
+  return agentId === null ? entry.actor : { kind: "agent", agentId };
 }

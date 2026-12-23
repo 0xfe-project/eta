@@ -237,7 +237,8 @@ test("DockedTaskDetail renders active external wait and blocked strips in Zone C
   expect(app.shows("id:next-docked-scroll >> id:next-docked-blocked")).toBe(
     false,
   );
-  expect(app.texts()).toContain("Blocked · Missing API credentials");
+  // The block names the agent whose run failed (Ada, the executor), not whoever made the task.
+  expect(app.texts()).toContain("Blocked · Ada · Missing API credentials");
 
   const blockedRect = app.layout("id:next-docked-blocked")!;
   const blockedInputRect = app.layout("id:next-docked-reply-input")!;

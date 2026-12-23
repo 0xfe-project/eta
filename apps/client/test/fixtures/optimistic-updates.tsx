@@ -559,7 +559,9 @@ function TaskOverviewHarness(props: { mode: "overview" | "comment" }) {
               heading="desktop"
               entries={state.activity()}
               runs={[]}
-              createdBy={state.task()!.createdBy}
+              executorAgentId={
+                state.task()!.assigneeAgentId ?? state.task()!.createdBy.agentId
+              }
               onLog={() => {}}
               onTask={() => {}}
               onArtifact={() => {}}

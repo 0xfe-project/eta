@@ -150,8 +150,8 @@ test("colorful agent create sends once, writes the refusal in the dialog and clo
 test("colorful agent save and face change keep their own locks", async () => {
   const app = await start("next-agents");
   await app.press("id:next-agent-edit-a-ada");
-  await app.press("label:Bear");
-  await app.press("label:Diamond");
+  await app.press("id:next-agent-avatar-history:s1");
+  await app.press("id:next-agent-avatar-history:s0");
   await sent(app, 2);
   expect(call(app, 2)).toBe(
     '#2 agents.update {"agentId":"a-ada","avatarSeed":"s0"}',
@@ -168,7 +168,7 @@ test("colorful agent save and face change keep their own locks", async () => {
     '#3 agents.update {"agentId":"a-ada","name":"Ada Two"}',
   );
   await gone(app, "refused by host");
-  await again(app, "label:Bear");
+  await again(app, "id:next-agent-avatar-history:s1");
   await again(app, "id:next-agent-modal-delete");
   await still(app, 3);
   await app.host.send("ok");
