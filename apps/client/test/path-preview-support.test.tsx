@@ -13,6 +13,10 @@ test("file links and inline images recover when the host gains path previews", a
   expect(app.texts().filter((text) => text === hint).length).toBe(2);
   expect(app.shows("label:Retry")).toBe(false);
   await app.press("label:Close");
+  // the viewer covers the page until it has left
+  await app.waitUntil(
+    () => app.texts().filter((text) => text === hint).length === 1,
+  );
   expect(app.shows("text:Reads: 0")).toBe(true);
 
   await app.press("label:Connect updated host");
