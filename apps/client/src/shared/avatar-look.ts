@@ -1,6 +1,14 @@
 import type { AvatarMode, AvatarParts } from "./etavatar";
-import { computed, signal } from "nsh";
-import { decodeAvatarSeed, encodeAvatarSeed, PRESETS } from "./etavatar";
+import { computed, signal, untracked } from "nsh";
+import { useHost } from "../services/host";
+import { problemText } from "../services/problem-text";
+import {
+  decodeAvatarSeed,
+  drawDistinctAvatarSeed,
+  encodeAvatarSeed,
+  PRESETS,
+  resolveCaptainAvatarSeed,
+} from "./etavatar";
 
 /** The silhouette of a solid character. */
 const shapeOf = (preset: string) =>
@@ -56,3 +64,41 @@ export function createAvatarLook(
 }
 
 export type AvatarLook = ReturnType<typeof createAvatarLook>;
+
+/** The Captain's face as its own panel changes it: drawn at random or put together by hand. */
+export function useCaptainAvatar() {
+  const host = useHost();
+  /** The face being saved; null once the host has it, or could not take it. */
+  const pending = signal<string | null>(null);
+  const failure = signal("");
+  const worn = () => pending() ?? resolveCaptainAvatarSeed(host);
+
+  function wear(seed: string) {
+    if (seed === worn()) return;
+    failure.set("");
+    pending.set(seed);
+    host
+      .call("captain", "setAvatar", { avatarSeed: seed })
+      .catch((problem: unknown) => {
+        if (untracked(pending) === seed) failure.set(problemText(problem));
+      })
+      .finally(() => {
+        // A later face has taken its place: that one's answer settles it.
+        if (untracked(pending) === seed) pending.set(null);
+      });
+  }
+
+  const look = createAvatarLook(worn, wear);
+  return {
+    /** Whether the host takes a face for the Captain; one from before that does not. */
+    available: () => host.can("captain.setAvatar"),
+    /** The face to show: the draft while one is being put together, else the one worn. */
+    shown: () => (look.changed() ? look.seed() : worn()),
+    look,
+    failure,
+    draw: () => {
+      look.reset();
+      wear(drawDistinctAvatarSeed(worn()));
+    },
+  };
+}

@@ -734,6 +734,30 @@ describe("captain controls", () => {
     ).toBe(true);
   });
 
+  it("changes Captain's face, keeps the ones it wore, and refuses a seed no client draws", async () => {
+    const w = await world(options);
+    const { agentId } = await w.host.product.captain.direct();
+    const wear = (avatarSeed: string) =>
+      w.client.call("captain", "setAvatar", { avatarSeed });
+    const kept = () =>
+      w.host.db
+        .query<{ avatar_seed: string; avatar_seeds: string }, [string]>(
+          "SELECT avatar_seed, avatar_seeds FROM agent WHERE id = ?",
+        )
+        .get(agentId)!;
+
+    await wear("etavatar:v3:bear:sky");
+    await wear("etavatar:v3:lemon:lemon");
+    expect(kept().avatar_seed).toBe("etavatar:v3:lemon:lemon");
+    expect(JSON.parse(kept().avatar_seeds).slice(0, 2)).toEqual([
+      "etavatar:v3:lemon:lemon",
+      "etavatar:v3:bear:sky",
+    ]);
+
+    await expect(wear("a face")).rejects.toThrow(/avatarSeed/);
+    expect(kept().avatar_seed).toBe("etavatar:v3:lemon:lemon");
+  });
+
   it("applies a model saved during Captain's reply on the next wake", async () => {
     const active = gate();
     const { models, requests } = scriptedModels(async ({ index }) => {
