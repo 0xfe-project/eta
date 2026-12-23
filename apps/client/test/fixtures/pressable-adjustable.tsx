@@ -1,11 +1,7 @@
 import type { KeyEvent } from "nsh";
 import { mount, signal, Text, View } from "nsh";
-import {
-  createAdjustable,
-  createDismissable,
-  createPressable,
-} from "../../src/ui/behaviors";
-import { layerStack } from "../../src/shared/dismissable";
+import { createAdjustable } from "../../src/ui/adjustable";
+import { createPressable } from "../../src/ui/pressable";
 
 function keyEvent(key: string, shift = false): KeyEvent {
   return {
@@ -37,13 +33,6 @@ function App() {
     onPress: () => pressCount.update((n) => n + 1),
   });
 
-  const dismissLog = signal<string[]>([]);
-  const topEnabled = signal(true);
-  const showSecond = signal(true);
-  const first = createDismissable({
-    onDismiss: () => dismissLog.update((all) => [...all, "first"]),
-  });
-
   const width = signal(300);
   const adjustable = createAdjustable({
     min: () => 200,
@@ -66,24 +55,6 @@ function App() {
         <Text>Toggle busy</Text>
       </View>
 
-      <If when={showSecond()}>
-        <SecondDismissable
-          enabled={topEnabled}
-          onDismiss={() => {
-            dismissLog.update((all) => [...all, "second"]);
-            showSecond.set(false);
-          }}
-        />
-      </If>
-      <View onPress={() => layerStack.dismissTop("escape-key")}>
-        <Text>Dismiss top</Text>
-      </View>
-      <View onPress={() => topEnabled.set(!topEnabled())}>
-        <Text>Toggle top enabled</Text>
-      </View>
-      <Text>{`first on top: ${first.isTop()}`}</Text>
-      <Text testID="dismiss-state">{`stack:${layerStack.size()} log:${dismissLog().join(",")}`}</Text>
-
       <View onPress={() => adjustable.onKeyDown(keyEvent("ArrowRight"))}>
         <Text>Step up</Text>
       </View>
@@ -96,17 +67,6 @@ function App() {
       <Text testID="adj-state">{`width:${width()}`}</Text>
     </View>
   );
-}
-
-function SecondDismissable(props: {
-  enabled: () => boolean;
-  onDismiss: () => void;
-}) {
-  createDismissable({
-    onDismiss: props.onDismiss,
-    enabled: props.enabled,
-  });
-  return <View />;
 }
 
 mount(() => <App />);

@@ -1,5 +1,5 @@
 import { mount, signal, Text, View } from "nsh";
-import { createDismissable } from "../../src/ui/behaviors";
+import { createDismissable } from "../../src/shared/dismissable";
 
 // Layers that come and go: each "Open" mounts one, Escape closes it. Nothing else holds a layer, so
 // the second layer is opened after the first one is gone.

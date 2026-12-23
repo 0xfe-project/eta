@@ -2,12 +2,11 @@ import type { JSX } from "nsh";
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Modal as NextModal, NextPopover, NextText } from "../../src/next/ui";
 import { palette, Palette } from "../../src/shared/theme";
-import { layerStack } from "../../src/shared/dismissable";
 import {
   dispatchBackPress,
   registerBackHandler,
 } from "../../src/shared/back-handler";
-import { createDismissable } from "../../src/ui/behaviors";
+import { createDismissable, layerStack } from "../../src/shared/dismissable";
 import { Modal as LegacyModal } from "../../src/ui/dialog";
 import { Popover as LegacyPopover } from "../../src/ui/popover";
 
