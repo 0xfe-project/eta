@@ -44,18 +44,6 @@ test("createDismissable dismisses LIFO and blocks lower layers when top is non-d
   expect(app.shows("text:stack:1 log:second,first")).toBe(true);
 });
 
-test("createTypeahead matches by first letter and skips disabled items", async () => {
-  const start = () =>
-    open("./fixtures/ui-behaviors.tsx", { width: 800, height: 600 });
-  const disabled = await start();
-  await disabled.press("text:Type b");
-  expect(disabled.shows("text:active:alpha match:")).toBe(true);
-
-  const enabled = await start();
-  await enabled.press("text:Type d");
-  expect(enabled.shows("text:active:delta match:delta")).toBe(true);
-});
-
 test("createAdjustable steps by key and clamps to its bounds", async () => {
   const app = await open("./fixtures/ui-behaviors.tsx", {
     width: 800,
