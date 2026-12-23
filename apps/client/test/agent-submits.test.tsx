@@ -163,6 +163,43 @@ test("colorful: an agent on eta's own loop cannot be created before its model is
   expect(call(app, 1)).toContain('"model":"source:model"');
 });
 
+test("colorful: a subscription's model is sent under the gateway, with its own thinking levels", async () => {
+  const app = await start("next-agents-more");
+  await app.press("id:next-agents-new-btn");
+  await app.type("id:next-agent-name-input", "Bo");
+  await app.press("id:next-agent-model-select");
+  await app.press("label:GPT-5 (Gateway)");
+  await app.press("id:next-agent-thinking-select");
+  expect(app.shows("label:medium")).toBe(false);
+  await app.press("label:high");
+  await app.press("id:next-agent-modal-save");
+  await sent(app, 1);
+  expect(call(app, 1)).toContain('"model":"llm:codex/gpt-5"');
+  expect(call(app, 1)).toContain('"thinkingLevel":"high"');
+});
+
+test("colorful: a persona is one of the cards the host has", async () => {
+  const app = await start("next-agents");
+  await app.press("id:next-agents-new-btn");
+  await app.type("id:next-agent-name-input", "Bo");
+  await app.press("id:next-agent-model-select");
+  await app.press("label:Model (Source)");
+  await app.press("id:next-agent-persona-select");
+  await app.press("label:Researcher");
+  await app.press("id:next-agent-modal-save");
+  await sent(app, 1);
+  expect(call(app, 1)).toContain('"persona":"researcher"');
+});
+
+test("colorful: a plugin that still needs its key is set up, not chosen", async () => {
+  const app = await start("next-agents-more");
+  await app.press("id:next-agents-new-btn");
+  await app.press("text:Plugins");
+  await app.press("label:needs-key");
+  await app.waitFor("id:next-agent-plugin-setup");
+  expect(app.accessibility("label:needs-key")?.selected).toBe(false);
+});
+
 test("the new agent wizard asks for the model on the step that has it", async () => {
   const app = await start("new-editor");
   await app.type("label:Name", "Bo");

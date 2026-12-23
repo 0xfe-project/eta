@@ -139,6 +139,50 @@ const runtime = (
 
 const runtimes = [runtime("claude", "Claude Code"), runtime("codex", "Codex")];
 
+/** A plugin that is on but still waits for its key: no agent can have it yet. */
+const needsKey = {
+  name: "needs-key",
+  version: "1.0.0",
+  description: "",
+  source: { kind: "local" },
+  enabled: true,
+  state: "needs_config",
+  problem: null,
+  reports: [],
+  skills: [],
+  servers: [],
+  requires: [],
+  machines: [],
+  fields: [
+    {
+      key: "apiKey",
+      title: "API key",
+      kind: "string",
+      required: true,
+      secret: true,
+      set: false,
+    },
+  ],
+  headers: [],
+  agents: [],
+};
+
+/** A signed-in subscription's model, under the gateway. */
+const gateway = {
+  accounts: { ready: true, connectors: [], connections: [] },
+  models: [
+    {
+      id: "codex/gpt-5",
+      connector: "codex",
+      name: "GPT-5",
+      reasoning: true,
+      reasoningEfforts: ["low", "high"],
+      status: "available",
+      available: true,
+    },
+  ],
+};
+
 const sections = {
   machines: { list: [machine], installs: [] },
   agents: { list: [ada] },
@@ -192,7 +236,12 @@ function Screen(props: { name: string }) {
     targets: {
       ...state.targets,
       ...Object.fromEntries(
-        Object.entries(sections).map(([name, value]) => [
+        Object.entries({
+          ...sections,
+          ...(props.name === "next-agents-more"
+            ? { plugins: { list: [needsKey], audit: [] }, llm: gateway }
+            : {}),
+        }).map(([name, value]) => [
           name,
           { version: 1, revisions: {}, sections: value },
         ]),
@@ -325,6 +374,7 @@ function Screen(props: { name: string }) {
           />
         );
       case "next-agents":
+      case "next-agents-more":
         return <AgentsSection />;
       case "channels":
         return (
