@@ -328,3 +328,13 @@ test("quotas that could not be read are not shown as none", async () => {
   await app.press("label:Retry");
   await app.waitFor("text:No subscription quota to show");
 });
+
+test("on a narrow phone the usage chart's choices stay on the screen", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage",
+    width: 360,
+  });
+  await app.waitFor("text:Heatmap");
+  const heatmap = app.layout("text:Heatmap")!;
+  expect(heatmap.x + heatmap.width).toBeLessThan(361);
+});

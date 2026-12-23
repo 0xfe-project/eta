@@ -305,7 +305,15 @@ export function TrendCard(props: {
             {totalReadout()}
           </Label>
         </View>
-        <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
+        <View
+          style={{
+            ...row,
+            flexWrap: "wrap",
+            flexShrink: 1,
+            minWidth: 0,
+            gap: space[8],
+          }}
+        >
           <Segmented
             options={metricOptions()}
             value={metric()}
