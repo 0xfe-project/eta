@@ -13,6 +13,7 @@ import {
 import { control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { taskExecutorId } from "../../shared/chat-helpers";
 import { TaskActivity } from "./activity";
 import { actorLabel, CreatorChip } from "./creator";
 import { NeighbourStrip, Prerequisites, Subtasks } from "./dependencies";
@@ -195,7 +196,7 @@ export function TabletOverview(props: {
             heading="tablet"
             entries={activity()}
             runs={item().runs}
-            createdBy={item().createdBy}
+            executorAgentId={taskExecutorId(item())}
             onLog={(run) => props.state.log.set(run)}
             onTask={props.onTask}
             onArtifact={(artifact, version) =>
@@ -263,7 +264,7 @@ function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
           [uiText("executor"), executor()],
           [uiText("taskBelongsTo"), belongsTo()],
           [uiText("workspace"), workspace()],
-          [uiText("taskRun"), taskRunText(item())],
+          [uiText("taskRun"), taskRunText(item(), executor())],
         ];
   const right = () =>
     parent()

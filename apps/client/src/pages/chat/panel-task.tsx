@@ -24,7 +24,7 @@ import { StatusDot } from "../../components/status-dot";
 import { avatar, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { taskStatusLabel } from "../../shared/chat-helpers";
+import { taskExecutorId, taskStatusLabel } from "../../shared/chat-helpers";
 import {
   extractTaskPulls,
   extractTaskSummaryComment,
@@ -321,7 +321,7 @@ export function PanelTask(props: {
                 <TaskActivity
                   entries={activity()}
                   runs={item().runs}
-                  createdBy={item().createdBy}
+                  executorAgentId={taskExecutorId(item())}
                   gap={space[16]}
                   onLog={(entry) => log.set(entry)}
                   onTask={props.onTask}

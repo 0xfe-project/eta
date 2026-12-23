@@ -42,6 +42,7 @@ import { openExternalLink } from "../../shared/browsers";
 import {
   routineDraftData,
   routineDraftTitle,
+  taskExecutorId,
   taskStatusLabel,
 } from "../../shared/chat-helpers";
 import {
@@ -1147,7 +1148,7 @@ export function PendingBoard(props: {
             <TaskActivity
               entries={recent()}
               runs={full()?.runs ?? []}
-              createdBy={task.createdBy}
+              executorAgentId={taskExecutorId(task)}
               onArtifact={(view, version) => artifact.set({ view, version })}
             />
           </View>

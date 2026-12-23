@@ -366,8 +366,11 @@ export function TaskFields(detail: {
   );
 }
 
-/** Where the task's latest run stands, in a word or two: its executor's, not a mentioned agent's answer. */
-export function taskRunText(item: BoardTaskDetail) {
+/**
+ * Where the task's latest run stands, in a word or two: its executor's, not a mentioned agent's
+ * answer. A failed run says whose it was when the caller knows the name of the agent that ran it.
+ */
+export function taskRunText(item: BoardTaskDetail, executorName?: string) {
   const extWait = activeExternalWait(item);
   if (extWait)
     return uiText("taskExternalWait", { phase: externalWaitPhase(extWait) });
@@ -384,6 +387,8 @@ export function taskRunText(item: BoardTaskDetail) {
         ),
       }),
     });
+  if (last.status === "failed" && executorName)
+    return uiText("taskRunFailedBy", { name: executorName });
   return uiText(
     last.status === "completed" ? "taskCompleted" : "taskRunStopped",
   );
@@ -404,7 +409,7 @@ export function TaskRail(detail: {
   const executor = () => host.agent(executorId());
   const parent = () => item().ancestors?.at(-1);
   const run = () => latestExecutorRun(item());
-  const runText = () => taskRunText(item());
+  const runText = () => taskRunText(item(), executor()?.name);
   /** A stopped or finished run starts over from the rail; a running one has Stop instead. */
   const canStartOver = () =>
     !item().children?.length && !!run() && !activeTaskRun(run()!);

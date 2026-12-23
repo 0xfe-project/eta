@@ -209,7 +209,7 @@ function Fixture() {
           <NextTaskTimeline
             entries={entries}
             runs={[]}
-            createdBy={user}
+            executorAgentId={null}
             compact={compact()}
             bubbleVariant={compact() ? "card" : undefined}
             onSelectTask={() => {}}

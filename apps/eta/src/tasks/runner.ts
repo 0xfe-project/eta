@@ -143,7 +143,7 @@ import {
   taskGroupWakeScope,
 } from "./group-wake";
 import { workable } from "./status";
-import { executorOf } from "./store";
+import { executorOf, workingAgentOf } from "./store";
 import { prepareWorktree, removeWorktree, undelivered } from "./workspace";
 
 /**
@@ -714,10 +714,6 @@ interface Lane {
 const laneKey = (lane: Lane): string =>
   lane.agentId === null ? lane.taskId : `${lane.taskId}:${lane.agentId}`;
 
-/** Who a run's events are by: a mentioned agent's are its own; the executor's are the system's. */
-const actorOf = (run: RunRecord): TaskActor | undefined =>
-  run.agentId === null ? undefined : { kind: "agent", agentId: run.agentId };
-
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -991,6 +987,7 @@ export class TaskRunner implements TaskRuns {
         kind: "run_failed",
         runId: run.id,
         body: RUN_RESTART_TEXT,
+        actor: this.#actorOf(run),
       });
       this.#failed(run);
     }
@@ -1053,7 +1050,10 @@ export class TaskRunner implements TaskRuns {
     // A rerun starts over: what the last run was waiting on is not this one's.
     this.#cancelWatch(task.id, "The task was rerun.");
     const run = this.#queue(task.id);
-    return { task: this.#deps.board.detail(task.id)!, run };
+    return {
+      task: this.#deps.board.detail(task.id)!,
+      run: { ...run, workingAgentId: workingAgentOf(task, run) },
+    };
   }
 
   /** Stop a run: one that waits never starts, one that works is told to stop and ends `interrupted`. */
@@ -2557,6 +2557,19 @@ export class TaskRunner implements TaskRuns {
   }
 
   /**
+   * Who a run's events are by: the agent that works in the run. A mentioned agent's run is its
+   * own; the executor's run is the executor's (the assignee, else the maker); a task no agent
+   * executes has the system. What a failed run reads as is who ran it, so this never falls back to
+   * the task's maker or its last commenter as such.
+   */
+  #actorOf(run: RunRecord): TaskActor | undefined {
+    const task = this.#deps.tasks.get(run.taskId);
+    const agentId =
+      task === undefined ? run.agentId : workingAgentOf(task, run);
+    return agentId === null ? undefined : { kind: "agent", agentId };
+  }
+
+  /**
    * Queue a run of a task, or say why it cannot have one. A run that continues the task carries on
    * in the session of the newest run that made one; a rerun and a task's first run open their own.
    */
@@ -2621,7 +2634,7 @@ export class TaskRunner implements TaskRuns {
     board.runEvent(task.id, {
       kind: "run_queued",
       runId: run.id,
-      actor: actorOf(run),
+      actor: this.#actorOf(run),
     });
     this.pump();
     return runs.get(run.id)!;
@@ -2702,7 +2715,7 @@ export class TaskRunner implements TaskRuns {
           board.runEvent(run.taskId, {
             kind: "run_failed",
             runId: run.id,
-            actor: actorOf(run),
+            actor: this.#actorOf(run),
             body: boundProblem,
           });
           this.#waiting.delete(laneKey(run));
@@ -2723,7 +2736,7 @@ export class TaskRunner implements TaskRuns {
           board.runEvent(run.taskId, {
             kind: "run_failed",
             runId: run.id,
-            actor: actorOf(run),
+            actor: this.#actorOf(run),
             body: error,
           });
           this.#waiting.delete(laneKey(run));
@@ -2771,7 +2784,7 @@ export class TaskRunner implements TaskRuns {
           kind: "run_interrupted",
           runId: run.id,
           body: why,
-          actor: actorOf(run),
+          actor: this.#actorOf(run),
         });
         this.#emitRunFinished(done);
         this.pump();
@@ -2801,7 +2814,7 @@ export class TaskRunner implements TaskRuns {
         kind: "run_failed",
         runId: run.id,
         body: reason,
-        actor: actorOf(run),
+        actor: this.#actorOf(run),
       });
       this.#emitRunFinished(done);
       this.#failed(done);
@@ -2924,7 +2937,7 @@ export class TaskRunner implements TaskRuns {
       this.#deps.board.runEvent(run.taskId, {
         kind: `run_${ended.status}`,
         runId: run.id,
-        actor: actorOf(run),
+        actor: this.#actorOf(run),
         ...(ended.error === undefined || ended.status === "completed"
           ? ended.note === undefined
             ? {}
@@ -3135,7 +3148,7 @@ export class TaskRunner implements TaskRuns {
       kind: "run_started",
       runId: run.id,
       data: { workspace: cwd },
-      actor: actorOf(run),
+      actor: this.#actorOf(run),
     });
 
     // What was said on the task: while the session was being made, and (for a run woken by a
@@ -3302,7 +3315,11 @@ export class TaskRunner implements TaskRuns {
       const current = runs.get(run.id);
       if (current?.nudged !== true) {
         runs.nudged(run.id);
-        board.runEvent(task.id, { kind: "run_nudged", runId: run.id });
+        board.runEvent(task.id, {
+          kind: "run_nudged",
+          runId: run.id,
+          actor: this.#actorOf(run),
+        });
         prompt = waited.kind === "quiet" ? NUDGE_BACKGROUND : NUDGE;
         images = undefined;
         continue;

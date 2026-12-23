@@ -369,7 +369,8 @@ describe("a run that fails", () => {
     await until(() => taskOf(r.w, task.id).status === "blocked");
     expect(statuses(r.w, task.id)).toEqual(["failed"]);
     const entry = lastStatusEntry(r.w, task.id)!;
-    expect(entry.actor.kind).toBe("system");
+    // The block is the runner's doing: it reads as the agent that ran the failed run.
+    expect(entry.actor).toEqual({ kind: "agent", agentId: r.ada.id });
     expect(entry.data).toMatchObject({
       from: "in_progress",
       to: "blocked",

@@ -19,6 +19,7 @@ import { buildTaskSharePayload } from "../../../shared/share-format";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
+  failedRunAgentId,
   taskBlockReason,
   taskRunTag,
 } from "../../../shared/task-facts";
@@ -289,8 +290,17 @@ export function NextTaskDetailPane(props: {
           execId()
             ? (host.agent(execId())?.name ?? execId()!)
             : text("nextUnassigned");
-        const runTag = () => taskRunTag(item());
+        /** The agent whose run failed, when one did: a failure reads as its runner's. */
+        const failedByName = () => {
+          const id = failedRunAgentId(item(), detail());
+          return id === null ? undefined : (host.agent(id)?.name ?? id);
+        };
+        const runTag = () => taskRunTag(item(), Date.now(), failedByName());
         const blockError = () => taskBlockReason(item(), detail());
+        const blockedLead = () => {
+          const name = failedByName();
+          return name ? uiText("taskBlockedBy", { name }) : text("nextBlocked");
+        };
         const watch = () => detail()?.watchDetail ?? activeExternalWait(item());
         const taskSummary = () => extractTaskSummaryComment(activity(), item());
         const pullGroups = () => {
@@ -666,7 +676,7 @@ export function NextTaskDetailPane(props: {
                     tone="danger"
                     indicator="dot"
                     compact
-                    lead={text("nextBlocked")}
+                    lead={blockedLead()}
                     message={blockError()}
                   />
                 </If>
@@ -888,7 +898,7 @@ export function NextTaskDetailPane(props: {
                 <NextTaskTimeline
                   entries={activity()}
                   runs={detail()?.runs ?? []}
-                  createdBy={item().createdBy}
+                  executorAgentId={execId()}
                   fallbackSeed={resolveAgentAvatarSeed(host, execId())}
                   onSelectTask={props.onSelectTask}
                   onPreviewArtifact={(art) => previewArtifact.set(art)}

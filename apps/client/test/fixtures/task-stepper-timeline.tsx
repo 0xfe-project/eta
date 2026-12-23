@@ -279,7 +279,7 @@ function Fixture() {
                 <TaskActivity
                   entries={entries}
                   runs={runs}
-                  createdBy={ada}
+                  executorAgentId="ada"
                   onLog={() => {}}
                   onTask={() => {}}
                   onArtifact={() => {}}
@@ -290,7 +290,7 @@ function Fixture() {
             <NextTaskTimeline
               entries={entries}
               runs={runs}
-              createdBy={ada}
+              executorAgentId="ada"
               bubbleVariant={bubbleVariant()}
               compact
               onSelectTask={() => {}}

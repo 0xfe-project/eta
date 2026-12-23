@@ -16,11 +16,13 @@ Exercised through chat wakes, non-blocking conversation external watches, task e
 ## How to verify
 
 ```sh
+bun run --cwd apps/eta test test/task-run-attribution.test.ts
 bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-workspace.test.ts test/task-worktree-release.test.ts test/task-watch.test.ts test/conversation-watch.test.ts test/task-comment-cross-scope.test.ts test/task-group-cross-scope.test.ts
 ```
 
 - Run a conversation wake, non-blocking conversation watch, or task run; inspect `eta.sqlite` (`message`, `task`, `task_run`, `task_activity`, `task_watch`), `sessions/<id>/{meta.json,journal.jsonl}`, and worktree `worktree_branch` (semantic or legacy `eta/task-<n>`).
 - Restart the host mid-run to confirm `failInterrupted` marks active rows `failed` while keeping completed history.
+- Inspect `task_activity` after a failed run: `run_queued` / `run_started` / `run_failed` / `run_nudged` / `run_interrupted` and the `blocked` status entry the failure writes carry the executing agent as their actor (the system only when the task has no agent executor), and the task detail's run rows expose `workingAgentId`.
 - Archive or delete both clean and dirty worktree tasks and verify only clean worktrees are removed while branches stay.
 - Run `bun run --cwd apps/eta test captain-acceptance`. Inspect `captain_review` for one `task_in_review` or `task_blocked` per status entry, including ordinary tasks. Repeat edits, switch steward, and move to done without generating another review. Re-entering review must create a fresh one.
 - Enable Captain acceptance, submit a task with `finish_task`, and verify the Captain reads the submission before marking it done. Check the actor in `task_activity`. Disable acceptance mid-review or resubmit the task and verify the old turn cannot accept it.
@@ -29,6 +31,7 @@ bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-w
 ## Gotchas
 
 - Never edit shipped SQLite migrations (`scripts/check-migrations-frozen.sh` guards them).
+- Who a run belongs to is `workingAgentOf(task, run) = run.agentId ?? executorOf(task)`: an agent-lane run is that agent's, an executor-lane run is the task's executor's. Status moves to `in_progress` that the system writes are left as the system's.
 - SQLite holds only `participant.session_id` pointers; transcripts live in `sessions/<id>/journal.jsonl` (or `daemon/sessions/` on daemons).
 - Past `GROUP_WAKE_BUDGET` (3), `WAKE_BUDGET` (5), or `TASK_AGENT_WAKES` (5) automatic wakes since the user's last message/comment, `BudgetCheckpoint` pauses the pending wake, coalesces concurrent hits per scope, and wakes Captain with a compact high-signal progress log to call `decide_budget_checkpoint({ id, decision: "advance" | "stop", reason })`: `advance` steps linearly by `+base` clamped to `tasks.maxAutoWakeLimit` (default `10`, range `10..100`) and replays paused wakes; `stop` halts until the user writes again and posts Captain's one-line reason. When Captain is disabled, supervisor is off, Captain has no model, or `hardCap` is reached, wakes stop cleanly without waking Captain. Silent task runs are reminded once before failing.
 - Conversation/Captain watches are soft-cancelled in `task_watch` (`status = 'cancelled'`, never physically deleted), default to silent timeout/failure, and deliver wakes only to `(conversationId, agentId)`.

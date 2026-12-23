@@ -23,6 +23,7 @@ import { buildTaskSharePayload } from "../../../shared/share-format";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
+  failedRunAgentId,
   formatTaskUsage,
   taskBlockReason,
   taskCompactTime,
@@ -419,7 +420,12 @@ export function NextTaskDetailModal(props: {
           execId()
             ? (host.agent(execId())?.name ?? execId()!)
             : text("nextUnassigned");
-        const runTag = () => taskRunTag(item());
+        /** The agent whose run failed, when one did: a failure reads as its runner's. */
+        const failedByName = () => {
+          const id = failedRunAgentId(item(), detail());
+          return id === null ? undefined : (host.agent(id)?.name ?? id);
+        };
+        const runTag = () => taskRunTag(item(), Date.now(), failedByName());
         const usageText = () => formatTaskUsage(item()) || "—";
         const subtasksText = () =>
           item().subtasks?.total
@@ -1778,6 +1784,11 @@ export function NextTaskDetailModal(props: {
                       tone="danger"
                       indicator="dot"
                       compact
+                      lead={
+                        failedByName()
+                          ? uiText("taskBlockedBy", { name: failedByName()! })
+                          : text("nextBlocked")
+                      }
                       message={blockError()}
                     />
                     <If when={canUnstick()}>
