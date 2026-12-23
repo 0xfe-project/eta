@@ -8,7 +8,9 @@ import type {
 } from "@eta/client-contracts";
 import type { DiagnosticsTabId } from "../../../shared/settings-sections";
 import type { LogFilter } from "./diagnostics-logs";
-import { cleanup, Clipboard, signal, View } from "nsh";
+import { cleanup, signal, View } from "nsh";
+import { diagnosticsApi } from "../../../api/domains/diagnostics";
+import { useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { createReading } from "../../../shared/diagnostics-feed";
@@ -57,7 +59,6 @@ export function DiagnosticsSection(props: {
   const openTraceId = signal<string | undefined>(undefined);
   const bundleOpen = signal(false);
   const reportCopied = signal(false);
-  const reportBusy = signal(false);
 
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(copyTimer));
@@ -92,24 +93,17 @@ export function DiagnosticsSection(props: {
     setActiveTab("logs");
   };
 
-  const copyReport = async () => {
-    reportBusy.set(true);
-    try {
-      const report = await host.call<{ text: string }>(
-        "diagnostics",
-        "report",
-        {},
-      );
-      await Clipboard.writeText(report.text);
-      reportCopied.set(true);
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => reportCopied.set(false), COPY_FEEDBACK_MS);
-    } catch {
-      // Ignore if host or clipboard fails
-    } finally {
-      reportBusy.set(false);
-    }
-  };
+  const reporting = useSubmit(diagnosticsApi.mutations.copyReport, {
+    errorPolicy: "inline",
+  });
+  const copyReport = () =>
+    void reporting.run(undefined, {
+      onSuccess: () => {
+        reportCopied.set(true);
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => reportCopied.set(false), COPY_FEEDBACK_MS);
+      },
+    });
 
   const tabOptions = (): { value: DiagnosticsTabId; label: string }[] => [
     { value: "overview", label: uiText("diagnosticsOverview") },
@@ -153,8 +147,8 @@ export function DiagnosticsSection(props: {
                   : uiText("diagnosticsCopyReport")
               }
               icon={reportCopied() ? "check" : "copy"}
-              busy={reportBusy()}
-              onPress={() => void copyReport()}
+              busy={reporting.pending()}
+              onPress={copyReport}
             />
           </If>
           <If when={supported() && host.can("diagnostics.bundle")}>

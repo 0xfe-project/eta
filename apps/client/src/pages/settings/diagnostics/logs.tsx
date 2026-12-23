@@ -6,6 +6,8 @@ import type {
   LogQuery,
 } from "@eta/client-contracts";
 import { cleanup, signal, View } from "nsh";
+import { diagnosticsApi } from "../../../api/domains/diagnostics";
+import { useRead } from "../../../api/use-read";
 import {
   ActionItem,
   ActionMenu,
@@ -19,7 +21,7 @@ import { ListSkeleton } from "../../../components/loading-skeleton";
 import { control, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-import { logProblem, problemText } from "../../../services/problem-text";
+import { problemText } from "../../../services/problem-text";
 import { Chip, SearchField } from "../../../ui";
 import { formatFileSize } from "../../chat/files/format";
 import { emptyStyle } from "../section";
@@ -166,13 +168,10 @@ export function LogsPage(props: {
   const levelText = (level: LogLevel) =>
     uiText(levels.find(([value]) => value === level)![1]);
   const height = () => (props.phone ? control.touch : control.md);
-  const host = useHost();
   /** Where entries came from, read when the page opens. */
-  const sources = signal<string[]>([]);
-  void host
-    .call<string[]>("diagnostics", "sources", {}, { silent: true })
-    .then((read) => sources.set(read))
-    .catch(logProblem);
+  const sources = useRead(diagnosticsApi.queries.sources, {
+    errorPolicy: "silent",
+  });
   return (
     <View style={grow}>
       <View
@@ -241,7 +240,7 @@ export function LogsPage(props: {
             checked={logs.source() === undefined}
             onSelect={() => logs.source.set(undefined)}
           />
-          <Each of={sources()}>
+          <Each of={sources.data() ?? []}>
             {(one) => (
               <ActionItem
                 label={one()}
