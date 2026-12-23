@@ -72,18 +72,43 @@ const DEFAULT_INTERVAL_MS = 60_000;
 /** Failed probes in a row before the watch fails, when the machine does not say. */
 const DEFAULT_MAX_PROBE_FAILURES = 3;
 
-const MAX_STATES = 32;
-const MAX_TRANSITIONS = 16;
+/**
+ * The limits a machine is checked against. They are exported because the schema `wait_external`
+ * advertises ({@link ../watches/schema.ts}) is built from them: one definition, checked and shown.
+ */
+export const WATCH_MAX_STATES = 32;
+export const WATCH_MAX_TRANSITIONS = 16;
 /** Condition nodes in the whole machine. */
-const MAX_NODES = 512;
-const MAX_DEPTH = 16;
-const MAX_LABEL = 200;
-const MAX_HANDOFF = 4000;
-const MAX_PROBE_FAILURES = 20;
+const WATCH_MAX_CONDITION_NODES = 512;
+/** How deep a condition may nest. */
+const WATCH_MAX_CONDITION_DEPTH = 16;
+export const WATCH_MAX_LABEL = 200;
+export const WATCH_MAX_HANDOFF = 4000;
+export const WATCH_MAX_PROBE_FAILURES = 20;
 
-const STATE_NAME = /^[a-z][\w.-]{0,63}$/i;
-const PATH = /^(?:[\w$-]+(?:\.[\w$-]+)*)?$/;
-const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+/** What a state may be called. Case-explicit, so its source is usable as a JSON Schema pattern. */
+// eslint-disable-next-line regexp/use-ignore-case -- a JSON Schema pattern has no flags, so the two cases are spelled out here and used by both.
+export const WATCH_STATE_NAME = /^[A-Za-z][\w.-]{0,63}$/;
+/** A dotted path into a probe's result (`data.summary.fail`, `data.checks.0.name`). */
+export const WATCH_PATH = /^(?:[\w$-]+(?:\.[\w$-]+)*)?$/;
+/** `owner/name`. */
+export const WATCH_REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+
+/** The fields a declarative machine may have (what `persisted` adds is not what a caller sends). */
+export const WATCH_MACHINE_KEYS = [
+  "mode",
+  "probe",
+  "initial",
+  "states",
+  "handoff",
+  "timeoutMs",
+  "onTimeout",
+  "maxProbeFailures",
+] as const;
+/** The fields a state may have. */
+export const WATCH_STATE_KEYS = ["label", "intervalMs", "wake", "on"] as const;
+/** The fields a transition may have. */
+export const WATCH_TRANSITION_KEYS = ["when", "to", "label"] as const;
 
 // ---- Types ----------------------------------------------------------------------------------
 
@@ -245,7 +270,7 @@ class Checker {
     if (value.adapter === "github_pr") {
       this.keys(value, ["adapter", "repo", "number"], path);
       const before = this.errors.length;
-      if (typeof value.repo !== "string" || !REPO.test(value.repo))
+      if (typeof value.repo !== "string" || !WATCH_REPO.test(value.repo))
         this.fail("schema", at(path, "repo"), "must be owner/name");
       if (
         typeof value.number !== "number" ||
@@ -288,8 +313,12 @@ class Checker {
   /** `inItem`: inside the condition of a `some`, `every` or `count`, where `item` means something. */
   operand(value: unknown, path: string, depth: number, inItem: boolean): void {
     this.nodes += 1;
-    if (depth > MAX_DEPTH) {
-      this.fail("schema", path, `nested deeper than ${MAX_DEPTH}`);
+    if (depth > WATCH_MAX_CONDITION_DEPTH) {
+      this.fail(
+        "schema",
+        path,
+        `nested deeper than ${WATCH_MAX_CONDITION_DEPTH}`,
+      );
       return;
     }
     if (
@@ -331,7 +360,7 @@ class Checker {
     const [key] = keys as [string];
     const inner = value[key];
     if (key === "path" || key === "item") {
-      if (typeof inner !== "string" || !PATH.test(inner))
+      if (typeof inner !== "string" || !WATCH_PATH.test(inner))
         this.fail(
           "schema",
           at(path, key),
@@ -377,8 +406,12 @@ class Checker {
     inItem: boolean,
   ): void {
     this.nodes += 1;
-    if (depth > MAX_DEPTH) {
-      this.fail("schema", path, `nested deeper than ${MAX_DEPTH}`);
+    if (depth > WATCH_MAX_CONDITION_DEPTH) {
+      this.fail(
+        "schema",
+        path,
+        `nested deeper than ${WATCH_MAX_CONDITION_DEPTH}`,
+      );
       return;
     }
     if (!isObject(value) || Object.keys(value).length !== 1) {
@@ -490,21 +523,7 @@ export function validateWatchMachine(
       ],
     };
   const persisted = options.persisted === true;
-  check.keys(
-    input,
-    [
-      "mode",
-      "probe",
-      "initial",
-      "states",
-      "handoff",
-      ...(persisted ? ["url"] : []),
-      "timeoutMs",
-      "onTimeout",
-      "maxProbeFailures",
-    ],
-    "",
-  );
+  check.keys(input, [...WATCH_MACHINE_KEYS, ...(persisted ? ["url"] : [])], "");
   if (input.mode !== undefined && input.mode !== "declarative")
     check.fail(
       "schema",
@@ -518,7 +537,7 @@ export function validateWatchMachine(
 
   let handoff = "";
   if (input.handoff !== undefined)
-    handoff = check.text(input.handoff, "handoff", MAX_HANDOFF) ?? "";
+    handoff = check.text(input.handoff, "handoff", WATCH_MAX_HANDOFF) ?? "";
 
   let url: string | undefined;
   if (persisted && input.url !== undefined) {
@@ -553,11 +572,11 @@ export function validateWatchMachine(
   let maxProbeFailures = DEFAULT_MAX_PROBE_FAILURES;
   if (input.maxProbeFailures !== undefined) {
     const value = check.integer(input.maxProbeFailures, "maxProbeFailures");
-    if (value !== undefined && (value < 1 || value > MAX_PROBE_FAILURES))
+    if (value !== undefined && (value < 1 || value > WATCH_MAX_PROBE_FAILURES))
       check.fail(
         "schema",
         "maxProbeFailures",
-        `must be from 1 to ${MAX_PROBE_FAILURES}`,
+        `must be from 1 to ${WATCH_MAX_PROBE_FAILURES}`,
       );
     else if (value !== undefined) maxProbeFailures = value;
   }
@@ -565,12 +584,12 @@ export function validateWatchMachine(
   const states: Record<string, WatchState> = {};
   if (!isObject(input.states) || Object.keys(input.states).length === 0)
     check.fail("schema", "states", "must be an object of named states");
-  else if (Object.keys(input.states).length > MAX_STATES)
-    check.fail("schema", "states", `at most ${MAX_STATES} states`);
+  else if (Object.keys(input.states).length > WATCH_MAX_STATES)
+    check.fail("schema", "states", `at most ${WATCH_MAX_STATES} states`);
   else
     for (const [name, raw] of Object.entries(input.states)) {
       const path = at("states", name);
-      if (!STATE_NAME.test(name))
+      if (!WATCH_STATE_NAME.test(name))
         check.fail(
           "schema",
           path,
@@ -580,14 +599,14 @@ export function validateWatchMachine(
         check.fail("schema", path, "a state is an object");
         continue;
       }
-      check.keys(raw, ["label", "intervalMs", "wake", "on"], path);
+      check.keys(raw, WATCH_STATE_KEYS, path);
       const state: WatchState = {
         intervalMs: DEFAULT_INTERVAL_MS,
         wake: false,
         on: [],
       };
       if (raw.label !== undefined) {
-        const label = check.text(raw.label, at(path, "label"), MAX_LABEL);
+        const label = check.text(raw.label, at(path, "label"), WATCH_MAX_LABEL);
         if (label !== undefined) state.label = label;
       }
       if (raw.wake !== undefined) {
@@ -621,11 +640,11 @@ export function validateWatchMachine(
             onPath,
             "a wake state ends the watch: it has no transitions",
           );
-        else if (raw.on.length > MAX_TRANSITIONS)
+        else if (raw.on.length > WATCH_MAX_TRANSITIONS)
           check.fail(
             "schema",
             onPath,
-            `at most ${MAX_TRANSITIONS} transitions a state`,
+            `at most ${WATCH_MAX_TRANSITIONS} transitions a state`,
           );
         else
           raw.on.forEach((rawMove: unknown, index) => {
@@ -638,7 +657,7 @@ export function validateWatchMachine(
               );
               return;
             }
-            check.keys(rawMove, ["when", "to", "label"], movePath);
+            check.keys(rawMove, WATCH_TRANSITION_KEYS, movePath);
             if (typeof rawMove.to !== "string") {
               check.fail(
                 "schema",
@@ -656,7 +675,7 @@ export function validateWatchMachine(
               const label = check.text(
                 rawMove.label,
                 at(movePath, "label"),
-                MAX_LABEL,
+                WATCH_MAX_LABEL,
               );
               if (label !== undefined) move.label = label;
             }
@@ -665,11 +684,11 @@ export function validateWatchMachine(
       }
       states[name] = state;
     }
-  if (check.nodes > MAX_NODES)
+  if (check.nodes > WATCH_MAX_CONDITION_NODES)
     check.fail(
       "schema",
       "states",
-      `the conditions have ${check.nodes} parts; at most ${MAX_NODES}`,
+      `the conditions have ${check.nodes} parts; at most ${WATCH_MAX_CONDITION_NODES}`,
     );
 
   // The graph: every `to` names a state, and a wake state is reachable from `initial`.

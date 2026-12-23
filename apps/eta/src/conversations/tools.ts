@@ -21,6 +21,7 @@ import {
   routineScheduleSchema,
   routineTriggerSchema,
 } from "../routines/cards";
+import { conversationWatchSchema } from "../watches/schema";
 
 export function conversationTools(
   engine: Engine,
@@ -414,10 +415,7 @@ function conversationWatchTools(
         description:
           'In a line, what you wait for ("CI of PR #1536", "the staging deploy")',
       }),
-      watch: Type.Record(Type.String(), Type.Unknown(), {
-        description:
-          'The watch: { mode: "timer", kind: "timer", delaySeconds?, wakeAt?, handoff? }, { mode: "declarative", probe, initial, states, handoff?, timeoutMs?, maxProbeFailures? }, { mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }, or { mode: "event", condition, handoff?, timeoutMs? }',
-      }),
+      watch: conversationWatchSchema,
       url: Type.Optional(
         Type.String({
           description:
@@ -638,9 +636,12 @@ function conversationWaitExternalDescription(): string {
     "`cancel_watch` to inspect or stop active watches (when a user says to stop watching).\n\n" +
     "Supported watch modes:\n" +
     '- `timer`: `{ mode: "timer", kind: "timer", delaySeconds?, wakeAt?, handoff? }` (one-shot reminder; pass exactly one of positive `delaySeconds` or future `wakeAt` epoch-ms/ISO-8601).\n' +
-    '- `declarative`: `{ mode: "declarative", probe: { adapter: "github_pr", repo, number } | { adapter: "http", url }, initial, states, handoff?, timeoutMs?, maxProbeFailures? }` (intervalMs >= 15000).\n' +
+    '- `declarative`: `{ mode: "declarative", probe: { adapter: "github_pr", repo, number } | { adapter: "http", url }, initial, states, handoff?, timeoutMs?, maxProbeFailures? }` (each state carries its own `intervalMs`, at least 15000; the watch itself has none).\n' +
     '- `esm`: `{ mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }` (`eta:watch` provides `github.pr` and `http.get`).\n' +
-    '- `event`: `{ mode: "event", condition: { kind: "task_status", task, status: "done"|"in_review"|"blocked"|"ended" } | { kind: "reply", from? }, handoff?, timeoutMs? }`.'
+    '- `event`: `{ mode: "event", condition: { kind: "task_status", task, status: "done"|"in_review"|"blocked"|"ended" } | { kind: "reply", from? }, handoff?, timeoutMs? }`.\n\n' +
+    "In a machine, `initial` must name one of the states and must not be a state with `wake: true`; and a state with " +
+    "`wake: true` must be reachable from `initial` through `on` (every `to` must name a state), or the watch could only time out. " +
+    "Send the watch as an object, never as a JSON string."
   );
 }
 
