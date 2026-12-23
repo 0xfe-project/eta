@@ -28,13 +28,15 @@
 - 独立 Windows 窗口通过系统命中测试，三个按钮依次返回 HTCLOSE、HTMINBUTTON、HTMAXBUTTON。系统识别了标题栏和左边缘。发送对应的非客户区按下、松开消息后核对了窗口状态。开发热更新曾因旧窗口尚未释放而退出，窗口权限允许两个普通窗口短暂共存，应用仍只创建一个主窗口。
 - Windows、macOS 默认启用透明，Linux 默认实色。设置 → 外观 → 窗口透明效果仅改变本机导航、搜索与主机浮层填充，不改系统设置。`eta.appearance.windowTransparency` 存储 `true` 或 `false` 字符串。旧版 `eta.appearance.uiVersion` 的 `legacy` 和 `next` 分别对应 `minimalist` 和 `colorful`。
 - `apps/client/test/desktop-window.test.tsx` 覆盖三平台布局、旧偏好回读、两套外观页共享开关、悬停图标居中、窄屏与重连、折叠后搜索和创建入口。偏好回读以存储快照重新打开测试应用。macOS、Linux 为模拟平台测试，Linux 尚未验证实际系统材质。
-- 各平台的侧栏材质与填充：
+- 各平台的侧栏材质与填充。对比度取默认配色的次要文字在最不利背景上的值：深色主题背后为纯白，浅色主题背后为纯黑。
 
-  | 平台                   | 系统材质                                        | 填充不透明度 | 默认     | 窗口失去焦点时               |
-  | ---------------------- | ----------------------------------------------- | ------------ | -------- | ---------------------------- |
-  | macOS                  | `sidebar`（`NSVisualEffectView`，窗口后方混合） | 50%（`80`）  | 透明     | 实色                         |
-  | Windows 11 22H2 及以上 | `popover`（Acrylic）                            | 84%（`d6`）  | 透明     | 实色（依据微软文档，未实测） |
-  | Windows 更早版本       | 无，窗口使用自身底色                            | 84%（`d6`）  | 实色观感 | 不变                         |
-  | Linux                  | 无，模糊取决于合成器                            | 90%（`e6`）  | 实色     | 不变                         |
+  | 平台                   | 系统材质                                        | 填充不透明度 | 默认     | 最低对比度（深色 / 浅色） | 窗口失去焦点时 |
+  | ---------------------- | ----------------------------------------------- | ------------ | -------- | ------------------------- | -------------- |
+  | macOS                  | `sidebar`（`NSVisualEffectView`，窗口后方混合） | 50%（`80`）  | 透明     | 4.6 / 4.8                 | 实色           |
+  | Windows 11 22H2 及以上 | `popover`（Acrylic）                            | 84%（`d6`）  | 透明     | 5.5 / 5.0                 | 实色           |
+  | Windows 更早版本       | 无，窗口使用自身底色                            | 84%（`d6`）  | 实色观感 | 与实色相同                | 不变           |
+  | Linux                  | 无，模糊取决于合成器                            | 90%（`e6`）  | 实色     | 透明时 5.2 / 4.7          | 不变           |
 
-- macOS 的材质依据 Apple 的指引：[`NSVisualEffectView`](https://developer.apple.com/documentation/appkit/nsvisualeffectview) 要求按用途选材质，侧栏背景用 `sidebar`；[Windows](https://developer.apple.com/design/human-interface-guidelines/windows) 一节说明后台窗口不使用材质。系统侧栏不加填充，靠鲜明（vibrant）文字色保证可读。NSH 的文字没有这种效果，因此保留 50% 填充：默认配色的次要文字在深色主题、背后为纯白时对比度为 4.60:1，在浅色主题、背后为纯黑时为 4.84:1（macOS 15.6 实窗取色）。
+- 数值来源：macOS 为 15.6 实窗取色。Windows 为 11（22635）上以同一 DWM 材质接口绘制的示意窗口取色，不是 Eta 客户端。Linux 按填充直接叠加计算，未实测。
+- macOS 的材质依据 Apple 的指引：[`NSVisualEffectView`](https://developer.apple.com/documentation/appkit/nsvisualeffectview) 要求按用途选材质，侧栏背景用 `sidebar`；[Windows](https://developer.apple.com/design/human-interface-guidelines/windows) 一节说明后台窗口不使用材质。系统侧栏不加填充，靠鲜明（vibrant）文字色保证可读。NSH 的文字没有这种效果，因此保留 50% 填充。
+- Windows 使用 Acrylic。微软建议主窗口用 [Mica](https://learn.microsoft.com/en-us/windows/apps/design/style/mica)，[Acrylic](https://learn.microsoft.com/en-us/windows/apps/design/style/acrylic) 用于临时界面。Mica 只取桌面壁纸的色调，不加填充时侧栏内的最大色差为 2（深色）和 5（浅色），看起来是实色。Acrylic 加 84% 填充为 22 和 17，与 macOS 的 22 和 14 接近，文字对比度也足够。
