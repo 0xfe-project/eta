@@ -1,10 +1,11 @@
 import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
 import type { LoadState } from "../../../services/load-status";
 import type { TaskDisplayProps, TaskGroup } from "../../../shared/task-facts";
-import { View } from "nsh";
+import { View, windowSize } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   formatTaskUsage,
   stepOf,
@@ -40,6 +41,8 @@ const taskRowHeight = 38;
 const idColWidth = 40;
 const ownerColWidth = 76;
 const timeColWidth = 56;
+// On a phone only a row that says "Just now" takes more than this from its title.
+const phoneTimeColWidth = 40;
 // design-value: concept v73 group add icon-btn is 22px
 const smallIconBtnSize = 22;
 // How far a subtask's row sits in under its parent's group.
@@ -94,6 +97,7 @@ export function NextTasksList(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
 
   return (
     <NextScroll
@@ -447,8 +451,11 @@ export function NextTasksList(props: {
                                     variant="caption"
                                     tone="faint"
                                     mono
+                                    lines={1}
                                     style={{
-                                      width: timeColWidth,
+                                      minWidth: isPhone()
+                                        ? phoneTimeColWidth
+                                        : timeColWidth,
                                       textAlign: "right",
                                       flexShrink: 0,
                                     }}

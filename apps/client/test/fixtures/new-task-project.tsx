@@ -43,6 +43,16 @@ const parent = {
   updatedAt: now,
 } as unknown as BoardTaskView;
 
+const sixHoursAgo = now - 6 * 60 * 60 * 1000;
+const older = {
+  ...parent,
+  id: "older",
+  number: 6,
+  title: "Copy pass",
+  createdAt: sixHoursAgo,
+  updatedAt: sixHoursAgo,
+};
+
 const list = (entries: unknown[]) => ({
   version: 1,
   revisions: {},
@@ -69,7 +79,7 @@ function Fixture(props: { ui: string; withGroups: boolean }) {
           ? [group("design", "Design"), group("launch", "Launch")]
           : [],
       ),
-      tasks: list([parent]),
+      tasks: list([parent, older]),
     },
   }));
   host.call = (async (target: string, action: string, args?: unknown) => {

@@ -36,3 +36,14 @@ test("a task that just moved shows its time on one line", async () => {
     app.layout("text:#7")!.height,
   );
 });
+
+test("on a phone an older task leaves its title the room Just now takes", async () => {
+  const app = await start(390);
+  await app.waitFor("text:Just now");
+  expect(app.layout("text:Just now")!.height).toBe(
+    app.layout("text:#7")!.height,
+  );
+  expect(app.layout("text:Copy pass")!.width).toBeGreaterThan(
+    app.layout("text:Design pass")!.width,
+  );
+});
