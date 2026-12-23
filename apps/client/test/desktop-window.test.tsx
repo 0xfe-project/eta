@@ -260,3 +260,49 @@ for (const [style, entry, left, parent, center, right] of [
     expect(fill(center)?.slice(-2)).toBe("ff");
   });
 }
+
+for (const [style, entry, settings, nav] of [
+  [
+    "Minimalist",
+    "./fixtures/desktop-settings-page.tsx",
+    "label:Settings",
+    "settings-navigation",
+  ],
+  [
+    "Colorful",
+    "./fixtures/next-workspace.tsx",
+    "id:next-nav-settings",
+    "next-settings-nav",
+  ],
+] as const) {
+  test(`${style} Settings carries its section list's material up to the window's top`, async () => {
+    const app = await open(entry, {
+      platform: "macos",
+      width: 1280,
+      height: 800,
+      locale: "en-US",
+    });
+    await app.waitFor(settings);
+    await app.press(settings);
+    await app.waitFor(`id:${nav}`);
+    const list = app.viewStyle(`id:${nav}`)?.backgroundColor;
+    expect(list?.slice(-2)).toBe("80");
+    expect(app.viewStyle("id:desktop-window-bar-column")?.backgroundColor).toBe(
+      list,
+    );
+    expect(app.layout("id:desktop-window-bar-column")?.width).toBe(
+      app.layout(`id:${nav}`)?.width,
+    );
+  });
+}
+
+test("a narrow window has a solid bar above its solid rail", async () => {
+  const app = await open("./fixtures/desktop-settings-page.tsx", {
+    platform: "macos",
+    width: 700,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.waitFor("id:desktop-window-bar");
+  expect(app.shows("id:desktop-window-bar-column")).toBe(false);
+});

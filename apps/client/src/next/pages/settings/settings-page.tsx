@@ -26,6 +26,7 @@ import type { UpdatesSectionProps } from "./section-updates";
 import type { SettingsBadge } from "./settings-nav";
 import { cleanup, effect, signal, View, windowSize } from "nsh";
 import { useSavedHosts } from "../../../app/saved-hosts";
+import { materialPalette } from "../../../desktop/material";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { clientUpdate } from "../../../services/client-update";
 import { follow, useHost } from "../../../services/host";
@@ -40,6 +41,7 @@ import {
   focusRing,
   grow,
   nextElevation,
+  Palette,
   row,
 } from "../../../shared/theme";
 import { border, control, radius, space, weight } from "../../../shared/tokens";
@@ -502,7 +504,6 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
         ...row,
         ...grow,
         alignItems: "stretch",
-        backgroundColor: c().canvas,
       }}
     >
       <If when={isPhone()}>
@@ -516,7 +517,9 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
         />
       </If>
       <If when={!isPhone()}>
-        {renderNav()}
+        <Palette.Provider value={() => materialPalette(c())}>
+          {renderNav()}
+        </Palette.Provider>
         {renderDetail()}
       </If>
     </View>

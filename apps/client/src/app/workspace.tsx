@@ -69,6 +69,7 @@ import {
 } from "../pages/onboarding/record";
 import { Plugins } from "../pages/plugins/plugins";
 import { Routines } from "../pages/routines/routines";
+import { settingsColumn } from "../pages/settings/navigation";
 import { Settings } from "../pages/settings/settings";
 import { NewTask } from "../pages/tasks/new-task";
 import { TaskRunConfirm } from "../pages/tasks/run-confirm";
@@ -762,7 +763,13 @@ export function Workspace(props: {
           (props.layout !== "desktop" || settings() || host.disconnected())
         }
       >
-        <WindowBar />
+        <WindowBar
+          column={
+            props.layout === "desktop" && settings() && !host.disconnected()
+              ? settingsColumn(c())
+              : undefined
+          }
+        />
       </If>
       <SystemNotifications
         captain={() => captain()}

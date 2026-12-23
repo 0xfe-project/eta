@@ -1,4 +1,5 @@
 import type { ViewStyle } from "nsh";
+import type { light } from "../shared/theme";
 import { platform, signal, Storage } from "nsh";
 import { isAvailable } from "nsh/desktop";
 import { border, shadow } from "../shared/tokens";
@@ -50,6 +51,11 @@ const fillAlpha =
 
 export function navigationFill(color: string) {
   return transparentNavigation() ? tint(color, fillAlpha) : color;
+}
+
+/** The palette on the window material, where faint text needs the contrast of muted text. */
+export function materialPalette(c: typeof light): typeof light {
+  return transparentNavigation() ? { ...c, faint: c.muted } : c;
 }
 
 /** A denser tint than the sidebar keeps text legible over other content. */

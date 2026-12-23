@@ -35,7 +35,7 @@ import {
   setDesktopPanelOpen,
 } from "../../../app/desktop-panel";
 import { paneWidth } from "../../../app/pane-width";
-import { desktopWindow } from "../../../desktop/material";
+import { desktopWindow, materialPalette } from "../../../desktop/material";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -80,6 +80,7 @@ import {
   focusRing,
   grow,
   nextElevation,
+  Palette,
   row,
 } from "../../../shared/theme";
 import {
@@ -1112,7 +1113,11 @@ export function NextChatPage(props: {
           </If>
         </View>
 
-        <If when={responsive().rightSidebarInline}>{renderRightSidebar()}</If>
+        <If when={responsive().rightSidebarInline}>
+          <Palette.Provider value={() => materialPalette(c())}>
+            {renderRightSidebar()}
+          </Palette.Provider>
+        </If>
 
         <If when={responsive().rightSidebarDrawer}>
           <If

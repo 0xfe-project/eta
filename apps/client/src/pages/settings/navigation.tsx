@@ -1,4 +1,6 @@
+import type { ViewStyle } from "nsh";
 import type { SettingsSectionId } from "../../shared/settings-sections";
+import type { light } from "../../shared/theme";
 import type { SettingsSection, useSettingsOverview } from "./overview";
 import { signal, View } from "nsh";
 import {
@@ -13,7 +15,7 @@ import {
 import { pickerTarget } from "../../components/element-picker";
 import { StatusDot } from "../../components/status-dot";
 import { icon, sizes, space, weight } from "../../components/tokens";
-import { desktopWindow } from "../../desktop/material";
+import { desktopWindow, navigationFill } from "../../desktop/material";
 import { formatLocale, useText } from "../../i18n";
 import {
   filterSettingsGroups,
@@ -29,12 +31,22 @@ const navWidth = 236;
 const navRow = 32;
 const phoneNavRow = 48;
 
+/** The section list's column beside a section, as the workspace's sidebar looks. */
+export const settingsColumn = (c: typeof light): ViewStyle => ({
+  width: navWidth,
+  flexShrink: 0,
+  borderRightWidth: 1,
+  borderColor: c.border,
+  backgroundColor: navigationFill(c.surface),
+});
+
 const sectionOf = (id: SettingsSectionId) =>
   sections.find(([key]) => key === findSettingsSection(id).legacyKey)!;
 
 export function SettingsNavigation(props: {
   current?: SettingsSection;
   phone: boolean;
+  tablet?: boolean;
   summary: ReturnType<typeof useSettingsOverview>["summary"];
   onSelect: (section: SettingsSection) => void;
   /** Leaves Settings from the column's top row; the phone page has its own header. */
@@ -63,13 +75,9 @@ export function SettingsNavigation(props: {
       style={
         props.phone
           ? grow
-          : {
-              width: navWidth,
-              flexShrink: 0,
-              borderRightWidth: 1,
-              borderColor: c().border,
-              backgroundColor: c().surface,
-            }
+          : props.tablet
+            ? { ...settingsColumn(c()), backgroundColor: c().surface }
+            : settingsColumn(c())
       }
     >
       <If when={!props.phone && props.onBack !== undefined}>
@@ -217,7 +225,7 @@ export function SettingsNavigation(props: {
                             ? c().selected
                             : props.phone
                               ? c().canvas
-                              : c().surface,
+                              : undefined,
                           cursor: "pointer",
                         }}
                       >
