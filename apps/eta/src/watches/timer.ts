@@ -10,7 +10,18 @@ import type { WatchTransition } from "./store";
 
 export const TIMER_WAITING = "waiting";
 const TIMER_FIRED = "fired";
-const MAX_HANDOFF = 4000;
+/** The most a timer watch's handoff may take. */
+export const TIMER_MAX_HANDOFF = 4000;
+const MAX_HANDOFF = TIMER_MAX_HANDOFF;
+
+/** The fields a timer watch may have; a task's timer may also say what a timeout does. */
+export const TIMER_WATCH_KEYS = [
+  "mode",
+  "kind",
+  "delaySeconds",
+  "wakeAt",
+  "handoff",
+] as const;
 
 export interface TimerWatch {
   mode: "timer";
@@ -48,10 +59,10 @@ export function validateTimerWatch(
       errors: [{ path: "", message: "a watch is a JSON object" }],
     };
   }
-  const allowed =
+  const allowed: readonly string[] =
     options.allowOnTimeout === true
-      ? ["mode", "kind", "delaySeconds", "wakeAt", "handoff", "onTimeout"]
-      : ["mode", "kind", "delaySeconds", "wakeAt", "handoff"];
+      ? [...TIMER_WATCH_KEYS, "onTimeout"]
+      : TIMER_WATCH_KEYS;
   for (const key of Object.keys(input)) {
     if (!allowed.includes(key)) {
       fail(

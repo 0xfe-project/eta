@@ -1068,7 +1068,7 @@ export function createProduct(options: {
   // Other machines. What the primary does for them needs the server (its models) and the
   // product's own hooks and tables, none of which exist yet, so it reads them when asked.
   const advertiser =
-    options.advertise === undefined ? createAdvertiser() : undefined;
+    options.advertise === undefined ? createAdvertiser(warn) : undefined;
   const remoteAccess = new RemoteAccess({
     settings: new SettingStore(db),
     hostname: options.hostname ?? "127.0.0.1",

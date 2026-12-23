@@ -36,7 +36,7 @@ export function WinkfoldAvatar(props: {
       testID={props.testID}
       seed={seed()}
       size={size()}
-      frozen={props.frozen ?? true}
+      frozen={props.frozen}
       compact={props.compact}
       state={props.state}
       clip={props.shape === "circle"}
@@ -46,12 +46,16 @@ export function WinkfoldAvatar(props: {
 }
 
 /** Captain's 26px etavatar (.wf-av-lg). */
-export function CaptainBloomAvatar(props: { size?: number }) {
+export function CaptainBloomAvatar(props: {
+  size?: number;
+  state?: LifecycleStateId;
+}) {
   const host = Host();
   return (
     <WinkfoldAvatar
       seed={resolveCaptainAvatarSeed(host)}
       size={props.size ?? avatarLargeSize}
+      state={props.state}
       shape="rounded"
     />
   );
@@ -61,15 +65,16 @@ export function CaptainBloomAvatar(props: { size?: number }) {
  * Overlapping 18px circular avatar stack matching concept v73 `.av-stack`:
  * - Ring color matches row ground (`canvas` when active, `surface` at rest).
  * - Spreads slightly from `-6px` to `-3px` when the parent row is hovered.
+ * - A face at work moves, out of its ring.
  */
 export function WinkfoldAvatarStack(props: {
-  seeds: readonly string[];
+  faces: readonly { seed: string; state?: LifecycleStateId }[];
   active?: boolean;
   hovered?: boolean;
   max?: number;
 }) {
   const c = colors();
-  const items = () => props.seeds.slice(0, props.max ?? 3);
+  const items = () => props.faces.slice(0, props.max ?? 3);
   const stackReservedWidth = () => {
     const count = items().length;
     return count > 0
@@ -86,8 +91,8 @@ export function WinkfoldAvatarStack(props: {
         flexShrink: 0,
       }}
     >
-      <Each of={items()}>
-        {(seed, index) => (
+      <Each of={items()} key={(face, index) => `${index}:${face.seed}`}>
+        {(face, index) => (
           <View
             style={{
               marginLeft:
@@ -103,11 +108,13 @@ export function WinkfoldAvatarStack(props: {
                 ? nextElevation(c()).card
                 : nextElevation(c()).recessed,
               backgroundColor: nextElevation(c()).card,
-              overflow: "hidden",
+              overflow:
+                (face().state ?? "idle") === "idle" ? "hidden" : "visible",
             }}
           >
             <WinkfoldAvatar
-              seed={seed()}
+              seed={face().seed}
+              state={face().state}
               size={stackAvatarSize}
               shape="circle"
             />

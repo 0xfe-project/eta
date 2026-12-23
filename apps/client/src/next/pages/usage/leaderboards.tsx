@@ -664,6 +664,7 @@ function SortHeader(props: {
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.active }}
       focusVisibleStyle={focusRing(c(), "inset")}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       style={{
         width: sortColWidth,

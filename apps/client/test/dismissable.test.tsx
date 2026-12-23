@@ -1,0 +1,44 @@
+import { expect, open, test } from "nsh/test";
+
+test("createDismissable dismisses LIFO and blocks lower layers when top is non-dismissable", async () => {
+  const app = await open("./fixtures/dismissable.tsx", {
+    width: 800,
+    height: 600,
+  });
+  expect(app.shows("text:stack:2 log:")).toBe(true);
+
+  await app.press("text:Toggle top enabled");
+  await app.press("text:Dismiss top");
+  expect(app.shows("text:stack:2 log:")).toBe(true);
+
+  await app.press("text:Toggle top enabled");
+  await app.press("text:Dismiss top");
+  expect(app.shows("text:stack:1 log:second")).toBe(true);
+
+  await app.press("text:Dismiss top");
+  expect(app.shows("text:stack:1 log:second,first")).toBe(true);
+});
+
+test("Escape closes a layer opened after an earlier layer has closed", async () => {
+  const app = await open("./fixtures/dismiss-layers.tsx", {
+    width: 800,
+    height: 600,
+  });
+  for (const time of [1, 2]) {
+    await app.press("label:Open");
+    await app.waitFor("text:layer open");
+    await app.keyboard.press("escape");
+    await app.waitFor(`text:closed: ${time}`);
+    expect(app.shows("text:layer open")).toBe(false);
+  }
+});
+
+test("a screen that reads isTop re-renders as layers come and go above it", async () => {
+  const app = await open("./fixtures/dismissable.tsx", {
+    width: 800,
+    height: 600,
+  });
+  expect(app.shows("text:first on top: false")).toBe(true);
+  await app.press("text:Dismiss top");
+  expect(app.shows("text:first on top: true")).toBe(true);
+});

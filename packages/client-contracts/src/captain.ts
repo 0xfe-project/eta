@@ -13,6 +13,7 @@ export const CAPTAIN_ACTIONS = [
   "ensure",
   "direct",
   "setModel",
+  "setAvatar",
   "assign",
   "decideOperation",
   "setMemoryPaused",
@@ -427,6 +428,8 @@ export interface CaptainArgs {
   ensure: Record<string, never>;
   direct: Record<string, never>;
   setModel: { model: string; thinkingLevel?: ThinkingLevel | null };
+  /** The seed Captain's face is drawn from, as `agents.update` takes one. */
+  setAvatar: { avatarSeed: string };
   assign: CaptainAssignInput;
   decideOperation: {
     operationId: string;
@@ -476,6 +479,7 @@ export interface CaptainResults {
     /** The level cleared because the new model does not take it. */
     thinkingCleared?: ThinkingLevel;
   };
+  setAvatar: { identity: CaptainIdentityView };
   assign: {
     assignment: CaptainAssignmentView;
     messageId: string;

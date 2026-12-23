@@ -28,7 +28,7 @@ export function AgentFace(props: {
       testID={props.testID}
       seed={seed()}
       size={size()}
-      frozen={props.frozen ?? true}
+      frozen={props.frozen}
       compact={props.compact}
       state={props.state}
     />

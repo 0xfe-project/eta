@@ -353,7 +353,9 @@ export function focusRing(
   kind: "ring" | "inset" = "ring",
 ): ViewStyle {
   return {
-    ...(kind === "inset" ? focus.ringInset : focus.ring),
+    ...(kind === "inset"
+      ? { ...focus.ringInset, borderColor: c.ring }
+      : focus.ring),
     outlineColor: c.ring,
   };
 }

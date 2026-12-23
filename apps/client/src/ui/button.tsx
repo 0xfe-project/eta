@@ -9,7 +9,7 @@ import { Spinner, SpinningIcon } from "../components/spinner";
 import { colors, densityDefaults, row } from "../components/theme";
 import { control, icon, opacity, space, weight } from "../components/tokens";
 import { useText } from "../i18n";
-import { createPressable } from "./behaviors";
+import { createPressable } from "./pressable";
 import { Icon, Label } from "./text";
 import { hint } from "./tooltip";
 

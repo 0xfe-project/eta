@@ -38,6 +38,10 @@ const scrollItems = Array.from({ length: 24 }, (_, index) => ({
   label: `Row ${index}`,
 }));
 
+// Longer than the frame for which the engine keeps handling queued events, so
+// the timers that are due run before the next one.
+const slowHandlerMs = 50;
+
 function QuoteOverlayFixture() {
   const quoted = signal("");
   const quoteCount = signal(0);
@@ -62,6 +66,14 @@ function QuoteOverlayFixture() {
   // path below still clears 10ms after the press.
   let desktopOrder = false;
   let clearedThisGesture = false;
+  // Armed, each release event of the Quote button takes longer than a frame.
+  let slowRelease = false;
+
+  function stallRelease() {
+    if (!slowRelease) return;
+    const until = Date.now() + slowHandlerMs;
+    while (Date.now() < until);
+  }
 
   function selectReply() {
     clearScheduled = false;
@@ -125,6 +137,10 @@ function QuoteOverlayFixture() {
       controller.pressStart();
       scheduleAsyncClear();
     },
+    pressEnd() {
+      controller.pressEnd();
+      stallRelease();
+    },
   };
 
   return (
@@ -138,12 +154,19 @@ function QuoteOverlayFixture() {
             desktopOrder = true;
           }}
         />
+        <Button
+          label="Slow release"
+          onPress={() => {
+            slowRelease = true;
+          }}
+        />
       </View>
       <View
         style={{ flex: 1, gap: 12 }}
         // Web: a pointer-down clears the selection 10ms later. Desktop order:
         // the same pointer-down empties it before the button's pressStart.
         onTouchStartCapture={pointerDown}
+        onTouchEnd={stallRelease}
       >
         <View
           testID="outside-area"

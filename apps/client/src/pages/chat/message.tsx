@@ -72,6 +72,7 @@ import {
 } from "../../services/pictures";
 import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
+import { createReplyOutcome, replyFaceState } from "../../shared/avatar-state";
 import { reviewItemsOf } from "../../shared/captain-review";
 import {
   routineCardData,
@@ -501,6 +502,9 @@ export function Message(props: {
   const shown = [shownMentions(props.onMember), shownFiles()];
   const stamp = () => messageTime(item().createdAt, props.phone);
   const finishedSteps = () => (active() ? [] : withRealmCalls(steps()));
+  const outcome = createReplyOutcome(() => item().status);
+  const faceState = () =>
+    outcome() ?? (active() ? replyFaceState(item().status, steps()) : "idle");
   const published = () =>
     active()
       ? []
@@ -1336,6 +1340,7 @@ export function Message(props: {
                   : undefined
               }
               size={props.phone ? avatar.sm : avatar.sm}
+              state={faceState()}
             />
             <Label variant="small" weight={weight.strong}>
               {headerName()}

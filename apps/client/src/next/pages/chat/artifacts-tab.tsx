@@ -73,6 +73,7 @@ function PageButton(props: {
         disabled: props.disabled,
         selected: props.selected,
       }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       onPress={props.disabled ? undefined : props.onPress}
       hoverStyle={
         props.disabled ? undefined : { backgroundColor: c().selected }

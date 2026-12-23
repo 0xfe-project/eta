@@ -27,6 +27,7 @@ for (const [name, width, height] of sizes)
   for (const [scenario, content] of states)
     test(`${scenario}: the message area holds it and the composer comes after (${name})`, async () => {
       const app = await open(fixture, {
+        reducedMotion: true,
         width,
         height,
         locale: "en-US",
@@ -45,6 +46,7 @@ for (const [name, width, height] of sizes)
 
 test("the chat rail offers a jump for both the prompt and the agent reply", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1440,
     height: 900,
     locale: "en-US",
@@ -67,6 +69,7 @@ test("the chat rail offers a jump for both the prompt and the agent reply", asyn
 
 test("a phone that lost the host before any message shows the error in the message area", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 390,
     height: 844,
     locale: "en-US",
@@ -86,6 +89,7 @@ test("a phone that lost the host before any message shows the error in the messa
 for (const [name, width, height] of sizes)
   test(`a queued message waits above the composer, not in the transcript, until a lane takes it (${name})`, async () => {
     const app = await open(fixture, {
+      reducedMotion: true,
       width,
       height,
       locale: "en-US",
@@ -110,6 +114,7 @@ for (const [name, width, height] of [
 ] as const)
   test(`notices for Captain wait unseen, while a channel's message and the user's stay queued (${name})`, async () => {
     const app = await open(fixture, {
+      reducedMotion: true,
       width,
       height,
       locale: "en-US",
@@ -139,6 +144,7 @@ for (const [name, width, height] of [
 ] as const)
   test(`a message Captain sent a busy agent waits unseen and shows in the transcript once taken, while the user's stays queued (${name})`, async () => {
     const app = await open(fixture, {
+      reducedMotion: true,
       width,
       height,
       locale: "en-US",
@@ -157,6 +163,7 @@ for (const [name, width, height] of [
 for (const [name, width, height] of sizes)
   test(`inserted via the inline popover, a message renders under the target message before the reply (${name})`, async () => {
     const app = await open(fixture, {
+      reducedMotion: true,
       width,
       height,
       locale: "en-US",
@@ -183,6 +190,7 @@ for (const [name, width, height] of [
 ] as const)
   test(`Captain review card offers inline Insert and renders Inserted below the card before Captain's reply (${name})`, async () => {
     const app = await open(fixture, {
+      reducedMotion: true,
       width,
       height,
       locale: "en-US",
@@ -210,6 +218,7 @@ for (const [name, width, height] of [
 
 test("the desktop panel remembers both positions and never marks its button with pending work", async () => {
   const options = {
+    reducedMotion: true,
     width: 1440,
     height: 900,
     locale: "en-US",
@@ -225,7 +234,10 @@ test("the desktop panel remembers both positions and never marks its button with
   const folded = app.storage();
   app.dispose();
 
-  const again = await open(fixture, { ...options, storage: folded });
+  const again = await open(fixture, {
+    ...options,
+    storage: folded,
+  });
   await again.waitUntil(() => !again.shows("label:Resize panel"));
   await again.press("label:Show panel");
   expect(again.shows("label:Context")).toBe(true);
@@ -247,6 +259,7 @@ for (const [name, width, height] of [
 ] as const)
   test(`the ${name} panel button still marks pending work, since its panel is in a drawer`, async () => {
     const app = await open(fixture, {
+      reducedMotion: true,
       width,
       height,
       locale: "en-US",
@@ -258,6 +271,7 @@ for (const [name, width, height] of [
 
 test("a phone Captain conversation does not render the Panel button", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 390,
     height: 844,
     locale: "en-US",
@@ -269,6 +283,7 @@ test("a phone Captain conversation does not render the Panel button", async () =
 for (const width of [834, 390] as const)
   test(`the ${width}px chat keeps its own panel entry`, async () => {
     const app = await open(fixture, {
+      reducedMotion: true,
       width,
       height: 900,
       locale: "en-US",
@@ -287,6 +302,7 @@ for (const width of [834, 390] as const)
 for (const width of [390, 360] as const)
   test(`phone drawer at ${width}px keeps all 6 tabs and CloseButton unclipped, and task navigation closes the drawer`, async () => {
     const app = await open(fixture, {
+      reducedMotion: true,
       width,
       height: 844,
       locale: "en-US",
@@ -332,6 +348,7 @@ for (const width of [390, 360] as const)
 
 test("the transcript follows replies at the bottom and holds its place when scrolled up", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1440,
     height: 900,
     locale: "en-US",

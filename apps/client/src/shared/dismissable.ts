@@ -1,25 +1,59 @@
+import type { LayerEntry, LayerStack } from "nsh-ui-sdk/behaviors";
 import { cleanup, effect, keymap, signal, untracked } from "nsh";
+import { createLayerStack } from "nsh-ui-sdk/behaviors";
 
 // Centralized Escape-key dismissal stack for overlays (Modal, Sheet, Popover, Menu).
 // Only the topmost dismissable receives Escape; non-dismissable entries remain on top and
 // block layers underneath from dismissing behind a busy confirmation dialog.
 
-interface DismissEntry {
-  dismiss: () => void;
-  enabled: () => boolean;
+function createReactiveLayerStack(): LayerStack {
+  const layers = createLayerStack();
+  const revision = signal(0);
+  const changed = () => revision.update((n) => n + 1);
+  const remove = (id: string) => {
+    layers.remove(id);
+    changed();
+  };
+  return {
+    push(entry) {
+      layers.push(entry);
+      changed();
+      return () => remove(entry.id);
+    },
+    remove,
+    top() {
+      revision();
+      return layers.top();
+    },
+    isTop(id) {
+      revision();
+      return layers.isTop(id);
+    },
+    dismissTop: (reason) => layers.dismissTop(reason),
+    size() {
+      revision();
+      return layers.size();
+    },
+    ids() {
+      revision();
+      return layers.ids();
+    },
+    clear() {
+      layers.clear();
+      changed();
+    },
+  };
 }
 
-const stack = signal<DismissEntry[]>([]);
+export const layerStack = createReactiveLayerStack();
+
+let nextDismissableId = 0;
 
 function bindEscape(overFocused?: boolean) {
-  keymap.bind(
-    "escape",
-    () => {
-      const top = stack().at(-1);
-      if (top && top.enabled()) top.dismiss();
-    },
-    { when: "always", ...(overFocused ? { overFocused: true } : {}) },
-  );
+  keymap.bind("escape", () => layerStack.dismissTop("escape-key"), {
+    when: "always",
+    ...(overFocused ? { overFocused: true } : {}),
+  });
 }
 
 export function createDismissable(options: {
@@ -31,22 +65,22 @@ export function createDismissable(options: {
   bindEscape(options.overFocused);
   const active = () => (options.active ? options.active() : true);
   const enabled = () => (options.enabled ? options.enabled() : true);
-  const entry: DismissEntry = {
+  const entry: LayerEntry = {
+    id: `dismissable-${++nextDismissableId}`,
     dismiss: () => {
       if (active() && enabled()) options.onDismiss();
     },
-    enabled,
   };
   let registered = false;
   const attach = () => {
     if (registered) return;
     registered = true;
-    stack.update((all) => [...all.filter((item) => item !== entry), entry]);
+    layerStack.push(entry);
   };
   const detach = () => {
     if (!registered) return;
     registered = false;
-    stack.update((all) => all.filter((item) => item !== entry));
+    layerStack.remove(entry.id);
   };
   if (untracked(active)) attach();
   effect(() => {
@@ -55,20 +89,7 @@ export function createDismissable(options: {
   });
   cleanup(detach);
   return {
-    dismiss: entry.dismiss,
-    isTop: () => stack().at(-1) === entry,
+    dismiss: () => entry.dismiss("escape-key"),
+    isTop: () => layerStack.isTop(entry.id),
   };
-}
-
-export function dismissTop(): boolean {
-  const top = stack().at(-1);
-  if (top && top.enabled()) {
-    top.dismiss();
-    return true;
-  }
-  return false;
-}
-
-export function dismissStackSize() {
-  return stack().length;
 }

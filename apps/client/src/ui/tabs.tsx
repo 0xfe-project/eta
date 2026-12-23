@@ -1,11 +1,11 @@
 import type { ViewStyle } from "nsh";
 import type { TextVariant } from "../components/theme";
-import { View } from "nsh";
 import { pickerTarget } from "../components/element-picker";
 import { canHover } from "../components/menu";
 import { colors, focusRing, row } from "../components/theme";
 import { border, opacity, space, weight } from "../components/tokens";
-import { createRovingFocus } from "./behaviors";
+import { choiceKey } from "../shared/choice-key";
+import { createTabSelection, TabParts } from "../shared/tab-selection";
 import { Label } from "./text";
 
 interface TabOption<T extends string = string> {
@@ -16,7 +16,7 @@ interface TabOption<T extends string = string> {
 }
 
 /**
- * Underline or vertical sidebar tablist backed by `createRovingFocus` (single tab-stop,
+ * Underline or vertical sidebar tablist backed by `nsh-ui-sdk/primitives` (`tabs`) (single tab-stop,
  * Arrow/Home/End keyboard navigation, focus-visible ring, `role="tablist"` + `role="tab"`).
  */
 export function Tabs<T extends string>(props: {
@@ -37,22 +37,18 @@ export function Tabs<T extends string>(props: {
   const picker = pickerTarget("Tabs", "apps/client/src/ui/tabs.tsx", {
     touch: false,
   });
-  const roving = createRovingFocus<T>({
-    orientation: props.variant === "sidebar" ? "vertical" : "horizontal",
-    activeId: () => props.value,
-    items: () =>
-      props.options.map((option) => ({
-        id: option.value,
-        disabled: option.disabled,
-      })),
-    onFocusChange: (id) => props.onChange(id),
+  const selection = createTabSelection<T>({
+    value: () => props.value,
+    options: () => props.options,
+    onChange: (value) => props.onChange(value),
   });
   return (
-    <View
+    <TabParts.Root
       {...picker}
       role="tablist"
-      captureKeys={roving.captureKeys}
-      onKeyDown={roving.onKeyDown}
+      value={selection.value()}
+      orientation={sidebar() ? "vertical" : "horizontal"}
+      onValueChange={selection.onValueChange}
       style={
         sidebar()
           ? {
@@ -78,21 +74,17 @@ export function Tabs<T extends string>(props: {
       }
     >
       <Each of={props.options} key={(option) => option.value}>
-        {(option) => {
+        {(option, index) => {
           const active = () => props.value === option().value;
           return (
-            <View
-              ref={(node) => roving.register(option().value, node)}
-              role="tab"
-              focusable={roving.isTabStop(option().value)}
-              accessibilityLabel={option().label}
-              accessibilityState={{
-                selected: active(),
-                disabled: option().disabled,
-              }}
-              onPress={() => {
-                if (!option().disabled) props.onChange(option().value);
-              }}
+            <TabParts.Tab
+              testID=""
+              value={choiceKey(option().value)}
+              order={index()}
+              label={option().label}
+              disabled={selection.isDisabled(option())}
+              focusable={selection.isTabStop(option().value)}
+              onPress={() => props.onChange(option().value)}
               hoverStyle={
                 canHover && sidebar() && !option().disabled
                   ? { backgroundColor: c().selected }
@@ -148,15 +140,15 @@ export function Tabs<T extends string>(props: {
                   {option().count}
                 </Label>
               </If>
-            </View>
+            </TabParts.Tab>
           );
         }}
       </Each>
-    </View>
+    </TabParts.Root>
   );
 }
 
-/** One bordered group of choices, backed by `createRovingFocus`: Board / List / Plan, Overview / Plan. */
+/** One bordered group of choices, backed by `nsh-ui-sdk/primitives` (`tabs`): Board / List / Plan, Overview / Plan. */
 export function Segmented<T extends string>(props: {
   options: readonly { value: T; label: string; disabled?: boolean }[];
   value: T;
@@ -174,21 +166,16 @@ export function Segmented<T extends string>(props: {
   onChange: (value: T) => void;
 }) {
   const c = colors();
-  const roving = createRovingFocus<T>({
-    orientation: "horizontal",
-    activeId: () => props.value,
-    items: () =>
-      props.options.map((option) => ({
-        id: option.value,
-        disabled: option.disabled,
-      })),
-    onFocusChange: (id) => props.onChange(id),
+  const selection = createTabSelection<T>({
+    value: () => props.value,
+    options: () => props.options,
+    onChange: (value) => props.onChange(value),
   });
   return (
-    <View
+    <TabParts.Root
       role="tablist"
-      captureKeys={roving.captureKeys}
-      onKeyDown={roving.onKeyDown}
+      value={selection.value()}
+      onValueChange={selection.onValueChange}
       style={{
         ...row,
         alignItems: "stretch",
@@ -200,21 +187,17 @@ export function Segmented<T extends string>(props: {
       }}
     >
       <Each of={props.options} key={(option) => option.value}>
-        {(option) => {
+        {(option, index) => {
           const active = () => props.value === option().value;
           return (
-            <View
-              ref={(node) => roving.register(option().value, node)}
-              role="tab"
-              focusable={roving.isTabStop(option().value)}
-              accessibilityLabel={option().label}
-              accessibilityState={{
-                selected: active(),
-                disabled: option().disabled,
-              }}
-              onPress={() => {
-                if (!option().disabled) props.onChange(option().value);
-              }}
+            <TabParts.Tab
+              testID=""
+              value={choiceKey(option().value)}
+              order={index()}
+              label={option().label}
+              disabled={selection.isDisabled(option())}
+              focusable={selection.isTabStop(option().value)}
+              onPress={() => props.onChange(option().value)}
               hoverStyle={
                 !canHover || active() || option().disabled
                   ? undefined
@@ -242,10 +225,10 @@ export function Segmented<T extends string>(props: {
               >
                 {option().label}
               </Label>
-            </View>
+            </TabParts.Tab>
           );
         }}
       </Each>
-    </View>
+    </TabParts.Root>
   );
 }

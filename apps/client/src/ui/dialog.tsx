@@ -33,6 +33,7 @@ import {
   weight,
 } from "../components/tokens";
 import { dispatchBackPress, registerBackHandler } from "../shared/back-handler";
+import { createDismissable } from "../shared/dismissable";
 import {
   followPosition,
   releaseDismisses,
@@ -41,7 +42,6 @@ import {
   sheetScrimAt,
   sheetSpring,
 } from "../shared/sheet-gesture";
-import { createDismissable } from "./behaviors";
 import { CloseButton } from "./button";
 import { Header } from "./header";
 import { Label } from "./text";

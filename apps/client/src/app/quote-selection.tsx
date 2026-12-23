@@ -24,12 +24,24 @@ export interface QuoteSelectionController {
     event: TextSelection,
     reply: ViewRef | undefined,
   ) => void;
+  /** A touch or a press went down on the button. */
   pressStart: () => void;
+  /** The button's `onPressUp`: `onPress` follows unless the press was cancelled. */
   pressEnd: () => void;
+  /** The touch on the button lifted. */
+  touchEnd: () => void;
+  /** The system cancelled the touch on the button. */
+  touchCancel: () => void;
   quote: () => void;
   dismiss: () => void;
   dispose: () => void;
 }
+
+/**
+ * The press on the Quote button: `down` until its touch lifts (`lifted`) or its
+ * press ends with the touch still down (`ended`), whichever comes first.
+ */
+type QuotePress = "none" | "down" | "lifted" | "ended";
 
 /**
  * Coordinates the floating Quote overlay button against selection-clearing on pointer-down.
@@ -37,26 +49,32 @@ export interface QuoteSelectionController {
  * selection keeps the button through that turn (a click on it can still quote) and
  * drops it on the next turn. A press already down holds it until release. Scrolls
  * and clicks elsewhere dismiss it.
+ *
+ * A release arrives as separate events, and timers can run between any two of them,
+ * so their order alone tells a click from an aborted press. A click is touch end,
+ * press up, press. A press dragged off the button is cancelled first: press up, then
+ * touch end, with no press between them.
  */
 export function createQuoteSelection(options: {
   phone: () => boolean;
   onQuote: (conversationId: string, text: string) => void;
 }): QuoteSelectionController {
   const selection = signal<QuotedSelection | undefined>(undefined);
-  let pressing = false;
-  let clearedDuringPress = false;
-  let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+  let press: QuotePress = "none";
+  // The text selection is already empty: only a press keeps the button.
+  let collapsed = false;
+  let dropTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function cancelRelease() {
-    if (releaseTimer === undefined) return;
-    clearTimeout(releaseTimer);
-    releaseTimer = undefined;
+  function cancelDrop() {
+    if (dropTimer === undefined) return;
+    clearTimeout(dropTimer);
+    dropTimer = undefined;
   }
 
   function resetPress() {
-    cancelRelease();
-    pressing = false;
-    clearedDuringPress = false;
+    cancelDrop();
+    press = "none";
+    collapsed = false;
   }
 
   function select(
@@ -79,37 +97,31 @@ export function createQuoteSelection(options: {
     // drops the click. Remember the clear and let this turn finish so
     // `pressStart` / `quote` still see the button; a click elsewhere drops
     // it on the next turn. A press already in progress keeps it until release.
-    clearedDuringPress = true;
-    if (pressing) return;
-    cancelRelease();
-    releaseTimer = setTimeout(() => {
-      releaseTimer = undefined;
-      if (pressing) return;
-      clearedDuringPress = false;
-      selection.set(undefined);
-    }, 0);
+    collapsed = true;
+    if (press !== "none") return;
+    cancelDrop();
+    dropTimer = setTimeout(dismiss, 0);
   }
 
   function pressStart() {
-    cancelRelease();
-    // Idempotent across capture-phase touch start and press-down so a second
-    // start signal does not wipe a selection clear already observed.
-    if (pressing) return;
-    pressing = true;
+    cancelDrop();
+    press = "down";
   }
 
   function pressEnd() {
-    if (!pressing) return;
-    cancelRelease();
-    // Defer clearing past the synchronous `onPress` dispatch that follows
-    // `onPressUp` / `onTouchEndCapture`, so aborted clicks still clean up.
-    releaseTimer = setTimeout(() => {
-      releaseTimer = undefined;
-      const shouldClear = clearedDuringPress;
-      pressing = false;
-      clearedDuringPress = false;
-      if (shouldClear) selection.set(undefined);
-    }, 0);
+    if (press === "down") press = "ended";
+    else if (press === "lifted") press = "none";
+  }
+
+  function touchEnd() {
+    if (press === "down") press = "lifted";
+    else if (press === "ended") abortPress();
+  }
+
+  /** The press is over and no `onPress` comes: an empty selection takes the button with it. */
+  function abortPress() {
+    press = "none";
+    if (collapsed) dismiss();
   }
 
   function quote() {
@@ -131,6 +143,8 @@ export function createQuoteSelection(options: {
     select,
     pressStart,
     pressEnd,
+    touchEnd,
+    touchCancel: abortPress,
     quote,
     dismiss,
     dispose: resetPress,

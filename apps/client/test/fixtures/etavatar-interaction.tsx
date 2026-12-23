@@ -113,7 +113,9 @@ function Fixture() {
           style={{ width: 80, height: 40, alignItems: "center" }}
         >
           <View testID="hit-avatar-stack">
-            <WinkfoldAvatarStack seeds={["seed-alpha", "a2"]} />
+            <WinkfoldAvatarStack
+              faces={[{ seed: "seed-alpha" }, { seed: "a2" }]}
+            />
           </View>
         </View>
 

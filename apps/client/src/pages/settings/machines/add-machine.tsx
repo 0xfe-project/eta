@@ -27,8 +27,8 @@ import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { registerBackHandler } from "../../../shared/back-handler";
+import { createDismissable } from "../../../shared/dismissable";
 import { Tabs } from "../../../ui";
-import { createDismissable } from "../../../ui/behaviors";
 import { PaneBack } from "../section";
 
 /** A field beside its label, the title row with its back link, and the method menu. */

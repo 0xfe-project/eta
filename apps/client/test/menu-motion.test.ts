@@ -1,5 +1,10 @@
 import { expect, test } from "nsh/test";
-import { fadeOut, menuMotion, motion } from "../src/components/motion";
+import {
+  fadeOut,
+  menuMotion,
+  motion,
+  originToward,
+} from "../src/components/motion";
 import { modelPopupLimit } from "../src/ui/select";
 
 test("an upward menu grows from its bottom edge and does not translate", () => {
@@ -29,6 +34,13 @@ test("side-placed menus grow from the edge touching their trigger", () => {
   expect(menuMotion("end", false, "right").style.transformOrigin).toBe(
     "bottom left",
   );
+});
+
+test("a centred tooltip grows from the edge that faces its trigger", () => {
+  expect(originToward("bottom", "center")).toBe("top center");
+  expect(originToward("top", "center")).toBe("bottom center");
+  expect(originToward("left", "center")).toBe("center right");
+  expect(originToward("right", "center")).toBe("center left");
 });
 
 test("reduced motion leaves a menu where it is", () => {

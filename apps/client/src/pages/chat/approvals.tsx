@@ -91,6 +91,7 @@ export function MetaLink(props: { label: string; onPress: () => void }) {
     <View
       role="button"
       accessibilityLabel={props.label}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       style={{ cursor: "pointer", flexShrink: 0 }}
     >
@@ -727,6 +728,9 @@ function Choice(props: {
         disabled: props.disabled ?? false,
         busy: props.busy ?? false,
       }}
+      activeStyle={
+        props.disabled || props.busy ? undefined : { opacity: opacity.hover }
+      }
       onPress={() => {
         if (!props.disabled && !props.busy) props.onPress();
       }}

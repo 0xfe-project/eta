@@ -485,6 +485,9 @@ export function NextQuestionCard(props: {
     agent()?.name ??
     (agent()?.systemRole === "captain" ? "Captain" : text("nextAgentQuestion"));
 
+  /** Whoever asks waits for the answer. */
+  const faceState = () => (isPending() ? "waiting" : "idle");
+
   async function sendAnswer(response: InboxResponse) {
     if (busy() || !isPending()) return;
     busy.set(response.kind === "none" ? "skip" : "answer");
@@ -557,10 +560,11 @@ export function NextQuestionCard(props: {
                   seed={props.interaction.agentId ? undefined : "question"}
                   size={avatar.sm}
                   shape="circle"
+                  state={faceState()}
                 />
               }
             >
-              <CaptainBloomAvatar size={avatar.sm} />
+              <CaptainBloomAvatar size={avatar.sm} state={faceState()} />
             </If>
             <If when={agent()?.name}>
               {(name) => (

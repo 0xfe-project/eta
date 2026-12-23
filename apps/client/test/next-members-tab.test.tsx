@@ -4,6 +4,7 @@ const fixture = "./fixtures/next-members-tab.tsx";
 
 test("idle member cards have uniform compact height with inline ctx and no lonely bottom row", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -48,6 +49,7 @@ test("idle member cards have uniform compact height with inline ctx and no lonel
 
 test("dark mode default 292px sidebar renders 2 equal-width columns side-by-side", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -86,6 +88,7 @@ test("dark mode default 292px sidebar renders 2 equal-width columns side-by-side
 
 test("rapid tab switching keeps session subscriptions warm and async updates never blank cards or jump height", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -128,6 +131,7 @@ test("rapid tab switching keeps session subscriptions warm and async updates nev
 
 test("clearing running tasks and steps shrinks card back to exact idle height", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -153,6 +157,7 @@ test("clearing running tasks and steps shrinks card back to exact idle height", 
 
 test("switching conversations yields exact compact idle height for previously active member", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -183,6 +188,7 @@ test("switching conversations yields exact compact idle height for previously ac
 
 test("222 steps render a visible, non-overflowing proportional progress bar", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -213,6 +219,7 @@ test("222 steps render a visible, non-overflowing proportional progress bar", as
 
 test("member cards omit stacked running task list, keep uniform height, and show clickable compact count beside ctx", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -262,6 +269,7 @@ test("member cards omit stacked running task list, keep uniform height, and show
 
 function members(scenario: string) {
   return open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 1000,
     locale: "en-US",
@@ -329,6 +337,7 @@ test("all thirteen built-in accounts have a fallback logo", async () => {
 
 test("Actions restarts only idle external runtime sessions", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 1000,
     locale: "en-US",

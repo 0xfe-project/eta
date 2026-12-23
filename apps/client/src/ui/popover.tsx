@@ -1,12 +1,12 @@
 import type { JSX, ViewStyle } from "nsh";
 import type { Placement } from "nsh/base";
+import type { PopoverOpenChangeReason } from "../shared/popover-layer";
 import { reduceMotion, signal } from "nsh";
 import { Popover as BasePopover } from "nsh/base";
 import { menuMotion } from "../components/motion";
 import { colors } from "../components/theme";
 import { shadow, space } from "../components/tokens";
-import { registerBackHandler } from "../shared/back-handler";
-import { createDismissable } from "../shared/dismissable";
+import { createPopoverLayer } from "../shared/popover-layer";
 
 /**
  * Anchored popover wrapping `nsh/base` `Popover` with eta's square tokens and `menuMotion`
@@ -21,7 +21,7 @@ export function Popover(props: {
   margin?: number;
   elevation?: "float" | "popover";
   popupStyle?: ViewStyle;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: boolean, reason?: PopoverOpenChangeReason) => void;
   children?: JSX.Element;
 }) {
   const c = colors();
@@ -32,27 +32,20 @@ export function Popover(props: {
       reduceMotion(),
       placed() ?? props.placement ?? "bottom",
     );
-  createDismissable({
-    active: () => props.open,
-    onDismiss: () => props.onOpenChange(false),
-  });
-  registerBackHandler({
-    priority: "overlay",
-    enabled: () => props.open,
-    onBack: () => {
-      props.onOpenChange(false);
-      return true;
-    },
+  const layer = createPopoverLayer({
+    open: () => props.open,
+    closeOnEscape: () => true,
+    onOpenChange: (open, reason) => props.onOpenChange(open, reason),
   });
   return (
     <BasePopover
-      open={props.open}
+      open={layer.open()}
       placement={props.placement ?? "bottom"}
       align={props.align ?? "start"}
       offset={props.offset ?? space[4]}
       margin={props.margin ?? space[8]}
       onPosition={(event) => placed.set(event.placement)}
-      onOpenChange={(event) => props.onOpenChange(event.open)}
+      onOpenChange={layer.onOpenChange}
       popupStyle={{
         borderWidth: 1,
         borderColor: c().border,

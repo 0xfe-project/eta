@@ -1173,6 +1173,7 @@ function TaskTreeRow(props: {
       testID={`next-task-row-${t().id}`}
       role="button"
       accessibilityLabel={`#${t().number} ${t().title}`}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={() => props.onSelectTask(t().id)}
       hoverStyle={{
         backgroundColor: props.active ? el().cardHover : c().selectedSoft,

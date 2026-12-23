@@ -5,9 +5,9 @@ import type {
   ViewStyle,
 } from "nsh";
 import { signal } from "nsh";
-import { canHover } from "../../components/menu";
-import { colors, focusRing } from "../../components/theme";
-import { opacity } from "../../components/tokens";
+import { canHover } from "../components/menu";
+import { colors, focusRing } from "../components/theme";
+import { opacity } from "../components/tokens";
 
 interface PressableOptions {
   role?: AccessibilityRole;

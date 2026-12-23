@@ -3,7 +3,13 @@ import { signal, View } from "nsh";
 import { taskStatusLabel } from "../../../shared/chat-helpers";
 import { ALL_TASK_STATUSES } from "../../../shared/task-facts";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
-import { control, radius, space, weight } from "../../../shared/tokens";
+import {
+  control,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
 import { KubaiIcon, NextPopover, NextText, TaskGlyph } from "../../ui";
 
 const minPopoverWidth = 176;
@@ -96,6 +102,9 @@ export function NextTaskStatusPicker(props: NextTaskStatusPickerProps) {
                         ? c().selectedSoft
                         : el().cardHover,
                   }
+            }
+            activeStyle={
+              props.disabled ? undefined : { opacity: opacity.hover }
             }
             focusVisibleStyle={focusRing(c())}
             style={triggerStyle()}
