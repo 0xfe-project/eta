@@ -37,6 +37,7 @@ const valueWidth = "70%";
 const signOutHeight = 188;
 function McpFact(props: { label: string; value: string }) {
   const c = colors();
+
   return (
     <View
       style={{
@@ -114,6 +115,16 @@ export function McpDetail(props: {
     } finally {
       busyAction.set("");
     }
+  }
+
+  function finishSignIn(pendingId: string) {
+    const callbackUrl = callback().trim();
+    if (!callbackUrl) return;
+    void run("complete", async () => {
+      await completeLoginMutation.mutateAsync({ pendingId, callbackUrl });
+      login.set(undefined);
+      callback.set("");
+    });
   }
 
   return (
@@ -208,6 +219,7 @@ export function McpDetail(props: {
                 placeholder={uiText("pasteTheRedirectedUrl")}
                 value={callback()}
                 onChange={callback.set}
+                onSubmit={() => finishSignIn(flow().pendingId)}
               />
               <Button
                 label={uiText("finishSignIn")}
@@ -215,16 +227,7 @@ export function McpDetail(props: {
                   !callback().trim() || (busy() && busyAction() !== "complete")
                 }
                 busy={busyAction() === "complete"}
-                onPress={() =>
-                  void run("complete", async () => {
-                    await completeLoginMutation.mutateAsync({
-                      pendingId: flow().pendingId,
-                      callbackUrl: callback().trim(),
-                    });
-                    login.set(undefined);
-                    callback.set("");
-                  })
-                }
+                onPress={() => finishSignIn(flow().pendingId)}
               />
             </View>
           )}

@@ -27,6 +27,13 @@ export function UpdateSourceEditor(props: {
     save,
   } = props.update;
 
+  function saveDraft(mode: "upstream" | "token") {
+    const next = draft().trim();
+    if (!editable() || !next) return;
+    if (mode === "upstream") void save("setUpstream", { upstream: next });
+    else void save("setToken", { token: next });
+  }
+
   return (
     <If when={editor()}>
       {(mode) => (
@@ -64,6 +71,7 @@ export function UpdateSourceEditor(props: {
               masked={mode() === "token"}
               value={draft()}
               onChange={draft.set}
+              onSubmit={() => saveDraft(mode())}
             />
             <If when={error()}>
               <Label variant="small" tone="red">
@@ -105,11 +113,7 @@ export function UpdateSourceEditor(props: {
                 label={uiText("save")}
                 tone="primary"
                 disabled={!editable() || !draft().trim()}
-                onPress={() =>
-                  mode() === "upstream"
-                    ? void save("setUpstream", { upstream: draft().trim() })
-                    : void save("setToken", { token: draft().trim() })
-                }
+                onPress={() => saveDraft(mode())}
               />
             </View>
           </View>

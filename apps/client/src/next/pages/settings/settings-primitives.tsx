@@ -722,6 +722,8 @@ export function SetInput(props: {
   onChange: (value: string) => void;
   onSubmit?: () => void;
   onBlur?: () => void;
+  /** For the one field a press just opened: what is typed next goes into it. */
+  autoFocus?: boolean;
   testID?: string;
   style?: InputStyle;
 }) {
@@ -742,6 +744,7 @@ export function SetInput(props: {
       masked={props.masked}
       multiline={props.multiline}
       readonly={props.readonly}
+      autoFocus={props.autoFocus}
       submitBehavior={
         props.multiline ? "newline" : props.onSubmit ? "submit" : undefined
       }
