@@ -420,6 +420,7 @@ export const RPC_METHOD_KINDS = {
     setUpstream: "mutation",
     setToken: "mutation",
     setPrerelease: "mutation",
+    runInBackground: "mutation",
   },
   usage: {
     query: "query",

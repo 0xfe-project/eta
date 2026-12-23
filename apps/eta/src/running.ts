@@ -6,9 +6,9 @@
  * (its pid, where it listens, its token file) and takes it away when it stops. A host from before
  * that, or one whose record a crash left behind, is not believed on its word: the pid has to be
  * alive and `/up` has to answer. Then the service the computer's own manager runs (systemd,
- * launchd, a Windows service), which an older build did not record, asked where its flags say it
- * listens. That service keeps its data in the account's own home, so it is only looked for there:
- * a host started with another home has a data directory of its own.
+ * launchd, a Windows service or task), which an older build did not record, asked where its flags
+ * say it listens. That service keeps its data in the account's own home, so it is only looked for
+ * there: a host started with another home has a data directory of its own.
  */
 import type { ServiceStatus } from "@eta/daemon";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import { isLoopback } from "./access";
 import { RUN_OPTIONS } from "./cli";
 import { resolveDataDir } from "./data-dir";
 import { accountHome } from "./program";
-import { askUp, hostManager, sameFile, upUrl } from "./upgrade/service";
+import { askUp, installedManager, sameFile, upUrl } from "./upgrade/service";
 
 /** What a running host writes about itself. */
 export interface RunningRecord {
@@ -115,9 +115,10 @@ function accountDataDir(): string | undefined {
 }
 
 async function computerService(): Promise<InstalledHost | undefined> {
-  const manager = hostManager();
-  const argv = await manager.installed();
-  return argv === undefined ? undefined : { argv, status: manager.status };
+  const installed = await installedManager();
+  return installed === undefined
+    ? undefined
+    : { argv: installed.argv, status: installed.manager.status };
 }
 
 /** The host serving `dataDir` that is not this process; undefined when there is none. */

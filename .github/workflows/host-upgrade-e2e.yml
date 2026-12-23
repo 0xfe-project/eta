@@ -236,6 +236,8 @@ jobs:
           cp -r e2e-shots e2e-logs/ || true
           cp ~/.eta/upgrade-status.json e2e-logs/ || true
           cp ~/.eta/service/*.log e2e-logs/ || true
+          cp ~/.eta/task/*.log e2e-logs/ || true
+          cp ~/.eta/background-status.json ~/.eta/host-output.log e2e-logs/ || true
           cp ~/Library/Logs/eta/*.log e2e-logs/ || true
 
       - name: What Windows said

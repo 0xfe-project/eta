@@ -803,6 +803,7 @@ export const UPGRADE_ACTIONS = [
   "setUpstream",
   "setToken",
   "setPrerelease",
+  "runInBackground",
 ] as const;
 export type UpgradeAction = (typeof UPGRADE_ACTIONS)[number];
 
@@ -877,6 +878,14 @@ export type UpgradeBlock =
   | "no-windows-service"
   | "other-file";
 
+/** The last switch of a Windows host to the background, while it runs or once it has failed. */
+export interface UpgradeBackgroundView {
+  state: "running" | "done" | "failed";
+  /** Why it failed; the host then runs as it did before. */
+  error: string | null;
+  at: number;
+}
+
 /** Who says where releases come from: the host's environment, the user's setting, or the build. */
 export type UpgradeUpstreamSource = "env" | "setting" | "build";
 
@@ -923,6 +932,8 @@ export interface UpgradeCheckView {
    */
   heldOnPrerelease: boolean;
   blocked: UpgradeBlock | null;
+  /** Null when there is nothing to tell; absent on a host older than it. */
+  background?: UpgradeBackgroundView | null;
   /** What a restart would stop right now. */
   busy: UpgradeBusy[];
   upstream: UpgradeUpstreamView;
@@ -943,6 +954,11 @@ export interface UpgradeArgs {
   setToken: { token?: string };
   /** Let upgrades go to pre-releases, or only to full releases. */
   setPrerelease: { prerelease: boolean };
+  /**
+   * On Windows, have the Task Scheduler run this host from now on, at once and at every sign-in. It
+   * restarts for it: `force` does so over working agents.
+   */
+  runInBackground: { force?: boolean };
 }
 
 export interface UpgradeResults {
@@ -952,6 +968,7 @@ export interface UpgradeResults {
   setUpstream: UpgradeUpstreamView;
   setToken: { saved: string | null };
   setPrerelease: { prerelease: boolean };
+  runInBackground: Record<string, never>;
 }
 
 /* ------------------------------------------------------------------ projects */

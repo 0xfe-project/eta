@@ -923,6 +923,94 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
     await expectNew(before);
   },
 
+  "a host started by hand goes to the background, and updates there":
+    async () => {
+      if (!WINDOWS) return;
+      await clean();
+      mkdirSync(DIR, { recursive: true });
+      copyFileSync(join(BUILDS, "0.9.0", ASSET), EXE);
+      const byHand = spawn(
+        EXE,
+        ["--port", String(PORT), "--no-web", "--no-llm"],
+        {
+          stdio: "ignore",
+          detached: true,
+          env: { ...process.env, ETA_RELEASES_URL: RELEASES },
+        },
+      );
+      byHand.unref();
+      if (!(await waitFor("0.9.0 to answer", up, 120)))
+        throw new Error("0.9.0 did not come up");
+      write(
+        "INSERT INTO task (id, title, created_at, updated_at) VALUES ('seed', 'survives', 1, 1)",
+      );
+      const ask = async <T>(action: string): Promise<T> => {
+        const client = await connect(`ws://127.0.0.1:${PORT}/ws`, {
+          origin: `http://127.0.0.1:${PORT}`,
+        });
+        await client.hello();
+        const answer = (await client.call("upgrade", action)) as T;
+        client.close();
+        return answer;
+      };
+      want(
+        "it cannot update yet",
+        (await ask<Check>("check")).blocked,
+        "no-windows-service",
+      );
+
+      await ask("runInBackground");
+      const how = () =>
+        JSON.parse(
+          readFileSync(join(DATA, "background-status.json"), "utf8"),
+        ) as { state: string; error: string | null };
+      await waitFor("the switch to end", () => how().state !== "running", 300);
+      want("it held", how().error, null);
+      const taskPid = () =>
+        (
+          JSON.parse(
+            readFileSync(join(DATA, "task", `${SERVICE}.state.json`), "utf8"),
+          ) as { pid: number }
+        ).pid;
+      const before = taskPid();
+      record(
+        "it is a new process",
+        before !== byHand.pid,
+        `pid ${before} still`,
+      );
+      want("/up", await up(), true);
+      want("no service was made", await serviceState(), "absent");
+
+      pinLatest("0.9.1");
+      await pressButton();
+      await finished();
+      want("the update ended", ended(), "done");
+      await waitFor("/up", up);
+      want("the file is the new build", await fileVersion(), "0.9.1");
+      record(
+        "it is a new process again",
+        taskPid() !== before,
+        `pid ${before} still`,
+      );
+      want(
+        "the data is there",
+        sql("SELECT title FROM task WHERE id = 'seed'"),
+        [{ title: "survives" }],
+      );
+
+      // Not 0.9.2: its broken migration has the id of the one 0.9.1 has run already.
+      const back = await eta(["upgrade", "0.9.3"]);
+      want("a build that dies after coming up goes back", back.code, 1);
+      want("to the one before it", await fileVersion(), "0.9.1");
+      want("which answers", await up(), true);
+
+      want("uninstall-service", (await uninstall())?.code, 0);
+      want("nothing answers", await up(), false);
+      const { out } = await run("schtasks.exe", ["/Query", "/FO", "CSV"]);
+      record("no task is left", !out.includes(SERVICE), out);
+      want("no task files", existsSync(join(DATA, "task")), false);
+    },
+
   "a person presses the button on the page": async () => {
     // Not a dependency of the repository: the workflow installs it for this.
     const name = "playwright-core";
