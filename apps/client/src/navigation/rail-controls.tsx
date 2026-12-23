@@ -3,7 +3,7 @@ import type { IconName } from "../components/icons";
 import { View } from "nsh";
 import { colors, focusRing, Icon, Label } from "../components";
 import { dotSize } from "../components/status-dot";
-import { control, icon, space } from "../components/tokens";
+import { control, icon, opacity, space } from "../components/tokens";
 
 /** An unread count over a rail icon. */
 const badgeHeight = 16;
@@ -36,6 +36,7 @@ export function RailButton(props: {
         expanded: props.expanded,
       }}
       ref={props.attach}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       hoverStyle={{ backgroundColor: c().selected }}
       focusVisibleStyle={focusRing(c())}
@@ -104,6 +105,7 @@ export function RailEntry(props: {
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.selected }}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       onContextMenu={props.onContextMenu}
       onLongPress={props.onLongPress}

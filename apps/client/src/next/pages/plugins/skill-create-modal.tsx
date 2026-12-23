@@ -1,9 +1,10 @@
 import type { SkillTarget } from "@eta/client-contracts";
 import { computed, signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { skillsApi } from "../../../api/domains/skills";
+import { queryErrorText } from "../../../api/eta-query";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
-import { problemText } from "../../../services/problem-text";
 import {
   colors,
   focusRing,
@@ -45,7 +46,6 @@ export function SkillCreateModal(props: {
   ) => void;
   onClose: () => void;
 }) {
-  const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
   const type = textFaces();
@@ -59,8 +59,10 @@ export function SkillCreateModal(props: {
   );
   const name = signal("");
   const description = signal("");
-  const busy = signal(false);
-  const error = signal<string | undefined>(undefined);
+  const create = useSubmit(skillsApi.mutations.create, {
+    errorPolicy: "inline",
+  });
+  const error = () => queryErrorText(create.error());
 
   const activeTarget = () =>
     scope() === "project" ? props.projectTarget : props.personalTarget;
@@ -97,31 +99,23 @@ export function SkillCreateModal(props: {
   };
 
   async function submit() {
-    if (!valid() || busy()) return;
+    if (!valid()) return;
     const target = activeTarget();
     if (!target) return;
-    busy.set(true);
-    error.set(undefined);
-    try {
-      const text = buildSkillMarkdown({
-        name: slug(),
-        description: description().trim(),
-        body: `# ${slug()}\n\n${description().trim()}\n`,
-      });
-      const reply = await host.call<{
-        target: SkillTarget;
-        result: { path: string; version: string; diagnostics: string[] };
-      }>("skills", "create", {
-        target,
-        input: { skill: slug(), text },
-      });
-      props.onCreated(reply.target, reply.result.path, scope());
-      props.onClose();
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
+    const text = buildSkillMarkdown({
+      name: slug(),
+      description: description().trim(),
+      body: `# ${slug()}\n\n${description().trim()}\n`,
+    });
+    await create.run(
+      { target, input: { skill: slug(), text } },
+      {
+        onSuccess: (reply) => {
+          props.onCreated(reply.target, reply.result.path, scope());
+          props.onClose();
+        },
+      },
+    );
   }
 
   return (
@@ -129,7 +123,7 @@ export function SkillCreateModal(props: {
       testID="next-skill-create-modal"
       title={uiText("skillNewTitle")}
       width={modalWidth}
-      dismissible={!busy()}
+      dismissible={!create.pending()}
       onClose={props.onClose}
       footer={
         <View
@@ -145,7 +139,7 @@ export function SkillCreateModal(props: {
             focusable
             accessibilityLabel={uiText("skillCancel")}
             onPress={() => {
-              if (!busy()) props.onClose();
+              if (!create.pending()) props.onClose();
             }}
             hoverStyle={{ backgroundColor: c().selected }}
             focusVisibleStyle={focusRing(c())}
@@ -155,8 +149,8 @@ export function SkillCreateModal(props: {
               borderRadius: radius.md,
               alignItems: "center",
               justifyContent: "center",
-              cursor: busy() ? "default" : "pointer",
-              opacity: busy() ? opacity.disabled : 1,
+              cursor: create.pending() ? "default" : "pointer",
+              opacity: create.pending() ? opacity.disabled : 1,
             }}
           >
             <NextText variant="small" tone="muted" weight={weight.medium}>
@@ -166,8 +160,8 @@ export function SkillCreateModal(props: {
           <View
             testID="next-skill-create-submit"
             role="button"
-            focusable={valid() && !busy()}
-            disabled={!valid() || busy()}
+            focusable={valid() && !create.pending()}
+            disabled={!valid() || create.pending()}
             accessibilityLabel={uiText("skillNewCreate")}
             onPress={() => void submit()}
             focusVisibleStyle={focusRing(c())}
@@ -178,8 +172,8 @@ export function SkillCreateModal(props: {
               backgroundColor: c().button,
               alignItems: "center",
               justifyContent: "center",
-              opacity: valid() && !busy() ? 1 : opacity.disabled,
-              cursor: valid() && !busy() ? "pointer" : "default",
+              opacity: valid() && !create.pending() ? 1 : opacity.disabled,
+              cursor: valid() && !create.pending() ? "pointer" : "default",
             }}
           >
             <NextText
@@ -223,7 +217,7 @@ export function SkillCreateModal(props: {
               value={name()}
               onChange={({ value }) => {
                 name.set(value);
-                error.set(undefined);
+                create.clearError();
               }}
               style={{
                 ...textStyle(type("small")),
@@ -262,7 +256,7 @@ export function SkillCreateModal(props: {
               value={description()}
               onChange={({ value }) => {
                 description.set(value);
-                error.set(undefined);
+                create.clearError();
               }}
               style={{
                 ...textStyle(type("small")),
@@ -292,7 +286,7 @@ export function SkillCreateModal(props: {
         </View>
 
         <If when={error()}>
-          <NextStatusBanner tone="danger" title={error()!} />
+          <NextStatusBanner tone="danger" title={error()} />
         </If>
       </View>
     </Modal>

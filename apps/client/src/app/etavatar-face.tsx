@@ -1,6 +1,6 @@
-import type { FaceName, LifecycleStateId } from "../shared/etavatar";
+import type { LifecycleStateId } from "../shared/etavatar";
 import { NativeAvatar } from "etavatar";
-import { reduceMotion, View } from "nsh";
+import { cleanup, effect, reduceMotion, signal, untracked, View } from "nsh";
 import { decodeAvatarSeed } from "../shared/etavatar";
 
 /**
@@ -11,6 +11,9 @@ import { decodeAvatarSeed } from "../shared/etavatar";
  */
 const CANVAS_SCALE = 1.24;
 
+/** How long a face stays live after its state ends, to flow back to rest before it holds still. */
+const settleMs = 600;
+
 export interface EtavatarFaceProps {
   seed: string;
   size: number;
@@ -20,7 +23,6 @@ export interface EtavatarFaceProps {
   followPointer?: boolean;
   handover?: boolean;
   state?: LifecycleStateId;
-  face?: FaceName | "";
   clip?: boolean;
   borderRadius?: number;
   testID?: string;
@@ -28,25 +30,39 @@ export interface EtavatarFaceProps {
 
 /**
  * Shared native Rust `etavatar` renderer used across Colorful (Next) and
- * Minimalist (Legacy) UIs. Defaults to frozen static thumbnails (`frozen: true`,
- * `compact: true`) with `pointerEvents: "none"` so non-interactive avatars never
- * spawn 60fps loops or swallow presses on parent buttons/rows.
+ * Minimalist (Legacy) UIs. A face at rest is a still thumbnail and only a face whose `state` is
+ * not `idle` moves, so a list runs a frame loop for the agents at work and no other; `frozen`
+ * says otherwise. `pointerEvents: "none"` keeps non-interactive avatars from swallowing presses
+ * on parent buttons/rows.
+ *
+ * A face at work reaches past its box, so `clip` holds only at rest.
  */
 export function EtavatarFace(props: EtavatarFaceProps) {
   const decoded = () => decodeAvatarSeed(props.seed);
-  const isFrozen = () => (props.frozen ?? true) || reduceMotion();
+  const atRest = () => (props.state ?? "idle") === "idle";
+  /** False from the moment a state starts until its face has flowed back to rest. */
+  const settled = signal(true);
+  effect(() => {
+    const rest = atRest();
+    if (rest === untracked(settled)) return;
+    const timer = setTimeout(() => settled.set(rest), rest ? settleMs : 0);
+    cleanup(() => clearTimeout(timer));
+  });
+  const isFrozen = () =>
+    (props.frozen ?? (atRest() && settled())) || reduceMotion();
   const interactive = () => Boolean(props.draggable || props.followPointer);
   const canvasSize = () => Math.round(props.size * CANVAS_SCALE);
   const offset = () => (props.size - canvasSize()) / 2;
 
   const renderNative = (frozen: boolean) => (
     <NativeAvatar
-      mode="2d"
-      preset={decoded().shape}
+      mode={decoded().mode}
+      preset={decoded().preset}
       color={decoded().color}
       state={props.state ?? "idle"}
       stateSeq={0}
-      face={props.face ?? ""}
+      progress={0}
+      face=""
       gesture=""
       gestureSeq={0}
       size={canvasSize()}
@@ -72,7 +88,7 @@ export function EtavatarFace(props: EtavatarFaceProps) {
         ...(props.borderRadius !== undefined
           ? { borderRadius: props.borderRadius }
           : {}),
-        ...(props.clip ? { overflow: "hidden" } : {}),
+        ...(props.clip && isFrozen() ? { overflow: "hidden" } : {}),
       }}
     >
       <View

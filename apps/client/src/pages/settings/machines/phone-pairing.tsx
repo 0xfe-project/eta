@@ -12,6 +12,7 @@ import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { registerBackHandler } from "../../../shared/back-handler";
+import { useTailscaleServe } from "../../../shared/tailscale-serve";
 import { Callout, Chip, CopyButton } from "../../../ui";
 import {
   alternateTailscalePort,
@@ -19,9 +20,6 @@ import {
   mergeTailscaleServeResult,
   normalizeCustomHostUrl,
   routeChipLabel,
-  setTailscaleServeArgs,
-  syncLocalSessionAuth,
-  TAILSCALE_SERVE_CALL_TIMEOUT_MS,
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
 } from "./remote-access";
@@ -62,7 +60,8 @@ export function PhonePairing(props: {
   );
   const qrError = signal("");
   const qrBusy = signal(false);
-  const tailscaleBusy = signal<"" | "enabling" | "disabling">("");
+  const serve = useTailscaleServe();
+  const tailscaleBusy = serve.toggling;
   const copied = signal(false);
   let qrSeq = 0;
 
@@ -162,25 +161,16 @@ export function PhonePairing(props: {
     }
   }
 
-  async function setTailscaleServe(enabled: boolean, port?: number) {
+  function setTailscaleServe(enabled: boolean, port?: number) {
     if (tailscaleBusy()) return;
-    tailscaleBusy.set(enabled ? "enabling" : "disabling");
     qrError.set("");
-    try {
-      const result = await host.call<MachineResults["setTailscaleServe"]>(
-        "machines",
-        "setTailscaleServe",
-        setTailscaleServeArgs(enabled, port),
-        { timeoutMs: TAILSCALE_SERVE_CALL_TIMEOUT_MS },
-      );
-      if (result.accessToken) {
-        void syncLocalSessionAuth(host, result.accessToken);
-      }
-      const merged = mergeTailscaleServeResult(addresses(), result);
-      addresses.set(merged);
-      tailscale.set(result.tailscaleServe);
-      props.onAddressesChange?.(merged);
-      if (enabled && result.ok) {
+    serve.toggle(enabled, port, {
+      onSuccess: (result) => {
+        const merged = mergeTailscaleServeResult(addresses(), result);
+        addresses.set(merged);
+        tailscale.set(result.tailscaleServe);
+        props.onAddressesChange?.(merged);
+        if (!enabled || !result.ok) return;
         const nextUrl =
           result.tailscaleServe.activeUrl ??
           result.preferredUrl ??
@@ -191,12 +181,9 @@ export function PhonePairing(props: {
           selectedUrl.set(nextUrl);
           void generate(nextUrl);
         }
-      }
-    } catch (err) {
-      qrError.set(problemText(err));
-    } finally {
-      tailscaleBusy.set("");
-    }
+      },
+      onError: (error) => qrError.set(problemText(error)),
+    });
   }
 
   function submitCustomUrl() {
@@ -304,9 +291,7 @@ export function PhonePairing(props: {
                     size={props.phone ? control.touch : control.lg}
                     busy={tailscaleBusy() === "enabling"}
                     disabled={tailscaleBusy() === "disabling"}
-                    onPress={() =>
-                      void setTailscaleServe(true, retrySamePort())
-                    }
+                    onPress={() => setTailscaleServe(true, retrySamePort())}
                   />
                   <If when={ts()?.magicDnsName && !tsDiagnostic()}>
                     <Label variant="caption" mono tone="muted" lines={1}>
@@ -336,7 +321,7 @@ export function PhonePairing(props: {
                           size={props.phone ? control.touch : control.md}
                           busy={tailscaleBusy() === "enabling"}
                           disabled={tailscaleBusy() === "disabling"}
-                          onPress={() => void setTailscaleServe(true, port())}
+                          onPress={() => setTailscaleServe(true, port())}
                         />
                       )}
                     </If>
@@ -355,9 +340,7 @@ export function PhonePairing(props: {
                         size={props.phone ? control.touch : control.md}
                         busy={tailscaleBusy() === "disabling"}
                         disabled={tailscaleBusy() === "enabling"}
-                        onPress={() =>
-                          void setTailscaleServe(false, ts()?.port)
-                        }
+                        onPress={() => setTailscaleServe(false, ts()?.port)}
                       />
                     </If>
                     <If when={ts()?.enabled || ts()?.holderStatus === "ours"}>

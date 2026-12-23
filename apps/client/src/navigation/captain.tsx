@@ -4,7 +4,7 @@ import { colors, focusRing, Label, row } from "../components";
 import { AgentFace } from "../components/agent-face";
 import { touchScreen } from "../components/menu";
 import { Screen } from "../components/theme";
-import { avatar, space } from "../components/tokens";
+import { avatar, opacity, space } from "../components/tokens";
 import { uiText, useText } from "../i18n";
 import { messageTime } from "../pages/chat/message-time";
 import { useHost } from "../services/host";
@@ -85,6 +85,7 @@ export function CaptainCard(props: {
       role="button"
       accessibilityLabel={text("captain")}
       accessibilityState={{ selected: props.selected }}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={() => props.onPress()}
       hoverStyle={{ backgroundColor: c().selected }}
       focusVisibleStyle={focusRing(c())}
@@ -141,6 +142,7 @@ export function RailCaptain(props: { selected: boolean; onPress: () => void }) {
         role="button"
         accessibilityLabel={text("captain")}
         accessibilityState={{ selected: props.selected }}
+        activeStyle={{ opacity: opacity.hover }}
         onPress={props.onPress}
         hoverStyle={{ backgroundColor: c().selected }}
         focusVisibleStyle={focusRing(c())}

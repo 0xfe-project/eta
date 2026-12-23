@@ -1,6 +1,6 @@
 import type { ViewStyle } from "nsh";
 import { View } from "nsh";
-import { colors, Icon, Label, row } from "../../../components";
+import { colors, focusRing, Icon, Label, row } from "../../../components";
 import {
   canHover,
   inSheet,
@@ -90,6 +90,7 @@ export function SkillSelect(props: {
       trigger={
         <View
           hoverStyle={canHover ? { backgroundColor: c().selected } : undefined}
+          focusVisibleStyle={focusRing(c())}
           style={{
             ...row,
             justifyContent: "space-between",

@@ -5,7 +5,6 @@ import type {
   CaptainOperationView,
   InteractionView,
   MessageView,
-  RoutineResults,
   RoutineSummary,
   RunView,
   TaskActivityView,
@@ -16,6 +15,9 @@ import type { Layout } from "../../components";
 import type { LoadState } from "../../services/load-status";
 import type { PendingKind } from "./pending-row";
 import { cleanup, effect, keymap, signal, View } from "nsh";
+import { routinesApi } from "../../api/domains/routines";
+import { tasksApi } from "../../api/domains/tasks";
+import { createSubmitLock, useSubmit } from "../../api/use-submit";
 import {
   Button,
   Caption,
@@ -45,6 +47,7 @@ import {
   taskExecutorId,
   taskStatusLabel,
 } from "../../shared/chat-helpers";
+import { useRoutineDraftSubmits } from "../../shared/decision-submits";
 import {
   extractPullRequests,
   latestAttentionRun,
@@ -565,47 +568,16 @@ export function PendingBoard(props: {
       }
       case "routine_draft": {
         const editing = signal(false);
-        const busy = signal<"" | "confirm" | "discard">("");
+        const draft = useRoutineDraftSubmits();
+        const busy = draft.busy;
         const data = () => routineDraftData(entry.message);
         const open = () =>
           detail.onMessage
             ? detail.onMessage(entry.message.conversationId, entry.message.seq)
             : detail.onConversation?.(entry.message.conversationId);
-        const confirm = async () => {
-          if (busy()) return;
-          busy.set("confirm");
-          try {
-            await host.action(() =>
-              host.call<RoutineResults["confirmDraft"]>(
-                "routines",
-                "confirmDraft",
-                {
-                  conversationId: entry.message.conversationId,
-                  messageId: entry.message.id,
-                },
-              ),
-            );
-          } finally {
-            busy.set("");
-          }
-        };
-        const discard = async () => {
-          if (busy()) return;
-          busy.set("discard");
-          try {
-            await host.action(() =>
-              host.call<RoutineResults["discardDraft"]>(
-                "routines",
-                "discardDraft",
-                {
-                  conversationId: entry.message.conversationId,
-                  messageId: entry.message.id,
-                },
-              ),
-            );
-          } finally {
-            busy.set("");
-          }
+        const vars = {
+          conversationId: entry.message.conversationId,
+          messageId: entry.message.id,
         };
         return (
           <>
@@ -631,14 +603,14 @@ export function PendingBoard(props: {
                     label={uiText("discard")}
                     disabled={Boolean(busy())}
                     busy={busy() === "discard"}
-                    onPress={() => void discard()}
+                    onPress={() => void draft.discard.run(vars)}
                   />
                   <Button
                     label={uiText("autoDraftConfirmSave")}
                     tone="primary"
                     disabled={Boolean(busy())}
                     busy={busy() === "confirm"}
-                    onPress={() => void confirm()}
+                    onPress={() => void draft.confirm.run(vars)}
                   />
                 </View>
               }
@@ -823,7 +795,16 @@ export function PendingBoard(props: {
     const activity = () => host.list<TaskActivityView>(target, "activity");
     const review = signal<"done" | undefined>(undefined);
     const reply = signal("");
-    const posting = signal(false);
+    const lock = createSubmitLock();
+    const comment = useSubmit(tasksApi.mutations.comment, {
+      errorPolicy: "banner",
+      lock,
+    });
+    const finish = useSubmit(tasksApi.mutations.updateAfterAnswer, {
+      errorPolicy: "banner",
+      lock,
+    });
+    const posting = () => lock.pending();
     const blocked = task.status === "blocked";
     // A task the system stopped because a task it waits for was cancelled: decided on its page.
     const waitsOnCancelled = () =>
@@ -884,36 +865,23 @@ export function PendingBoard(props: {
     }
     async function send() {
       const body = reply().trim();
-      if (!body || posting()) return;
-      posting.set(true);
-      const done = await host.action(() =>
-        host.call("tasks", "comment", {
-          taskId: task.id,
-          body,
-          clientId: crypto.randomUUID(),
-        }),
+      if (!body) return;
+      await comment.run(
+        { taskId: task.id, body, clientId: crypto.randomUUID() },
+        { onSuccess: () => reply.set("") },
       );
-      posting.set(false);
-      if (done !== undefined) reply.set("");
     }
     async function accept() {
-      if (posting()) return;
-      posting.set(true);
+      const release = lock.acquire();
+      if (!release) return;
       // Accepting stops what still runs: said first when anything does (#790).
       const choices = await confirmMove(host, task.id, "done");
-      if (choices === undefined) {
-        posting.set(false);
-        return;
-      }
-      const done = await host.action(() =>
-        host.call("tasks", "update", {
-          taskId: task.id,
-          status: "done",
-          ...choices,
-        }),
+      release();
+      if (choices === undefined) return;
+      await finish.run(
+        { taskId: task.id, status: "done", ...choices },
+        { onSuccess: () => review.set(undefined) },
       );
-      posting.set(false);
-      if (done !== undefined) review.set(undefined);
     }
     // Typed words go to the executor; with none, an in-review task is accepted.
     keymap.bind(
@@ -1194,17 +1162,14 @@ export function PendingBoard(props: {
     const recent = routine.runs
       .filter((item) => item.status === "sent" || item.status === "failed")
       .slice(0, 3);
-    const seeing = signal(false);
+    const markSeen = useSubmit(routinesApi.mutations.seen, {
+      errorPolicy: "banner",
+    });
     function openRun() {
       view.onRoutines?.(routine.id, latest?.id);
     }
     async function seen() {
-      if (seeing()) return;
-      seeing.set(true);
-      await host.action(() =>
-        host.call("routines", "seen", { routineId: routine.id }),
-      );
-      seeing.set(false);
+      await markSeen.run({ routineId: routine.id });
     }
     keymap.bind("mod+enter", () => void seen());
     return (
@@ -1224,7 +1189,7 @@ export function PendingBoard(props: {
               tone="primary"
               size={control.lg}
               shortcut={sendShortcut}
-              busy={seeing()}
+              busy={markSeen.pending()}
               onPress={() => void seen()}
             />
           </>

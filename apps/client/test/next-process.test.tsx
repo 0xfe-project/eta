@@ -4,6 +4,7 @@ const fixture = "./fixtures/next-process.tsx";
 
 test("NextProcessWindow renders live steps, collapse/expand, brief vs detailed modes, and full process modal", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1100,
     height: 820,
     locale: "en-US",
@@ -106,6 +107,7 @@ test("NextProcessWindow renders live steps, collapse/expand, brief vs detailed m
 
 test("NextProcessModal maintains fixed desktop RunPanel dimensions across 1-step, 20-step, and expanded states", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",

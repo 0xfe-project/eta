@@ -1,14 +1,11 @@
-import type {
-  TaskBoardSettings,
-  TaskDraftTimeout,
-} from "@eta/client-contracts";
+import type { TaskDraftTimeout } from "@eta/client-contracts";
 import {
   CROSS_GROUP_MODES,
   MAX_AUTO_WAKE_LIMIT,
   TASK_DRAFT_TIMEOUT_ACTIONS,
   TASK_DRAFT_TIMEOUT_MINUTES,
 } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -23,6 +20,7 @@ import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { useTaskSettings } from "../../shared/task-settings";
 import { emptyStyle, SectionHeader } from "./section";
 
 /** The draft timeout's minutes field and its action menu. */
@@ -32,120 +30,15 @@ const actionWidth = 160;
 export function TaskSettings(props: { phone?: boolean }) {
   const host = useHost();
   const c = colors();
-  const saving = signal(false);
-  const reacting = () =>
-    host.section<TaskBoardSettings>("tasks", "settings")?.reactToResults ===
-    true;
-  const acceptance = () =>
-    host.section<TaskBoardSettings>("tasks", "settings")?.captainAcceptance;
-  async function setReviewer(
-    patch: Pick<
-      Partial<TaskBoardSettings>,
-      "reactToResults" | "captainAcceptance"
-    >,
-  ) {
-    if (saving()) return;
-    saving.set(true);
-    await host.action(() => host.call("tasks", "setSettings", patch));
-    saving.set(false);
-  }
-  const autoAnswer = () =>
-    host.section<TaskBoardSettings>("tasks", "settings")?.autoAnswerAsks ??
-    false;
-  async function setAutoAnswer(value: boolean) {
-    if (saving()) return;
-    saving.set(true);
-    await host.action(() =>
-      host.call("tasks", "setSettings", { autoAnswerAsks: value }),
-    );
-    saving.set(false);
-  }
-  const crossGroupMode = () =>
-    host.section<TaskBoardSettings>("tasks", "settings")?.crossGroupMode ??
-    "steward";
-  async function setCrossGroupMode(mode: (typeof CROSS_GROUP_MODES)[number]) {
-    if (saving() || mode === crossGroupMode()) return;
-    saving.set(true);
-    await host.action(() =>
-      host.call("tasks", "setSettings", { crossGroupMode: mode }),
-    );
-    saving.set(false);
-  }
+  const tasks = useTaskSettings();
+  const { saving, save, crossGroupMode, timeout, minutes, wakeLimit } = tasks;
+  const reacting = () => tasks.settings()?.reactToResults === true;
+  const acceptance = () => tasks.settings()?.captainAcceptance;
+  const autoAnswer = () => tasks.settings()?.autoAnswerAsks ?? false;
   const crossGroupModeLabel = (mode: (typeof CROSS_GROUP_MODES)[number]) =>
     uiText(
       mode === "captain" ? "crossGroupModeCaptain" : "crossGroupModeSteward",
     );
-  const timeout = (): TaskDraftTimeout =>
-    host.section<TaskBoardSettings>("tasks", "settings")?.draftTimeout ?? {
-      enabled: false,
-      minutes: TASK_DRAFT_TIMEOUT_MINUTES.default,
-      action: "discard",
-    };
-  async function saveTimeout(change: Partial<TaskDraftTimeout>) {
-    if (saving()) return;
-    saving.set(true);
-    await host.action(() =>
-      host.call("tasks", "setSettings", { draftTimeout: change }),
-    );
-    saving.set(false);
-  }
-  // The minutes field keeps what is typed until it is committed; what the host kept is shown again.
-  const typed = signal<string | undefined>(undefined);
-  const minutesInvalid = signal(false);
-  const range = {
-    min: TASK_DRAFT_TIMEOUT_MINUTES.min,
-    max: TASK_DRAFT_TIMEOUT_MINUTES.max,
-  };
-  async function commitMinutes() {
-    const text = (typed() ?? "").trim();
-    typed.set(undefined);
-    if (text === "") {
-      minutesInvalid.set(false);
-      return;
-    }
-    const value = Number(text);
-    if (!Number.isInteger(value) || value < range.min || value > range.max) {
-      minutesInvalid.set(true);
-      return;
-    }
-    minutesInvalid.set(false);
-    if (value !== timeout().minutes) await saveTimeout({ minutes: value });
-  }
-  const wakeLimit = () =>
-    host.section<TaskBoardSettings>("tasks", "settings")?.maxAutoWakeLimit ??
-    MAX_AUTO_WAKE_LIMIT.default;
-  const typedWakeLimit = signal<string | undefined>(undefined);
-  const wakeLimitInvalid = signal(false);
-  const wakeRange = {
-    min: MAX_AUTO_WAKE_LIMIT.min,
-    max: MAX_AUTO_WAKE_LIMIT.max,
-  };
-  async function commitWakeLimit() {
-    const draft = typedWakeLimit();
-    if (draft === undefined) return;
-    const text = draft.trim();
-    typedWakeLimit.set(undefined);
-    if (text === "") {
-      wakeLimitInvalid.set(false);
-      return;
-    }
-    const value = Number(text);
-    if (
-      !Number.isInteger(value) ||
-      value < wakeRange.min ||
-      value > wakeRange.max
-    ) {
-      wakeLimitInvalid.set(true);
-      return;
-    }
-    wakeLimitInvalid.set(false);
-    if (value === wakeLimit() || saving()) return;
-    saving.set(true);
-    await host.action(() =>
-      host.call("tasks", "setSettings", { maxAutoWakeLimit: value }),
-    );
-    saving.set(false);
-  }
   const actionLabel = (action: TaskDraftTimeout["action"]) =>
     uiText(action === "accept" ? "draftTimeoutAccept" : "draftTimeoutDiscard");
   const rowStyle = {
@@ -198,9 +91,7 @@ export function TaskSettings(props: { phone?: boolean }) {
             label={uiText("reactToResults")}
             checked={reacting()}
             disabled={saving()}
-            onChange={(checked) =>
-              void setReviewer({ reactToResults: checked })
-            }
+            onChange={(checked) => save({ reactToResults: checked })}
           />
         </View>
         <If when={acceptance() !== undefined}>
@@ -215,9 +106,7 @@ export function TaskSettings(props: { phone?: boolean }) {
               label={uiText("captainAcceptance")}
               checked={acceptance() === true}
               disabled={saving()}
-              onChange={(checked) =>
-                void setReviewer({ captainAcceptance: checked })
-              }
+              onChange={(checked) => save({ captainAcceptance: checked })}
             />
           </View>
         </If>
@@ -242,7 +131,7 @@ export function TaskSettings(props: { phone?: boolean }) {
             label={uiText("taskAsksMakerFirst")}
             checked={autoAnswer()}
             disabled={saving()}
-            onChange={(value) => void setAutoAnswer(value)}
+            onChange={(value) => save({ autoAnswerAsks: value })}
           />
         </View>
         <View style={rowStyle}>
@@ -267,7 +156,7 @@ export function TaskSettings(props: { phone?: boolean }) {
                 <ActionItem
                   label={crossGroupModeLabel(choice())}
                   checked={choice() === crossGroupMode()}
-                  onSelect={() => void setCrossGroupMode(choice())}
+                  onSelect={() => tasks.setCrossGroupMode(choice())}
                 />
               )}
             </Each>
@@ -285,29 +174,32 @@ export function TaskSettings(props: { phone?: boolean }) {
             label={uiText("draftTimeoutEnabled")}
             checked={timeout().enabled}
             disabled={saving()}
-            onChange={(value) => void saveTimeout({ enabled: value })}
+            onChange={(value) => save({ draftTimeout: { enabled: value } })}
           />
         </View>
         <View style={rowStyle}>
           <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
             <Label>{uiText("draftTimeoutMinutes")}</Label>
-            <Label variant="small" tone={minutesInvalid() ? "red" : "muted"}>
+            <Label variant="small" tone={minutes.invalid() ? "red" : "muted"}>
               {uiText(
-                minutesInvalid()
+                minutes.invalid()
                   ? "draftTimeoutMinutesInvalid"
                   : "draftTimeoutMinutesHint",
-                range,
+                {
+                  min: TASK_DRAFT_TIMEOUT_MINUTES.min,
+                  max: TASK_DRAFT_TIMEOUT_MINUTES.max,
+                },
               )}
             </Label>
           </View>
           <Field
             label={uiText("draftTimeoutMinutes")}
-            value={typed() ?? String(timeout().minutes)}
+            value={minutes.shown()}
             maxLength={4}
             style={{ width: minutesWidth, height: control.md }}
-            onChange={(value) => typed.set(value)}
-            onSubmit={() => void commitMinutes()}
-            onBlur={() => void commitMinutes()}
+            onChange={(value) => minutes.typed.set(value)}
+            onSubmit={minutes.commit}
+            onBlur={minutes.commit}
           />
           <Label variant="small" tone="muted">
             {uiText("draftTimeoutMinutesUnit")}
@@ -335,10 +227,7 @@ export function TaskSettings(props: { phone?: boolean }) {
                 <ActionItem
                   label={actionLabel(choice())}
                   checked={choice() === timeout().action}
-                  onSelect={() => {
-                    if (choice() !== timeout().action)
-                      void saveTimeout({ action: choice() });
-                  }}
+                  onSelect={() => tasks.setTimeoutAction(choice())}
                 />
               )}
             </Each>
@@ -351,23 +240,26 @@ export function TaskSettings(props: { phone?: boolean }) {
         <View style={rowStyle}>
           <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
             <Label>{uiText("maxAutoWakeLimit")}</Label>
-            <Label variant="small" tone={wakeLimitInvalid() ? "red" : "muted"}>
+            <Label variant="small" tone={wakeLimit.invalid() ? "red" : "muted"}>
               {uiText(
-                wakeLimitInvalid()
+                wakeLimit.invalid()
                   ? "maxAutoWakeLimitInvalid"
                   : "maxAutoWakeLimitHint",
-                wakeRange,
+                {
+                  min: MAX_AUTO_WAKE_LIMIT.min,
+                  max: MAX_AUTO_WAKE_LIMIT.max,
+                },
               )}
             </Label>
           </View>
           <Field
             label={uiText("maxAutoWakeLimit")}
-            value={typedWakeLimit() ?? String(wakeLimit())}
+            value={wakeLimit.shown()}
             maxLength={3}
             style={{ width: minutesWidth, height: control.md }}
-            onChange={(value) => typedWakeLimit.set(value)}
-            onSubmit={() => void commitWakeLimit()}
-            onBlur={() => void commitWakeLimit()}
+            onChange={(value) => wakeLimit.typed.set(value)}
+            onSubmit={wakeLimit.commit}
+            onBlur={wakeLimit.commit}
           />
           <Label variant="small" tone="muted">
             {uiText("maxAutoWakeLimitUnit")}

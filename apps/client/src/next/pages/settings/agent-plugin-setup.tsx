@@ -1,12 +1,12 @@
 import type {
   FieldIssue,
-  PluginResults,
   PluginValue,
   PluginView,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { pluginsApi } from "../../../api/domains/plugins";
+import { useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import {
   buildConfigurePayload,
@@ -51,14 +51,15 @@ export function NextAgentPluginSetup(props: {
   /** Collapses the region: the plugins tab shows its chips alone again. */
   onClose: () => void;
 }) {
-  const host = useHost();
   const c = colors();
   const isZh = () => formatLocale().startsWith("zh");
   const mode = pluginSetupModal(props.item);
   const drafts = signal<Record<string, PluginValue | null>>({});
   const numberInputs = signal<Record<string, string>>({});
   const issues = signal<FieldIssue[]>([]);
-  const saving = signal(false);
+  const configure = useSubmit(pluginsApi.mutations.configure, {
+    errorPolicy: "inline",
+  });
   const note = signal("");
   const error = signal("");
 
@@ -70,7 +71,7 @@ export function NextAgentPluginSetup(props: {
   };
 
   async function saveFields() {
-    if (saving()) return;
+    if (configure.pending()) return;
     const blocked = props.item.fields.some(
       (field) =>
         resolveFieldError(field, drafts(), numberInputs(), issues()) !== "",
@@ -80,41 +81,36 @@ export function NextAgentPluginSetup(props: {
       !hasPendingConfigChanges(props.item.fields, drafts(), numberInputs())
     )
       return;
-    saving.set(true);
     note.set("");
     error.set("");
-    try {
-      const result = await host.call<PluginResults["configure"]>(
-        "plugins",
-        "configure",
-        {
-          name: props.item.name,
-          values: buildConfigurePayload(
-            props.item.fields,
-            drafts(),
-            numberInputs(),
-          ),
+    await configure.run(
+      {
+        name: props.item.name,
+        values: buildConfigurePayload(
+          props.item.fields,
+          drafts(),
+          numberInputs(),
+        ),
+      },
+      {
+        onSuccess: (result) => {
+          issues.set(result.issues);
+          if (result.issues.length > 0) return;
+          drafts.set({});
+          numberInputs.set({});
+          if (result.state === "ready") {
+            note.set(isZh() ? "已保存" : "Saved");
+          } else {
+            error.set(
+              isZh()
+                ? "已保存，但该插件仍需要配置。"
+                : "Saved, but the plugin still needs setup.",
+            );
+          }
         },
-      );
-      issues.set(result.issues);
-      if (result.issues.length === 0) {
-        drafts.set({});
-        numberInputs.set({});
-        if (result.state === "ready") {
-          note.set(isZh() ? "已保存" : "Saved");
-        } else {
-          error.set(
-            isZh()
-              ? "已保存，但该插件仍需要配置。"
-              : "Saved, but the plugin still needs setup.",
-          );
-        }
-      }
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      saving.set(false);
-    }
+        onError: (failure) => error.set(problemText(failure)),
+      },
+    );
   }
 
   return (
@@ -143,7 +139,7 @@ export function NextAgentPluginSetup(props: {
           testID="next-agent-plugin-setup-collapse"
           icon="close"
           label={uiText("close")}
-          disabled={saving()}
+          disabled={configure.pending()}
           onPress={props.onClose}
         />
       </View>
@@ -318,8 +314,8 @@ export function NextAgentPluginSetup(props: {
             testID="next-agent-plugin-setup-save"
             label={uiText("save")}
             tone="primary"
-            busy={saving()}
-            disabled={saving()}
+            busy={configure.pending()}
+            disabled={configure.pending()}
             onPress={() => void saveFields()}
           />
         </View>

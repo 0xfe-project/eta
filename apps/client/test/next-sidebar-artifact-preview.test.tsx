@@ -4,6 +4,7 @@ const fixture = "./fixtures/next-chat.tsx";
 
 test("opening an artifact from the narrow right sidebar closes the drawer and keeps the preview", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 412,
     height: 892,
     locale: "en-US",
@@ -32,6 +33,7 @@ test("opening an artifact from the narrow right sidebar closes the drawer and ke
 
 test("opening an artifact from a docked task detail closes the drawer and keeps the preview", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 412,
     height: 892,
     locale: "en-US",

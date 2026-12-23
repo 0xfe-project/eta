@@ -8,6 +8,7 @@ import {
   BG_TASK_STATUS_KEYS,
   formatBackgroundElapsed,
 } from "../../../shared/process-helpers";
+import { useStopBackgroundTask } from "../../../shared/session-actions";
 
 /**
  * The work a session's runtime runs in the background for the agent, from the session's own
@@ -28,30 +29,13 @@ export function BackgroundTasks(props: {
       "background",
     ) ?? [];
   const now = signal(Date.now());
-  /** The tasks a stop was asked for, until they leave the list. */
-  const stopping = signal<Record<string, boolean>>({});
+  const stops = useStopBackgroundTask(() => props.session);
   effect(() => {
     if (tasks().length === 0) return;
     now.set(Date.now());
     const timer = setInterval(() => now.set(Date.now()), 1000);
     cleanup(() => clearInterval(timer));
   });
-  function stop(task: BackgroundTaskView) {
-    stopping.update((all) => ({ ...all, [task.id]: true }));
-    void host
-      .action(() =>
-        host.call("sessions", "stopTask", {
-          session: props.session,
-          taskId: task.id,
-        }),
-      )
-      .then((result) => {
-        // Refused: the button comes back. Taken: the task leaves when the runtime says it ended.
-        const stopped =
-          (result as { stopped?: boolean } | undefined)?.stopped === true;
-        if (!stopped) stopping.update((all) => ({ ...all, [task.id]: false }));
-      });
-  }
   return (
     <If when={tasks().length > 0}>
       <View
@@ -92,11 +76,11 @@ export function BackgroundTasks(props: {
               </View>
               <Button
                 label={uiText(
-                  stopping()[task().id] ? "stopping" : "stopBackgroundTask",
+                  stops.asked(task().id) ? "stopping" : "stopBackgroundTask",
                 )}
                 accessibilityLabel={`${uiText("stopBackgroundTask")} · ${task().name}`}
-                disabled={stopping()[task().id] === true}
-                onPress={() => stop(task())}
+                disabled={stops.asked(task().id)}
+                onPress={() => stops.stop(task().id)}
               />
             </View>
           )}

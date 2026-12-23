@@ -4,8 +4,13 @@ import type {
   TailscaleServeStatusView,
 } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
+import type { Read } from "../../../api/use-read";
 import type { Layout } from "../../../components";
 import { signal, View } from "nsh";
+import { machinesApi } from "../../../api/domains/machines";
+import { queryErrorText } from "../../../api/eta-query";
+import { useRead } from "../../../api/use-read";
+import { useSubmit } from "../../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -29,6 +34,7 @@ import { uiText, useText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
+import { useTailscaleServe } from "../../../shared/tailscale-serve";
 import { ConfirmDialog, CopyButton } from "../../../ui";
 import { emptyStyle, SectionHeader } from "../section";
 import { AddMachine } from "./add-machine";
@@ -45,12 +51,11 @@ import {
   lanUrls,
   mergeLanAccessResult,
   mergeTailscaleServeResult,
-  setTailscaleServeArgs,
-  syncLocalSessionAuth,
-  TAILSCALE_SERVE_CALL_TIMEOUT_MS,
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
 } from "./remote-access";
+
+type ChangeAddresses = Read<MachineResults["addresses"] | undefined>["set"];
 
 /** A machine's status column: wider while it updates, for the progress. */
 const statusWidth = { updating: 160, idle: 100 } as const;
@@ -358,15 +363,15 @@ function MachineRow(props: {
 function TailscaleHttpsRow(props: {
   addresses: MachineResults["addresses"];
   phone: boolean;
-  onChange: (next: MachineResults["addresses"]) => void;
+  onChange: ChangeAddresses;
 }) {
   const host = useHost();
   const c = colors();
-  const toggling = signal<"" | "enabling" | "disabling">("");
-  const actionError = signal("");
+  const serve = useTailscaleServe();
+  const toggling = serve.toggling;
   const status = (): TailscaleServeStatusView => props.addresses.tailscaleServe;
   const diagnostic = () =>
-    actionError() ||
+    serve.error() ||
     (status().installed && status().running
       ? (tailscaleDiagnosticText(status()) ?? "")
       : "");
@@ -383,27 +388,11 @@ function TailscaleHttpsRow(props: {
     return port !== 443 ? port : undefined;
   };
 
-  async function toggle(enabled: boolean, port?: number) {
-    if (toggling()) return;
-    toggling.set(enabled ? "enabling" : "disabling");
-    actionError.set("");
-    try {
-      const result = await host.call<MachineResults["setTailscaleServe"]>(
-        "machines",
-        "setTailscaleServe",
-        setTailscaleServeArgs(enabled, port),
-        { timeoutMs: TAILSCALE_SERVE_CALL_TIMEOUT_MS },
-      );
-      if (result.accessToken) {
-        void syncLocalSessionAuth(host, result.accessToken);
-      }
-      props.onChange(mergeTailscaleServeResult(props.addresses, result));
-    } catch (err) {
-      actionError.set(problemText(err));
-    } finally {
-      toggling.set("");
-    }
-  }
+  const toggle = (enabled: boolean, port?: number) =>
+    serve.toggle(enabled, port, {
+      onSuccess: (result) =>
+        props.onChange((current) => mergeTailscaleServeResult(current, result)),
+    });
 
   return (
     <View style={{ borderBottomWidth: 1, borderColor: c().border }}>
@@ -528,7 +517,7 @@ function TailscaleHttpsRow(props: {
             checked={status().enabled}
             disabled={!canToggle()}
             onChange={(checked) =>
-              void toggle(
+              toggle(
                 checked,
                 checked
                   ? retrySamePort()
@@ -580,7 +569,7 @@ function TailscaleHttpsRow(props: {
                         label={uiText("retry")}
                         size={props.phone ? control.touch : control.sm}
                         disabled={!!toggling()}
-                        onPress={() => void toggle(true, retrySamePort())}
+                        onPress={() => toggle(true, retrySamePort())}
                       />
                     </If>
                   }
@@ -589,7 +578,7 @@ function TailscaleHttpsRow(props: {
                     label={uiText("tailscaleHttpsTurnOff")}
                     size={props.phone ? control.touch : control.sm}
                     disabled={!!toggling()}
-                    onPress={() => void toggle(false, status().port)}
+                    onPress={() => toggle(false, status().port)}
                   />
                 </If>
               }
@@ -599,7 +588,7 @@ function TailscaleHttpsRow(props: {
                   label={uiText("tailscaleHttpsRetryPort", { port: port() })}
                   size={props.phone ? control.touch : control.sm}
                   disabled={!!toggling()}
-                  onPress={() => void toggle(true, port())}
+                  onPress={() => toggle(true, port())}
                 />
               )}
             </If>
@@ -614,35 +603,28 @@ function TailscaleHttpsRow(props: {
 function LanAccessRow(props: {
   addresses: MachineResults["addresses"];
   phone: boolean;
-  onChange: (next: MachineResults["addresses"]) => void;
+  onChange: ChangeAddresses;
 }) {
   const host = useHost();
   const c = colors();
-  const toggling = signal(false);
-  const actionError = signal("");
+  const submit = useSubmit(machinesApi.mutations.setLanAccess, {
+    errorPolicy: "inline",
+  });
+  const toggling = () => submit.pending();
   const lan = () => props.addresses.lan;
   const url = () => lanUrls(props.addresses)[0];
-  const error = () => actionError() || lan()?.error || "";
+  const error = () => queryErrorText(submit.error()) || lan()?.error || "";
 
-  async function toggle(enabled: boolean) {
-    if (toggling()) return;
-    toggling.set(true);
-    actionError.set("");
-    try {
-      const result = await host.call<MachineResults["setLanAccess"]>(
-        "machines",
-        "setLanAccess",
-        { enabled },
-      );
-      if (result.accessToken)
-        await syncLocalSessionAuth(host, result.accessToken);
-      props.onChange(mergeLanAccessResult(props.addresses, result));
-    } catch (err) {
-      actionError.set(problemText(err));
-    } finally {
-      toggling.set(false);
-    }
-  }
+  const toggle = (enabled: boolean) =>
+    void submit.run(
+      { enabled },
+      {
+        onSuccess: (result) =>
+          props.onChange((current) =>
+            mergeLanAccessResult(current ?? props.addresses, result),
+          ),
+      },
+    );
 
   return (
     <View
@@ -722,7 +704,7 @@ function LanAccessRow(props: {
             label={uiText("lanAccess")}
             checked={Boolean(lan()?.enabled)}
             disabled={toggling() || !host.can("machines.setLanAccess")}
-            onChange={(checked) => void toggle(checked)}
+            onChange={(checked) => toggle(checked)}
           />
         </View>
       </View>
@@ -734,36 +716,29 @@ function LanAccessRow(props: {
 function AccessTokenRow(props: {
   addresses: MachineResults["addresses"];
   phone: boolean;
-  onChange: (next: MachineResults["addresses"]) => void;
+  onChange: ChangeAddresses;
 }) {
   const host = useHost();
   const c = colors();
   const shown = signal(false);
   const confirming = signal(false);
-  const rotating = signal(false);
-  const rotateError = signal("");
+  const submit = useSubmit(machinesApi.mutations.rotateAccessToken, {
+    errorPolicy: "inline",
+  });
+  const rotating = () => submit.pending();
   const token = () => props.addresses.accessToken;
   const size = () => (props.phone ? control.md : control.sm);
 
-  async function rotate() {
-    if (rotating()) return;
-    rotating.set(true);
-    rotateError.set("");
-    try {
-      const result = await host.call<MachineResults["rotateAccessToken"]>(
-        "machines",
-        "rotateAccessToken",
-        {},
-      );
-      await syncLocalSessionAuth(host, result.accessToken);
-      props.onChange({ ...props.addresses, accessToken: result.accessToken });
-      confirming.set(false);
-    } catch (err) {
-      rotateError.set(problemText(err));
-    } finally {
-      rotating.set(false);
-    }
-  }
+  const rotate = () =>
+    void submit.run(undefined, {
+      onSuccess: (result) => {
+        props.onChange((current) => ({
+          ...(current ?? props.addresses),
+          accessToken: result.accessToken,
+        }));
+        confirming.set(false);
+      },
+    });
 
   return (
     <View
@@ -834,7 +809,7 @@ function AccessTokenRow(props: {
                 label={uiText("accessTokenRegenerate")}
                 size={size()}
                 onPress={() => {
-                  rotateError.set("");
+                  submit.clearError();
                   confirming.set(true);
                 }}
               />
@@ -854,8 +829,8 @@ function AccessTokenRow(props: {
           tone="danger"
           phone={props.phone}
           busy={rotating()}
-          error={rotateError()}
-          onConfirm={() => void rotate()}
+          error={queryErrorText(submit.error())}
+          onConfirm={rotate}
           onClose={() => confirming.set(false)}
         />
       </If>
@@ -873,27 +848,17 @@ export function Machines(props: {
   const text = useText();
   const adding = signal(false);
   const pairing = signal(false);
-  const addresses = signal<MachineResults["addresses"] | undefined>(undefined);
+  const asksAddresses = host.can("machines.addresses");
+  const addresses = useRead(machinesApi.queries.addresses, {
+    errorPolicy: "silent",
+    vars: () => (asksAddresses ? {} : undefined),
+  });
   let pairingAnchor: ViewRef | undefined;
   const machineId = signal("");
   const phone = () => props.layout === "phone";
   const visible = () => props.machines;
   const machine = () => visible().find((item) => item.id === machineId());
   const load = useLoadState({ targets: () => ["machines"] });
-
-  if (host.can("machines.addresses")) {
-    void host
-      .call<MachineResults["addresses"]>(
-        "machines",
-        "addresses",
-        {},
-        { silent: true },
-      )
-      .then((result) => {
-        if (result?.tailscaleServe) addresses.set(result);
-      })
-      .catch(() => {});
-  }
 
   return (
     <>
@@ -941,7 +906,7 @@ export function Machines(props: {
           </View>
         </SectionHeader>
         <SmoothScroll style={grow} scrollbar={false}>
-          <If when={addresses()}>
+          <If when={addresses.data()}>
             {(info) => (
               <>
                 <TailscaleHttpsRow
@@ -1008,7 +973,7 @@ export function Machines(props: {
         <PhonePairing
           phone={phone()}
           anchor={pairingAnchor}
-          initialAddresses={addresses()}
+          initialAddresses={addresses.data()}
           onAddressesChange={addresses.set}
           onClose={() => pairing.set(false)}
         />

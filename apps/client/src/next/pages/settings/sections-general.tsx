@@ -1,17 +1,12 @@
 import type {
-  AgentResults,
   AgentRuntimeAccount,
   AgentRuntimeInfo,
   BoardTaskView,
   ConversationSummary,
   MachineView,
   PrivateNetworkEntryReason,
-  ProvidersView,
   ProviderUsage,
   TaskBoardSettings,
-  TaskDraftTimeout,
-  WebSearchMode,
-  WebSearchProviderId,
 } from "@eta/client-contracts";
 import type { JSX, NotificationPermission } from "nsh";
 import type { Message } from "../../../i18n";
@@ -43,6 +38,10 @@ import {
   untracked,
   View,
 } from "nsh";
+import { agentsApi } from "../../../api/domains/agents";
+import { conversationsApi } from "../../../api/domains/conversations";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useSubmit } from "../../../api/use-submit";
 import {
   iconVariantPreference,
   setActiveIconVariant,
@@ -80,11 +79,7 @@ import {
   askPermission,
   permission,
 } from "../../../services/system-notifications";
-import {
-  askRuntimes,
-  LOGIN_COMMANDS,
-  RUNTIMES_TIMEOUT_MS,
-} from "../../../shared/agent-runtimes";
+import { askRuntimes, LOGIN_COMMANDS } from "../../../shared/agent-runtimes";
 import {
   formatBrowserName,
   listInstalledBrowsers,
@@ -93,20 +88,20 @@ import {
   SYSTEM_BROWSER_ID,
 } from "../../../shared/browsers";
 import { localTime, percentText } from "../../../shared/model-quota";
+import {
+  usePrivateNetworkSettings,
+  useWebSearchSettings,
+} from "../../../shared/network-settings";
 import { flavors, paletteIds } from "../../../shared/palettes";
 import {
   acpMachines,
   acpReachable,
   parsePrivateNetworkError,
 } from "../../../shared/settings-builders";
+import { useTaskSettings } from "../../../shared/task-settings";
 import { Fonts, palette, row } from "../../../shared/theme";
 import { border, radius, space } from "../../../shared/tokens";
-import {
-  WEB_SEARCH_PROVIDER_OPTIONS,
-  webSearchHasKeyFor,
-  webSearchModeOf,
-  webSearchProviderOf,
-} from "../../../shared/web-search";
+import { WEB_SEARCH_PROVIDER_OPTIONS } from "../../../shared/web-search";
 import { KubaiIcon, Modal, NextText, SegControl, TaskGlyph } from "../../ui";
 import { NextFontPicker } from "./next-font-picker";
 import {
@@ -566,76 +561,10 @@ export function AppearanceSection(props: AppearanceSectionProps) {
 
 export function TasksSection() {
   const host = useHost();
-  const saving = signal(false);
-  const typedMinutes = signal<string | undefined>(undefined);
-  const minutesInvalid = signal(false);
-  const typedWakeLimit = signal<string | undefined>(undefined);
-  const wakeLimitInvalid = signal(false);
-
-  const settings = () => host.section<TaskBoardSettings>("tasks", "settings");
+  const tasks = useTaskSettings();
+  const { settings, saving, save, timeout, minutes, wakeLimit } = tasks;
   const reacting = () => settings()?.reactToResults === true;
   const autoAnswer = () => settings()?.autoAnswerAsks ?? false;
-  const wakeLimit = () =>
-    settings()?.maxAutoWakeLimit ?? MAX_AUTO_WAKE_LIMIT.default;
-  const timeout = (): TaskDraftTimeout =>
-    settings()?.draftTimeout ?? {
-      enabled: false,
-      minutes: TASK_DRAFT_TIMEOUT_MINUTES.default,
-      action: "discard",
-    };
-
-  async function savePatch(patch: Record<string, unknown>) {
-    if (saving()) return;
-    saving.set(true);
-    await host.action(() => host.call("tasks", "setSettings", patch));
-    saving.set(false);
-  }
-
-  async function commitMinutes() {
-    const raw = (typedMinutes() ?? "").trim();
-    typedMinutes.set(undefined);
-    if (!raw) {
-      minutesInvalid.set(false);
-      return;
-    }
-    const n = Number(raw);
-    if (
-      !Number.isInteger(n) ||
-      n < TASK_DRAFT_TIMEOUT_MINUTES.min ||
-      n > TASK_DRAFT_TIMEOUT_MINUTES.max
-    ) {
-      minutesInvalid.set(true);
-      return;
-    }
-    minutesInvalid.set(false);
-    if (n !== timeout().minutes) {
-      await savePatch({ draftTimeout: { minutes: n } });
-    }
-  }
-
-  async function commitWakeLimit() {
-    const draft = typedWakeLimit();
-    if (draft === undefined) return;
-    const raw = draft.trim();
-    typedWakeLimit.set(undefined);
-    if (!raw) {
-      wakeLimitInvalid.set(false);
-      return;
-    }
-    const n = Number(raw);
-    if (
-      !Number.isInteger(n) ||
-      n < MAX_AUTO_WAKE_LIMIT.min ||
-      n > MAX_AUTO_WAKE_LIMIT.max
-    ) {
-      wakeLimitInvalid.set(true);
-      return;
-    }
-    wakeLimitInvalid.set(false);
-    if (n !== wakeLimit()) {
-      await savePatch({ maxAutoWakeLimit: n });
-    }
-  }
 
   return (
     <View testID="next-settings-tasks" style={{ gap: space[24] }}>
@@ -659,7 +588,7 @@ export function TasksSection() {
                 label={uiText("reactToResults")}
                 checked={reacting()}
                 disabled={saving()}
-                onChange={(v) => void savePatch({ reactToResults: v })}
+                onChange={(v) => save({ reactToResults: v })}
               />
             }
           />
@@ -673,7 +602,7 @@ export function TasksSection() {
                   label={uiText("captainAcceptance")}
                   checked={settings()?.captainAcceptance === true}
                   disabled={saving()}
-                  onChange={(v) => void savePatch({ captainAcceptance: v })}
+                  onChange={(v) => save({ captainAcceptance: v })}
                 />
               }
             />
@@ -687,7 +616,7 @@ export function TasksSection() {
                 label={uiText("taskAsksMakerFirst")}
                 checked={autoAnswer()}
                 disabled={saving()}
-                onChange={(v) => void savePatch({ autoAnswerAsks: v })}
+                onChange={(v) => save({ autoAnswerAsks: v })}
               />
             }
           />
@@ -699,7 +628,7 @@ export function TasksSection() {
               <SetSelect
                 testID="next-tasks-cross-group-mode-select"
                 label={uiText("crossGroupMode")}
-                value={settings()?.crossGroupMode ?? "steward"}
+                value={tasks.crossGroupMode()}
                 disabled={saving()}
                 options={CROSS_GROUP_MODES.map((mode) => ({
                   value: mode,
@@ -709,11 +638,7 @@ export function TasksSection() {
                       : "crossGroupModeSteward",
                   ),
                 }))}
-                onChange={(mode) => {
-                  if (mode !== (settings()?.crossGroupMode ?? "steward")) {
-                    void savePatch({ crossGroupMode: mode });
-                  }
-                }}
+                onChange={tasks.setCrossGroupMode}
               />
             }
           />
@@ -728,9 +653,7 @@ export function TasksSection() {
                 label={uiText("draftTimeoutEnabled")}
                 checked={timeout().enabled}
                 disabled={saving()}
-                onChange={(v) =>
-                  void savePatch({ draftTimeout: { enabled: v } })
-                }
+                onChange={(v) => save({ draftTimeout: { enabled: v } })}
               />
             }
           />
@@ -738,7 +661,7 @@ export function TasksSection() {
             divider
             title={uiText("draftTimeoutMinutes")}
             description={uiText(
-              minutesInvalid()
+              minutes.invalid()
                 ? "draftTimeoutMinutesInvalid"
                 : "draftTimeoutMinutesHint",
               {
@@ -751,12 +674,12 @@ export function TasksSection() {
                 <SetInput
                   testID="next-tasks-timeout-minutes-input"
                   label={uiText("draftTimeoutMinutes")}
-                  value={typedMinutes() ?? String(timeout().minutes)}
+                  value={minutes.shown()}
                   mono
-                  invalid={minutesInvalid()}
-                  onChange={typedMinutes.set}
-                  onBlur={() => void commitMinutes()}
-                  onSubmit={() => void commitMinutes()}
+                  invalid={minutes.invalid()}
+                  onChange={minutes.typed.set}
+                  onBlur={minutes.commit}
+                  onSubmit={minutes.commit}
                   style={{ width: minutesInputWidth }}
                 />
                 <NextText variant="small" tone="muted">
@@ -782,11 +705,7 @@ export function TasksSection() {
                       : "draftTimeoutDiscard",
                   ),
                 }))}
-                onChange={(action) => {
-                  if (action !== timeout().action) {
-                    void savePatch({ draftTimeout: { action } });
-                  }
-                }}
+                onChange={tasks.setTimeoutAction}
               />
             }
           />
@@ -799,7 +718,7 @@ export function TasksSection() {
           <SetRow
             title={uiText("maxAutoWakeLimit")}
             description={uiText(
-              wakeLimitInvalid()
+              wakeLimit.invalid()
                 ? "maxAutoWakeLimitInvalid"
                 : "maxAutoWakeLimitHint",
               {
@@ -812,12 +731,12 @@ export function TasksSection() {
                 <SetInput
                   testID="next-tasks-max-auto-wake-input"
                   label={uiText("maxAutoWakeLimit")}
-                  value={typedWakeLimit() ?? String(wakeLimit())}
+                  value={wakeLimit.shown()}
                   mono
-                  invalid={wakeLimitInvalid()}
-                  onChange={typedWakeLimit.set}
-                  onBlur={() => void commitWakeLimit()}
-                  onSubmit={() => void commitWakeLimit()}
+                  invalid={wakeLimit.invalid()}
+                  onChange={wakeLimit.typed.set}
+                  onBlur={wakeLimit.commit}
+                  onSubmit={wakeLimit.commit}
                   style={{ width: minutesInputWidth }}
                 />
                 <NextText variant="small" tone="muted">
@@ -1515,6 +1434,11 @@ export function RuntimesSection() {
   follow(() => "usage");
   /** A runtime's account answer, asked once when its row first opens. */
   const accounts = signal<Record<string, RuntimeAccount>>({});
+  // `accounts` already keeps a row from being asked twice.
+  const account = useSubmit(agentsApi.mutations.runtimeAccount, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   const lists = signal<Record<string, AgentRuntimeInfo[] | null>>({});
   const probing = signal<Record<string, boolean>>({});
   const machines = () => acpMachines(host.list<MachineView>("machines"));
@@ -1581,25 +1505,21 @@ export function RuntimesSection() {
     if (accounts()[key]) return;
     accounts.update((prev) => ({ ...prev, [key]: { state: "loading" } }));
     const machineId = machine.kind === "primary" ? undefined : machine.id;
-    void host
-      .call<AgentResults["runtimeAccount"]>(
-        "agents",
-        "runtimeAccount",
-        machineId === undefined ? { runtime } : { runtime, machineId },
-        { timeoutMs: RUNTIMES_TIMEOUT_MS },
-      )
-      .then(
-        (result) =>
+    void account.run(
+      machineId === undefined ? { runtime } : { runtime, machineId },
+      {
+        onSuccess: (result) =>
           accounts.update((prev) => ({
             ...prev,
             [key]: { state: "ready", account: result.account },
           })),
-        (error: unknown) =>
+        onError: (error) =>
           accounts.update((prev) => ({
             ...prev,
             [key]: { state: "error", message: problemText(error) },
           })),
-      );
+      },
+    );
   }
 
   /** The runtime's week of model usage, from the host's usage section (`claude`, ... by id). */
@@ -1700,98 +1620,15 @@ export function RuntimesSection() {
 }
 
 export function NetworkSection() {
-  const host = useHost();
   const lang = useLang();
-  const draft = signal("");
-  const problem = signal("");
-  const saving = signal(false);
-  const searchKeyDraft = signal("");
-  const searchProblem = signal("");
-  const searchSaving = signal(false);
-
-  const config = () => host.section<ProvidersView>("providers", "config");
-  const webSearch = () => config()?.webSearch;
-  const searchMode = () => webSearchModeOf(webSearch());
-  const searchProvider = () => webSearchProviderOf(webSearch());
-  const searchHasKey = () => webSearchHasKeyFor(webSearch(), searchProvider());
-  const searchEditable = () => host.can("providers.setWebSearch");
-  const current = () => config()?.privateNetwork;
-  const allow = () => current()?.allow ?? [];
-  const loopback = () => current()?.loopback ?? false;
-  const invalidReason = (entry: string) =>
-    current()?.invalid.find((item) => item.entry === entry)?.reason;
-  const editable = () => host.can("providers.setPrivateNetwork");
-
-  async function saveWebSearch(next: {
-    mode: WebSearchMode;
-    provider?: WebSearchProviderId;
-    apiKey?: string | null;
-  }) {
-    const state = config();
-    if (!state || searchSaving()) return false;
-    searchSaving.set(true);
-    searchProblem.set("");
-    try {
-      await host.call("providers", "setWebSearch", {
-        revision: state.revision,
-        ...next,
-      });
-      return true;
-    } catch (error) {
-      searchProblem.set(problemText(error));
-      return false;
-    } finally {
-      searchSaving.set(false);
-    }
-  }
-
-  async function saveSearchKey() {
-    const trimmed = searchKeyDraft().trim();
-    if (!trimmed) return;
-    if (
-      await saveWebSearch({
-        mode: searchMode(),
-        provider: searchProvider(),
-        apiKey: trimmed,
-      })
-    ) {
-      searchKeyDraft.set("");
-    }
-  }
-
-  async function save(next: { allow: string[]; loopback: boolean }) {
-    const state = config();
-    if (!state || saving()) return false;
-    saving.set(true);
-    problem.set("");
-    try {
-      await host.call("providers", "setPrivateNetwork", {
-        revision: state.revision,
-        ...next,
-      });
-      return true;
-    } catch (error) {
-      const reason = parsePrivateNetworkError(error);
-      problem.set(
-        reason ? uiText(privateNetErrorKey[reason]) : problemText(error),
-      );
-      return false;
-    } finally {
-      saving.set(false);
-    }
-  }
-
-  async function addEntry() {
-    const entry = draft().trim();
-    if (!entry) return;
-    if (allow().includes(entry)) {
-      draft.set("");
-      return;
-    }
-    if (await save({ allow: [...allow(), entry], loopback: loopback() })) {
-      draft.set("");
-    }
-  }
+  const search = useWebSearchSettings();
+  const network = usePrivateNetworkSettings();
+  const problem = () => {
+    const error = network.failure();
+    if (!error) return "";
+    const reason = parsePrivateNetworkError(error);
+    return reason ? uiText(privateNetErrorKey[reason]) : problemText(error);
+  };
 
   return (
     <View testID="next-settings-network" style={{ gap: space[24] }}>
@@ -1799,36 +1636,36 @@ export function NetworkSection() {
         <SetRow
           title={uiText("webSearchMode")}
           description={
-            searchMode() === "off"
+            search.mode() === "off"
               ? uiText("webSearchModeOffHint")
-              : searchMode() === "searxng"
+              : search.mode() === "searxng"
                 ? uiText("webSearchModeSearxngHint")
                 : uiText("webSearchModeProviderHint")
           }
           trailing={
             <SegControl
               testID="next-web-search-mode"
-              value={searchMode()}
+              value={search.mode()}
               options={[
                 { value: "off", label: uiText("webSearchModeOff") },
                 { value: "searxng", label: uiText("webSearchModeSearxng") },
                 { value: "provider", label: uiText("webSearchModeProvider") },
               ]}
               onChange={(mode) => {
-                if (searchSaving() || !searchEditable()) return;
-                void saveWebSearch({
+                if (search.saving() || !search.editable()) return;
+                search.save({
                   mode,
                   ...(mode === "provider"
-                    ? { provider: searchProvider() }
-                    : webSearch()?.provider
-                      ? { provider: webSearch()!.provider }
+                    ? { provider: search.provider() }
+                    : search.saved()?.provider
+                      ? { provider: search.saved()!.provider }
                       : {}),
                 });
               }}
             />
           }
         />
-        <If when={searchMode() === "provider"}>
+        <If when={search.mode() === "provider"}>
           <SetRow
             divider
             title={uiText("webSearchProviderLabel")}
@@ -1836,12 +1673,12 @@ export function NetworkSection() {
               <SetSelect
                 testID="next-web-search-provider"
                 label={uiText("webSearchProviderLabel")}
-                value={searchProvider()}
+                value={search.provider()}
                 options={WEB_SEARCH_PROVIDER_OPTIONS}
-                disabled={searchSaving() || !searchEditable()}
+                disabled={search.saving() || !search.editable()}
                 onChange={(provider) => {
-                  searchKeyDraft.set("");
-                  void saveWebSearch({
+                  search.keyDraft.set("");
+                  search.save({
                     mode: "provider",
                     provider,
                   });
@@ -1855,41 +1692,38 @@ export function NetworkSection() {
                 <SetInput
                   testID="next-web-search-api-key"
                   label={uiText("webSearchApiKeyLabel")}
-                  value={searchKeyDraft()}
+                  value={search.keyDraft()}
                   placeholder={
-                    searchHasKey()
+                    search.hasKey()
                       ? uiText("webSearchApiKeyPlaceholderSaved")
                       : uiText("webSearchApiKeyPlaceholderEmpty")
                   }
                   masked
-                  readonly={searchSaving() || !searchEditable()}
-                  onChange={(v) => {
-                    searchKeyDraft.set(v);
-                    searchProblem.set("");
-                  }}
-                  onSubmit={() => void saveSearchKey()}
+                  readonly={search.saving() || !search.editable()}
+                  onChange={search.editKey}
+                  onSubmit={search.saveKey}
                   style={{ flex: 1, minWidth: 0 }}
                 />
                 <SetButton
                   testID="next-web-search-save-key"
                   label={uiText("webSearchSaveKey")}
                   disabled={
-                    searchSaving() ||
-                    !searchEditable() ||
-                    !searchKeyDraft().trim()
+                    search.saving() ||
+                    !search.editable() ||
+                    !search.keyDraft().trim()
                   }
-                  onPress={() => void saveSearchKey()}
+                  onPress={search.saveKey}
                 />
-                <If when={searchHasKey()}>
+                <If when={search.hasKey()}>
                   <SetButton
                     testID="next-web-search-clear-key"
                     label={uiText("webSearchClearKey")}
                     tone="danger"
-                    disabled={searchSaving() || !searchEditable()}
+                    disabled={search.saving() || !search.editable()}
                     onPress={() =>
-                      void saveWebSearch({
+                      search.save({
                         mode: "provider",
-                        provider: searchProvider(),
+                        provider: search.provider(),
                         apiKey: null,
                       })
                     }
@@ -1898,9 +1732,9 @@ export function NetworkSection() {
               </View>
               <NextText
                 variant="caption"
-                tone={searchHasKey() ? "muted" : "warning"}
+                tone={search.hasKey() ? "muted" : "warning"}
               >
-                {searchHasKey()
+                {search.hasKey()
                   ? uiText("webSearchApiKeySaved")
                   : uiText("webSearchApiKeyMissing")}
               </NextText>
@@ -1909,11 +1743,11 @@ export function NetworkSection() {
         </If>
       </SetSection>
 
-      <If when={!searchEditable()}>
+      <If when={!search.editable()}>
         <SetStatusBanner tone="warning" text={uiText("webSearchUnsupported")} />
       </If>
 
-      <If when={searchProblem()}>
+      <If when={search.problem()}>
         {(msg) => <SetStatusBanner tone="red" text={msg()} />}
       </If>
 
@@ -1928,11 +1762,9 @@ export function NetworkSection() {
             <SetToggle
               testID="next-network-loopback-toggle"
               label={uiText("privateNetworkLoopback")}
-              checked={loopback()}
-              disabled={saving() || !editable()}
-              onChange={(checked) =>
-                void save({ allow: allow(), loopback: checked })
-              }
+              checked={network.loopback()}
+              disabled={network.saving() || !network.editable()}
+              onChange={network.setLoopback}
             />
           }
         />
@@ -1941,24 +1773,24 @@ export function NetworkSection() {
       <SetSection
         title={
           lang() === "zh"
-            ? `允许的私有网段与主机（${allow().length}）`
-            : `${uiText("privateNetworkAllowed")} (${allow().length})`
+            ? `允许的私有网段与主机（${network.allow().length}）`
+            : `${uiText("privateNetworkAllowed")} (${network.allow().length})`
         }
       >
         <If
-          when={allow().length}
+          when={network.allow().length}
           else={<SetRow description={uiText("privateNetworkNone")} />}
         >
-          <Each of={allow()} key={(entry) => entry}>
+          <Each of={network.allow()} key={(entry) => entry}>
             {(entry, idx) => (
               <SetRow
                 divider={idx() > 0}
                 title={entry()}
                 description={
-                  invalidReason(entry())
+                  network.invalidReason(entry())
                     ? uiText("privateNetworkIgnored", {
                         reason: uiText(
-                          privateNetErrorKey[invalidReason(entry())!],
+                          privateNetErrorKey[network.invalidReason(entry())!],
                         ),
                       })
                     : undefined
@@ -1968,13 +1800,8 @@ export function NetworkSection() {
                   <SetButton
                     label={lang() === "zh" ? "移除" : "Remove"}
                     tone="danger"
-                    disabled={saving() || !editable()}
-                    onPress={() =>
-                      void save({
-                        allow: allow().filter((item) => item !== entry()),
-                        loopback: loopback(),
-                      })
-                    }
+                    disabled={network.saving() || !network.editable()}
+                    onPress={() => network.remove(entry())}
                   />
                 }
               />
@@ -1986,29 +1813,30 @@ export function NetworkSection() {
             <SetInput
               testID="next-network-entry-input"
               label={uiText("privateNetworkAllowed")}
-              value={draft()}
+              value={network.draft()}
               placeholder={uiText("privateNetworkPlaceholder")}
               mono
               invalid={Boolean(problem())}
-              readonly={!editable()}
-              onChange={(v) => {
-                draft.set(v);
-                problem.set("");
-              }}
-              onSubmit={() => void addEntry()}
+              readonly={!network.editable()}
+              onChange={network.editDraft}
+              onSubmit={network.add}
               style={{ flex: 1, minWidth: 0 }}
             />
             <SetButton
               testID="next-network-add-btn"
               label={uiText("privateNetworkAdd")}
-              disabled={saving() || !editable() || !draft().trim()}
-              onPress={() => void addEntry()}
+              disabled={
+                network.saving() ||
+                !network.editable() ||
+                !network.draft().trim()
+              }
+              onPress={network.add}
             />
           </View>
         </SetRow>
       </SetSection>
 
-      <If when={!editable()}>
+      <If when={!network.editable()}>
         <SetStatusBanner
           tone="warning"
           text={uiText("privateNetworkUnsupported")}
@@ -2029,12 +1857,25 @@ export function NetworkSection() {
 export function ArchivedSection() {
   const host = useHost();
   const lang = useLang();
-  const saving = signal(false);
+  const saving = useSubmit(tasksApi.mutations.setSettings, {
+    errorPolicy: "inline",
+  });
+  const deletion = useSubmit(tasksApi.mutations.remove, {
+    errorPolicy: "inline",
+  });
+  const unarchiveTask = useSubmit(tasksApi.mutations.unarchive, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const unarchiveChat = useSubmit(conversationsApi.mutations.unarchive, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   const restoredTasks = signal<string[]>([]);
   const restoredConversations = signal<string[]>([]);
   const deletingTask = signal<BoardTaskView | undefined>(undefined);
-  const deleteBusy = signal(false);
   const error = signal("");
+  const fail = (cause: unknown) => error.set(problemText(cause));
 
   const days = () => {
     const stored = host.section<TaskBoardSettings>("tasks", "settings");
@@ -2047,17 +1888,10 @@ export function ArchivedSection() {
       : label;
   };
 
-  async function setDays(value: TaskBoardSettings["archiveAfterDays"]) {
-    if (saving() || value === days()) return;
-    saving.set(true);
+  function setDays(value: TaskBoardSettings["archiveAfterDays"]) {
+    if (saving.pending() || value === days()) return;
     error.set("");
-    try {
-      await host.call("tasks", "setSettings", { archiveAfterDays: value });
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      saving.set(false);
-    }
+    void saving.run({ archiveAfterDays: value }, { onError: fail });
   }
 
   const archivedTasks = () =>
@@ -2082,29 +1916,25 @@ export function ArchivedSection() {
   function restoreTask(id: string) {
     error.set("");
     restoredTasks.update((all) => (all.includes(id) ? all : [...all, id]));
-    void host
-      .optimistic(id, { archivedAt: null }, () =>
-        host.call("tasks", "unarchive", { taskId: id }),
-      )
-      .catch((cause) => {
-        restoredTasks.update((all) => all.filter((item) => item !== id));
-        error.set(problemText(cause));
-      });
+    void unarchiveTask.run(
+      { taskId: id },
+      {
+        onError: (cause) => {
+          restoredTasks.update((all) => all.filter((item) => item !== id));
+          fail(cause);
+        },
+      },
+    );
   }
 
-  async function confirmDeleteTask() {
+  function confirmDeleteTask() {
     const task = deletingTask();
-    if (!task || deleteBusy()) return;
-    deleteBusy.set(true);
+    if (!task || deletion.pending()) return;
     error.set("");
-    try {
-      await host.call("tasks", "delete", { taskId: task.id });
-      deletingTask.set(undefined);
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      deleteBusy.set(false);
-    }
+    void deletion.run(
+      { taskId: task.id },
+      { onSuccess: () => deletingTask.set(undefined), onError: fail },
+    );
   }
 
   function restoreConversation(id: string) {
@@ -2112,19 +1942,17 @@ export function ArchivedSection() {
     restoredConversations.update((all) =>
       all.includes(id) ? all : [...all, id],
     );
-    void host
-      .optimistic(id, { archived: false }, () =>
-        host.call("conversations", "update", {
-          conversationId: id,
-          archived: false,
-        }),
-      )
-      .catch((cause) => {
-        restoredConversations.update((all) =>
-          all.filter((item) => item !== id),
-        );
-        error.set(problemText(cause));
-      });
+    void unarchiveChat.run(
+      { conversationId: id },
+      {
+        onError: (cause) => {
+          restoredConversations.update((all) =>
+            all.filter((item) => item !== id),
+          );
+          fail(cause);
+        },
+      },
+    );
   }
 
   return (
@@ -2143,7 +1971,7 @@ export function ArchivedSection() {
                   label: dayLabel(d),
                 }))}
                 onChange={(val) =>
-                  void setDays(
+                  setDays(
                     val === "never"
                       ? null
                       : (Number(val) as TaskBoardSettings["archiveAfterDays"]),
@@ -2239,7 +2067,7 @@ export function ArchivedSection() {
               name: `#${task().number} ${task().title}`,
             })}
             width={confirmModalWidth}
-            dismissible={!deleteBusy()}
+            dismissible={!deletion.pending()}
             onClose={() => deletingTask.set(undefined)}
             footer={
               <View
@@ -2252,15 +2080,15 @@ export function ArchivedSection() {
               >
                 <SetButton
                   label={uiText("cancel")}
-                  disabled={deleteBusy()}
+                  disabled={deletion.pending()}
                   onPress={() => deletingTask.set(undefined)}
                 />
                 <SetButton
                   testID="next-delete-archived-task-confirm"
                   label={uiText("delete")}
                   tone="danger"
-                  disabled={deleteBusy()}
-                  onPress={() => void confirmDeleteTask()}
+                  disabled={deletion.pending()}
+                  onPress={confirmDeleteTask}
                 />
               </View>
             }

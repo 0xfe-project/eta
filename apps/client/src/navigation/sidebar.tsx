@@ -16,7 +16,14 @@ import {
   sizes,
 } from "../components";
 import { pickerTarget } from "../components/element-picker";
-import { border, control, icon, space, weight } from "../components/tokens";
+import {
+  border,
+  control,
+  icon,
+  opacity,
+  space,
+  weight,
+} from "../components/tokens";
 import { desktopWindow, navigationFill } from "../desktop/material";
 import { WindowBar } from "../desktop/window";
 import { useText } from "../i18n";
@@ -70,6 +77,7 @@ export function NavItem(props: {
       role="button"
       accessibilityLabel={text(props.item[1])}
       accessibilityState={{ selected: props.selected }}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={() => props.onPress()}
       hoverStyle={{ backgroundColor: c().selected }}
       focusVisibleStyle={focusRing(c())}

@@ -1,13 +1,11 @@
 import type { ConversationSummary } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { View } from "nsh";
 import { Input } from "nsh/base";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
-import { problemText } from "../../services/problem-text";
 import {
-  archiveGroupAhead,
-  runningReplies,
+  useArchiveGroup,
   useContextReset,
+  useRenameGroup,
 } from "../../shared/conversation-actions";
 import {
   colors,
@@ -37,38 +35,11 @@ export function NextRenameGroupModal(props: {
   group: ConversationSummary;
   onClose: () => void;
 }) {
-  const host = useHost();
   const c = colors();
   const fonts = Fonts();
   const type = textFaces();
   const el = () => nextElevation(c());
-
-  const name = signal(props.group.name);
-  const busy = signal(false);
-  const error = signal("");
-  const valid = () => !!name().trim() && name().trim() !== props.group.name;
-
-  async function save() {
-    if (busy() || !valid()) return;
-    busy.set(true);
-    try {
-      await host.call("conversations", "update", {
-        conversationId: props.group.id,
-        name: name().trim(),
-      });
-      props.onClose();
-    } catch (problem) {
-      const message =
-        problem instanceof Error ? problem.message : String(problem);
-      error.set(
-        /already exists/.test(message)
-          ? uiText("groupNameTaken")
-          : problemText(problem),
-      );
-    } finally {
-      busy.set(false);
-    }
-  }
+  const { name, error, valid, busy, edit, save } = useRenameGroup(props);
 
   return (
     <Modal
@@ -108,7 +79,7 @@ export function NextRenameGroupModal(props: {
               role="button"
               accessibilityLabel={uiText("save")}
               disabled={busy() || !valid()}
-              onPress={() => void save()}
+              onPress={save}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -136,11 +107,8 @@ export function NextRenameGroupModal(props: {
           testID="next-rename-group-input"
           accessibilityLabel={uiText("groupName")}
           value={name()}
-          onChange={({ value }) => {
-            name.set(value);
-            error.set("");
-          }}
-          onSubmit={() => void save()}
+          onChange={({ value }) => edit(value)}
+          onSubmit={save}
           ref={(node) => {
             if (!node) return;
             setTimeout(() => {
@@ -227,7 +195,7 @@ export function NextResetConversationContextModal(props: {
               role="button"
               accessibilityLabel={uiText("resetContextConfirm")}
               disabled={disabled()}
-              onPress={() => void reset()}
+              onPress={reset}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -267,34 +235,9 @@ export function NextArchiveGroupModal(props: {
   onClose: () => void;
   onArchived: (id: string) => void;
 }) {
-  const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
-
-  const busy = signal(false);
-  const id = props.group.id;
-  const running = () => runningReplies(props.group);
-
-  async function archive() {
-    if (busy()) return;
-    if (!running()) {
-      archiveGroupAhead(host, id);
-      props.onArchived(id);
-      props.onClose();
-      return;
-    }
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("conversations", "update", {
-        conversationId: id,
-        archived: true,
-      }),
-    );
-    busy.set(false);
-    if (result === undefined) return;
-    props.onArchived(id);
-    props.onClose();
-  }
+  const { busy, running, archive } = useArchiveGroup(props);
 
   return (
     <Modal
@@ -334,7 +277,7 @@ export function NextArchiveGroupModal(props: {
               role="button"
               accessibilityLabel={uiText("archive")}
               disabled={busy()}
-              onPress={() => void archive()}
+              onPress={archive}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,

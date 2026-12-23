@@ -1,9 +1,10 @@
 import type { PluginView } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { pluginsApi } from "../../api/domains/plugins";
+import { useSubmit } from "../../api/use-submit";
 import { Button, Field, Label, row } from "../../components";
 import { space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
 import { fieldIssueText } from "./config-fields";
 import { looksSecret } from "./headers-model";
 
@@ -46,11 +47,12 @@ const missingEnvs = (item: PluginView): MissingEnvEntry[] =>
  * like ones saved in the configuration form; secrets are saved encrypted and never shown again.
  */
 export function MissingValues(props: { item: PluginView }) {
-  const host = useHost();
   const typed = signal<Record<string, string>>({});
   const typedEnv = signal<Record<string, string>>({});
   const problem = signal("");
-  const busy = signal(false);
+  const filling = useSubmit(pluginsApi.mutations.fillMissing, {
+    errorPolicy: "banner",
+  });
   const missing = () => missingFields(props.item);
   const invalid = () => invalidFields(props.item);
   const envMissing = () => missingEnvs(props.item);
@@ -83,7 +85,7 @@ export function MissingValues(props: { item: PluginView }) {
   const hasAny = () =>
     missing().length > 0 || invalid().length > 0 || envMissing().length > 0;
   function save() {
-    if (busy()) return;
+    if (filling.pending()) return;
     const allowedFields = new Set(text().map((field) => field.name));
     const values = Object.fromEntries(
       Object.entries(typed()).filter(
@@ -103,57 +105,53 @@ export function MissingValues(props: { item: PluginView }) {
       return;
     }
     problem.set("");
-    busy.set(true);
-    void host.action(async () => {
-      try {
-        if (Object.keys(values).length > 0) {
-          await host.call("plugins", "configure", {
-            name: props.item.name,
-            values,
-          });
-          typed.update((all) => {
-            const next = { ...all };
-            for (const key of Object.keys(values)) delete next[key];
-            return next;
-          });
-        }
-        for (const [serverName, entries] of envByServer) {
-          const existing = (props.item.env ?? []).filter(
-            (one) => one.server === serverName,
-          );
-          const merged = new Map<
-            string,
-            { name: string; value: string | null; secret: boolean }
-          >();
-          for (const one of existing) {
-            merged.set(one.name, {
-              name: one.name,
-              value: one.secret ? null : (one.value ?? null),
-              secret: one.secret,
-            });
-          }
-          for (const [envName, val] of entries) {
-            merged.set(envName, {
-              name: envName,
-              value: val,
-              secret: looksSecret(envName),
-            });
-          }
-          await host.call("plugins", "setEnv", {
-            name: props.item.name,
-            server: serverName,
-            env: [...merged.values()],
-          });
-          typedEnv.update((all) => {
-            const next = { ...all };
-            for (const [envName] of entries)
-              delete next[`${serverName}\n${envName}`];
-            return next;
-          });
-        }
-      } finally {
-        busy.set(false);
+    const merged = (server: string, entries: [string, string][]) => {
+      const env = new Map<
+        string,
+        { name: string; value: string | null; secret: boolean }
+      >();
+      for (const one of props.item.env ?? []) {
+        if (one.server !== server) continue;
+        env.set(one.name, {
+          name: one.name,
+          value: one.secret ? null : (one.value ?? null),
+          secret: one.secret,
+        });
       }
+      for (const [envName, value] of entries) {
+        env.set(envName, {
+          name: envName,
+          value,
+          secret: looksSecret(envName),
+        });
+      }
+      return [...env.values()];
+    };
+    const servers = [...envByServer].map(([server, entries]) => ({
+      server,
+      env: () => merged(server, entries),
+      saved: () =>
+        typedEnv.update((all) => {
+          const next = { ...all };
+          for (const [envName] of entries) delete next[`${server}\n${envName}`];
+          return next;
+        }),
+    }));
+    void filling.run({
+      name: props.item.name,
+      fields:
+        Object.keys(values).length > 0
+          ? {
+              values,
+              saved: () =>
+                typed.update((all) => {
+                  const next = { ...all };
+                  for (const key of Object.keys(values)) delete next[key];
+                  return next;
+                }),
+            }
+          : undefined,
+      servers,
     });
   }
   return (
@@ -222,7 +220,7 @@ export function MissingValues(props: { item: PluginView }) {
               label={uiText("missingSave")}
               tone="primary"
               labelVariant="small"
-              busy={busy()}
+              busy={filling.pending()}
               onPress={save}
             />
           </View>

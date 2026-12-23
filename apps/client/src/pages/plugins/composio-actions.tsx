@@ -1,33 +1,9 @@
-import type { PluginResults } from "@eta/client-contracts";
-import { COMPOSIO_NO_MANAGED_LOGIN } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { pluginsApi } from "../../api/domains/plugins";
+import { useSubmit } from "../../api/use-submit";
 import { Button, Label, Modal } from "../../components";
 import { space } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
-
-type Host = ReturnType<typeof useHost>;
-
-/**
- * Starts a sign-in for one toolkit on Composio and opens its page in the browser. Connecting and
- * signing in again are the same thing to Composio, so both go through here.
- */
-export async function linkAndOpen(
-  host: Host,
-  open: (url: string) => Promise<unknown>,
-  slug: string,
-): Promise<void> {
-  const link = await host
-    .call<PluginResults["composioLink"]>("plugins", "composioLink", { slug })
-    .catch((error: unknown) => {
-      // The host's text names a marker; the user reads the sentence in their language.
-      throw error instanceof Error &&
-        error.message.startsWith(COMPOSIO_NO_MANAGED_LOGIN)
-        ? new Error(uiText("composioNoManagedLogin"))
-        : error;
-    });
-  await open(link.redirectUrl);
-}
 
 /**
  * Asks before a toolkit is disconnected on Composio, which cannot be undone there, and then does
@@ -41,26 +17,23 @@ export function ComposioDisconnect(props: {
   onDone: () => void;
   onClose: () => void;
 }) {
-  const host = useHost();
-  const busy = signal(false);
+  const disconnect = useSubmit(pluginsApi.mutations.composioDisconnect, {
+    errorPolicy: "inline",
+  });
   const failed = signal(false);
-  async function run() {
-    if (busy()) return;
-    busy.set(true);
+  function run() {
+    if (disconnect.pending()) return;
     failed.set(false);
-    try {
-      const done = await host.call<PluginResults["composioDisconnect"]>(
-        "plugins",
-        "composioDisconnect",
-        { slug: props.slug },
-      );
-      if (done.status === "ready") props.onDone();
-      else failed.set(true);
-    } catch {
-      failed.set(true);
-    } finally {
-      busy.set(false);
-    }
+    void disconnect.run(
+      { slug: props.slug },
+      {
+        onSuccess: (done) => {
+          if (done.status === "ready") props.onDone();
+          else failed.set(true);
+        },
+        onError: () => failed.set(true),
+      },
+    );
   }
   return (
     <Modal
@@ -71,7 +44,7 @@ export function ComposioDisconnect(props: {
       sheet={props.phone}
       overPhoneNavigation
       modalFocus
-      dismissible={!busy()}
+      dismissible={!disconnect.pending()}
       onClose={props.onClose}
     >
       {/* design-value: 10px between the dialog's lines, not on the space scale */}
@@ -83,13 +56,13 @@ export function ComposioDisconnect(props: {
         <Button
           label={uiText("composioDisconnectConfirm")}
           tone="danger"
-          disabled={busy()}
-          onPress={() => void run()}
+          disabled={disconnect.pending()}
+          onPress={run}
         />
         <Button
           label={uiText("cancel")}
           tone="ghost"
-          disabled={busy()}
+          disabled={disconnect.pending()}
           onPress={props.onClose}
         />
       </View>

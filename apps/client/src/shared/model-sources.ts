@@ -5,7 +5,7 @@ import type {
   UnsupportedModel,
 } from "@eta/client-contracts";
 import { MODEL_SOURCES, modelSource } from "@eta/client-contracts";
-import { WireError } from "@eta/client-contracts/wire";
+import { wireErrorOf } from "@eta/client-contracts/wire";
 import { uiText } from "../i18n";
 import { problemText } from "../services/problem-text";
 import { llmProblemText } from "./llm-problem";
@@ -181,29 +181,27 @@ export { llmProblemText };
 
 /** Any failed call, told the way the host explains it. */
 export function wireErrorText(error: unknown): string {
-  if (error instanceof WireError) {
-    if (error.code === "disconnected") return uiText("addSourceDisconnected");
-    if (error.code === "timeout") return uiText("addSourceTimeout");
-    if (error.problem !== undefined)
+  const wire = wireErrorOf(error);
+  if (wire) {
+    if (wire.code === "disconnected") return uiText("addSourceDisconnected");
+    if (wire.code === "timeout") return uiText("addSourceTimeout");
+    if (wire.problem !== undefined)
       return llmProblemText({
-        code: error.problem.code,
-        message: error.message,
-        params: error.problem.params,
+        code: wire.problem.code,
+        message: wire.message,
+        params: wire.problem.params,
       });
-    return error.message;
+    return wire.message;
   }
   return problemText(error);
 }
 
 /** A listing's failure code (`discovery_http_404`, `discovery_network: …`) in the user's words. */
 export function discoveryErrorText(error: unknown): string {
-  if (
-    !(error instanceof WireError) ||
-    error.code === "timeout" ||
-    error.code === "disconnected"
-  )
+  const wire = wireErrorOf(error);
+  if (!wire || wire.code === "timeout" || wire.code === "disconnected")
     return wireErrorText(error);
-  const code = error.message;
+  const code = wire.message;
   if (/^discovery_http_(?:401|403)$/.test(code))
     return uiText("addSourceKeyRefused");
   if (code === "config_changed")
@@ -228,11 +226,12 @@ export function discoveryErrorText(error: unknown): string {
 
 /** Why saving the new source failed. */
 export function saveErrorText(error: unknown): string {
-  if (error instanceof WireError && error.code === "server") {
-    if (error.message === "config_changed")
+  const wire = wireErrorOf(error);
+  if (wire?.code === "server") {
+    if (wire.message === "config_changed")
       return uiText("addSourceSaveConfigChanged");
-    if (error.message === "save_failed") return uiText("addSourceSaveFailed");
-    if (error.message === "invalid_saved_config")
+    if (wire.message === "save_failed") return uiText("addSourceSaveFailed");
+    if (wire.message === "invalid_saved_config")
       return uiText("addSourceSaveInvalid");
   }
   return wireErrorText(error);

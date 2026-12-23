@@ -3,10 +3,10 @@
  * with it (`routine` cascades), and refuses while a run is going, so the dialog says both.
  */
 import type { RoutineInfo } from "@eta/client-contracts";
-import { signal } from "nsh";
+import { routinesApi } from "../../api/domains/routines";
+import { useSubmit } from "../../api/use-submit";
 import { Label } from "../../components";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
 import { ConfirmDialog } from "../../ui";
 
 export function DeleteRoutine(props: {
@@ -16,18 +16,17 @@ export function DeleteRoutine(props: {
   onClose: () => void;
   onDeleted: (id: string) => void;
 }) {
-  const host = useHost();
-  const busy = signal(false);
+  const removal = useSubmit(routinesApi.mutations.remove, {
+    errorPolicy: "banner",
+  });
   // Deleting ends the dialog's routine: hold on to which one it was.
   const id = props.routine.id;
-  async function remove() {
-    if (busy() || props.running) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("routines", "delete", { routineId: id }),
+  function remove() {
+    if (props.running) return;
+    void removal.run(
+      { routineId: id },
+      { onSuccess: () => props.onDeleted(id) },
     );
-    busy.set(false);
-    if (result !== undefined) props.onDeleted(id);
   }
   return (
     <ConfirmDialog
@@ -36,9 +35,9 @@ export function DeleteRoutine(props: {
       confirmLabel={uiText("delete")}
       tone="danger"
       phone={props.phone}
-      busy={busy()}
+      busy={removal.pending()}
       disabled={props.running}
-      onConfirm={() => void remove()}
+      onConfirm={remove}
       onClose={props.onClose}
     >
       <If when={props.running}>

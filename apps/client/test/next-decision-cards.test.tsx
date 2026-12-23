@@ -5,6 +5,7 @@ const fixture = "./fixtures/next-decision-cards.tsx";
 
 const openScenario = (scenario: string, options: OpenOptions = {}) =>
   open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -14,6 +15,7 @@ const openScenario = (scenario: string, options: OpenOptions = {}) =>
 
 test("Group Chat top jump bar surfaces unloaded decisions, hides on-screen cards, resolves ask_user and task_draft via modal, and hides when cleared", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",
@@ -69,6 +71,7 @@ test("Group Chat top jump bar surfaces unloaded decisions, hides on-screen cards
 
 test("Captain Chat renders inline and tail Captain proposal cards without jump bar when on screen and supports Approve/Reject", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",
@@ -97,6 +100,7 @@ test("Captain Chat renders inline and tail Captain proposal cards without jump b
 
 test("Inbox includes pending task_drafts, supports Draft preview/confirm, and jumps Open to Group & Captain stream cards", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "zh-CN",

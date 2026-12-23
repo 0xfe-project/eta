@@ -12,11 +12,7 @@ import type {
   PluginValue,
   PluginView,
 } from "@eta/client-contracts";
-import type { useHost } from "../services/host";
-import { COMPOSIO_NO_MANAGED_LOGIN } from "@eta/client-contracts";
 import { formatLocale, uiText } from "../i18n";
-
-type Host = ReturnType<typeof useHost>;
 
 /** Muted fills the initial sits on. */
 // design-value: a plugin's identity colour, like a logo: hashed from its name and the same in both themes, not a UI colour of the palette
@@ -381,25 +377,6 @@ export function oldestCatalogUpdate(
   );
   if (times.length === 0) return undefined;
   return new Date(Math.min(...times)).toLocaleString(formatLocale());
-}
-
-/**
- * Starts a sign-in for one toolkit on Composio and opens its page in the browser.
- */
-export async function linkAndOpenComposio(
-  host: Host,
-  open: (url: string) => Promise<unknown>,
-  slug: string,
-): Promise<void> {
-  const link = await host
-    .call<PluginResults["composioLink"]>("plugins", "composioLink", { slug })
-    .catch((error: unknown) => {
-      throw error instanceof Error &&
-        error.message.startsWith(COMPOSIO_NO_MANAGED_LOGIN)
-        ? new Error(uiText("composioNoManagedLogin"))
-        : error;
-    });
-  await open(link.redirectUrl);
 }
 
 // ---------------------------------------------------------------------------

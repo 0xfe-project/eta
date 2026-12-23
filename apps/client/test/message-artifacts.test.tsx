@@ -9,6 +9,7 @@ const stepCounts = (app: App, words: string) =>
 
 test("renders artifact cards and widgets for esmrun/esmrunandkeep without inflating step count", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1440,
     height: 2400,
     locale: "en-US",
@@ -51,6 +52,7 @@ test("renders artifact cards and widgets for esmrun/esmrunandkeep without inflat
 
 test("renders artifact cards below task_result summaries and deduplicates merged refs", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1440,
     height: 2400,
     locale: "en-US",

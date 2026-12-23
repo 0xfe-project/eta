@@ -5,6 +5,8 @@ import type {
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { inboxApi } from "../../../api/domains/inbox";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { toggleQuestionOption } from "../../../shared/inbox-items";
@@ -40,18 +42,16 @@ function TaskQuestionCard(props: {
   const text = useText();
   const selected = signal<string[]>([]);
   const reply = signal("");
-  const busy = signal<"" | "skip" | "answer">("");
+  const sendAnswer = useSubmit(inboxApi.mutations.answer, {
+    errorPolicy: "banner",
+  });
+  const busy = () => sendAnswer.pending();
 
   const canSubmit = () =>
     !busy() && (selected().length > 0 || reply().trim().length > 0);
 
-  async function answer(response: InboxResponse, kind: "skip" | "answer") {
-    if (busy()) return;
-    busy.set(kind);
-    await host.action(() =>
-      host.call("inbox", "answer", { id: props.item.id, response }),
-    );
-    busy.set("");
+  function answer(response: InboxResponse) {
+    void sendAnswer.run({ id: props.item.id, response });
   }
 
   function submit() {
@@ -65,7 +65,7 @@ function TaskQuestionCard(props: {
           comment: comment || undefined,
         }
       : { kind: "freeform", text: comment };
-    void answer(response, "answer");
+    answer(response);
   }
 
   return (
@@ -190,8 +190,8 @@ function TaskQuestionCard(props: {
           testID={`next-task-question-skip-${props.item.id}`}
           role="button"
           accessibilityLabel={uiText("skip")}
-          accessibilityState={{ disabled: !!busy() }}
-          onPress={() => void answer({ kind: "none" }, "skip")}
+          accessibilityState={{ disabled: busy() }}
+          onPress={() => answer({ kind: "none" })}
           hoverStyle={
             busy()
               ? undefined

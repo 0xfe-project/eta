@@ -14,7 +14,11 @@ import type {
   ResetView,
 } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
-import { effect, signal, View } from "nsh";
+import type { Submit } from "../../../api/use-submit";
+import { effect, signal, untracked, View } from "nsh";
+import { dataApi } from "../../../api/domains/data";
+import { queryErrorText } from "../../../api/eta-query";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -32,7 +36,7 @@ import { ToggleSwitch } from "../../../components/toggle-switch";
 import { control, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
-import { logProblem, problemText } from "../../../services/problem-text";
+import { problemText } from "../../../services/problem-text";
 import {
   ConfirmDialog,
   CopyButton,
@@ -98,31 +102,24 @@ interface Command {
 function CommandDialog(props: {
   phone: boolean;
   command: Command;
-  onRun: (action: MaintenanceAction) => Promise<void>;
   onClose: () => void;
 }) {
   const c = colors();
   const typed = signal("");
-  const running = signal(false);
-  const failed = signal("");
+  const maintaining = useSubmit(dataApi.mutations.maintain, {
+    errorPolicy: "inline",
+  });
+  const failed = () => queryErrorText(maintaining.error());
   const ready = () =>
     props.command.blocked === undefined &&
-    !running() &&
+    !maintaining.pending() &&
     (props.command.typed === undefined ||
       typed().trim() === props.command.typed);
-  async function run() {
+  function run() {
     if (!ready()) return;
-    running.set(true);
-    failed.set("");
-    try {
-      await props.onRun(props.command.action);
-      props.onClose();
-    } catch (error) {
-      logProblem(error);
-      failed.set(problemText(error));
-    } finally {
-      running.set(false);
-    }
+    void maintaining.run(props.command.action, {
+      onSuccess: () => props.onClose(),
+    });
   }
   const buttonSize = () => (props.phone ? control.touch : control.md);
   return (
@@ -155,7 +152,7 @@ function CommandDialog(props: {
               placeholder={word()}
               value={typed()}
               onChange={(value) => typed.set(value)}
-              onSubmit={() => void run()}
+              onSubmit={run}
             />
           )}
         </If>
@@ -175,7 +172,7 @@ function CommandDialog(props: {
             tone="danger"
             size={buttonSize()}
             disabled={!ready()}
-            onPress={() => void run()}
+            onPress={run}
           />
         </View>
         <Label variant="small" tone="muted">
@@ -221,69 +218,71 @@ export function DataPage(props: { phone: boolean }) {
   const program = () => host.section<string>("data", "program") ?? PROGRAM;
   /** Absent on a host older than it. */
   const places = () => host.section<DataPlace[]>("data", "places");
-  const busy = signal<string | undefined>(undefined);
   const problem = signal("");
   const checked = signal<CheckResult | undefined>(undefined);
-  const measuring = signal(false);
   const deleting = signal<string | undefined>(undefined);
   const showing = signal<Command | undefined>(undefined);
   const size = () => (props.phone ? control.md : control.sm);
 
+  const say = (error: unknown) => problem.set(problemText(error));
+  const lock = createSubmitLock();
+  const one = { errorPolicy: "inline", lock } as const;
+  const checking = useSubmit(dataApi.mutations.check, one);
+  const backingUp = useSubmit(dataApi.mutations.backupNow, one);
+  const changing = useSubmit(dataApi.mutations.setSettings, one);
+  const savingFolder = useSubmit(dataApi.mutations.setSettings, one);
+  const removing = useSubmit(dataApi.mutations.remove, one);
   /** Runs one action at a time; what went wrong is said under the list. */
-  async function act(name: string, work: () => Promise<void>) {
-    if (busy() !== undefined) return;
-    busy.set(name);
+  function act<TData, TVars>(
+    submit: Submit<TData, TVars, never>,
+    vars: TVars,
+    onSuccess?: (data: TData) => void,
+    onError: (error: unknown) => void = say,
+  ) {
+    if (lock.pending()) return;
     problem.set("");
-    try {
-      await work();
-    } catch (error) {
-      logProblem(error);
-      problem.set(problemText(error));
-    } finally {
-      busy.set(undefined);
-    }
+    void submit.run(vars, { onSuccess, onError });
   }
   const setSettings = (change: Partial<BackupSettings>) =>
-    void act("settings", async () => {
-      await host.call("data", "setSettings", change);
-    });
+    act(changing, change);
   /** The folder as typed, until it is saved; undefined while it is what the host has. */
   const folderDraft = signal<string | undefined>(undefined);
   const folderRefused = signal(false);
   const folder = () => folderDraft() ?? settings()?.copyTo ?? "";
-  const saveFolder = () =>
-    void act("folder", async () => {
-      folderRefused.set(false);
-      try {
-        await host.call("data", "setSettings", {
-          copyTo: folder().trim() || null,
-        });
-        folderDraft.set(undefined);
-      } catch (error) {
-        logProblem(error);
-        folderRefused.set(true);
-      }
-    });
+  function saveFolder() {
+    if (lock.pending()) return;
+    folderRefused.set(false);
+    act(
+      savingFolder,
+      { copyTo: folder().trim() || null },
+      () => folderDraft.set(undefined),
+      () => folderRefused.set(true),
+    );
+  }
 
   // Walking the data directory can take a while, so it runs apart from the other actions, which
   // stay free. Opened before this host measured it, the page asks once.
-  async function measure() {
-    if (measuring()) return;
-    measuring.set(true);
-    try {
-      answered.set(await host.call<DataSpace>("data", "space", {}));
-    } catch (error) {
-      logProblem(error);
-      problem.set(problemText(error));
-    } finally {
-      measuring.set(false);
-    }
-  }
+  const measuring = useSubmit(dataApi.mutations.space, {
+    errorPolicy: "inline",
+  });
+  const measure = () =>
+    void measuring.run(undefined, {
+      onSuccess: (space) => answered.set(space),
+      onError: say,
+    });
   let asked = false;
   effect(() => {
     if (asked || measured()) return;
     asked = true;
-    void measure();
+    untracked(measure);
+  });
+  const walkingTrees = useSubmit(dataApi.mutations.measureWorktrees, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const revealing = useSubmit(dataApi.mutations.reveal, {
+    errorPolicy: "inline",
+    lock: "open",
   });
 
   const damaged = (one: BackupView) => one.check !== null && one.check !== "ok";
@@ -486,14 +485,7 @@ export function DataPage(props: { phone: boolean }) {
                   <Button
                     label={uiText("dataMeasureWorktrees")}
                     size={size()}
-                    onPress={() =>
-                      void host
-                        .call("data", "measureWorktrees", {})
-                        .catch((error: unknown) => {
-                          logProblem(error);
-                          problem.set(problemText(error));
-                        })
-                    }
+                    onPress={() => void walkingTrees.run({}, { onError: say })}
                   />
                 }
               />
@@ -580,12 +572,8 @@ export function DataPage(props: { phone: boolean }) {
           <Button
             label={uiText("dataCheckNow")}
             size={size()}
-            busy={busy() === "check"}
-            onPress={() =>
-              void act("check", async () => {
-                checked.set(await host.call<CheckResult>("data", "check", {}));
-              })
-            }
+            busy={checking.pending()}
+            onPress={() => act(checking, {}, checked.set)}
           />
         }
       />
@@ -594,12 +582,8 @@ export function DataPage(props: { phone: boolean }) {
         <Button
           label={uiText("dataBackupNow")}
           size={size()}
-          busy={busy() === "backup"}
-          onPress={() =>
-            void act("backup", async () => {
-              await host.call("data", "backupNow", {});
-            })
-          }
+          busy={backingUp.pending()}
+          onPress={() => act(backingUp, {})}
         />
       </SectionHeader>
       <If
@@ -637,7 +621,7 @@ export function DataPage(props: { phone: boolean }) {
                   <ToggleSwitch
                     label={uiText("dataAuto")}
                     checked={current().auto}
-                    disabled={busy() !== undefined}
+                    disabled={lock.pending()}
                     onChange={(auto) => setSettings({ auto })}
                   />
                 }
@@ -727,7 +711,7 @@ export function DataPage(props: { phone: boolean }) {
                         label={uiText("save")}
                         size={size()}
                         disabled={folderDraft() === undefined}
-                        busy={busy() === "folder"}
+                        busy={savingFolder.pending()}
                         onPress={saveFolder}
                       />
                     </View>
@@ -743,8 +727,8 @@ export function DataPage(props: { phone: boolean }) {
         <Button
           label={uiText("dataMeasure")}
           size={size()}
-          busy={measuring()}
-          onPress={() => void measure()}
+          busy={measuring.pending()}
+          onPress={measure}
         />
       </SectionHeader>
       <If when={measured()} else={<ListRow title={uiText("dataMeasuring")} />}>
@@ -810,12 +794,10 @@ export function DataPage(props: { phone: boolean }) {
                     )}`}
                     size={size()}
                     onPress={() =>
-                      void host
-                        .call("data", "reveal", { place: place().key })
-                        .catch((error: unknown) => {
-                          logProblem(error);
-                          problem.set(problemText(error));
-                        })
+                      void revealing.run(
+                        { place: place().key },
+                        { onError: say },
+                      )
                     }
                   />
                 </If>
@@ -861,9 +843,6 @@ export function DataPage(props: { phone: boolean }) {
           <CommandDialog
             phone={props.phone}
             command={command()}
-            onRun={async (action) => {
-              await host.call("data", "maintain", action);
-            }}
             onClose={() => showing.set(undefined)}
           />
         )}
@@ -884,13 +863,10 @@ export function DataPage(props: { phone: boolean }) {
             confirmLabel={uiText("dataDeleteConfirm")}
             tone="danger"
             phone={props.phone}
-            busy={busy() === "delete"}
+            busy={removing.pending()}
             error={problem() || undefined}
             onConfirm={() =>
-              void act("delete", async () => {
-                await host.call("data", "delete", { name: name() });
-                deleting.set(undefined);
-              })
+              act(removing, { name: name() }, () => deleting.set(undefined))
             }
             onClose={() => deleting.set(undefined)}
           />

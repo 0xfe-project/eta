@@ -4,6 +4,7 @@ import { View } from "nsh";
 import {
   Button,
   colors,
+  focusRing,
   grow,
   Header,
   Icon,
@@ -147,6 +148,7 @@ export function UsagePage(props: {
                     <View
                       role="button"
                       focusable
+                      focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
                         justifyContent: "space-between",

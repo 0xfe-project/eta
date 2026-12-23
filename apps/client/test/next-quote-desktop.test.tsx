@@ -4,6 +4,7 @@ const fixture = "./fixtures/next-quote-desktop.tsx";
 
 test("Next quote button inserts the selection into the composer when it collapses before pressStart", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     platform: "macos",
     width: 900,
     height: 700,

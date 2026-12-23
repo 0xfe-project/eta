@@ -1,8 +1,4 @@
-import type {
-  ConversationResults,
-  MachineView,
-  ProjectResults,
-} from "@eta/client-contracts";
+import type { MachineView } from "@eta/client-contracts";
 import type { ChoiceRow } from "../../../shared/new-conversation/place-choices";
 import type { DirectoryChoice } from "../../../shared/new-conversation/use-place-flow";
 import type { KubaiIconName } from "../../ui/kubai-icon";
@@ -17,6 +13,8 @@ import {
 } from "@eta/client-contracts";
 import { effect, signal, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
+import { conversationsApi } from "../../../api/domains/conversations";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import {
   agentAllowedOnMachine,
@@ -115,7 +113,10 @@ export function NextNewConversation(props: {
   const pickedAgents = signal<string[] | undefined>(undefined);
   const steward = signal<string | null | undefined>(undefined);
   const name = signal("");
-  const saving = signal(false);
+  const creation = useSubmit(conversationsApi.mutations.createInDirectory, {
+    errorPolicy: "inline",
+  });
+  const saving = () => creation.pending();
 
   const visibleAgents = () =>
     host.agents().filter((agent) => !agent.systemRole);
@@ -250,57 +251,51 @@ export function NextNewConversation(props: {
     );
   }
 
-  async function create() {
+  function create() {
     const choice = activeChoice();
     const agents = chosenAgents();
     if (!choice || agents.length === 0 || saving()) return;
-    saving.set(true);
     picker.error.set(undefined);
-    try {
-      const existing = host
-        .projects()
-        .find(
-          (project) =>
-            project.kind === "project" &&
-            !project.archived &&
-            (project.id === choice.projectId ||
-              (project.machineId === choice.machineId &&
-                project.path === choice.path)),
-        );
-      const project =
-        existing ??
-        (
-          await host.call<ProjectResults["create"]>("projects", "create", {
-            machineId: choice.machineId,
-            path: choice.path,
-          })
-        ).project;
-      const nextSteward = currentSteward();
-      const created = await host.call<ConversationResults["create"]>(
-        "conversations",
-        "create",
-        {
-          projectId: project.id,
-          agentIds: agents,
-          ...(nextSteward !== undefined ? { stewardId: nextSteward } : {}),
-          ...(name().trim() ? { name: name().trim() } : {}),
-        },
+    const existing = host
+      .projects()
+      .find(
+        (project) =>
+          project.kind === "project" &&
+          !project.archived &&
+          (project.id === choice.projectId ||
+            (project.machineId === choice.machineId &&
+              project.path === choice.path)),
       );
-      if (host.can("places.remember")) {
-        void host
-          .call("places", "remember", {
-            machineId: choice.machineId,
-            path: choice.path,
-            projectId: project.id,
-          })
-          .catch(() => undefined);
-      }
-      props.onOpen(created.conversation.id);
-    } catch (failure) {
-      picker.error.set(placeFailure(failure));
-    } finally {
-      saving.set(false);
-    }
+    void creation.run(
+      {
+        machineId: choice.machineId,
+        path: choice.path,
+        projectId: existing?.id,
+        conversation: () => {
+          const stewardId = currentSteward();
+          return {
+            agentIds: agents,
+            ...(stewardId !== undefined ? { stewardId } : {}),
+            ...(name().trim() ? { name: name().trim() } : {}),
+          };
+        },
+      },
+      {
+        onSuccess: ({ projectId, conversationId }) => {
+          if (host.can("places.remember")) {
+            void host
+              .call("places", "remember", {
+                machineId: choice.machineId,
+                path: choice.path,
+                projectId,
+              })
+              .catch(() => undefined);
+          }
+          props.onOpen(conversationId);
+        },
+        onError: (failure) => picker.error.set(placeFailure(failure)),
+      },
+    );
   }
 
   const stepSubtitle = () => {
@@ -1388,7 +1383,7 @@ export function NextNewConversation(props: {
                     role="button"
                     accessibilityLabel={text("nextCreate")}
                     accessibilityState={{ disabled: !canCreate() }}
-                    onPress={() => void create()}
+                    onPress={create}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       height: control.md,
@@ -1443,7 +1438,7 @@ export function NextNewConversation(props: {
                 focusable
                 accessibilityLabel={text("nextCreate")}
                 accessibilityState={{ disabled: !canCreate() }}
-                onPress={() => void create()}
+                onPress={create}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   height: control.touch,

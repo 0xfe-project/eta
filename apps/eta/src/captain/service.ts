@@ -517,6 +517,16 @@ export class CaptainService {
     };
   }
 
+  /** Captain's face from now on; the last few it wore stay with it, as an agent's do. */
+  async setAvatar(avatarSeed: string): Promise<CaptainIdentityView> {
+    const { identity } = await this.ensure();
+    const captain = this.#deps.agents.get(identity.agentId);
+    if (captain === undefined) throw new Error("Captain is not initialized");
+    const { agent } = this.#deps.engine.saveAgent(captain, { avatarSeed });
+    this.#deps.changed();
+    return this.#viewOf(agent);
+  }
+
   /** A Captain instruction in a group: a Captain message plus durable assignment provenance. */
   #editableGroup(conversationId: string): ConversationRecord {
     const conversation = this.#deps.conversations.get(conversationId);

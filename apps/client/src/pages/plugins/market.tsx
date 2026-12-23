@@ -1,7 +1,6 @@
 import type {
   ComposioAuth,
   ComposioToolkit,
-  MarketCatalog,
   MarketEntry,
   MarketPreview,
   PluginResults,
@@ -14,6 +13,9 @@ import {
   composioNeedsOwnConfig,
 } from "@eta/client-contracts";
 import { cleanup, effect, lifecycle, signal, untracked, View } from "nsh";
+import { pluginsApi } from "../../api/domains/plugins";
+import { useRead } from "../../api/use-read";
+import { createSubmitLock, useSubmit } from "../../api/use-submit";
 import {
   Button,
   colors,
@@ -36,13 +38,9 @@ import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import { openExternalLink } from "../../shared/browsers";
-import {
-  clearClientMarketCache,
-  getCachedMarketCatalog,
-  onClientMarketCacheClear,
-  setCachedMarketCatalog,
-} from "../../shared/market-cache";
-import { ComposioDisconnect, linkAndOpen } from "./composio-actions";
+import { onClientMarketCacheClear } from "../../shared/market-cache";
+import { useMarketCatalog } from "../../shared/use-market-catalog";
+import { ComposioDisconnect } from "./composio-actions";
 import { sheetEdge } from "./configure";
 import {
   clearLogoCache,
@@ -107,14 +105,7 @@ export function Market(props: {
   const host = useHost();
   const c = colors();
   const type = textFaces();
-  const catalog = signal<MarketCatalog | undefined>(
-    getCachedMarketCatalog(host),
-  );
-  const show = (next: MarketCatalog) => {
-    setCachedMarketCatalog(host, next);
-    catalog.set(next);
-  };
-  const loading = signal(false);
+  const { catalog, loading, load, clearCache } = useMarketCatalog();
   const query = signal("");
   /** The words the list is filtered by: the field's, after the typing paused. */
   const needle = signal("");
@@ -128,12 +119,25 @@ export function Market(props: {
   });
   cleanup(() => clearTimeout(typing));
   const detail = signal("");
-  /** What the open entry would run, read from its pinned commit: shown in the detail before installing. */
-  const info = signal<MarketPreview>();
-  const infoLoading = signal(false);
-  const infoError = signal("");
   const installError = signal("");
-  const busy = signal(false);
+  /** Connect, Add, Remove and Install: one of them at a time. */
+  const busy = createSubmitLock();
+  const connecting = useSubmit(pluginsApi.mutations.connectComposio, {
+    errorPolicy: "inline",
+    lock: busy,
+  });
+  const adding = useSubmit(pluginsApi.mutations.composioAdd, {
+    errorPolicy: "inline",
+    lock: busy,
+  });
+  const removing = useSubmit(pluginsApi.mutations.composioRemove, {
+    errorPolicy: "inline",
+    lock: busy,
+  });
+  const installing = useSubmit(pluginsApi.mutations.marketInstall, {
+    errorPolicy: "inline",
+    lock: busy,
+  });
   const phone = () => props.layout === "phone";
   const key = (item: MarketEntry) => `${item.source}\n${item.name}`;
   const all = () =>
@@ -216,7 +220,6 @@ export function Market(props: {
   cleanup(
     onClientMarketCacheClear((clearedHost) => {
       if (clearedHost === host) {
-        catalog.set(undefined);
         rows.set(0);
         drawnAt = 0;
       }
@@ -367,21 +370,27 @@ export function Market(props: {
       ? error.message
       : String(error);
 
-  /** Connecting a toolkit: the host starts it with Composio, and the user finishes in the browser. */
-  async function connect(toolkit: ComposioToolkit) {
-    if (busy()) return;
-    busy.set(true);
+  const showInstallError = (error: unknown) =>
+    installError.set(messageOf(error));
+  function submit(run: () => unknown) {
+    if (busy.pending()) return;
     installError.set("");
-    try {
-      await linkAndOpen(host, props.open ?? openExternalLink, toolkit.slug);
-      // Already connected: nothing to wait for, the mark is there.
-      if (!isConnected(toolkit.slug)) startWaiting(toolkit.slug);
-    } catch (error) {
-      installError.set(messageOf(error));
-    } finally {
-      busy.set(false);
-    }
+    void run();
   }
+  /** Connecting a toolkit: the host starts it with Composio, and the user finishes in the browser. */
+  const connect = (toolkit: ComposioToolkit) =>
+    submit(() =>
+      connecting.run(
+        { slug: toolkit.slug, open: props.open ?? openExternalLink },
+        {
+          // Already connected: nothing to wait for, the mark is there.
+          onSuccess: () => {
+            if (!isConnected(toolkit.slug)) startWaiting(toolkit.slug);
+          },
+          onError: showInstallError,
+        },
+      ),
+    );
   /** The toolkit whose Disconnect is being asked about. */
   const disconnecting = signal<ComposioToolkit | undefined>(undefined);
   function disconnected(slug: string) {
@@ -391,183 +400,86 @@ export function Market(props: {
     void refreshConnected();
   }
   /** Adding a toolkit that needs no sign-in: no link and no browser, the host makes it a plugin. */
-  async function add(toolkit: ComposioToolkit) {
-    if (busy()) return;
-    busy.set(true);
-    installError.set("");
-    try {
-      const done = await host.call<PluginResults["composioAdd"]>(
-        "plugins",
-        "composioAdd",
+  const add = (toolkit: ComposioToolkit) =>
+    submit(() =>
+      adding.run(
         { slug: toolkit.slug },
-      );
-      if (done.status === "ready")
-        added.update((all) =>
-          all.includes(toolkit.slug) ? all : [...all, toolkit.slug],
-        );
-      else
-        installError.set(
-          done.status === "needs_key"
-            ? uiText("composioNeedsKey")
-            : done.status === "key_rejected"
-              ? uiText("composioKeyRejected")
-              : uiText("composioAddFailed"),
-        );
-    } catch (error) {
-      installError.set(messageOf(error));
-    } finally {
-      busy.set(false);
-    }
-  }
+        {
+          onSuccess: (done) => {
+            if (done.status === "ready")
+              added.update((all) =>
+                all.includes(toolkit.slug) ? all : [...all, toolkit.slug],
+              );
+            else
+              installError.set(
+                done.status === "needs_key"
+                  ? uiText("composioNeedsKey")
+                  : done.status === "key_rejected"
+                    ? uiText("composioKeyRejected")
+                    : uiText("composioAddFailed"),
+              );
+          },
+          onError: showInstallError,
+        },
+      ),
+    );
   /** Taking an added toolkit away asks nothing of Composio, so there is nothing to confirm. */
-  async function removeAdded(toolkit: ComposioToolkit) {
-    if (busy()) return;
-    busy.set(true);
-    installError.set("");
-    try {
-      await host.call<PluginResults["composioRemove"]>(
-        "plugins",
-        "composioRemove",
+  const removeAdded = (toolkit: ComposioToolkit) =>
+    submit(() =>
+      removing.run(
         { slug: toolkit.slug },
-      );
-      added.update((all) => all.filter((one) => one !== toolkit.slug));
-    } catch (error) {
-      installError.set(messageOf(error));
-    } finally {
-      busy.set(false);
-    }
-  }
-  async function clearCache() {
-    await host.action(() => host.call("plugins", "marketClearCache", {}));
-    clearClientMarketCache(host);
-    catalog.set(undefined);
-    rows.set(0);
-    drawnAt = 0;
-    await load({ preserveBefore: false });
-  }
+        {
+          onSuccess: () =>
+            added.update((all) => all.filter((one) => one !== toolkit.slug)),
+          onError: showInstallError,
+        },
+      ),
+    );
   follow(() => "plugins");
 
-  async function load(options?: { preserveBefore?: boolean }) {
-    if (loading()) return;
-    const preserveBefore = options?.preserveBefore !== false;
-    loading.set(true);
-    // What the host kept shows at once (a list already on screen stays); it also says which sources
-    // there are now. Then each source is read on its own and replaces only its own part, so a slow
-    // one holds nothing back. A kept list is never hidden because it is old.
-    const kept = await host.action(() =>
-      host.call<MarketCatalog>("plugins", "marketCatalog", { mode: "cached" }),
-    );
-    if (kept) {
-      const before = preserveBefore ? catalog() : undefined;
-      const merged: MarketCatalog = {
-        ...kept,
-        sources: kept.sources.map((item) => {
-          const shown = before?.sources.find(
-            (one) => one.source.url === item.source.url,
-          );
-          return shown &&
-            (shown.entries !== null || shown.toolkits != null) &&
-            item.entries === null &&
-            item.toolkits == null
-            ? shown
-            : item;
-        }),
-      };
-      if (
-        merged.sources.some(
-          (item) => item.entries !== null || item.toolkits != null,
-        )
-      ) {
-        show(merged);
-      } else catalog.set(merged);
-    }
-    const urls = (kept?.sources ?? []).map((item) => item.source.url);
-    if (urls.length === 0) {
-      const result = await host.action(() =>
-        host.call<MarketCatalog>("plugins", "marketCatalog", {}),
-      );
-      if (result) show(result);
-    } else {
-      await Promise.all(
-        urls.map(async (url) => {
-          const result = await host.action(() =>
-            host.call<MarketCatalog>("plugins", "marketCatalog", {
-              source: url,
-            }),
-          );
-          const one = result?.sources.find((item) => item.source.url === url);
-          const now = catalog();
-          if (!one || !now) return;
-          show({
-            ...now,
-            proxy: result!.proxy,
-            sources: now.sources.map((item) =>
-              item.source.url === url ? one : item,
-            ),
-          });
-        }),
-      );
-    }
-    loading.set(false);
-  }
   effect(() => {
     host.subscriptionWire();
     untracked(() => void load());
   });
 
-  /** Read what the entry would run. The same read an install pins its commit from; nothing is installed. */
-  async function readInfo(entry: MarketEntry): Promise<MarketPreview> {
-    return await host.call<MarketPreview>("plugins", "marketPreview", {
-      name: entry.name,
-      source: entry.source,
-    });
-  }
-  // Opening an entry reads what it would run, so the detail shows it before anyone installs.
-  effect(() => {
-    const open = detail();
-    untracked(() => {
-      info.set(undefined);
-      infoError.set("");
-      installError.set("");
-      const entry = all().find((item) => key(item) === open);
-      if (!entry || entry.unsupported !== null || entry.installed !== "no")
-        return;
-      infoLoading.set(true);
-      readInfo(entry)
-        .then((result) => {
-          if (detail() === open) info.set(result);
-        })
-        .catch((error: unknown) => {
-          if (detail() === open) infoError.set(messageOf(error));
-        })
-        .finally(() => {
-          if (detail() === open) infoLoading.set(false);
-        });
-    });
+  /** What the open entry would run, read from its pinned commit: shown in the detail before installing. */
+  const info = useRead(pluginsApi.queries.marketPreview, {
+    errorPolicy: "inline",
+    vars: () => {
+      const open = detail();
+      return untracked(() => {
+        const entry = all().find((item) => key(item) === open);
+        return entry && entry.unsupported === null && entry.installed === "no"
+          ? { name: entry.name, source: entry.source }
+          : undefined;
+      });
+    },
   });
+  effect(() => {
+    detail();
+    untracked(() => installError.set(""));
+  });
+  const infoError = () => {
+    const error = info.error();
+    return error === undefined ? "" : messageOf(error);
+  };
   /**
    * Install at the commit the detail showed (read once more when it could not be read). The host
    * still pins to that commit and refuses anything it does not support; a plugin that needs values
    * stays "needs configuration" and starts nothing until they are filled in.
    */
-  async function install(entry: MarketEntry) {
-    if (busy()) return;
-    busy.set(true);
-    installError.set("");
-    try {
-      const shown = info() ?? (await readInfo(entry));
-      await host.call("plugins", "marketInstall", {
-        name: shown.name,
-        source: entry.source,
-        sha: shown.sha,
-      });
-      await load();
-    } catch (error) {
-      installError.set(messageOf(error));
-    } finally {
-      busy.set(false);
-    }
-  }
+  const install = (entry: MarketEntry) =>
+    submit(() =>
+      installing.run(
+        {
+          name: entry.name,
+          source: entry.source,
+          shown: info.data(),
+          installed: load,
+        },
+        { onError: showInstallError },
+      ),
+    );
   const field = (
     label: string,
     value: () => string,
@@ -1270,8 +1182,8 @@ export function Market(props: {
                     label={uiText("composioAdd")}
                     tone="primary"
                     size={phone() ? control.touch : control.md}
-                    busy={busy()}
-                    onPress={() => void add(currentToolkit()!)}
+                    busy={busy.pending()}
+                    onPress={() => add(currentToolkit()!)}
                   />
                 }
               >
@@ -1279,8 +1191,8 @@ export function Market(props: {
                   label={uiText("composioRemove")}
                   tone="plain"
                   size={phone() ? control.touch : control.md}
-                  busy={busy()}
-                  onPress={() => void removeAdded(currentToolkit()!)}
+                  busy={busy.pending()}
+                  onPress={() => removeAdded(currentToolkit()!)}
                 />
               </If>
             </If>
@@ -1303,7 +1215,7 @@ export function Market(props: {
                     label={uiText("composioDisconnect")}
                     tone="plain"
                     size={phone() ? control.touch : control.md}
-                    disabled={busy()}
+                    disabled={busy.pending()}
                     onPress={() => disconnecting.set(currentToolkit())}
                   />
                 </If>
@@ -1315,8 +1227,8 @@ export function Market(props: {
                   }
                   tone="primary"
                   size={phone() ? control.touch : control.md}
-                  busy={busy()}
-                  onPress={() => void connect(currentToolkit()!)}
+                  busy={busy.pending()}
+                  onPress={() => connect(currentToolkit()!)}
                 />
               </View>
             </If>
@@ -1380,7 +1292,9 @@ export function Market(props: {
               {line(uiText("marketRepository"), current()!.repo)}
               {line(
                 uiText("marketCommit"),
-                current()!.rev ?? info()?.sha ?? uiText("marketCommitLatest"),
+                current()!.rev ??
+                  info.data()?.sha ??
+                  uiText("marketCommitLatest"),
               )}
               <If when={current()!.unsupported}>
                 {line(
@@ -1394,7 +1308,7 @@ export function Market(props: {
               <If when={current()!.homepage}>
                 {line(uiText("marketHomepage"), current()!.homepage ?? "")}
               </If>
-              <If when={infoLoading()}>
+              <If when={info.loading()}>
                 <CompactSkeleton label={uiText("marketReading")} />
               </If>
               <If when={infoError()}>
@@ -1406,7 +1320,7 @@ export function Market(props: {
                   {infoError()}
                 </Label>
               </If>
-              <If when={info()}>{(shown) => previewBlock(shown())}</If>
+              <If when={info.data()}>{(shown) => previewBlock(shown())}</If>
               <If when={installError()}>
                 <Label
                   variant="small"
@@ -1437,8 +1351,8 @@ export function Market(props: {
                 label={uiText("marketInstall")}
                 tone="primary"
                 size={phone() ? control.touch : control.md}
-                busy={busy()}
-                onPress={() => void install(current()!)}
+                busy={busy.pending()}
+                onPress={() => install(current()!)}
               />
             </If>
           </View>

@@ -1,25 +1,16 @@
 import type {
-  MarketCatalog,
   PluginBundledAgentView,
   PluginToolkitView,
   PluginView,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal, untracked, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
+import { pluginsApi } from "../../../api/domains/plugins";
+import { useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { registerBackHandler } from "../../../shared/back-handler";
-import {
-  clearClientMarketCache,
-  getCachedMarketCatalog,
-  onClientMarketCacheClear,
-  setCachedMarketCatalog,
-} from "../../../shared/market-cache";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
-import {
-  mergeMarketCatalog,
-  replaceMarketCatalogSource,
-} from "../../../shared/plugins-logic";
 import {
   colors,
   focusRing,
@@ -38,6 +29,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
+import { useMarketCatalog } from "../../../shared/use-market-catalog";
 import { KubaiIcon, NextText, SegControl } from "../../ui";
 import { AddPluginModal } from "./add-plugin-modal";
 import { InstalledScene } from "./installed-scene";
@@ -128,24 +120,15 @@ export function PluginsPage(props: {
     }, SEARCH_DEBOUNCE_MS);
   }
 
-  const catalog = signal<MarketCatalog | undefined>(
-    getCachedMarketCatalog(host),
-  );
-  const marketLoading = signal(false);
   const marketError = signal<unknown>(undefined);
-  const installedRefreshing = signal(false);
+  const market = useMarketCatalog({
+    report: marketError.set,
+    cleared: () => clearNextLogoCache(host),
+  });
+  const rechecking = useSubmit(pluginsApi.mutations.recheck, {
+    errorPolicy: "banner",
+  });
   const addOpen = signal(false);
-
-  const showCatalog = (next: MarketCatalog) => {
-    setCachedMarketCatalog(host, next);
-    catalog.set(next);
-  };
-
-  cleanup(
-    onClientMarketCacheClear((clearedHost) => {
-      if (clearedHost === host) catalog.set(undefined);
-    }),
-  );
 
   // Unified Installed count = local/git plugins + connected Composio toolkits
   const composioCount = () =>
@@ -161,83 +144,16 @@ export function PluginsPage(props: {
   const displayedSkillCount = () => skillsCount() ?? pluginSkillCount();
 
   const marketCount = () =>
-    (catalog()?.sources ?? []).reduce(
+    (market.catalog()?.sources ?? []).reduce(
       (sum, s) => sum + (s.entries?.length ?? 0) + (s.toolkits?.length ?? 0),
       0,
     );
 
-  async function loadCatalog(options?: { preserveBefore?: boolean }) {
-    if (marketLoading()) return;
-    const preserveBefore = options?.preserveBefore !== false;
-    marketLoading.set(true);
-    marketError.set(undefined);
-    try {
-      const kept = await host.action(() =>
-        host.call<MarketCatalog>("plugins", "marketCatalog", {
-          mode: "cached",
-        }),
-      );
-      if (kept) {
-        const merged = mergeMarketCatalog(kept, catalog(), preserveBefore);
-        if (
-          merged.sources.some((s) => s.entries !== null || s.toolkits != null)
-        ) {
-          showCatalog(merged);
-        } else {
-          catalog.set(merged);
-        }
-      }
-      const urls = (kept?.sources ?? []).map((s) => s.source.url);
-      if (urls.length === 0) {
-        const result = await host.action(() =>
-          host.call<MarketCatalog>("plugins", "marketCatalog", {}),
-        );
-        if (result) showCatalog(result);
-        else if (!catalog()) marketError.set(uiText("problemOffline"));
-      } else {
-        await Promise.all(
-          urls.map(async (url) => {
-            const result = await host.action(() =>
-              host.call<MarketCatalog>("plugins", "marketCatalog", {
-                source: url,
-              }),
-            );
-            const now = catalog();
-            if (!result || !now) return;
-            showCatalog(replaceMarketCatalogSource(now, result, url));
-          }),
-        );
-      }
-    } catch (cause) {
-      marketError.set(cause);
-    } finally {
-      marketLoading.set(false);
-    }
-  }
-
-  async function clearMarketCache() {
-    await host.action(() => host.call("plugins", "marketClearCache", {}));
-    clearClientMarketCache(host);
-    clearNextLogoCache(host);
-    catalog.set(undefined);
-    await loadCatalog({ preserveBefore: false });
-  }
-
   effect(() => {
     host.subscriptionWire();
     if (scene() !== "market") return;
-    untracked(() => void loadCatalog());
+    untracked(() => void market.load());
   });
-
-  async function refreshInstalled() {
-    if (installedRefreshing()) return;
-    installedRefreshing.set(true);
-    try {
-      await host.action(() => host.call("plugins", "recheck", {}));
-    } finally {
-      installedRefreshing.set(false);
-    }
-  }
 
   const sceneOptions = () =>
     [
@@ -305,7 +221,7 @@ export function PluginsPage(props: {
           role="button"
           focusable
           accessibilityLabel={isZh() ? "重新检查插件" : "Recheck plugins"}
-          onPress={() => void refreshInstalled()}
+          onPress={() => void rechecking.run({})}
           hoverStyle={{ backgroundColor: c().selected }}
           focusVisibleStyle={focusRing(c())}
           style={{
@@ -314,7 +230,7 @@ export function PluginsPage(props: {
             borderRadius: radius.md,
             alignItems: "center",
             justifyContent: "center",
-            opacity: installedRefreshing() ? opacity.disabled : 1,
+            opacity: rechecking.pending() ? opacity.disabled : 1,
             cursor: "pointer",
           }}
         >
@@ -559,7 +475,7 @@ export function PluginsPage(props: {
                   role="button"
                   focusable
                   accessibilityLabel={isZh() ? "刷新目录" : "Refresh catalog"}
-                  onPress={() => void loadCatalog()}
+                  onPress={() => void market.load()}
                   hoverStyle={{ backgroundColor: c().selected }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
@@ -568,7 +484,7 @@ export function PluginsPage(props: {
                     borderRadius: radius.md,
                     alignItems: "center",
                     justifyContent: "center",
-                    opacity: marketLoading() ? opacity.disabled : 1,
+                    opacity: market.loading() ? opacity.disabled : 1,
                     cursor: "pointer",
                   }}
                 >
@@ -636,12 +552,12 @@ export function PluginsPage(props: {
         when={scene() !== "market"}
         else={
           <MarketScene
-            catalog={catalog()}
-            loading={marketLoading()}
+            catalog={market.catalog()}
+            loading={market.loading()}
             error={marketError()}
             query={marketQuery()}
-            onReload={loadCatalog}
-            onClearCache={clearMarketCache}
+            onReload={market.load}
+            onClearCache={market.clearCache}
             onOpenInstalled={(name) => {
               selectedPlugin.set(name);
               if (props.onOpenInstalled) props.onOpenInstalled(name);
@@ -672,8 +588,8 @@ export function PluginsPage(props: {
                 else internalScene.set("market");
               }}
               onAddGit={() => addOpen.set(true)}
-              onRefresh={() => void refreshInstalled()}
-              refreshing={installedRefreshing()}
+              onRefresh={() => void rechecking.run({})}
+              refreshing={rechecking.pending()}
               onOpenSkill={(pluginName, skillName) => {
                 deepLinkSkill.set({ name: skillName, pluginName });
                 internalScene.set("skills");

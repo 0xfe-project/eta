@@ -6,6 +6,8 @@ import type {
 } from "@eta/client-contracts";
 import { BUNDLE_REDACTIONS, DEFAULT_BUNDLE_PARTS } from "@eta/client-contracts";
 import { Clipboard, platform, signal, View } from "nsh";
+import { diagnosticsApi } from "../../../api/domains/diagnostics";
+import { useSubmit } from "../../../api/use-submit";
 import { createFileSaver } from "../../../app/artifact-file-saver";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
@@ -86,7 +88,6 @@ export function NextBundleModal(props: { onClose: () => void }) {
   });
 
   const previewBundle = signal<DiagnosticBundle | undefined>(undefined);
-  const busy = signal(false);
   const errorMsg = signal<string | undefined>(undefined);
   const savedMessage = signal<string | undefined>(undefined);
 
@@ -101,33 +102,19 @@ export function NextBundleModal(props: { onClose: () => void }) {
     return next;
   };
 
-  const generateBundle = async (): Promise<DiagnosticBundle | undefined> => {
-    busy.set(true);
+  const making = useSubmit(diagnosticsApi.mutations.bundle, {
+    errorPolicy: "inline",
+  });
+  const generateBundle = (use: (bundle: DiagnosticBundle) => void) => {
     errorMsg.set(undefined);
     savedMessage.set(undefined);
-    try {
-      return await host.call<DiagnosticBundle>(
-        "diagnostics",
-        "bundle",
-        choice(),
-      );
-    } catch (err) {
-      errorMsg.set(problemText(err));
-      return undefined;
-    } finally {
-      busy.set(false);
-    }
+    void making.run(choice(), {
+      onSuccess: use,
+      onError: (err) => errorMsg.set(problemText(err)),
+    });
   };
 
-  const openPreview = async () => {
-    const bundle = await generateBundle();
-    if (bundle) previewBundle.set(bundle);
-  };
-
-  const saveBundle = async () => {
-    const bundle = previewBundle() ?? (await generateBundle());
-    if (!bundle) return;
-
+  const writeBundle = async (bundle: DiagnosticBundle) => {
     try {
       const browser = globalThis as {
         document?: {
@@ -179,6 +166,14 @@ export function NextBundleModal(props: { onClose: () => void }) {
         errorMsg.set(problemText(err));
       }
     }
+  };
+
+  const openPreview = () => generateBundle(previewBundle.set);
+
+  const saveBundle = () => {
+    const shown = previewBundle();
+    if (shown) void writeBundle(shown);
+    else generateBundle((bundle) => void writeBundle(bundle));
   };
 
   const rangeOptions = () =>
@@ -234,8 +229,8 @@ export function NextBundleModal(props: { onClose: () => void }) {
               <SetButton
                 testID="next-diagnostics-bundle-preview-btn"
                 label={uiText("bundlePreview")}
-                busy={busy()}
-                onPress={() => void openPreview()}
+                busy={making.pending()}
+                onPress={openPreview}
               />
             }
           >
@@ -248,8 +243,8 @@ export function NextBundleModal(props: { onClose: () => void }) {
             testID="next-diagnostics-bundle-save-btn"
             label={uiText("bundleSave")}
             tone="primary"
-            busy={busy()}
-            onPress={() => void saveBundle()}
+            busy={making.pending()}
+            onPress={saveBundle}
           />
         </>
       }

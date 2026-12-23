@@ -10,7 +10,6 @@ import type {
   MemberView,
   MessageView,
   RoutineSummary,
-  TaskResults,
   TranscriptSection,
   ViewCore,
 } from "@eta/client-contracts";
@@ -28,7 +27,6 @@ import type { ShownPicture } from "../../../shared/picture-viewer-state";
 import type { light } from "../../../shared/theme";
 import {
   captainRequestResolutionOf,
-  draftStatus,
   groupCoordinationInboundOf,
   groupCoordinationOutboundOf,
   groupCoordinationResolutionOf,
@@ -43,7 +41,6 @@ import {
 import { fileSize, pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
 import {
-  batch,
   cleanup,
   Clipboard,
   computed,
@@ -69,6 +66,10 @@ import {
 import { ProcessDetails } from "../../../services/process-detail";
 import { groupWatchesByTurnMessageId } from "../../../shared/active-watches";
 import { chatMaxWidth } from "../../../shared/appearance-types";
+import {
+  createReplyOutcome,
+  replyFaceState,
+} from "../../../shared/avatar-state";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { reviewItemsOf } from "../../../shared/captain-review";
 import {
@@ -108,6 +109,12 @@ import {
   isSystemNotice,
   systemNoticeText,
 } from "../../../shared/chat-timeline";
+import { useStopReply } from "../../../shared/conversation-actions";
+import {
+  draftAsDrafted,
+  settledDraftMessage,
+  useTaskDraftSubmits,
+} from "../../../shared/decision-submits";
 import { LineRoom } from "../../../shared/editor-skin-types";
 import {
   resolveAgentAvatarSeed,
@@ -318,7 +325,8 @@ function AttachmentTile(props: {
   const attachmentFiles = AttachmentFiles();
   const c = colors();
   const text = useText();
-  const busy = signal<"" | "confirm" | "discard">("");
+  const draft = useTaskDraftSubmits();
+  const busy = draft.busy;
   const isBusy = () => busy() !== "";
   const isSavingFile = () =>
     props.item.kind === "file" &&
@@ -362,71 +370,28 @@ function AttachmentTile(props: {
     });
   }
 
-  function enrichedSettledMessage(res: {
-    message?: MessageView;
-    task?: { assigneeAgentId?: string | null };
-  }): MessageView | undefined {
-    if (!res.message) return undefined;
-    if (
-      res.task?.assigneeAgentId &&
-      res.message.data?.assigneeAgentId === undefined
-    ) {
-      return {
-        ...res.message,
-        data: {
-          ...res.message.data,
-          assigneeAgentId: res.task.assigneeAgentId,
-        },
-      };
-    }
-    return res.message;
-  }
-
   async function confirmDraft() {
     const msg = props.item.draftMessage;
-    if (!msg || isBusy()) return;
-    busy.set("confirm");
-    const data = draftData(msg);
-    try {
-      const res = await host.action(() =>
-        host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
-          conversationId: msg.conversationId,
-          messageId: msg.id,
-          edits: {
-            title: draftTitle(msg),
-            description: data.description ?? "",
-            status: draftStatus(data),
-          },
-        }),
-      );
-      const settled = res ? enrichedSettledMessage(res) : undefined;
-      batch(() => {
+    if (!msg) return;
+    await draft.confirm.run(draftAsDrafted(msg), {
+      onSuccess: (result) => {
+        const settled = settledDraftMessage(result);
         if (settled) props.onMessageUpdated?.(settled);
-        busy.set("");
-      });
-    } finally {
-      if (busy() !== "") busy.set("");
-    }
+      },
+    });
   }
 
   async function rejectDraft() {
     const msg = props.item.draftMessage;
-    if (!msg || isBusy()) return;
-    busy.set("discard");
-    try {
-      const res = await host.action(() =>
-        host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
-          conversationId: msg.conversationId,
-          messageId: msg.id,
-        }),
-      );
-      batch(() => {
-        if (res?.message) props.onMessageUpdated?.(res.message);
-        busy.set("");
-      });
-    } finally {
-      if (busy() !== "") busy.set("");
-    }
+    if (!msg) return;
+    await draft.discard.run(
+      { conversationId: msg.conversationId, messageId: msg.id },
+      {
+        onSuccess: ({ message }) => {
+          if (message) props.onMessageUpdated?.(message);
+        },
+      },
+    );
   }
 
   function handlePress(event?: {
@@ -1188,7 +1153,7 @@ function AgentMessageRow(props: {
   const ofFile = useAttachmentPictures();
   const processOpen = signal(false);
   const processCollapsed = signal(false);
-  const stopping = signal(false);
+  const stopReply = useStopReply();
   const rawFailureOpen = signal(false);
   const hovered = signal(false);
   const focusWithin = signal(false);
@@ -1203,7 +1168,7 @@ function AgentMessageRow(props: {
     if (id !== previousId) {
       processOpen.set(false);
       processCollapsed.set(false);
-      stopping.set(false);
+      stopReply.forget();
       rawFailureOpen.set(false);
       hovered.set(false);
       focusWithin.set(false);
@@ -1350,6 +1315,10 @@ function AgentMessageRow(props: {
       host.section<ViewCore>(id, "core")?.streaming,
     );
   };
+  const outcome = createReplyOutcome(() => props.message.status);
+  const faceState = () =>
+    outcome() ??
+    (active() ? replyFaceState(props.message.status, steps()) : "idle");
   const shownSteps = () => shownProcessSteps(steps(), brief());
   const stepsShown = () =>
     brief() ? shownSteps().length > 0 : !processCollapsed();
@@ -1422,7 +1391,11 @@ function AgentMessageRow(props: {
         }}
       >
         <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
-          <WinkfoldAvatar seed={avatarSeed()} size={messageAvatarSize} />
+          <WinkfoldAvatar
+            seed={avatarSeed()}
+            size={messageAvatarSize}
+            state={faceState()}
+          />
           <NextText
             variant="small"
             weight={weight.strong}
@@ -1713,27 +1686,20 @@ function AgentMessageRow(props: {
                 role="button"
                 accessibilityLabel={uiText("stop")}
                 accessibilityState={{
-                  disabled: props.message.status === "stopping" || stopping(),
+                  disabled:
+                    props.message.status === "stopping" || stopReply.asked(),
                 }}
                 onPress={
-                  props.message.status === "stopping" || stopping()
+                  props.message.status === "stopping" || stopReply.asked()
                     ? undefined
-                    : () => {
-                        stopping.set(true);
-                        void host
-                          .action(() =>
-                            host.call("conversations", "stop", {
-                              conversationId: props.message.conversationId,
-                              messageId: props.message.id,
-                            }),
-                          )
-                          .then((result) => {
-                            if (result === undefined) stopping.set(false);
-                          });
-                      }
+                    : () =>
+                        stopReply.stop({
+                          conversationId: props.message.conversationId,
+                          messageId: props.message.id,
+                        })
                 }
                 hoverStyle={
-                  props.message.status === "stopping" || stopping()
+                  props.message.status === "stopping" || stopReply.asked()
                     ? undefined
                     : { backgroundColor: nextElevation(c()).cardHover }
                 }
@@ -1742,11 +1708,11 @@ function AgentMessageRow(props: {
                   ...row,
                   paddingHorizontal: space[12],
                   opacity:
-                    props.message.status === "stopping" || stopping()
+                    props.message.status === "stopping" || stopReply.asked()
                       ? opacity.disabled
                       : 1,
                   cursor:
-                    props.message.status === "stopping" || stopping()
+                    props.message.status === "stopping" || stopReply.asked()
                       ? "default"
                       : "pointer",
                 }}
@@ -2393,8 +2359,8 @@ export function NextQuoteSelectionOverlay(props: {
           align={"origin" in current().at ? "center" : "end"}
           offset={space[4]}
           onTouchStartCapture={props.controller.pressStart}
-          onTouchEndCapture={props.controller.pressEnd}
-          onTouchCancelCapture={props.controller.pressEnd}
+          onTouchEndCapture={props.controller.touchEnd}
+          onTouchCancelCapture={props.controller.touchCancel}
         >
           <View
             testID="next-quote-selection-btn"

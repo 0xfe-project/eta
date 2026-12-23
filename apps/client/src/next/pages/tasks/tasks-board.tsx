@@ -5,6 +5,8 @@ import type {
   TaskDisplayProps,
 } from "../../../shared/task-facts";
 import { Overlay, PanResponder, Scroll, signal, View, windowSize } from "nsh";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
@@ -82,16 +84,16 @@ function BoardCard(props: {
     (props.task.waitingOn ?? []).filter(
       (edge) => edge.state === "cancelled" && edge.via === null,
     );
+  const unblock = useSubmit(tasksApi.mutations.changeWaits, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   async function startNow() {
     const edges = stuckEdges();
     if (!edges.length) return;
-    await host.action(async () => {
-      for (const edge of edges) {
-        await host.call("tasks", "removeDependency", {
-          taskId: props.task.id,
-          dependsOn: edge.taskId,
-        });
-      }
+    await unblock.run({
+      taskId: props.task.id,
+      remove: edges.map((edge) => edge.taskId),
     });
   }
 

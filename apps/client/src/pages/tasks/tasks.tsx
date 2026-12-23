@@ -8,6 +8,8 @@ import type { Layout } from "../../components";
 import type { EmptyAction } from "../../components/empty-state";
 import type { LoadState } from "../../services/load-status";
 import { computed, signal, View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -63,17 +65,19 @@ export function Tasks(props: {
   const c = colors();
   const type = textFaces();
   follow(() => "tasks");
+  const move = useSubmit(tasksApi.mutations.move, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   const boardDrag = taskDropZones<BoardTaskStatus>((id, status) => {
     const task = host.tasks().find((item) => item.id === id);
     if (task && !task.subtasks && task.status !== status) {
       // What the move does to its runs is asked first, when the host says it is not plain
       // (#790); then the card lands in its column at once (#380), and a refused move puts it back.
-      void host.action(async () => {
-        const choices = await confirmMove(host, id, status);
-        if (choices === undefined) return;
-        await host.optimistic(id, { status }, () =>
-          host.call("tasks", "update", { taskId: id, status, ...choices }),
-        );
+      void move.run({
+        taskId: id,
+        status,
+        choose: () => confirmMove(host, id, status),
       });
     }
   });

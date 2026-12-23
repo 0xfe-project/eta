@@ -1,10 +1,8 @@
 import type {
   AcpAgentView,
-  AcpDeletePreview,
   AcpDraft,
   AcpDraftProblems,
   AcpMachineList,
-  AcpTestResult,
   MachineView,
 } from "@eta/client-contracts";
 import {
@@ -14,6 +12,9 @@ import {
   emptyAcpDraft,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { acpApi } from "../../../api/domains/acp";
+import { useRead } from "../../../api/use-read";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -78,17 +79,38 @@ export function ExternalAgentsSection() {
   const draft = signal<AcpDraft>(emptyAcpDraft);
   let idTouched = false;
   const problems = signal<AcpDraftProblems>({});
-  const busy = signal(false);
-  const testing = signal(false);
+  const lock = createSubmitLock();
+  const busy = () => lock.pending();
+  const saving = useSubmit(acpApi.mutations.save, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const removal = useSubmit(acpApi.mutations.remove, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const probe = useSubmit(acpApi.mutations.test, { errorPolicy: "inline" });
+  const testing = () => probe.pending();
   /** The delete confirmation: a cascade preview is asked the moment it opens. */
   const removeTarget = signal<
-    { machineId: string; agent: AcpAgentView } | undefined
+    { machineId: string; agent: AcpAgentView; previews: boolean } | undefined
   >(undefined);
-  const preview = signal<AcpDeletePreview | undefined>(undefined);
-  const previewLoading = signal(false);
-  const previewError = signal("");
+  const preview = useRead(acpApi.queries.deletePreview, {
+    errorPolicy: "inline",
+    vars: () => {
+      const target = removeTarget();
+      return target?.previews
+        ? { machineId: target.machineId, id: target.agent.id }
+        : undefined;
+    },
+  });
+  const previewLoading = preview.loading;
+  const previewError = () => {
+    const failure = preview.error();
+    return failure ? problemText(failure) : "";
+  };
+  const dependents = () => preview.data()?.agents ?? [];
   const removeError = signal("");
-  let previewRequest = 0;
   const banner = signal<
     | { tone: "green" | "warning" | "red"; text: string; detail?: string }
     | undefined
@@ -142,7 +164,7 @@ export function ExternalAgentsSection() {
     return key ? uiText(key, { line: p.line ?? "" }) : p.key;
   }
 
-  async function testConnection() {
+  function testConnection() {
     if (testing() || busy()) return;
     const checked = checkAcpDraft(draft(), takenIds());
     if (!checked.ok) {
@@ -150,39 +172,35 @@ export function ExternalAgentsSection() {
       return;
     }
     problems.set({});
-    testing.set(true);
     banner.set(undefined);
-    try {
-      const res = await host.call<AcpTestResult>(
-        "acp",
-        "test",
-        { machineId: machineId(), agent: checked.config },
-        { timeoutMs: 60_000 },
-      );
-      if (res.ok) {
-        banner.set({
-          tone: "green",
-          text:
-            lang() === "zh"
-              ? `连接成功 · ${res.agentName || checked.config.label} ${res.version || ""}`.trim()
-              : `Connected · ${res.agentName || checked.config.label} ${res.version || ""}`.trim(),
-          detail: res.detail,
-        });
-      } else {
-        banner.set({
-          tone: res.status === "error" ? "red" : "warning",
-          text: `${checked.config.label}: ${res.status}`,
-          detail: res.detail,
-        });
-      }
-    } catch (cause) {
-      banner.set({ tone: "red", text: problemText(cause) });
-    } finally {
-      testing.set(false);
-    }
+    void probe.run(
+      { machineId: machineId(), agent: checked.config },
+      {
+        onSuccess: (res) => {
+          if (res.ok) {
+            banner.set({
+              tone: "green",
+              text:
+                lang() === "zh"
+                  ? `连接成功 · ${res.agentName || checked.config.label} ${res.version || ""}`.trim()
+                  : `Connected · ${res.agentName || checked.config.label} ${res.version || ""}`.trim(),
+              detail: res.detail,
+            });
+          } else {
+            banner.set({
+              tone: res.status === "error" ? "red" : "warning",
+              text: `${checked.config.label}: ${res.status}`,
+              detail: res.detail,
+            });
+          }
+        },
+        onError: (cause) =>
+          banner.set({ tone: "red", text: problemText(cause) }),
+      },
+    );
   }
 
-  async function saveAgent() {
+  function saveAgent() {
     if (busy()) return;
     const checked = checkAcpDraft(draft(), takenIds());
     if (!checked.ok) {
@@ -190,92 +208,65 @@ export function ExternalAgentsSection() {
       return;
     }
     problems.set({});
-    busy.set(true);
     banner.set(undefined);
-    try {
-      await host.call(
-        "acp",
-        "save",
-        {
-          machineId: machineId(),
-          agent: checked.config,
-          ...(editing() ? { previousId: editing()!.id } : {}),
-        },
-        { timeoutMs: 30_000 },
-      );
-      modalOpen.set(false);
-    } catch (cause) {
-      banner.set({ tone: "red", text: problemText(cause) });
-    } finally {
-      busy.set(false);
-    }
+    void saving.run(
+      {
+        machineId: machineId(),
+        agent: checked.config,
+        ...(editing() ? { previousId: editing()!.id } : {}),
+      },
+      {
+        onSuccess: () => modalOpen.set(false),
+        onError: (cause) =>
+          banner.set({ tone: "red", text: problemText(cause) }),
+      },
+    );
   }
 
-  const hasDependents = () => (preview()?.agents.length ?? 0) > 0;
+  const hasDependents = () => dependents().length > 0;
   const machineNameOf = (id: string) =>
     machines().find((m) => m.id === id)?.name ?? id;
 
   /** The confirmation opens with its cascade preview: what would be deleted with the entry. */
   function openRemoveConfirm(machineId: string, agent: AcpAgentView) {
-    const seq = ++previewRequest;
-    removeTarget.set({ machineId, agent });
-    preview.set(undefined);
-    previewError.set("");
     removeError.set("");
-    if (!host.can("acp.deletePreview")) {
-      preview.set({ id: agent.id, machineId, agents: [] });
-      previewLoading.set(false);
-      return;
-    }
-    previewLoading.set(true);
-    void host
-      .call<AcpDeletePreview>("acp", "deletePreview", {
-        machineId,
-        id: agent.id,
-      })
-      .then(
-        (answer) => {
-          if (seq !== previewRequest) return;
-          preview.set(answer);
-          previewLoading.set(false);
-        },
-        (failure: unknown) => {
-          if (seq !== previewRequest) return;
-          previewError.set(problemText(failure));
-          previewLoading.set(false);
-        },
-      );
+    removeTarget.set({
+      machineId,
+      agent,
+      previews: host.can("acp.deletePreview"),
+    });
   }
 
   function closeRemoveConfirm() {
     if (busy()) return;
-    previewRequest += 1;
     removeTarget.set(undefined);
   }
 
-  async function deleteAgent(mId: string, id: string) {
+  function deleteAgent(mId: string, id: string) {
     if (busy() || previewLoading() || previewError()) return;
-    busy.set(true);
     removeError.set("");
     listError.set("");
-    try {
-      await host.call("acp", "delete", {
+    void removal.run(
+      {
         machineId: mId,
         id,
         ...(hasDependents() ? { deleteAgents: true } : {}),
-      });
-      if (editing()?.id === id && editing()?.machineId === mId) {
-        modalOpen.set(false);
-      }
-      removeTarget.set(undefined);
-    } catch (cause) {
-      const msg = problemText(cause);
-      if (removeTarget()) removeError.set(msg);
-      else if (modalOpen()) banner.set({ tone: "red", text: msg });
-      else listError.set(msg);
-    } finally {
-      busy.set(false);
-    }
+      },
+      {
+        onSuccess: () => {
+          if (editing()?.id === id && editing()?.machineId === mId) {
+            modalOpen.set(false);
+          }
+          removeTarget.set(undefined);
+        },
+        onError: (cause) => {
+          const msg = problemText(cause);
+          if (removeTarget()) removeError.set(msg);
+          else if (modalOpen()) banner.set({ tone: "red", text: msg });
+          else listError.set(msg);
+        },
+      },
+    );
   }
 
   const orderedMachines = () => acpMachines(machines());
@@ -441,7 +432,7 @@ export function ExternalAgentsSection() {
                   testID="next-acp-modal-test"
                   label={lang() === "zh" ? "测试连接" : uiText("test")}
                   disabled={testing() || busy()}
-                  onPress={() => void testConnection()}
+                  onPress={testConnection}
                 />
                 <If when={editing()}>
                   <SetButton
@@ -467,7 +458,7 @@ export function ExternalAgentsSection() {
                   label={uiText("save")}
                   tone="primary"
                   disabled={busy()}
-                  onPress={() => void saveAgent()}
+                  onPress={saveAgent}
                 />
               </View>
             </View>
@@ -620,7 +611,7 @@ export function ExternalAgentsSection() {
                       busy() || previewLoading() || Boolean(previewError())
                     }
                     onPress={() =>
-                      void deleteAgent(target().machineId, target().agent.id)
+                      deleteAgent(target().machineId, target().agent.id)
                     }
                   />
                 </View>
@@ -659,10 +650,10 @@ export function ExternalAgentsSection() {
                       weight={weight.strong}
                     >
                       {uiText("acpRemoveCascadeWarning", {
-                        count: preview()?.agents.length ?? 0,
+                        count: dependents().length,
                       })}
                     </NextText>
-                    <Each of={preview()?.agents ?? []} key={(d) => d.id}>
+                    <Each of={dependents()} key={(d) => d.id}>
                       {(dependent) => (
                         <NextText variant="small">
                           {`${

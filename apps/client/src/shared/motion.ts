@@ -1,11 +1,5 @@
 import type { Easing, KeyframeValue, MotionSpec, ViewStyle } from "nsh";
-import {
-  cleanup,
-  createMotion,
-  LayoutAnimation,
-  reduceMotion,
-  signal,
-} from "nsh";
+import { cleanup, createMotion, reduceMotion, signal } from "nsh";
 import { space } from "./tokens";
 
 export const motion = {
@@ -27,9 +21,9 @@ export const motion = {
   menuIn: 150,
   menuOut: 110,
   menuScale: 0.96,
+  switchSlide: 150,
   toastIn: 240,
   toastOut: 160,
-  fold: 260,
   shift: space[16],
   open: [0.32, 0.72, 0, 1] as Easing,
   close: [0.23, 1, 0.32, 1] as Easing,
@@ -85,6 +79,22 @@ function scrimOut(duration: number, shown: number): MotionSpec {
   };
 }
 
+export function originToward(
+  placement: "top" | "bottom" | "left" | "right",
+  align: "start" | "center" | "end",
+): ViewStyle["transformOrigin"] {
+  if (placement === "left" || placement === "right") {
+    const vertical =
+      align === "end" ? "bottom" : align === "center" ? "center" : "top";
+    const horizontal = placement === "left" ? "right" : "left";
+    return `${vertical} ${horizontal}`;
+  }
+  const vertical = placement === "top" ? "bottom" : "top";
+  const horizontal =
+    align === "end" ? "right" : align === "center" ? "center" : "left";
+  return `${vertical} ${horizontal}`;
+}
+
 export function menuMotion(
   align: "start" | "center" | "end",
   reduced: boolean,
@@ -95,21 +105,9 @@ export function menuMotion(
     opacity: 0,
     transform: [{ scale: motion.menuScale }],
   };
-  let transformOrigin: ViewStyle["transformOrigin"];
-  if (placement === "left" || placement === "right") {
-    const vertical =
-      align === "end" ? "bottom" : align === "center" ? "center" : "top";
-    const horizontal = placement === "left" ? "right" : "left";
-    transformOrigin = `${vertical} ${horizontal}`;
-  } else {
-    const vertical = placement === "top" ? "bottom" : "top";
-    const horizontal =
-      align === "end" ? "right" : align === "center" ? "center" : "left";
-    transformOrigin = `${vertical} ${horizontal}`;
-  }
   return {
     style: {
-      transformOrigin,
+      transformOrigin: originToward(placement, align),
       transitionProperty: "opacity, transform",
       transitionDuration: motion.menuIn,
       transitionTimingFunction: curve(motion.close),
@@ -136,27 +134,17 @@ export function menuEnter(
   return () => ({ transformOrigin: origin, ...enter.style() });
 }
 
-function curve(points: Easing) {
-  return `cubic-bezier(${(points as number[]).join(", ")})` as const;
+export function switchTransition(property: string): ViewStyle {
+  if (reduceMotion()) return {};
+  return {
+    transitionProperty: property,
+    transitionDuration: motion.switchSlide,
+    transitionTimingFunction: curve(motion.open),
+  };
 }
 
-export function foldNext() {
-  if (reduceMotion()) return;
-  LayoutAnimation.configureNext({
-    duration: motion.fold,
-    update: { type: "easeInEaseOut" },
-    create: {
-      type: "easeInEaseOut",
-      property: "opacity",
-      duration: motion.fold / 2,
-      delay: motion.fold / 2,
-    },
-    delete: {
-      type: "easeInEaseOut",
-      property: "opacity",
-      duration: motion.fold * 0.3,
-    },
-  });
+function curve(points: Easing) {
+  return `cubic-bezier(${(points as number[]).join(", ")})` as const;
 }
 
 function fade(to: 0 | 1, duration: number): MotionSpec {
