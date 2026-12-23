@@ -147,3 +147,15 @@ test("Phone (<768px) collapses run rail to .phone-run-picker opening bottom shee
   await app.waitFor("id:legacy-routine-phone-run-sheet", { state: "gone" });
   await app.waitFor("id:legacy-routine-spine-gate-stop");
 });
+
+test("on a narrow phone the three trigger choices stay on the screen", async () => {
+  const app = await open(emptyFixture, {
+    width: 360,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.press("label:New routine >> nth=0");
+  await app.waitFor("label:Event + schedule");
+  const choice = app.layout("label:Event + schedule")!;
+  expect(choice.x + choice.width).toBeLessThanOrEqual(360 - 16);
+});
