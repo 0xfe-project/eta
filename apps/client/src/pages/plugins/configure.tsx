@@ -6,6 +6,8 @@ import type {
   PluginView,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { pluginsApi } from "../../api/domains/plugins";
+import { createSubmitLock, useSubmit } from "../../api/use-submit";
 import {
   Button,
   colors,
@@ -58,38 +60,43 @@ export function AddPlugin(props: { phone: boolean; onClose: () => void }) {
   const repo = signal("");
   const rev = signal("");
   const path = signal("");
-  const busy = signal(false);
-  const submit = async () => {
+  const adding = useSubmit(pluginsApi.mutations.add, {
+    errorPolicy: "inline",
+  });
+  const submit = () => {
     const repoValue = repo().trim();
-    if (busy() || !repoValue) return;
-    busy.set(true);
+    if (adding.pending() || !repoValue) return;
     const progress = startProgress({
       id: `plugin-add-${repoValue}`,
       icon: "plugins",
       title: uiText("addPluginTitle"),
       detail: repoValue,
     });
-    try {
-      await host.call("plugins", "add", {
+    void adding.run(
+      {
         repo: repoValue,
         rev: rev().trim() || undefined,
         path: path().trim() || undefined,
-      });
-      progress.complete({
-        title: uiText("addPluginTitle"),
-        detail: repoValue,
-      });
-      props.onClose();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      host.error.set(message);
-      progress.fail({
-        title: uiText("addPluginTitle"),
-        detail: message,
-      });
-    } finally {
-      busy.set(false);
-    }
+      },
+      {
+        onSuccess: () => {
+          progress.complete({
+            title: uiText("addPluginTitle"),
+            detail: repoValue,
+          });
+          props.onClose();
+        },
+        onError: (error) => {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          host.error.set(message);
+          progress.fail({
+            title: uiText("addPluginTitle"),
+            detail: message,
+          });
+        },
+      },
+    );
   };
   // Placeholder-only fields, the first one focused, as the design draws them.
   const field = (
@@ -104,7 +111,7 @@ export function AddPlugin(props: { phone: boolean; onClose: () => void }) {
       value={value()}
       autoFocus={first && !props.phone}
       compact
-      onSubmit={() => void submit()}
+      onSubmit={submit}
       onChange={onChange}
       style={
         props.phone
@@ -170,8 +177,8 @@ export function AddPlugin(props: { phone: boolean; onClose: () => void }) {
               ...(props.phone ? { flex: 1 } : {}),
             }}
             disabled={!repo().trim()}
-            busy={busy()}
-            onPress={() => void submit()}
+            busy={adding.pending()}
+            onPress={submit}
           />
         </View>
       </View>
@@ -195,22 +202,19 @@ export function ConfigurePlugin(props: {
   const numberInput = signal<Record<string, string>>({});
   const issues = signal<PluginResults["configure"]["issues"]>([]);
   const submitNote = signal("");
-  const busy = signal(false);
-  const accessBusy = signal(false);
-  async function setLevel(field: PluginFieldView, level: PluginAgentLevel) {
-    if (busy() || accessBusy() || !field.levels.includes(level)) return;
-    accessBusy.set(true);
-    try {
-      await host.action(() =>
-        host.call("plugins", "setLevel", {
-          name: props.item.name,
-          field: field.name,
-          level,
-        }),
-      );
-    } finally {
-      accessBusy.set(false);
-    }
+  /** A level and the form are saved one at a time. */
+  const lock = createSubmitLock();
+  const saving = useSubmit(pluginsApi.mutations.configure, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const granting = useSubmit(pluginsApi.mutations.setLevel, {
+    errorPolicy: "banner",
+    lock,
+  });
+  function setLevel(field: PluginFieldView, level: PluginAgentLevel) {
+    if (!field.levels.includes(level)) return;
+    void granting.run({ name: props.item.name, field: field.name, level });
   }
   const valueOf = (field: PluginFieldView) =>
     Object.hasOwn(values(), field.name)
@@ -282,23 +286,20 @@ export function ConfigurePlugin(props: {
       return fieldIssueText(field, field.issue);
     return "";
   }
-  async function submit() {
-    if (busy() || accessBusy() || props.item.fields.some(numericIssue)) return;
-    busy.set(true);
+  function submit() {
+    if (lock.pending() || props.item.fields.some(numericIssue)) return;
     submitNote.set("");
     const payload: Record<string, PluginValue | null> = { ...values() };
     for (const [key, text] of Object.entries(numberInput()))
       payload[key] = text.trim() ? Number(text) : null;
     // A required boolean rendered visually OFF (false) can be saved directly without toggling ON->OFF.
     for (const field of unsavedRequiredBooleans()) payload[field.name] = false;
-    const result = await host.action(() =>
-      host.call<PluginResults["configure"]>("plugins", "configure", {
-        name: props.item.name,
-        values: payload,
-      }),
+    void saving.run(
+      { name: props.item.name, values: payload },
+      { onSuccess: saved },
     );
-    busy.set(false);
-    if (!result) return;
+  }
+  function saved(result: PluginResults["configure"]) {
     issues.set(result.issues);
     if (result.state === "ready") {
       props.onClose();
@@ -450,7 +451,7 @@ export function ConfigurePlugin(props: {
                             label={item().title}
                             checked={value() === true}
                             compact
-                            disabled={busy()}
+                            disabled={saving.pending()}
                             onChange={(checked) => set(item().name, checked)}
                           />
                         </View>
@@ -482,7 +483,7 @@ export function ConfigurePlugin(props: {
                                   ? String(value())
                                   : null
                               }
-                              disabled={busy()}
+                              disabled={saving.pending()}
                               phone={props.phone}
                               onChange={(next) => set(spec().name, next)}
                             />
@@ -569,9 +570,9 @@ export function ConfigurePlugin(props: {
                           value={item().level}
                           compact
                           phone={props.phone}
-                          disabled={accessBusy() || busy()}
+                          disabled={lock.pending()}
                           onChange={(next) =>
-                            void setLevel(item(), next as PluginAgentLevel)
+                            setLevel(item(), next as PluginAgentLevel)
                           }
                         />
                       </If>
@@ -645,7 +646,7 @@ export function ConfigurePlugin(props: {
           labelVariant="caption"
           style={{ paddingHorizontal: props.phone ? space[20] : space[12] }}
           disabled={
-            accessBusy() ||
+            granting.pending() ||
             props.item.fields.some(numericIssue) ||
             !(
               Object.keys(values()).length ||
@@ -653,8 +654,8 @@ export function ConfigurePlugin(props: {
               unsavedRequiredBooleans().length
             )
           }
-          busy={busy()}
-          onPress={() => void submit()}
+          busy={saving.pending()}
+          onPress={() => submit()}
         />
       </View>
     </>

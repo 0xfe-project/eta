@@ -1,10 +1,11 @@
 import type { PluginEnvView, PluginView } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
+import { pluginsApi } from "../../api/domains/plugins";
+import { useSubmit } from "../../api/use-submit";
 import { Button, colors, Field, Label, row, textFaces } from "../../components";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
 import { looksSecret, secretLabel } from "./headers-model";
 
 interface Draft {
@@ -43,7 +44,6 @@ function buildDrafts(saved: PluginEnvView[], missing: string[]): Draft[] {
 
 /** The environment variables the user sets on one stdio server; a secret is never shown again. */
 export function EnvEditor(props: { item: PluginView; server: string }) {
-  const host = useHost();
   const c = colors();
   const type = textFaces();
   const mine = () =>
@@ -61,6 +61,10 @@ export function EnvEditor(props: { item: PluginView; server: string }) {
   const drafts = signal<Draft[]>(buildDrafts(mine(), missing()));
   const dirty = signal(false);
   const problem = signal("");
+  const saving = useSubmit(pluginsApi.mutations.setEnv, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   const off = () => !props.item.enabled;
   let seenIdentity = identity();
   let seenSnapshot = snapshot();
@@ -114,22 +118,22 @@ export function EnvEditor(props: { item: PluginView; server: string }) {
       value: d.value === "" ? null : d.value,
       secret: d.secret,
     }));
-    void host.action(async () => {
-      await host.call("plugins", "setEnv", {
-        name: props.item.name,
-        server: props.server,
-        env,
-      });
-      dirty.set(false);
-      drafts.update((all) =>
-        all.map((d) => ({
-          ...d,
-          name: d.name.trim(),
-          value: d.secret ? "" : d.value,
-          saved: true,
-        })),
-      );
-    });
+    void saving.run(
+      { name: props.item.name, server: props.server, env },
+      {
+        onSuccess: () => {
+          dirty.set(false);
+          drafts.update((all) =>
+            all.map((d) => ({
+              ...d,
+              name: d.name.trim(),
+              value: d.secret ? "" : d.value,
+              saved: true,
+            })),
+          );
+        },
+      },
+    );
   }
   return (
     <View style={{ gap: space[12], opacity: off() ? opacity.disabled : 1 }}>

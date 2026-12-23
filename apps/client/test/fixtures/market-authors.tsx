@@ -81,7 +81,8 @@ function Fixture() {
   const host = createHost();
   host.state.update((state) => ({ ...state, status: "open" }));
   const stub = Object.assign(host, {
-    call: async () => catalog,
+    call: async (_target: string, method: string) =>
+      method === "marketPreview" ? new Promise(() => {}) : catalog,
     action: async <T,>(run: () => Promise<T>) => await run(),
   });
   return (
