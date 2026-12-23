@@ -606,6 +606,11 @@ export function isTaskWaitingOnCancelled(task: BoardTaskView): boolean {
 export function proposalDisplayTitle(op: CaptainOperationView): string {
   const raw = op.payload.name ?? op.payload.title;
   if (typeof raw === "string" && raw.trim()) return raw.trim();
+  // What is about to be allowed reaches one agent, or all of them.
+  if (op.kind === "set_prompt" && op.payload.kind === "base")
+    return uiText("proposalSetBasePrompt");
+  if (op.kind === "set_prompt" && op.payload.kind === "persona")
+    return uiText("proposalSetPersona");
   return proposalKindName(op.kind);
 }
 
@@ -793,7 +798,14 @@ export function extractProposalFields(
       pushKnown(rows, "proposalMemory", str("memoryId"), true);
       return rows;
     case "set_prompt":
-      pushKnown(rows, "agent", names([payload.subjectId]));
+      // The base instructions are everyone's, whichever agent the request names.
+      pushKnown(
+        rows,
+        "agent",
+        payload.kind === "base"
+          ? uiText("proposalEveryAgent")
+          : names([payload.subjectId]),
+      );
       pushKnown(rows, "proposalContent", str("content"));
       return rows;
     default: {

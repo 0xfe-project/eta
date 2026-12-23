@@ -38,6 +38,7 @@ import {
 import {
   extractProposalFields,
   proposalCreates,
+  proposalDisplayTitle,
   proposalKindName,
 } from "../../shared/inbox-items";
 import {
@@ -411,10 +412,7 @@ function SheetProposal(props: {
   const working = decision.busy;
   const op = () => props.operation;
   const pending = () => op().requiresApproval && op().status === "pending";
-  const title = () =>
-    String(
-      op().payload.name ?? op().payload.title ?? proposalKindName(op().kind),
-    );
+  const title = () => proposalDisplayTitle(op());
   const conversation = () =>
     host.conversation(op().payload.originConversationId as string | undefined);
   async function decide(choice: "approve" | "reject") {
@@ -1053,11 +1051,7 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
   const failed = () => op().status === "failed";
   const open = signal<boolean | undefined>(undefined);
   const expanded = () => open() ?? (pending() || failed());
-  const payload = () => op().payload;
-  const text = (key: string) =>
-    typeof payload()[key] === "string" ? (payload()[key] as string) : "";
-  const title = () =>
-    text("name") || text("title") || proposalKindName(op().kind);
+  const title = () => proposalDisplayTitle(op());
   const fields = () => proposalFields(op(), host);
   const shownFields = () => fields().filter(([, value]) => value);
   const badge = () => proposalStatusBadge(op());

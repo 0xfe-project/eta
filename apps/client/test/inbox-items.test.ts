@@ -916,3 +916,25 @@ test("a request to delete an agent names the agent, in the reader's words", () =
     { key: "agent", value: "Neon", mono: undefined },
   ]);
 });
+
+test("a request to change the base instructions says that it reaches every agent", () => {
+  const request = {
+    id: "op-p",
+    kind: "set_prompt",
+    actorAgentId: null,
+    status: "pending",
+    requiresApproval: true,
+    payload: { subjectId: "neon", kind: "base", content: "Answer briefly." },
+    result: null,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+  } satisfies CaptainOperationView;
+  expect(proposalDisplayTitle(request)).toBe(
+    "Change every agent's base instructions",
+  );
+  expect(extractProposalFields(request, () => "Neon")).toEqual([
+    { key: "agent", value: "Every agent", mono: undefined },
+    { key: "proposalContent", value: "Answer briefly.", mono: undefined },
+  ]);
+});

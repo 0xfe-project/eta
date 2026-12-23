@@ -569,6 +569,12 @@ export const chatMessages = {
   proposalDeleteAgent: ["Delete agent", "删除智能体"],
   proposalDeleteMemory: ["Delete a memory", "删除一条记忆"],
   proposalSetPrompt: ["Change instructions", "修改指令"],
+  proposalSetPersona: ["Change persona", "修改人设"],
+  proposalSetBasePrompt: [
+    "Change every agent's base instructions",
+    "修改所有智能体的基础指令",
+  ],
+  proposalEveryAgent: ["Every agent", "所有智能体"],
   proposalMemory: ["Memory", "记忆"],
   proposalContent: ["New text", "新内容"],
   proposalNewRoutine: ["New routine", "新建定时任务"],
