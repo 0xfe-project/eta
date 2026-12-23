@@ -557,7 +557,7 @@ export function AgentsSection(props: {
           headerLeading={
             <WinkfoldAvatar seed={wornAvatarSeed()} size={avatarSize} />
           }
-          headerActions={
+          headerTabs={
             <SegControl
               testID="next-agent-modal-tabs"
               value={tab()}

@@ -250,3 +250,49 @@ test("memory and MCP keep their controls on a narrow phone", async () => {
   await app.waitFor("id:next-mcp-scope-select");
   expect(right("id:next-mcp-scope-select")).toBeLessThanOrEqual(width);
 });
+
+test("on a narrow phone settings put wide controls under their text", async () => {
+  const width = 360;
+  const app = await open(fixture, { width, height: 844, locale: "en-US" });
+  const box = (query: string) => app.layout(query)!;
+  await app.press("id:next-settings-nav-network");
+  await app.waitFor("id:next-settings-network");
+  const mode = box("text:Search mode");
+  expect(box("label:Built-in SearXNG").y).toBeGreaterThan(mode.y + mode.height);
+  await app.press("label:Back");
+
+  await app.press("id:next-settings-nav-machines");
+  await app.press("id:next-machines-add-btn");
+  await app.waitFor("id:next-machine-modal");
+  const generate = box("id:next-machine-generate-btn");
+  expect(generate.x + generate.width).toBeLessThanOrEqual(width);
+});
+
+test("on a narrow phone every tab of Logs & debugging can be read", async () => {
+  const app = await open(fixture, {
+    width: 360,
+    height: 844,
+    locale: "en-US",
+  });
+  await app.press("id:next-settings-nav-diagnostics");
+  await app.waitFor("id:next-diagnostics-tabs");
+  const first = app.layout("id:next-diagnostics-tabs >> text:Overview")!;
+  const last = app.layout("id:next-diagnostics-tabs >> text:OpenTelemetry")!;
+  expect(last.y).toBeGreaterThan(first.y);
+  expect(last.width).toBeGreaterThan(80);
+});
+
+test("on a narrow phone a dialog's tabs go under its title", async () => {
+  const app = await open(fixture, {
+    width: 360,
+    height: 844,
+    locale: "en-US",
+  });
+  await app.press("id:next-settings-nav-agents");
+  await app.press("id:next-agents-new-btn");
+  await app.waitFor("id:next-agent-modal");
+  const title = app.layout("id:next-agent-modal >> text:New agent")!;
+  const tabs = app.layout("id:next-agent-modal-tabs")!;
+  expect(title.width).toBeGreaterThan(120);
+  expect(tabs.y).toBeGreaterThanOrEqual(title.y + title.height);
+});

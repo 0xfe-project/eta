@@ -587,7 +587,7 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
       width={machineModalWidth}
       dismissible={!busy() && !installing()}
       onClose={props.onClose}
-      headerActions={
+      headerTabs={
         canSsh() ? (
           <SegControl
             testID="next-machine-method-seg"
@@ -607,6 +607,7 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
         <View
           style={{
             ...row,
+            flexWrap: "wrap",
             justifyContent: "space-between",
             flex: 1,
             gap: space[8],

@@ -1014,7 +1014,7 @@ function NextSubscriptionDetailModal(props: {
       title={connectorName()}
       width={modalWidth}
       onClose={props.onClose}
-      headerActions={
+      headerTabs={
         <SegControl
           testID="next-model-sub-detail-tabs"
           value={tab()}

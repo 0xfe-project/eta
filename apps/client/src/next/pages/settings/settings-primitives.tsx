@@ -47,6 +47,8 @@ import {
 
 // design-value: concept v73 .set-row min-height is 54px
 const setRowMinHeight = 54;
+/** The least room for a row's text beside its controls; with less, the controls go under it. */
+const setTextMinWidth = 128;
 // design-value: concept v73 .toggle is 34x20px pill with 16px knob
 const toggleWidth = 34;
 const toggleHeight = 20;
@@ -200,6 +202,8 @@ export function SetRow(props: {
       focusVisibleStyle={props.onPress ? focusRing(c()) : undefined}
       style={{
         ...row,
+        flexWrap: "wrap",
+        alignContent: "center",
         justifyContent: "space-between",
         gap: space[16],
         paddingHorizontal: space[16],
@@ -236,19 +240,27 @@ export function SetRow(props: {
       <If
         when={props.children}
         else={
-          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <View
+            style={{
+              flexGrow: 1,
+              flexShrink: 1,
+              flexBasis: setTextMinWidth,
+              minWidth: 0,
+              gap: space[2],
+            }}
+          >
             <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
               <If when={props.title}>
                 {(title) => (
                   <NextText
                     variant="body"
                     weight={weight.medium}
-                    lines={props.titleBadge ? undefined : 2}
-                    style={
-                      props.titleBadge
-                        ? { paddingRight: space[4] }
-                        : { flexShrink: 1, minWidth: 0 }
-                    }
+                    lines={2}
+                    style={{
+                      flexShrink: 1,
+                      minWidth: 0,
+                      paddingRight: props.titleBadge ? space[4] : 0,
+                    }}
                   >
                     {title()}
                   </NextText>
@@ -310,6 +322,7 @@ export function SetSectionIntro(props: {
       }
       style={{
         ...row,
+        flexWrap: "wrap",
         justifyContent: "space-between",
         gap: space[16],
         position: "relative",
@@ -342,7 +355,16 @@ export function SetSectionIntro(props: {
           />
         )}
       </If>
-      <NextText variant="small" tone="muted" style={{ flex: 1, minWidth: 0 }}>
+      <NextText
+        variant="small"
+        tone="muted"
+        style={{
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: setTextMinWidth,
+          minWidth: 0,
+        }}
+      >
         {props.description}
       </NextText>
       <If when={props.action}>
