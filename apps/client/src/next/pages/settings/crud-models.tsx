@@ -253,6 +253,7 @@ export function ModelServicesSection() {
       void discover.run(
         {
           id,
+          revision: config()?.revision,
           kind: kind(),
           baseUrl: urlCheck.url,
           ...(apiKey().trim() ? { apiKey: apiKey().trim() } : {}),
