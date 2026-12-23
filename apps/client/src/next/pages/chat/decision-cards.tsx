@@ -1400,6 +1400,12 @@ function decisionPill(
         bg: "warningFill",
         tone: "warningInk",
       };
+    case "routine_draft":
+      return {
+        label: uiText("autoDraftLabel"),
+        bg: "warningFill",
+        tone: "warningInk",
+      };
   }
 }
 

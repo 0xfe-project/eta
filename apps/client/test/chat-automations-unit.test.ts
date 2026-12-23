@@ -150,7 +150,7 @@ test("registers pending routine_draft rows in chat-decisions and inbox-items", (
   expect(decisions).toHaveLength(1);
   expect(decisions[0]).toMatchObject({
     cardKey: "rd:rd1",
-    kind: "draft",
+    kind: "routine_draft",
     title: "Nightly Audit",
   });
 

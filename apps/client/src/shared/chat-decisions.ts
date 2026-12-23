@@ -22,7 +22,11 @@ export interface ChatFocusTarget {
   token: number;
 }
 
-export type PendingDecisionKind = "question" | "proposal" | "draft";
+export type PendingDecisionKind =
+  | "question"
+  | "proposal"
+  | "draft"
+  | "routine_draft";
 
 export interface PendingChatDecision {
   cardKey: string;
@@ -146,7 +150,8 @@ export function unattachedConversationProposals(params: {
 }
 
 /**
- * Collects all unanswered user decisions (`ask_user`, Captain `proposal`, and `task_draft`) in a
+ * Collects all unanswered user decisions (`ask_user`, Captain `proposal`, `task_draft` and
+ * `routine_draft`) in a
  * conversation, ordered oldest-first for the unified top-of-screen jump bar.
  */
 export function collectPendingChatDecisions(params: {
@@ -294,7 +299,7 @@ export function collectPendingChatDecisions(params: {
     seenRoutineDraftIds.add(effective.id);
     decisions.push({
       cardKey: `rd:${effective.id}`,
-      kind: "draft",
+      kind: "routine_draft",
       title: routineDraftTitle(effective),
       createdAt: effective.createdAt,
       targetMessageId: effective.id,
