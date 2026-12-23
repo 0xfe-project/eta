@@ -5,6 +5,7 @@ const fixture = "./fixtures/next-chat.tsx";
 test("NextRightSidebar expanded drawer respects top, right, and bottom safe-area insets", async () => {
   const safeArea = { top: 59, right: 44, bottom: 34 };
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 900,
     height: 700,
     safeArea,
@@ -44,6 +45,7 @@ test("NextRightSidebar expanded drawer respects top, right, and bottom safe-area
 
 test("NextRightSidebar drawer and docked mode have zero offset when safe-area insets are 0", async () => {
   const drawerApp = await open(fixture, {
+    reducedMotion: true,
     width: 900,
     height: 700,
     locale: "en-US",
@@ -60,6 +62,7 @@ test("NextRightSidebar drawer and docked mode have zero offset when safe-area in
   expect(tablist.y - drawer.y).toBeLessThan(16);
 
   const dockedApp = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",

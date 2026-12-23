@@ -72,6 +72,7 @@ function Fixture() {
   host.state.update((state) => ({
     ...state,
     status: "open",
+    ops: url.includes("old-host") ? [] : ["captain.setAvatar"],
     targets: {
       ...state.targets,
       agents: {
@@ -112,6 +113,21 @@ function Fixture() {
       saved.set(
         `captain setModel model=${body.model ?? ""} thinkingLevel=${body.thinkingLevel ?? "null"}`,
       );
+    }
+    if (target === "captain" && action === "setAvatar") {
+      const { avatarSeed } = args as { avatarSeed: string };
+      host.state.update((state) => ({
+        ...state,
+        targets: {
+          ...state.targets,
+          agents: {
+            version: 2,
+            revisions: {},
+            sections: { list: [{ ...captain, avatarSeed }] },
+          },
+        },
+      }));
+      saved.set(`captain setAvatar ${avatarSeed}`);
     }
     return undefined as T;
   };

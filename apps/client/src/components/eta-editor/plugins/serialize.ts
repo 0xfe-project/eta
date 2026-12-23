@@ -53,7 +53,9 @@ export function serialize(uploads?: Uploads): TextPlugin & {
     if (doc === cachedDoc && cachedQuick !== undefined) return cachedQuick;
     cachedDoc = doc;
     const expanded = written(handle);
-    cachedQuick = handle.rich ? docToMarkdown(expanded) : serializeDoc(expanded);
+    cachedQuick = handle.rich
+      ? docToMarkdown(expanded)
+      : serializeDoc(expanded);
     return cachedQuick;
   };
   function measure() {

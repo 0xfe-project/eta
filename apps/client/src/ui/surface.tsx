@@ -1,7 +1,7 @@
 import type { JSX, ViewRef, ViewStyle } from "nsh";
 import { View } from "nsh";
 import { colors } from "../components/theme";
-import { createPressable } from "./behaviors";
+import { createPressable } from "./pressable";
 
 export function Separator(props: {
   orientation?: "horizontal" | "vertical";

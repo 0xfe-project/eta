@@ -9,7 +9,6 @@ import type {
   RoutineScriptWrite,
   RoutineTrigger,
   RoutineTriggerMode,
-  ScriptVerificationReport,
   TriggerCatalogItem,
   TriggerProviderStatus,
 } from "@eta/client-contracts";
@@ -22,6 +21,8 @@ import type {
 import { HOURLY_STEPS, ROUTINE_SCRIPT_WRITES } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { routinesApi } from "../../api/domains/routines";
+import { createSubmitLock, useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -58,6 +59,7 @@ import {
 } from "../../shared/routines/automations";
 import { resolveStarterRecipe } from "../../shared/routines/recipes";
 import { buildSpineFromDryRun } from "../../shared/routines/spine";
+import { useScriptChecks } from "../../shared/routines/use-script-checks";
 import { Segmented, TimeField } from "../../ui";
 import { RoutineStatusDot } from "./mono-kubai-icon";
 import { PipelineSpine } from "./pipeline-spine";
@@ -92,12 +94,6 @@ const scriptHeight = 160;
 const budgetInputWidth = 72;
 /** The inline form's column matching Prototype v5 `.ed-wrap`. */
 const formWidth = 680;
-/** Default noop probe script used when testing a trigger in Prompt mode. */
-const NOOP_PROBE_SCRIPT = `import { routine } from "eta:routine";
-export async function run() {
-  return routine.noNews();
-}`;
-
 function parsePositiveInt(raw: string): number | undefined {
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
@@ -223,12 +219,16 @@ export function RoutineEditor(props: {
       : "",
   );
   const activeRecipeId = signal<StarterRecipeId | null>(null);
-  const verifying = signal(false);
-  const verifyReport = signal<ScriptVerificationReport | null>(null);
-  const verifyError = signal("");
-  const testingTrigger = signal(false);
-  const triggerTestNotice = signal("");
-  const triggerTestError = signal("");
+  const {
+    verifyReport,
+    verifyError,
+    verifying,
+    triggerTestNotice,
+    triggerTestError,
+    testingTrigger,
+    verifyCurrentScript,
+    testCurrentTrigger,
+  } = useScriptChecks(checkedForm);
 
   const catalogTriggers = signal<TriggerCatalogItem[]>([]);
   const catalogProviders = signal<TriggerProviderStatus[]>([]);
@@ -264,7 +264,16 @@ export function RoutineEditor(props: {
       new Intl.DateTimeFormat().resolvedOptions().timeZone ??
       "UTC",
   );
-  const busy = signal(false);
+  const lock = createSubmitLock();
+  const write = useSubmit(routinesApi.mutations.save, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const confirmDraft = useSubmit(routinesApi.mutations.confirmDraft, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const busy = () => lock.pending();
 
   effect(() => {
     const incomingBrief = props.brief;
@@ -640,6 +649,18 @@ export function RoutineEditor(props: {
     };
   }
 
+  function checkedForm() {
+    return {
+      routineId: props.item?.id,
+      name: name(),
+      isScript: instructionMode() === "script",
+      script: scriptCode(),
+      execution: buildScriptExecution,
+      trigger:
+        usesTrigger() && triggerValid() ? buildTriggerPayload() : undefined,
+    };
+  }
+
   function toggleWritePermission(perm: RoutineScriptWrite) {
     const current = selectedWrites();
     if (current.includes(perm)) {
@@ -666,90 +687,12 @@ export function RoutineEditor(props: {
     const missing = missingDetectedWrites();
     if (missing.length === 0) return;
     selectedWrites.set([...new Set([...selectedWrites(), ...missing])]);
-    void verifyCurrentScript();
+    verifyCurrentScript();
   }
 
-  async function verifyCurrentScript() {
-    if (verifying() || !scriptCode().trim()) return;
-    verifying.set(true);
-    verifyError.set("");
-    try {
-      const execution: RoutineExecution = buildScriptExecution();
-      const triggerPayload =
-        usesTrigger() && triggerValid() ? buildTriggerPayload() : undefined;
-      const report = await host.call<RoutineResults["verifyScript"]>(
-        "routines",
-        "verifyScript",
-        {
-          ...(props.item ? { routineId: props.item.id } : {}),
-          name: name().trim() || undefined,
-          ...(triggerPayload !== undefined ? { trigger: triggerPayload } : {}),
-          execution,
-        },
-      );
-      verifyReport.set(report);
-      if (!report.ok && report.errors.length > 0) {
-        verifyError.set(report.errors.join("\n"));
-      }
-    } catch (error) {
-      verifyError.set(problemText(error));
-    } finally {
-      verifying.set(false);
-    }
-  }
-
-  async function testCurrentTrigger() {
-    if (testingTrigger()) return;
-    triggerTestNotice.set("");
-    triggerTestError.set("");
-    if (!triggerValid()) {
-      triggerTestError.set(uiText("autoTestTriggerInvalid"));
-      return;
-    }
-    const nextTrigger = buildTriggerPayload();
-    if (!nextTrigger) {
-      triggerTestError.set(uiText("autoTestTriggerInvalid"));
-      return;
-    }
-    testingTrigger.set(true);
-    try {
-      const hasRealScript =
-        instructionMode() === "script" && scriptCode().trim().length > 0;
-      const execution: RoutineExecution = hasRealScript
-        ? buildScriptExecution()
-        : { mode: "script", script: NOOP_PROBE_SCRIPT };
-      const report = await host.call<RoutineResults["verifyScript"]>(
-        "routines",
-        "verifyScript",
-        {
-          ...(props.item ? { routineId: props.item.id } : {}),
-          name: name().trim() || undefined,
-          trigger: nextTrigger,
-          execution,
-        },
-      );
-      if (hasRealScript) {
-        verifyReport.set(report);
-        verifyError.set(report.ok ? "" : report.errors.join("\n"));
-      }
-      if (!report.ok) {
-        triggerTestError.set(
-          report.errors.join("\n") || uiText("autoTestTriggerInvalid"),
-        );
-      } else {
-        triggerTestNotice.set(uiText("autoTestTriggerPassed"));
-      }
-    } catch (error) {
-      triggerTestError.set(problemText(error));
-    } finally {
-      testingTrigger.set(false);
-    }
-  }
-
-  async function save() {
+  function save() {
     const selectedSchedule = usesSchedule() ? schedule() : null;
     if ((usesSchedule() && !selectedSchedule) || !valid() || busy()) return;
-    busy.set(true);
 
     const nextTrigger = buildTriggerPayload();
     const cleanedBrief = stripTargetGroupSuffix(brief());
@@ -775,38 +718,31 @@ export function RoutineEditor(props: {
           ? { trigger: nextTrigger }
           : {}),
     };
-    if (props.draftConfirm) {
-      const draftConfirm = props.draftConfirm;
-      const result = await host.action(() =>
-        host.call<RoutineResults["confirmDraft"]>("routines", "confirmDraft", {
+    const saved = (routineId: string) => {
+      props.onClose();
+      props.onSave(routineId);
+    };
+    const draftConfirm = props.draftConfirm;
+    if (draftConfirm) {
+      void confirmDraft.run(
+        {
           conversationId: draftConfirm.conversationId,
           messageId: draftConfirm.messageId,
-          edits: {
-            ...fields,
-            trigger: nextTrigger,
+          edits: { ...fields, trigger: nextTrigger },
+        },
+        {
+          onSuccess: (result) => {
+            draftConfirm.onConfirmed?.(result);
+            saved(result.routine.id);
           },
-        }),
+        },
       );
-      busy.set(false);
-      if (result) {
-        draftConfirm.onConfirmed?.(result);
-        props.onClose();
-        props.onSave(result.routine.id);
-      }
       return;
     }
-    const result = await host.action(() =>
-      host.call<RoutineResults["create"]>(
-        "routines",
-        props.item ? "update" : "create",
-        props.item ? { ...fields, routineId: props.item.id } : fields,
-      ),
+    void write.run(
+      { routineId: props.item?.id, fields },
+      { onSuccess: (result) => saved(result.routine.id) },
     );
-    busy.set(false);
-    if (result) {
-      props.onClose();
-      props.onSave(result.routine.id);
-    }
   }
 
   const zones = () => timeZones(timezone());
@@ -941,7 +877,7 @@ export function RoutineEditor(props: {
             ? { backgroundColor: c().faint, borderColor: c().faint }
             : {}),
         }}
-        onPress={() => void save()}
+        onPress={() => save()}
       />
     </View>
   );
@@ -1359,7 +1295,7 @@ export function RoutineEditor(props: {
                 }}
                 onPress={() => {
                   if (!verifying() && scriptCode().trim()) {
-                    void verifyCurrentScript();
+                    verifyCurrentScript();
                   }
                 }}
                 hoverStyle={
@@ -1570,7 +1506,7 @@ export function RoutineEditor(props: {
               accessibilityLabel={uiText("autoTestTrigger")}
               accessibilityState={{ disabled: testingTrigger() }}
               onPress={() => {
-                if (!testingTrigger()) void testCurrentTrigger();
+                if (!testingTrigger()) testCurrentTrigger();
               }}
               hoverStyle={
                 testingTrigger() ? undefined : { backgroundColor: c().selected }

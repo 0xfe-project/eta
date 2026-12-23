@@ -1,8 +1,9 @@
 import type { ConversationInfo, MemberView } from "@eta/client-contracts";
-import { signal } from "nsh";
+import { conversationsApi } from "../../api/domains/conversations";
+import { queryErrorText } from "../../api/eta-query";
+import { useSubmit } from "../../api/use-submit";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { problemText } from "../../services/problem-text";
 import { ConfirmDialog } from "../../ui";
 
 /** The confirmation a member row's "Remove member" opens. */
@@ -14,24 +15,14 @@ export function RemoveMember(props: {
   onClose: () => void;
 }) {
   const host = useHost();
-  const busy = signal(false);
-  const error = signal("");
-  async function remove() {
-    if (busy()) return;
-    busy.set(true);
-    error.set("");
-    try {
-      await host.call("conversations", "remove", {
-        conversationId: props.info.id,
-        agentId: props.agentId,
-      });
-      props.onClose();
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
-  }
+  const submit = useSubmit(conversationsApi.mutations.remove, {
+    errorPolicy: "inline",
+  });
+  const remove = () =>
+    void submit.run(
+      { conversationId: props.info.id, agentId: props.agentId },
+      { onSuccess: () => props.onClose() },
+    );
   return (
     <ConfirmDialog
       title={uiText("removeMember")}
@@ -42,11 +33,11 @@ export function RemoveMember(props: {
       confirmLabel={uiText("removeMember")}
       tone="danger"
       phone={props.phone}
-      busy={busy()}
+      busy={submit.pending()}
       disabled={props.members.length <= 1}
-      error={error()}
+      error={queryErrorText(submit.error())}
       modalFocus
-      onConfirm={() => void remove()}
+      onConfirm={remove}
       onClose={props.onClose}
     />
   );

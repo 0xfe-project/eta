@@ -37,7 +37,15 @@ import {
   validateWatchUrl,
 } from "./link";
 import { WATCH_CHECKPOINT_CAP } from "./store";
-import { WATCH_MAX_TIMEOUT_MS, WATCH_MIN_INTERVAL_MS } from "./tree";
+import {
+  WATCH_MAX_HANDOFF,
+  WATCH_MAX_LABEL,
+  WATCH_MAX_PROBE_FAILURES,
+  WATCH_MAX_STATES,
+  WATCH_MAX_TIMEOUT_MS,
+  WATCH_MIN_INTERVAL_MS,
+  WATCH_STATE_NAME,
+} from "./tree";
 
 /** Wall clock for the synchronous part of a tick (catches CPU loops). */
 export const WATCH_REALM_SYNC_TIMEOUT_MS = 2_000;
@@ -53,17 +61,29 @@ const WATCH_SCRIPT_ALLOWED_IMPORTS = ["eta:watch"] as const;
 
 const DEFAULT_INTERVAL_MS = 60_000;
 const DEFAULT_MAX_PROBE_FAILURES = 3;
-const MAX_STATES = 32;
-const MAX_LABEL = 200;
-const MAX_HANDOFF = 4000;
-const MAX_PROBE_FAILURES = 20;
-const MAX_SCRIPT_BYTES = 64 * 1024;
+/** The most a watch script may take, as UTF-8 bytes. */
+export const ESM_MAX_SCRIPT_BYTES = 64 * 1024;
+const MAX_SCRIPT_BYTES = ESM_MAX_SCRIPT_BYTES;
+
+/** The fields an esm watch may have (what `persisted` adds is not what a caller sends). */
+export const ESM_WATCH_KEYS = [
+  "mode",
+  "script",
+  "initial",
+  "states",
+  "vars",
+  "handoff",
+  "timeoutMs",
+  "onTimeout",
+  "maxProbeFailures",
+] as const;
+/** The fields an esm state may have: no transitions, the script moves the watch itself. */
+export const ESM_STATE_KEYS = ["label", "intervalMs", "wake"] as const;
 const MAX_EVENT_ID_CHARS = 200;
 const DEFAULT_BOARD_LIST_LIMIT = 200;
 const MAX_BOARD_LIST_LIMIT = 500;
 const MAX_BOARD_FIELD_CHARS = 4_000;
 const MAX_BOARD_TEXT_CHARS = 8_000;
-const STATE_NAME = /^[a-z][\w.-]{0,63}$/i;
 const GITHUB_PR_URL_RE =
   /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/gi;
 
@@ -611,17 +631,9 @@ export function validateEsmWatchMachine(
   }
 
   const persisted = options.persisted === true;
-  const allowedTop = [
-    "mode",
-    "script",
-    "initial",
-    "states",
-    "vars",
-    "handoff",
+  const allowedTop: readonly string[] = [
+    ...ESM_WATCH_KEYS,
     ...(persisted ? ["url", "probedLink"] : []),
-    "timeoutMs",
-    "onTimeout",
-    "maxProbeFailures",
   ];
   for (const key of Object.keys(input)) {
     if (!allowedTop.includes(key)) {
@@ -660,8 +672,12 @@ export function validateEsmWatchMachine(
   if (input.handoff !== undefined) {
     if (typeof input.handoff !== "string") {
       fail("schema", "handoff", "must be a string");
-    } else if (input.handoff.length > MAX_HANDOFF) {
-      fail("schema", "handoff", `must be at most ${MAX_HANDOFF} characters`);
+    } else if (input.handoff.length > WATCH_MAX_HANDOFF) {
+      fail(
+        "schema",
+        "handoff",
+        `must be at most ${WATCH_MAX_HANDOFF} characters`,
+      );
     } else {
       handoff = input.handoff;
     }
@@ -722,12 +738,12 @@ export function validateEsmWatchMachine(
       fail("schema", "maxProbeFailures", "must be a whole number");
     } else if (
       input.maxProbeFailures < 1 ||
-      input.maxProbeFailures > MAX_PROBE_FAILURES
+      input.maxProbeFailures > WATCH_MAX_PROBE_FAILURES
     ) {
       fail(
         "schema",
         "maxProbeFailures",
-        `must be from 1 to ${MAX_PROBE_FAILURES}`,
+        `must be from 1 to ${WATCH_MAX_PROBE_FAILURES}`,
       );
     } else {
       maxProbeFailures = input.maxProbeFailures;
@@ -747,12 +763,12 @@ export function validateEsmWatchMachine(
   const states: Record<string, EsmWatchState> = {};
   if (!isObject(input.states) || Object.keys(input.states).length === 0) {
     fail("schema", "states", "must be an object of named states");
-  } else if (Object.keys(input.states).length > MAX_STATES) {
-    fail("schema", "states", `at most ${MAX_STATES} states`);
+  } else if (Object.keys(input.states).length > WATCH_MAX_STATES) {
+    fail("schema", "states", `at most ${WATCH_MAX_STATES} states`);
   } else {
     for (const [name, raw] of Object.entries(input.states)) {
       const path = at("states", name);
-      if (!STATE_NAME.test(name)) {
+      if (!WATCH_STATE_NAME.test(name)) {
         fail(
           "schema",
           path,
@@ -763,7 +779,7 @@ export function validateEsmWatchMachine(
         fail("schema", path, "a state is an object");
         continue;
       }
-      const allowedState = ["label", "intervalMs", "wake"];
+      const allowedState: readonly string[] = ESM_STATE_KEYS;
       for (const key of Object.keys(raw)) {
         if (!allowedState.includes(key)) {
           fail(
@@ -780,11 +796,11 @@ export function validateEsmWatchMachine(
       if (raw.label !== undefined) {
         if (typeof raw.label !== "string") {
           fail("schema", at(path, "label"), "must be a string");
-        } else if (raw.label.length > MAX_LABEL) {
+        } else if (raw.label.length > WATCH_MAX_LABEL) {
           fail(
             "schema",
             at(path, "label"),
-            `must be at most ${MAX_LABEL} characters`,
+            `must be at most ${WATCH_MAX_LABEL} characters`,
           );
         } else {
           state.label = raw.label;
@@ -1356,11 +1372,11 @@ export async function runWatchRealm(
             effects,
           };
         }
-        if (record.label.length > MAX_LABEL) {
+        if (record.label.length > WATCH_MAX_LABEL) {
           return {
             ok: false,
             code: "invalid_return",
-            error: `returned label must be at most ${MAX_LABEL} characters`,
+            error: `returned label must be at most ${WATCH_MAX_LABEL} characters`,
             timedOut: false,
             effects,
           };

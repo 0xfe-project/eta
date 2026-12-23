@@ -14,7 +14,11 @@ const answer = "The baseUrl is missing /v1.";
 
 for (const width of [1440, 390]) {
   test(`a reply at work is all in its window, words too; once over its words are the answer (${width}px)`, async () => {
-    const app = await open("./fixtures/live-reply.tsx", { width, height: 900 });
+    const app = await open("./fixtures/live-reply.tsx", {
+      reducedMotion: true,
+      width,
+      height: 900,
+    });
     // At work: the thought, the note, the call and the words written after it are all steps. Nobody
     // can tell yet whether those last words are the answer.
     expect(app.shows("id:process-window")).toBe(true);
@@ -56,6 +60,7 @@ for (const width of [1440, 390]) {
 
 test("running tool step shows spinner turning into check when completed", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
+    reducedMotion: true,
     width: 1440,
     height: 900,
   });
@@ -70,6 +75,7 @@ test("running tool step shows spinner turning into check when completed", async 
 
 test("Copy and Retry actions work on completed and failed replies", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
+    reducedMotion: true,
     width: 1440,
     height: 900,
   });
@@ -89,6 +95,7 @@ test("Copy and Retry actions work on completed and failed replies", async () => 
 
 test("an insert leaves a trace in the window", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
+    reducedMotion: true,
     width: 1440,
     height: 900,
   });
@@ -98,6 +105,7 @@ test("an insert leaves a trace in the window", async () => {
 
 test("a reply that only writes is in its window while it writes, and a plain message once over", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
+    reducedMotion: true,
     width: 1440,
     height: 900,
   });
@@ -120,6 +128,7 @@ test("a reply that only writes is in its window while it writes, and a plain mes
 
 test("words written before a call stay where they are when the call comes", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
+    reducedMotion: true,
     width: 1440,
     height: 900,
   });
@@ -138,6 +147,7 @@ test("words written before a call stay where they are when the call comes", asyn
 
 test("a reply stopped while it writes keeps the words it wrote as its answer", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
+    reducedMotion: true,
     width: 1440,
     height: 900,
   });
@@ -156,6 +166,7 @@ for (const [ending, status] of [
 ] as const)
   test(`a reply that ends on a call says how it ended, and takes no words for an answer (${ending})`, async () => {
     const app = await open("./fixtures/live-reply.tsx", {
+      reducedMotion: true,
       width: 1440,
       height: 900,
     });
@@ -180,6 +191,7 @@ for (const [width, height] of [
     // On a manual clock the run writes on (the fixture's 500 ms timer) only when the test moves the
     // clock, not when a slow machine takes its time between two steps.
     const app = await open("./fixtures/live-reply.tsx", {
+      reducedMotion: true,
       width,
       height,
       clock: {},
@@ -201,7 +213,11 @@ for (const [width, height] of [
   });
 
   test(`a finished reply, and one drawn from its saved row, open the same panel (${width}px)`, async () => {
-    const app = await open("./fixtures/live-reply.tsx", { width, height });
+    const app = await open("./fixtures/live-reply.tsx", {
+      reducedMotion: true,
+      width,
+      height,
+    });
     await app.press("Finish");
     await app.press("label:Thinking process");
     expect(app.shows(panel)).toBe(true);
@@ -227,6 +243,7 @@ for (const [width, height] of [
 
 test("an insert leaves a trace in the window, and is not lost in the panel", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
+    reducedMotion: true,
     width: 1440,
     height: 900,
   });
@@ -238,6 +255,7 @@ test("an insert leaves a trace in the window, and is not lost in the panel", asy
 for (const width of [1440, 1024, 390]) {
   test(`the process window Stop button stops the reply, also with the window folded (${width}px)`, async () => {
     const app = await open("./fixtures/live-reply.tsx", {
+      reducedMotion: true,
       width,
       height: 900,
       platform: width < 600 ? "ios" : "macos",

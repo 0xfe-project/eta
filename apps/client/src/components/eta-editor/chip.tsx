@@ -86,6 +86,7 @@ export function Chip(props: {
     <View
       role="button"
       accessibilityLabel={props.removeLabel ?? "Remove"}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onRemove}
       hoverStyle={{ backgroundColor: c().border }}
       focusVisibleStyle={focusRing(c(), "inset")}
@@ -133,6 +134,7 @@ export function Chip(props: {
         role="button"
         tooltip={props.tooltip}
         accessibilityLabel={props.accessibilityLabel}
+        activeStyle={props.onPress ? { opacity: opacity.hover } : undefined}
         onPress={props.onPress}
         focusVisibleStyle={focusRing(c(), "inset")}
         style={{

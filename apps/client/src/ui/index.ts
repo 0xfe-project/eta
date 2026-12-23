@@ -5,7 +5,6 @@ export { Chip } from "./chip";
 export { CopyButton } from "./copy-button";
 export { dialogWidth, Modal, NativeDialog } from "./dialog";
 export { ConfirmDialog } from "./dialogs";
-export { Disclosure } from "./disclosure";
 export { Empty, emptyWidth } from "./empty";
 export { Header } from "./header";
 export { FormField } from "./input";

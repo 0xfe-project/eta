@@ -42,6 +42,8 @@ export type EtaTrpcClient = TRPCClient<
 export interface CreateEtaTrpcOptions {
   /** Default `silent` policy when per-call `context.silent` is omitted. */
   defaultSilent?: boolean;
+  /** Send every call of this client over `/ws`, as `context.preferWs` does for one call. */
+  preferWs?: boolean;
   /** Optional custom `fetch` implementation for tests. */
   fetch?: typeof fetch;
 }
@@ -62,8 +64,7 @@ interface HostTrpcState {
   mutationQueues: Map<string, Promise<unknown>>;
   wireIds: WeakMap<object, number>;
   nextWireId: number;
-  defaultClient?: EtaTrpcClient;
-  silentClient?: EtaTrpcClient;
+  clients: Map<string, EtaTrpcClient>;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -82,6 +83,7 @@ function stateForHost(host: HostInstance): HostTrpcState {
       probedUnsupportedKey: undefined,
       inFlightProbes: new Map(),
       mutationQueues: new Map(),
+      clients: new Map(),
       wireIds: new WeakMap(),
       nextWireId: 0,
     };
@@ -608,6 +610,7 @@ function createEtaHttpLinks(
 function createRoutingLink(
   host: HostInstance,
   fetchImpl?: typeof fetch,
+  preferWs = false,
 ): TRPCLink<EtaAppRouter, { context: EtaTrpcCallContext }> {
   const wsTerminating = etaLegacyWsLink(host);
   const httpTerminating = createEtaHttpLinks(host, fetchImpl);
@@ -715,7 +718,7 @@ function createRoutingLink(
           );
         };
 
-        if (ctx?.preferWs === true) {
+        if (preferWs || ctx?.preferWs === true) {
           runDirect(wsLink);
         } else if (canUseHttpUntracked(host)) {
           runHttpOp();
@@ -858,9 +861,10 @@ export function createEtaTrpcClient(
   options: CreateEtaTrpcOptions = {},
 ): EtaTrpcClient {
   const defaultSilent = options.defaultSilent === true;
+  const preferWs = options.preferWs === true;
+  const cacheKey = `${defaultSilent}|${preferWs}`;
   if (options.fetch === undefined) {
-    const state = stateForHost(host);
-    const cached = defaultSilent ? state.silentClient : state.defaultClient;
+    const cached = stateForHost(host).clients.get(cacheKey);
     if (cached) return cached;
   }
 
@@ -868,14 +872,12 @@ export function createEtaTrpcClient(
     router: routerType<EtaAppRouter>(),
     links: [
       createErrorNormalizeLink(host, defaultSilent),
-      createRoutingLink(host, options.fetch),
+      createRoutingLink(host, options.fetch, preferWs),
     ],
   });
 
   if (options.fetch === undefined) {
-    const state = stateForHost(host);
-    if (defaultSilent) state.silentClient = client;
-    else state.defaultClient = client;
+    stateForHost(host).clients.set(cacheKey, client);
   }
   return client;
 }

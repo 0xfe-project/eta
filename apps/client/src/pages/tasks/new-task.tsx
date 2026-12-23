@@ -1,6 +1,8 @@
-import type { TaskResults, TaskWorkspaceMode } from "@eta/client-contracts";
+import type { TaskWorkspaceMode } from "@eta/client-contracts";
 import type { JSX } from "nsh";
 import { effect, signal, View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -46,7 +48,10 @@ export function NewTask(props: {
   const workspace = signal<TaskWorkspaceMode>("worktree");
   const workspaceTouched = signal(false);
   const branch = signal("");
-  const busy = signal(false);
+  const create = useSubmit(tasksApi.mutations.create, {
+    errorPolicy: "banner",
+  });
+  const busy = () => create.pending();
   const groups = () =>
     host
       .conversations()
@@ -95,9 +100,8 @@ export function NewTask(props: {
     !!title().trim() && !!executor() && !busy() && !description.tooLong();
   async function save() {
     if (!ready()) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call<TaskResults["create"]>("tasks", "create", {
+    await create.run(
+      {
         parent: parent() || undefined,
         tasks: [
           {
@@ -113,13 +117,15 @@ export function NewTask(props: {
         status: start() === "backlog" ? "backlog" : "todo",
         conversationId: conversation() || undefined,
         ...(workspaceTouched() ? { workspace: workspace() } : {}),
-      }),
+      },
+      {
+        onSuccess: ({ tasks: [made] }) => {
+          if (!made) return;
+          props.onClose();
+          props.onOpen(made.id);
+        },
+      },
     );
-    busy.set(false);
-    if (result?.tasks[0]) {
-      props.onClose();
-      props.onOpen(result.tasks[0].id);
-    }
   }
   const select = {
     width: selectWidth,

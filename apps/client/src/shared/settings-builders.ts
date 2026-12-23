@@ -95,19 +95,29 @@ export function groupAcpByMachine(
   return groups;
 }
 
+interface AgentDraft {
+  name: string;
+  instructions: string;
+  model: string;
+  runtime: AgentRuntime;
+  plugins: readonly string[];
+  persona: string;
+  machineId: string | null;
+  thinkingLevel?: ThinkingLevel | null;
+}
+
 /** Build either full create fields or minimal update patch for an agent. */
 export function buildAgentPatch(
+  saved: undefined,
+  draft: AgentDraft,
+): AgentFields;
+export function buildAgentPatch(
   saved: AgentView | undefined,
-  draft: {
-    name: string;
-    instructions: string;
-    model: string;
-    runtime: AgentRuntime;
-    plugins: readonly string[];
-    persona: string;
-    machineId: string | null;
-    thinkingLevel?: ThinkingLevel | null;
-  },
+  draft: AgentDraft,
+): AgentFields | Partial<AgentFields>;
+export function buildAgentPatch(
+  saved: AgentView | undefined,
+  draft: AgentDraft,
 ): AgentFields | Partial<AgentFields> {
   const rawModel = draft.model.trim();
   const normalizedModel = !rawModel

@@ -28,10 +28,11 @@ import {
   shownMentions,
 } from "../../components/eta-editor";
 import { StatusDot } from "../../components/status-dot";
-import { control, icon, space, weight } from "../../components/tokens";
+import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useAgentMentions } from "../../services/agent-mentions";
 import { relativeTime, useHost } from "../../services/host";
+import { taskExecutorId } from "../../shared/chat-helpers";
 import { TaskActivity } from "./activity";
 import { actorLabel, CreatorChip } from "./creator";
 import {
@@ -530,7 +531,7 @@ function DesktopOverview(props: {
             heading="desktop"
             entries={activity()}
             runs={item().runs}
-            createdBy={item().createdBy}
+            executorAgentId={taskExecutorId(item())}
             onLog={(run) => props.state.log.set(run)}
             onTask={props.onTask}
             onArtifact={(artifact, version) =>
@@ -916,7 +917,7 @@ export function TaskOverview(props: {
                 heading={phone() ? "phone" : "desktop"}
                 entries={activity()}
                 runs={item().runs}
-                createdBy={item().createdBy}
+                executorAgentId={taskExecutorId(item())}
                 onLog={(run) => log.set(run)}
                 onTask={props.onTask}
                 onArtifact={(artifact, version) =>
@@ -1007,6 +1008,7 @@ export function EditDescriptionLink(props: {
     <View
       role="button"
       accessibilityLabel={uiText("editDescription")}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       style={{
         ...row,

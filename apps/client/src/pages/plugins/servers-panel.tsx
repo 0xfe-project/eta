@@ -1,10 +1,13 @@
 import type {
+  PluginResults,
   PluginServerView,
   PluginTestResult,
   PluginView,
 } from "@eta/client-contracts";
 import { CURSOR_AUTH_HEADER } from "@eta/client-contracts";
 import { cleanup, signal, View } from "nsh";
+import { pluginsApi } from "../../api/domains/plugins";
+import { createSubmitLock, useSubmit } from "../../api/use-submit";
 import {
   Button,
   colors,
@@ -53,24 +56,26 @@ const testLabel = (result: PluginTestResult): string =>
 /** One click connects to the server, lists what it offers, and closes; it never runs by itself. */
 function createTest(props: { item: PluginView; server: string }) {
   const host = useHost();
-  const busy = signal(false);
+  const testing = useSubmit(pluginsApi.mutations.testServer, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+  const signingIn = useSubmit(pluginsApi.mutations.cursorLoginStart, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   const result = signal<PluginTestResult | undefined>(undefined);
   const at = signal<number | undefined>(undefined);
   function run() {
-    busy.set(true);
-    void host.action(async () => {
-      try {
-        result.set(
-          await host.call<PluginTestResult>("plugins", "testServer", {
-            name: props.item.name,
-            server: props.server,
-          }),
-        );
-        at.set(Date.now());
-      } finally {
-        busy.set(false);
-      }
-    });
+    void testing.run(
+      { name: props.item.name, server: props.server },
+      {
+        onSuccess: (data) => {
+          result.set(data);
+          at.set(Date.now());
+        },
+      },
+    );
   }
   /** Sign in to a Cursor account in the browser (unofficial); the host saves the credential, then test again. */
   const cursorId = signal<string | undefined>(undefined);
@@ -82,53 +87,52 @@ function createTest(props: { item: PluginView; server: string }) {
     clearTimeout(timer);
   });
   function cursorLogin(header: string) {
-    void host.action(async () => {
-      cursorNote.set(undefined);
-      const started = await host.call<{ id: string; url: string }>(
-        "plugins",
-        "cursorLoginStart",
-        { name: props.item.name, server: props.server, header },
-      );
-      if (disposed) return;
-      cursorId.set(started.id);
-      // The page opens on its own; the wait below does not depend on it.
-      void openExternalLink(started.url).catch(() => undefined);
-      const poll = async () => {
-        if (disposed || cursorId() !== started.id) return;
-        const status: {
+    cursorNote.set(undefined);
+    void signingIn.run(
+      { name: props.item.name, server: props.server, header },
+      { onSuccess: awaitCursorLogin },
+    );
+  }
+  function awaitCursorLogin(started: PluginResults["cursorLoginStart"]) {
+    if (disposed) return;
+    cursorId.set(started.id);
+    // The page opens on its own; the wait below does not depend on it.
+    void openExternalLink(started.url).catch(() => undefined);
+    const poll = async () => {
+      if (disposed || cursorId() !== started.id) return;
+      const status: {
+        state: string;
+        reason?: string;
+        validForSeconds?: number;
+      } = await host
+        .call<{
           state: string;
           reason?: string;
           validForSeconds?: number;
-        } = await host
-          .call<{
-            state: string;
-            reason?: string;
-            validForSeconds?: number;
-          }>("plugins", "cursorLoginStatus", { id: started.id })
-          .catch((error: unknown) => ({
-            state: "failed",
-            reason: problemText(error),
-          }));
-        if (disposed || cursorId() !== started.id) return;
-        if (status.state !== "waiting") {
-          cursorId.set(undefined);
-          if (status.state === "done") {
-            cursorNote.set(
-              status.validForSeconds === undefined
-                ? uiText("cursorLoginDone")
-                : `${uiText("cursorLoginDone")} · ${uiText("cursorLoginValid", { days: String(Math.round(status.validForSeconds / 86400)) })}`,
-            );
-            run();
-          } else if (status.state === "failed" || status.state === "expired")
-            cursorNote.set(
-              uiText("cursorLoginFailed", { reason: status.reason ?? "" }),
-            );
-          return;
-        }
-        timer = setTimeout(() => void poll(), 1000);
-      };
-      void poll();
-    });
+        }>("plugins", "cursorLoginStatus", { id: started.id })
+        .catch((error: unknown) => ({
+          state: "failed",
+          reason: problemText(error),
+        }));
+      if (disposed || cursorId() !== started.id) return;
+      if (status.state !== "waiting") {
+        cursorId.set(undefined);
+        if (status.state === "done") {
+          cursorNote.set(
+            status.validForSeconds === undefined
+              ? uiText("cursorLoginDone")
+              : `${uiText("cursorLoginDone")} · ${uiText("cursorLoginValid", { days: String(Math.round(status.validForSeconds / 86400)) })}`,
+          );
+          run();
+        } else if (status.state === "failed" || status.state === "expired")
+          cursorNote.set(
+            uiText("cursorLoginFailed", { reason: status.reason ?? "" }),
+          );
+        return;
+      }
+      timer = setTimeout(() => void poll(), 1000);
+    };
+    void poll();
   }
   function cursorCancel() {
     const id = cursorId();
@@ -139,7 +143,7 @@ function createTest(props: { item: PluginView; server: string }) {
       });
   }
   return {
-    busy,
+    busy: testing.pending,
     result,
     at,
     run,
@@ -238,28 +242,20 @@ function LoginButton(props: {
   test: Test;
 }) {
   const host = useHost();
-  const busy = signal(false);
-  const call = (method: "loginServer" | "logoutServer") => {
-    busy.set(true);
-    void host.action(async () => {
-      try {
-        const out = await host.call<{ authorizationUrl?: string }>(
-          "plugins",
-          method,
-          {
-            name: props.item.name,
-            server: props.server.name,
-            ...(method === "loginServer"
-              ? { redirectOrigin: host.address()?.origin }
-              : {}),
-          },
-        );
-        if (out?.authorizationUrl) await openExternalLink(out.authorizationUrl);
-      } finally {
-        busy.set(false);
-      }
-    });
-  };
+  /** Log in and log out wait for each other. */
+  const lock = createSubmitLock();
+  const login = useSubmit(pluginsApi.mutations.loginServer, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const logout = useSubmit(pluginsApi.mutations.logoutServer, {
+    errorPolicy: "banner",
+    lock,
+  });
+  const target = () => ({
+    name: props.item.name,
+    server: props.server.name,
+  });
   return (
     <>
       <If when={props.item.enabled && props.server.login === "signed_in"}>
@@ -268,8 +264,8 @@ function LoginButton(props: {
           tone="plain"
           labelVariant="body"
           size={control.md}
-          disabled={busy()}
-          onPress={() => call("logoutServer")}
+          disabled={lock.pending()}
+          onPress={() => void logout.run(target())}
         />
       </If>
       <If
@@ -284,8 +280,14 @@ function LoginButton(props: {
           tone="plain"
           labelVariant="body"
           size={control.md}
-          disabled={busy()}
-          onPress={() => call("loginServer")}
+          disabled={lock.pending()}
+          onPress={() =>
+            void login.run({
+              ...target(),
+              redirectOrigin: host.address()?.origin,
+              open: openExternalLink,
+            })
+          }
         />
       </If>
     </>

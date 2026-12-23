@@ -33,6 +33,7 @@ bun run --cwd apps/eta test test/next-line.test.ts
 
 ## Gotchas
 
+- Releasing the floating Quote button reaches JS as separate touch end, press up, and press events, and due timers can run between them. `createQuoteSelection` tells a click from a drag-off by their order, so a timer must not dismiss the button during a release.
 - Consecutive held messages coalesce on lane delivery (`apps/eta/src/conversations/`) inside an in-flow single-layer card.
 - `Enter` inside a code block adds a newline and exits only after two trailing blank lines; unsent attachments expire after 24 hours.
 - Archived conversations block input with `next-composer-blocked`; native OS file drag-and-drop stays manual outside `agent-browser`.

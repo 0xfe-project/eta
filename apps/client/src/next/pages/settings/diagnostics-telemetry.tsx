@@ -5,8 +5,10 @@ import type {
   ExportTest,
 } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
+import { diagnosticsApi } from "../../../api/domains/diagnostics";
+import { queryErrorText } from "../../../api/eta-query";
+import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import {
   leavesOrigin,
@@ -36,28 +38,27 @@ export function TelemetryTab(props: {
   settings: () => DiagnosticsSettings | undefined;
   status: () => DiagnosticsStatus | undefined;
 }) {
-  const host = useHost();
+  const inline = { errorPolicy: "inline" } as const;
+  const saving = useSubmit(diagnosticsApi.mutations.setExport, inline);
+  const toggling = useSubmit(diagnosticsApi.mutations.setExport, inline);
+  const heading = useSubmit(diagnosticsApi.mutations.setHeader, inline);
+  const testing = useSubmit(diagnosticsApi.mutations.testExport, inline);
 
   const endpoint = signal("");
-  const savingEndpoint = signal(false);
-  const endpointError = signal<string | undefined>(undefined);
-
   const headerName = signal("");
   const headerValue = signal("");
-  const headerBusy = signal(false);
-  const headerError = signal<string | undefined>(undefined);
-
-  const toggling = signal(false);
-  const toggleError = signal<string | undefined>(undefined);
-
-  const testing = signal(false);
   const testResult = signal<ExportTest | undefined>(undefined);
-  const testCallError = signal<string | undefined>(undefined);
+
+  const refusal = (error: unknown) =>
+    error === undefined
+      ? undefined
+      : (settingProblem(error) ?? problemText(error));
+  const testCallError = () => queryErrorText(testing.error());
 
   effect(() => {
     const saved = props.settings()?.export.endpoint ?? "";
     untracked(() => {
-      if (!savingEndpoint()) endpoint.set(saved);
+      if (!saving.pending()) endpoint.set(saved);
     });
   });
 
@@ -81,75 +82,31 @@ export function TelemetryTab(props: {
     );
   };
 
-  const saveEndpoint = async () => {
-    savingEndpoint.set(true);
-    endpointError.set(undefined);
-    try {
-      await host.call("diagnostics", "setExport", {
-        endpoint: endpoint().trim(),
-      });
-    } catch (err) {
-      endpointError.set(settingProblem(err) ?? problemText(err));
-    } finally {
-      savingEndpoint.set(false);
-    }
-  };
+  const saveEndpoint = () => void saving.run({ endpoint: endpoint().trim() });
 
-  const addHeader = async () => {
+  const addHeader = () => {
     const name = headerName().trim();
     if (!name) return;
-    headerBusy.set(true);
-    headerError.set(undefined);
-    try {
-      await host.call("diagnostics", "setHeader", {
-        name,
-        value: headerValue(),
-      });
-      headerName.set("");
-      headerValue.set("");
-    } catch (err) {
-      headerError.set(settingProblem(err) ?? problemText(err));
-    } finally {
-      headerBusy.set(false);
-    }
+    void heading.run(
+      { name, value: headerValue() },
+      {
+        onSuccess: () => {
+          headerName.set("");
+          headerValue.set("");
+        },
+      },
+    );
   };
 
-  const removeHeader = async (name: string) => {
-    headerBusy.set(true);
-    headerError.set(undefined);
-    try {
-      await host.call("diagnostics", "setHeader", { name, value: null });
-    } catch (err) {
-      headerError.set(settingProblem(err) ?? problemText(err));
-    } finally {
-      headerBusy.set(false);
-    }
-  };
+  const removeHeader = (name: string) =>
+    void heading.run({ name, value: null });
 
-  const patchToggle = async (patch: Partial<ExportSettings>) => {
-    toggling.set(true);
-    toggleError.set(undefined);
-    try {
-      await host.call("diagnostics", "setExport", patch);
-    } catch (err) {
-      toggleError.set(settingProblem(err) ?? problemText(err));
-    } finally {
-      toggling.set(false);
-    }
-  };
+  const patchToggle = (patch: Partial<ExportSettings>) =>
+    void toggling.run(patch);
 
-  const runTest = async () => {
-    testing.set(true);
+  const runTest = () => {
     testResult.set(undefined);
-    testCallError.set(undefined);
-    try {
-      const res = await host.call<ExportTest>("diagnostics", "testExport", {});
-      testResult.set(res);
-    } catch (err) {
-      testCallError.set(problemText(err));
-    } finally {
-      testing.set(false);
-    }
+    void testing.run({}, { onSuccess: testResult.set });
   };
 
   const expStatus = () => props.status()?.export;
@@ -168,7 +125,7 @@ export function TelemetryTab(props: {
           <SetFormField
             label={uiText("diagnosticsEndpoint")}
             hint={uiText("diagnosticsEndpointHint")}
-            error={endpointError()}
+            error={refusal(saving.error())}
           >
             <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
               <View style={{ ...grow, minWidth: endpointInputMinWidth }}>
@@ -185,9 +142,9 @@ export function TelemetryTab(props: {
                 testID="next-diagnostics-otel-save"
                 label={uiText("save")}
                 tone="primary"
-                busy={savingEndpoint()}
+                busy={saving.pending()}
                 disabled={endpoint().trim() === savedEndpoint()}
-                onPress={() => void saveEndpoint()}
+                onPress={saveEndpoint}
               />
             </View>
           </SetFormField>
@@ -211,8 +168,8 @@ export function TelemetryTab(props: {
               testID="next-diagnostics-otel-enabled"
               label={uiText("diagnosticsEnabled")}
               checked={exportConfig().enabled}
-              disabled={!savedEndpoint() || toggling()}
-              onChange={(enabled) => void patchToggle({ enabled })}
+              disabled={!savedEndpoint() || toggling.pending()}
+              onChange={(enabled) => patchToggle({ enabled })}
             />
           }
         />
@@ -225,9 +182,9 @@ export function TelemetryTab(props: {
             <SetButton
               testID="next-diagnostics-otel-test"
               label={uiText("diagnosticsTest")}
-              busy={testing()}
+              busy={testing.pending()}
               disabled={!savedEndpoint()}
-              onPress={() => void runTest()}
+              onPress={runTest}
             />
           }
         />
@@ -283,13 +240,13 @@ export function TelemetryTab(props: {
             <SetButton
               label={uiText("diagnosticsHeaderAdd")}
               icon="plus"
-              busy={headerBusy()}
+              busy={heading.pending()}
               disabled={!headerName().trim()}
-              onPress={() => void addHeader()}
+              onPress={addHeader}
             />
           </View>
 
-          <If when={headerError()}>
+          <If when={refusal(heading.error())}>
             {(err) => <SetStatusBanner tone="red" text={err()} />}
           </If>
         </View>
@@ -305,8 +262,8 @@ export function TelemetryTab(props: {
                   label={uiText("diagnosticsHeaderRemove", { name: name() })}
                   icon="close"
                   tone="quiet"
-                  disabled={headerBusy()}
-                  onPress={() => void removeHeader(name())}
+                  disabled={heading.pending()}
+                  onPress={() => removeHeader(name())}
                 />
               }
             />
@@ -321,8 +278,8 @@ export function TelemetryTab(props: {
             <SetToggle
               label={uiText("diagnosticsLogs")}
               checked={exportConfig().logs}
-              disabled={toggling()}
-              onChange={(logs) => void patchToggle({ logs })}
+              disabled={toggling.pending()}
+              onChange={(logs) => patchToggle({ logs })}
             />
           }
         />
@@ -333,12 +290,12 @@ export function TelemetryTab(props: {
             <SetToggle
               label={uiText("diagnosticsRuns")}
               checked={exportConfig().traces}
-              disabled={toggling()}
-              onChange={(traces) => void patchToggle({ traces })}
+              disabled={toggling.pending()}
+              onChange={(traces) => patchToggle({ traces })}
             />
           }
         />
-        <If when={toggleError()}>
+        <If when={refusal(toggling.error())}>
           {(err) => (
             <View style={{ padding: space[12] }}>
               <SetStatusBanner tone="red" text={err()} />

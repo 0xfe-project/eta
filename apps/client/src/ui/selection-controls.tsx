@@ -1,12 +1,18 @@
 import type { JSX, ViewStyle } from "nsh";
-import { reduceMotion, View } from "nsh";
-import { Checkbox as BaseCheckbox, Switch as BaseSwitch } from "nsh/base";
+import { View } from "nsh";
+import { createParts } from "nsh-ui-sdk";
+import { switchControl } from "nsh-ui-sdk/primitives";
+import { Checkbox as BaseCheckbox } from "nsh/base";
 import { pickerTarget } from "../components/element-picker";
 import { colors, focusRing, row } from "../components/theme";
 import { border, icon, opacity, space } from "../components/tokens";
+import { fromHeldKey } from "../shared/key-repeat";
+import { switchTransition } from "../shared/motion";
 import { Icon } from "./text";
 
 const trackWidth = { compact: 28, regular: 36 } as const;
+
+const SwitchParts = createParts(switchControl);
 
 export function CheckControl(props: {
   label: string;
@@ -94,18 +100,20 @@ export function ToggleSwitch(props: {
   );
   const thumbSize = () => (props.compact ? 10 : 14);
   return (
-    <BaseSwitch
+    <SwitchParts.Root
       ref={picker.ref}
       onMouseEnter={picker.onMouseEnter}
       onMouseLeave={picker.onMouseLeave}
       accessibilityLabel={props.label}
       checked={props.checked}
       disabled={props.disabled}
-      onChange={({ checked }) => props.onChange(checked)}
-      style={{ flexShrink: 0, cursor: props.disabled ? "default" : "pointer" }}
+      onCheckedChange={(checked, details) => {
+        if (!fromHeldKey(details)) props.onChange(checked);
+      }}
       disabledStyle={{ opacity: opacity.disabled }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       focusVisibleStyle={focusRing(c())}
-      trackStyle={{
+      style={{
         ...row,
         width: props.compact ? trackWidth.compact : trackWidth.regular,
         height: props.compact ? space[16] : space[20],
@@ -114,33 +122,33 @@ export function ToggleSwitch(props: {
         borderWidth: 1,
         borderColor: props.checked ? c().button : c().strong,
         backgroundColor: props.checked ? c().button : c().canvas,
+        ...switchTransition("background-color, border-color"),
+        flexShrink: 0,
+        cursor: props.disabled ? "default" : "pointer",
       }}
-      thumbStyle={{
-        width: thumbSize(),
-        height: thumbSize(),
-        backgroundColor: props.checked
-          ? c().buttonInk
-          : props.compact
-            ? c().muted
-            : c().strong,
-        transform: [
-          {
-            translateX: props.checked
-              ? (props.compact ? trackWidth.compact : trackWidth.regular) -
-                2 -
-                space[2] * 2 -
-                thumbSize()
-              : 0,
-          },
-        ],
-        ...(reduceMotion()
-          ? {}
-          : {
-              transitionProperty: "transform",
-              transitionDuration: 150,
-              transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
-            }),
-      }}
-    />
+    >
+      <View
+        style={{
+          width: thumbSize(),
+          height: thumbSize(),
+          backgroundColor: props.checked
+            ? c().buttonInk
+            : props.compact
+              ? c().muted
+              : c().strong,
+          transform: [
+            {
+              translateX: props.checked
+                ? (props.compact ? trackWidth.compact : trackWidth.regular) -
+                  2 -
+                  space[2] * 2 -
+                  thumbSize()
+                : 0,
+            },
+          ],
+          ...switchTransition("transform"),
+        }}
+      />
+    </SwitchParts.Root>
   );
 }

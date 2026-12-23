@@ -315,6 +315,21 @@ describe("resolveDirectEndpoints", () => {
     ]);
   });
 
+  it("omits the adapter of a fake-IP proxy, which no other device reaches", () => {
+    const endpoints = resolveDirectEndpoints({
+      platform: "win32",
+      host: "0.0.0.0",
+      port: 3773,
+      interfaces: {
+        Mihomo: vpnInterface("198.18.0.1"),
+        WLAN: vpnInterface("192.168.31.34"),
+      },
+    });
+    expect(endpoints.map((endpoint) => endpoint.address)).toEqual([
+      "192.168.31.34",
+    ]);
+  });
+
   it("tags only Tailscale interfaces as tailnet, not Cloudflare WARP or other CGNAT VPNs", () => {
     const interfaces = {
       en0: INTERFACES.en0,

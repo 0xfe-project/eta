@@ -6,6 +6,8 @@ import type {
 import type { ViewRef } from "nsh";
 import type { Layout } from "../../components";
 import { signal, View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   ActionItem,
   ActionMenu,
@@ -24,7 +26,7 @@ import { StatusDot } from "../../components/status-dot";
 import { avatar, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { taskStatusLabel } from "../../shared/chat-helpers";
+import { taskExecutorId, taskStatusLabel } from "../../shared/chat-helpers";
 import {
   extractTaskPulls,
   extractTaskSummaryComment,
@@ -74,6 +76,10 @@ export function PanelTask(props: {
   const host = useHost();
   const canShare = useShareAvailable();
   let menuRef: ViewRef | undefined;
+  const unarchive = useSubmit(tasksApi.mutations.unarchive, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   const state = createTaskDetailState({ ...props, docked: true });
   const { task, activity, log } = state;
   const fullGoal = signal(false);
@@ -213,13 +219,7 @@ export function PanelTask(props: {
                   }
                   onSelect={() => {
                     if (item().archivedAt)
-                      void host.action(() =>
-                        host.optimistic(props.id, { archivedAt: null }, () =>
-                          host.call("tasks", "unarchive", {
-                            taskId: props.id,
-                          }),
-                        ),
-                      );
+                      void unarchive.run({ taskId: props.id });
                     else state.archive.set(true);
                   }}
                 />
@@ -321,7 +321,7 @@ export function PanelTask(props: {
                 <TaskActivity
                   entries={activity()}
                   runs={item().runs}
-                  createdBy={item().createdBy}
+                  executorAgentId={taskExecutorId(item())}
                   gap={space[16]}
                   onLog={(entry) => log.set(entry)}
                   onTask={props.onTask}

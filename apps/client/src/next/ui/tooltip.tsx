@@ -1,6 +1,7 @@
 import type { JSX, ViewStyle } from "nsh";
 import { reduceMotion } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
+import { originToward } from "../../shared/motion";
 import { colors, nextElevation } from "../../shared/theme";
 import { border, radius, space, weight } from "../../shared/tokens";
 import { NextText } from "./text";
@@ -12,10 +13,14 @@ const tooltipTransitionMs = 100;
 const tooltipHiddenScale = 0.97;
 const tooltipEase = "cubic-bezier(0.23, 1, 0.32, 1)";
 
-function tooltipMotionStyle(): ViewStyle {
+function tooltipMotionStyle(
+  placement: "top" | "bottom" | "left" | "right",
+  align: "start" | "center" | "end",
+): ViewStyle {
   return reduceMotion()
     ? {}
     : {
+        transformOrigin: originToward(placement, align),
         transitionProperty: "opacity, transform",
         transitionDuration: tooltipTransitionMs,
         transitionTimingFunction: tooltipEase,
@@ -59,7 +64,10 @@ export function nextHintTooltip(
         paddingHorizontal: space[8],
         paddingVertical: space[4],
         pointerEvents: "none",
-        ...tooltipMotionStyle(),
+        ...tooltipMotionStyle(
+          options?.placement ?? "bottom",
+          options?.align ?? "center",
+        ),
       }}
     >
       <NextText variant="caption" tone="ink" weight={weight.medium} lines={1}>
@@ -102,7 +110,10 @@ export function nextLinesTooltip(
         paddingVertical: space[4],
         gap: space[2],
         pointerEvents: "none",
-        ...tooltipMotionStyle(),
+        ...tooltipMotionStyle(
+          options?.placement ?? "bottom",
+          options?.align ?? "center",
+        ),
       }}
     >
       <Each of={lines}>

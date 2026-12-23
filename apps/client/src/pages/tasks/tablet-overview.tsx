@@ -1,6 +1,8 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { TaskDetailState } from "./task-detail-state";
 import { View } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   colors,
   grow,
@@ -13,6 +15,7 @@ import {
 import { control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { taskExecutorId } from "../../shared/chat-helpers";
 import { TaskActivity } from "./activity";
 import { actorLabel, CreatorChip } from "./creator";
 import { NeighbourStrip, Prerequisites, Subtasks } from "./dependencies";
@@ -195,7 +198,7 @@ export function TabletOverview(props: {
             heading="tablet"
             entries={activity()}
             runs={item().runs}
-            createdBy={item().createdBy}
+            executorAgentId={taskExecutorId(item())}
             onLog={(run) => props.state.log.set(run)}
             onTask={props.onTask}
             onArtifact={(artifact, version) =>
@@ -224,6 +227,10 @@ const fieldLabelWidth = { parent: 64, task: 76 } as const;
 const rerunHeight = 20;
 
 function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
+  const rerun = useSubmit(tasksApi.mutations.rerun, {
+    errorPolicy: "banner",
+    lock: props.state.lock,
+  });
   const c = colors();
   const host = useHost();
   const item = () => props.item;
@@ -263,7 +270,7 @@ function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
           [uiText("executor"), executor()],
           [uiText("taskBelongsTo"), belongsTo()],
           [uiText("workspace"), workspace()],
-          [uiText("taskRun"), taskRunText(item())],
+          [uiText("taskRun"), taskRunText(item(), executor())],
         ];
   const right = () =>
     parent()
@@ -351,11 +358,7 @@ function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
                         onPress={async () => {
                           // It forgets the old session: asked first (#790).
                           if (!(await confirmRerun(host, item().id))) return;
-                          void props.state.mutate(async () => {
-                            await host.call("tasks", "rerun", {
-                              taskId: item().id,
-                            });
-                          });
+                          void rerun.run({ taskId: item().id });
                         }}
                         hoverStyle={{ backgroundColor: c().selected }}
                         style={{

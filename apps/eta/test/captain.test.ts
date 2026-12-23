@@ -11,10 +11,18 @@ import type {
   InboxResponse,
   InteractionView,
 } from "@eta/client-contracts";
+import { assistantMessage } from "@eta/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import { taskKey } from "../src/session-owner";
 import { until } from "./support/client";
-import { call, gate, HANG, say, scriptedModels } from "./support/models";
+import {
+  call,
+  gate,
+  halfway,
+  HANG,
+  say,
+  scriptedModels,
+} from "./support/models";
 import { world } from "./support/world";
 
 const options = { captain: true, tasks: { runs: false } } as const;
@@ -732,6 +740,30 @@ describe("captain controls", () => {
         .openSessions()
         .some((entry) => entry.meta.id === sessionId),
     ).toBe(true);
+  });
+
+  it("changes Captain's face, keeps the ones it wore, and refuses a seed no client draws", async () => {
+    const w = await world(options);
+    const { agentId } = await w.host.product.captain.direct();
+    const wear = (avatarSeed: string) =>
+      w.client.call("captain", "setAvatar", { avatarSeed });
+    const kept = () =>
+      w.host.db
+        .query<{ avatar_seed: string; avatar_seeds: string }, [string]>(
+          "SELECT avatar_seed, avatar_seeds FROM agent WHERE id = ?",
+        )
+        .get(agentId)!;
+
+    await wear("etavatar:v3:bear:sky");
+    await wear("etavatar:v3:lemon:lemon");
+    expect(kept().avatar_seed).toBe("etavatar:v3:lemon:lemon");
+    expect(JSON.parse(kept().avatar_seeds).slice(0, 2)).toEqual([
+      "etavatar:v3:lemon:lemon",
+      "etavatar:v3:bear:sky",
+    ]);
+
+    await expect(wear("a face")).rejects.toThrow(/avatarSeed/);
+    expect(kept().avatar_seed).toBe("etavatar:v3:lemon:lemon");
   });
 
   it("applies a model saved during Captain's reply on the next wake", async () => {
@@ -2360,5 +2392,33 @@ describe("captain controls", () => {
       () => w.host.product.captain.store.review(review.id)?.status === "failed",
     );
     expect(notificationCount(w)).toBe(0);
+  });
+
+  it("does not record what a stopped review had written as its error", async () => {
+    const reached = gate();
+    const { models } = scriptedModels(() =>
+      halfway(
+        assistantMessage({ content: [{ type: "text", text: "Looking into" }] }),
+        reached.open,
+      ),
+    );
+    const w = await world({ ...options, models });
+    const direct = await w.host.product.captain.direct();
+    await w.watch(direct.conversationId);
+    const review = w.host.product.captain.store.createReview({
+      kind: "task_stalled",
+      dedupeKey: "test:review-stopped",
+      body: "Review that will be stopped.",
+    });
+
+    await w.host.product.captain.observeReviews();
+    await reached.opened;
+    w.host.product.engine.stopAgent(direct.agentId);
+    await until(
+      () => w.host.product.captain.store.review(review.id)?.status === "failed",
+    );
+    expect(w.host.product.captain.store.review(review.id)).toMatchObject({
+      error: "Captain review ended as stopped",
+    });
   });
 });

@@ -5,10 +5,10 @@ Chat right rail tabs, member management, `MemberInspectModal` Trace/Context insp
 ## Sub-features
 
 - `right-rail-tabs`: 5-tab bar (`members`, `tasks`, `artifacts`, `files`, `terminal`) with drag-reorder (`eta.next.chat.rightTabs`) and resize (`eta.next.panel.width`, `eta.panel.open`).
-- `member-cards`: live status, context usage ring, up to 3 `in_progress` tasks, invite/remove, steward switch, compact/reset context, and restart agent process (`conversations.releaseSession` for external runtimes).
+- `member-cards`: live status, a face that acts it out (`memberFaceState`), context usage ring, up to 3 `in_progress` tasks, invite/remove, steward switch, compact/reset context, and restart agent process (`conversations.releaseSession` for external runtimes).
 - `channel-accounts`: a read-only list below the agent grid, one allowed sender per bound channel, including silent senders. Captain and group bindings are separate. Agent counts and actions exclude these rows.
 - `member-inspect`: `MemberInspectModal` with `Trace` (live background tasks + `sessions.stopTask`, timing bar, transcript) and `Context` (prompt blocks + tools copy).
-- `captain-controls`: `CaptainModelControls` (model + thinking level) and `NextCaptainReview` observation cards.
+- `captain-controls`: the Captain's face (`captain.setAvatar`, drawn or put together by hand), `CaptainModelControls` (model + thinking level) and `NextCaptainReview` observation cards.
 
 ## How to get to it (user POV)
 
@@ -21,13 +21,16 @@ bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-members-tab.test.tsx
 bun run --cwd apps/client test test/social-accounts.test.tsx
 bun run --cwd apps/client test test/next-captain-model.test.tsx
+bun run --cwd apps/client test test/captain-avatar.test.tsx
 ```
 
 - Bind two channels to a group in Settings → Channels. Include the same sender on both. Open Members, then switch to another group and Captain. Check that only the current bindings appear. Change the target or sender list, verify the channel rows in SQLite and reload. An unbound group has no Social accounts heading.
 - Check a profile photo, a missing profile and a failed image. The platform logo stays visible while waiting or on failure. Verify the name priority (settings, platform, latest non-ID message name, localized platform account label).
 - Drag-reorder right-sidebar tabs and resize the handle; reload and verify `eta.next.chat.rightTabs` and `eta.next.panel.width` in `Storage`.
+- Send a message to a member. Its face moves while the reply is queued, working, waiting for an answer or stopping, on its card, in the message header and in the conversation row, and holds still once it is idle. With reduced motion it shows one still pose.
 - Invite/remove a member or switch steward, then verify `participant` and `conversation` rows in `eta.sqlite`.
 - Open `MemberInspectModal` across `Trace` and `Context` (testing `sessions.stopTask` when active), and update Captain model/thinking with reload read-back.
+- In the Captain's chat, change its face under Members (Colorful) or Context (Minimalist). Check `agent.avatar_seed` of the row with `system_role = 'captain'`, reload, and find the face in the sidebar, the messages and the Captain's cards.
 - Check that `task_in_review` appears as “Ready for review” in a Captain observation. Both reviewer switches may be off and the observation still arrives. Acceptance is opt-in under Settings → Tasks.
 - For an idle external-runtime member (`isExternalRuntime`, e.g. `acp.*`, `claude`, `codex`) with an existing `sessionId` when `host.can("conversations.releaseSession")`, open Actions → **Restart agent process** in both Next (`next-member-action-release-<agentId>`) and Legacy (`ConversationMembers`). Verify the action is omitted for built-in `eta` agents and members without a `sessionId`, disabled while working/compacting/releasing, stops only that room's child process while keeping participant `sessionId` and history, queues any message sent mid-release until release finishes, and refuses busy or non-resumable agents without killing their process.
 

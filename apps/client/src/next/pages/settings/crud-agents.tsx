@@ -1,5 +1,4 @@
 import type {
-  AgentResults,
   AgentRuntime,
   AgentRuntimeInfo,
   AgentView,
@@ -18,6 +17,7 @@ import { effect, signal, untracked, View } from "nsh";
 import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
 import { agentsApi } from "../../../api/domains/agents";
 import { useTransport } from "../../../api/transport";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -32,7 +32,8 @@ import {
   runtimeListFor,
   runtimeReasonOf,
 } from "../../../shared/agent-runtimes";
-import { drawDistinctAvatarSeed } from "../../../shared/etavatar";
+import { createAvatarLook } from "../../../shared/avatar-look";
+import { avatarName, drawDistinctAvatarSeed } from "../../../shared/etavatar";
 import {
   acpMachines,
   buildAgentPatch,
@@ -55,6 +56,7 @@ import {
   WinkfoldAvatar,
 } from "../../ui";
 import { NextAgentPluginSetup } from "./agent-plugin-setup";
+import { AvatarLookPicker } from "./avatar-look-picker";
 import {
   SetButton,
   SetFormField,
@@ -132,7 +134,24 @@ export function AgentsSection(props: {
   const selectedPlugins = signal<string[]>([]);
   const avatarPending = signal<string | undefined>(undefined);
   const deletingAgent = signal<AgentView | undefined>(undefined);
-  const busy = signal(false);
+  const lock = createSubmitLock();
+  const busy = () => lock.pending();
+  const creation = useSubmit(agentsApi.mutations.create, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const update = useSubmit(agentsApi.mutations.update, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const removal = useSubmit(agentsApi.mutations.remove, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const faceChange = useSubmit(agentsApi.mutations.update, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   const error = signal("");
   const listError = signal("");
   const manualProbing = signal(false);
@@ -308,24 +327,29 @@ export function AgentsSection(props: {
     modalOpen.set(true);
   }
 
-  async function wearAvatarSeed(nextSeed: string) {
+  function wearAvatarSeed(nextSeed: string) {
     const id = editingId();
     if (!id || busy() || nextSeed === wornAvatarSeed()) return;
     avatarPending.set(nextSeed);
     error.set("");
-    try {
-      await host.call<AgentResults["update"]>("agents", "update", {
-        agentId: id,
-        avatarSeed: nextSeed,
-      });
-    } catch (cause) {
-      avatarPending.set(undefined);
-      error.set(problemText(cause));
-    }
+    void faceChange.run(
+      { agentId: id, avatarSeed: nextSeed },
+      {
+        onError: (cause) => {
+          avatarPending.set(undefined);
+          error.set(problemText(cause));
+        },
+      },
+    );
   }
 
+  const look = createAvatarLook(wornAvatarSeed, (seed) => wearAvatarSeed(seed));
+  const shownAvatarSeed = () =>
+    look.changed() ? look.seed() : wornAvatarSeed();
+
   function drawNewAvatar() {
-    void wearAvatarSeed(drawDistinctAvatarSeed(wornAvatarSeed()));
+    look.reset();
+    wearAvatarSeed(drawDistinctAvatarSeed(wornAvatarSeed()));
   }
 
   function togglePlugin(pluginName: string) {
@@ -342,57 +366,50 @@ export function AgentsSection(props: {
     return true;
   };
 
-  async function saveAgent() {
+  function saveAgent() {
     if (!canSave()) return;
-    busy.set(true);
     error.set("");
-    try {
-      const saved = editingAgent();
-      const targetMachine = machineId() || null;
-      const payload = buildAgentPatch(saved, {
-        name: name(),
-        instructions: instructions(),
-        model: model(),
-        runtime: runtime(),
-        plugins: selectedPlugins(),
-        persona: isExternalRuntime(runtime()) ? "" : persona(),
-        machineId: targetMachine,
-        thinkingLevel: thinkingLevel(),
-      });
-      if (editingId()) {
-        await host.call<AgentResults["update"]>("agents", "update", {
-          agentId: editingId()!,
-          ...payload,
-        });
-      } else {
-        await host.call<AgentResults["create"]>("agents", "create", payload);
-      }
-      modalOpen.set(false);
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
+    const draft = {
+      name: name(),
+      instructions: instructions(),
+      model: model(),
+      runtime: runtime(),
+      plugins: selectedPlugins(),
+      persona: isExternalRuntime(runtime()) ? "" : persona(),
+      machineId: machineId() || null,
+      thinkingLevel: thinkingLevel(),
+    };
+    const handlers = {
+      onSuccess: () => modalOpen.set(false),
+      onError: (cause: unknown) => error.set(problemText(cause)),
+    };
+    const agentId = editingId();
+    if (agentId)
+      void update.run(
+        { agentId, ...buildAgentPatch(editingAgent(), draft) },
+        handlers,
+      );
+    else void creation.run(buildAgentPatch(undefined, draft), handlers);
   }
 
-  async function deleteAgent(id: string) {
+  function deleteAgent(id: string) {
     if (busy()) return;
-    busy.set(true);
     error.set("");
     listError.set("");
-    try {
-      await host.call<AgentResults["delete"]>("agents", "delete", {
-        agentId: id,
-      });
-      deletingAgent.set(undefined);
-      if (editingId() === id) modalOpen.set(false);
-    } catch (cause) {
-      const msg = problemText(cause);
-      if (modalOpen()) error.set(msg);
-      else listError.set(msg);
-    } finally {
-      busy.set(false);
-    }
+    void removal.run(
+      { agentId: id },
+      {
+        onSuccess: () => {
+          deletingAgent.set(undefined);
+          if (editingId() === id) modalOpen.set(false);
+        },
+        onError: (cause) => {
+          const msg = problemText(cause);
+          if (modalOpen()) error.set(msg);
+          else listError.set(msg);
+        },
+      },
+    );
   }
 
   const machineNameOf = (id: string | null | undefined) => {
@@ -589,7 +606,7 @@ export function AgentsSection(props: {
                   tone="primary"
                   disabled={!canSave()}
                   busy={busy()}
-                  onPress={() => void saveAgent()}
+                  onPress={saveAgent}
                 />
               </View>
             </View>
@@ -911,8 +928,8 @@ export function AgentsSection(props: {
                     style={{ ...row, gap: space[12], alignItems: "center" }}
                   >
                     <WinkfoldAvatar
-                      testID={`next-agent-avatar-preview:${wornAvatarSeed()}`}
-                      seed={wornAvatarSeed()}
+                      testID={`next-agent-avatar-preview:${shownAvatarSeed()}`}
+                      seed={shownAvatarSeed()}
                       size={avatar.xl}
                       frozen={false}
                       compact={false}
@@ -931,10 +948,11 @@ export function AgentsSection(props: {
                           const active = () => wornAvatarSeed() === seed();
                           return (
                             <View
+                              testID={`next-agent-avatar-history:${seed()}`}
                               role="button"
-                              accessibilityLabel={seed()}
+                              accessibilityLabel={avatarName(seed())}
                               accessibilityState={{ selected: active() }}
-                              onPress={() => void wearAvatarSeed(seed())}
+                              onPress={() => wearAvatarSeed(seed())}
                               focusVisibleStyle={focusRing(c())}
                               style={{
                                 ...row,
@@ -956,10 +974,9 @@ export function AgentsSection(props: {
                               />
                               <NextText
                                 variant="caption"
-                                mono
                                 weight={weight.medium}
                               >
-                                {seed().slice(0, 8)}
+                                {avatarName(seed())}
                               </NextText>
                             </View>
                           );
@@ -967,6 +984,7 @@ export function AgentsSection(props: {
                       </Each>
                     </View>
                   </View>
+                  <AvatarLookPicker look={look} disabled={busy()} />
                 </SetFormField>
               </If>
             </If>
@@ -1138,7 +1156,7 @@ export function AgentsSection(props: {
                   label={uiText("delete")}
                   tone="danger"
                   disabled={busy()}
-                  onPress={() => void deleteAgent(ag().id)}
+                  onPress={() => deleteAgent(ag().id)}
                 />
               </View>
             }

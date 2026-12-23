@@ -75,7 +75,11 @@ export function QuestionDialog(props: {
           flexShrink: 0,
         }}
       >
-        <AgentFace id={props.item.agentId} size={avatar.md} />
+        <AgentFace
+          id={props.item.agentId}
+          size={avatar.md}
+          state={props.item.status === "pending" ? "waiting" : "idle"}
+        />
         <Label weight={weight.strong} style={{ flex: 1 }}>
           {uiText("questionFromWithCount", { value1: name() })}
         </Label>

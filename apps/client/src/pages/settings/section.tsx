@@ -12,7 +12,7 @@ import {
 import { pickerTarget } from "../../components/element-picker";
 import { canHover } from "../../components/menu";
 import { StatusDot } from "../../components/status-dot";
-import { control, icon, space, weight } from "../../components/tokens";
+import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { tintedLogo } from "./models/logos";
 
@@ -177,6 +177,7 @@ export function EntityRow(props: {
             ? (props.accessibilityLabel ?? props.title)
             : props.accessibilityLabel
         }
+        activeStyle={props.onPress ? { opacity: opacity.hover } : undefined}
         onPress={props.onPress}
         focusVisibleStyle={props.onPress ? focusRing(c(), "inset") : undefined}
         style={{

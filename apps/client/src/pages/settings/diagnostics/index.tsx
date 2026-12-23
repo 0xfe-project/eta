@@ -2,7 +2,10 @@ import type { DiagnosticsStatus, ProblemGroup } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
 import type { Layout } from "../../../components";
 import type { Bundle } from "./bundle-dialog";
-import { Clipboard, signal, View } from "nsh";
+import { signal, View } from "nsh";
+import { diagnosticsApi } from "../../../api/domains/diagnostics";
+import { queryErrorText } from "../../../api/eta-query";
+import { useSubmit } from "../../../api/use-submit";
 import { createFileSaver } from "../../../app/artifact-file-saver";
 import { ActionItem, ActionMenu, grow, Header } from "../../../components";
 import { EmptyState } from "../../../components/empty-state";
@@ -92,8 +95,6 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
   const run = signal<string | undefined>(undefined);
   const clearing = signal(false);
   const bundling = signal(false);
-  const clearBusy = signal(false);
-  const clearProblem = signal("");
   /** Counts what was cleared here: the host's newest ids stay as they were. */
   const cleared = signal(0);
   const phone = () => props.layout === "phone";
@@ -103,20 +104,25 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
   const files = createFileSaver();
   const runs = useRuns(() => status()?.lastSpanId, cleared);
 
-  async function copyReport() {
-    try {
-      const report = await host.call<{ text: string }>(
-        "diagnostics",
-        "report",
-        {},
-      );
-      await Clipboard.writeText(report.text);
-      showToast({ title: uiText("diagnosticsReportCopied") });
-    } catch (error) {
-      logProblem(error);
-      showToast({ title: problemText(error), tone: "red" });
-    }
-  }
+  const reporting = useSubmit(diagnosticsApi.mutations.copyReport, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const bundleNow = useSubmit(diagnosticsApi.mutations.bundle, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const clear = useSubmit(diagnosticsApi.mutations.clear, {
+    errorPolicy: "inline",
+  });
+  const toastProblem = (error: unknown) =>
+    void showToast({ title: problemText(error), tone: "red" });
+  const copyReport = () =>
+    void reporting.run(undefined, {
+      onSuccess: () =>
+        void showToast({ title: uiText("diagnosticsReportCopied") }),
+      onError: toastProblem,
+    });
   /** A host that lets the user pick what goes in asks; an older one makes its one bundle. */
   function exportBundle() {
     if (
@@ -125,12 +131,13 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
     )
       bundling.set(true);
     else
-      void host
-        .call<Bundle>("diagnostics", "bundle", {})
-        .then(saveBundle, (error: unknown) => {
-          logProblem(error);
-          showToast({ title: problemText(error), tone: "red" });
-        });
+      void bundleNow.run(
+        {},
+        {
+          onSuccess: (bundle) => void saveBundle(bundle),
+          onError: toastProblem,
+        },
+      );
   }
   async function saveBundle(bundle: Bundle) {
     try {
@@ -166,22 +173,18 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
       showToast({ title: problemText(error), tone: "red" });
     }
   }
-  async function clear() {
-    if (clearBusy()) return;
-    clearBusy.set(true);
-    clearProblem.set("");
-    try {
-      await host.call("diagnostics", "clear", {});
-      clearing.set(false);
-      logs.showAll();
-      cleared.update((count) => count + 1);
-    } catch (error) {
-      logProblem(error);
-      clearProblem.set(problemText(error));
-    } finally {
-      clearBusy.set(false);
-    }
-  }
+  const confirmClear = () =>
+    void clear.run(
+      {},
+      {
+        onSuccess: () => {
+          clearing.set(false);
+          logs.showAll();
+          cleared.update((count) => count + 1);
+        },
+      },
+    );
+  const clearProblem = () => queryErrorText(clear.error());
   function narrow(problem: ProblemGroup) {
     logs.narrow(problem);
     tab.set("logs");
@@ -206,7 +209,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
         >
           <ExportMenu
             tall={tall()}
-            onReport={() => void copyReport()}
+            onReport={copyReport}
             onBundle={host.can("diagnostics.bundle") ? exportBundle : undefined}
           />
         </SectionHeader>
@@ -263,7 +266,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
             status={status()}
             phone={phone()}
             onClear={() => {
-              clearProblem.set("");
+              clear.clearError();
               clearing.set(true);
             }}
           />
@@ -301,9 +304,9 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
           confirmLabel={uiText("diagnosticsClearConfirm")}
           tone="danger"
           phone={phone()}
-          busy={clearBusy()}
-          error={clearProblem() || undefined}
-          onConfirm={() => void clear()}
+          busy={clear.pending()}
+          error={clearProblem()}
+          onConfirm={confirmClear}
           onClose={() => clearing.set(false)}
         />
       </If>

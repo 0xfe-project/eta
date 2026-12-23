@@ -2,7 +2,7 @@ import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { TaskDetailState } from "./task-detail-state";
 import { View } from "nsh";
 import { Button, colors, Icon, inCompact, Label, row } from "../../components";
-import { control, icon, space, weight } from "../../components/tokens";
+import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { StatusOptions, TaskMenu } from "./menu";
 import { statusName, TaskGlyph, tones } from "./status";
@@ -63,6 +63,9 @@ export function StatusSelect(props: {
         accessibilityValue={{ text: statusName(props.item.status) }}
         accessibilityState={{ busy: busy() }}
         disabled={busy()}
+        activeStyle={
+          pressable && !busy() ? { opacity: opacity.hover } : undefined
+        }
         onPress={pressable ? open : undefined}
         style={{
           ...row,

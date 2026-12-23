@@ -1,12 +1,9 @@
 import type { JSX, ViewStyle } from "nsh";
 import type { SheetDetent } from "nsh/base";
-import { cleanup, platform, signal, View } from "nsh";
+import { cleanup, signal, View } from "nsh";
 import { Sheet } from "nsh/base";
-import {
-  dispatchBackPress,
-  registerBackHandler,
-} from "../../shared/back-handler";
-import { createDismissable, dismissTop } from "../../shared/dismissable";
+import { createCoveredCancel } from "../../shared/covered-layer";
+import { createDismissable } from "../../shared/dismissable";
 import { NotificationDepth } from "../../shared/notification-depth";
 import { screenInsets } from "../../shared/safe-area";
 import {
@@ -68,7 +65,6 @@ export function NextBottomSheet(props: {
   let gone = false;
   let escapeHandledInTick = false;
   let nonCancelCloseInTick = false;
-  let dispatchingNestedOverlay = false;
 
   cleanup(() => {
     gone = true;
@@ -116,30 +112,10 @@ export function NextBottomSheet(props: {
     onDismiss: handleEscapeOnce,
   });
 
-  const handleSheetCancel = () => {
-    if (gone || leaving()) return;
-    if (!dismissable.isTop()) {
-      if (platform.os === "android") {
-        dispatchingNestedOverlay = true;
-        try {
-          if (dispatchBackPress("overlay")) return;
-        } finally {
-          dispatchingNestedOverlay = false;
-        }
-      }
-      dismissTop();
-      return;
-    }
-    handleEscapeOnce();
-  };
-
-  registerBackHandler({
-    priority: "overlay",
-    enabled: () => !leaving() && !dispatchingNestedOverlay,
-    onBack: () => {
-      handleSheetCancel();
-      return true;
-    },
+  const handleSheetCancel = createCoveredCancel({
+    active: () => !gone && !leaving(),
+    isTop: dismissable.isTop,
+    cancel: handleEscapeOnce,
   });
 
   const delegateCancelToJs = () =>

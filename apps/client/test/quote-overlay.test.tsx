@@ -116,6 +116,24 @@ test("UI: Quote overlay stays alive through >=100ms hold when pointer-down clear
   await app.waitUntil(() => !app.shows("label:Quote"));
 });
 
+test("UI: Quote quotes when timers run between the events of its release", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 900,
+    height: 700,
+    locale: "en-US",
+  });
+
+  await app.press("label:Slow release");
+  await app.press("label:Select reply");
+  await app.waitFor("label:Quote");
+  await app.dragAndHold("label:Quote", { x: 0, y: 0 }, { hold: 120 });
+  await app.drop();
+  await app.waitFor("text:quoted:Quoted reply line");
+  expect(app.shows("text:count:1")).toBe(true);
+  expect(app.shows("label:Quote")).toBe(false);
+});
+
 test("UI: dragging off Quote dismisses the orphaned button without quoting", async () => {
   const app = await open(fixture, {
     platform: "macos",

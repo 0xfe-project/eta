@@ -1,10 +1,12 @@
 import type {
   AcpAgentView,
-  AcpDeletePreview,
   AcpTestResult,
   MachineView,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { acpApi } from "../../api/domains/acp";
+import { useRead } from "../../api/use-read";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   colors,
@@ -49,83 +51,61 @@ export function ExternalAgentDetail(props: {
 }) {
   const host = useHost();
   const c = colors();
-  const testing = signal(false);
-  const removing = signal(false);
-  const confirm = signal(false);
-  const preview = signal<AcpDeletePreview | undefined>(undefined);
-  const previewLoading = signal(false);
-  const previewError = signal<string | undefined>(undefined);
-  let previewRequest = 0;
+  const probe = useSubmit(acpApi.mutations.testListed, {
+    errorPolicy: "banner",
+  });
+  const removal = useSubmit(acpApi.mutations.remove, {
+    errorPolicy: "banner",
+  });
+  const testing = () => probe.pending();
+  const removing = () => removal.pending();
+  /** The open removal question; `previews` is what the host offered when it opened. */
+  const confirm = signal<{ previews: boolean } | undefined>(undefined);
+  const preview = useRead(acpApi.queries.deletePreview, {
+    errorPolicy: "inline",
+    vars: () =>
+      confirm()?.previews
+        ? { machineId: props.machineId, id: props.agent.id }
+        : undefined,
+  });
+  const previewLoading = preview.loading;
+  const previewError = () => {
+    const failure = preview.error();
+    return failure ? problemText(failure) : undefined;
+  };
+  const dependents = () => preview.data()?.agents ?? [];
   const result = signal<AcpTestResult | undefined>(undefined);
   const status = () => result()?.status ?? props.agent.status;
   const machineName = () =>
     props.machine
       ? `${props.machine.name}${props.machine.kind === "primary" ? " (primary)" : ""}`
       : "Host";
-  const hasDependents = () => (preview()?.agents.length ?? 0) > 0;
-  function openRemoveConfirm() {
-    const seq = ++previewRequest;
-    confirm.set(true);
-    preview.set(undefined);
-    previewError.set(undefined);
-    if (!host.can("acp.deletePreview")) {
-      preview.set({
-        id: props.agent.id,
-        machineId: props.machineId,
-        agents: [],
-      });
-      previewLoading.set(false);
-      return;
-    }
-    previewLoading.set(true);
-    void host
-      .call<AcpDeletePreview>("acp", "deletePreview", {
-        machineId: props.machineId,
-        id: props.agent.id,
-      })
-      .then(
-        (answer) => {
-          if (seq !== previewRequest) return;
-          preview.set(answer);
-          previewLoading.set(false);
-        },
-        (failure: unknown) => {
-          if (seq !== previewRequest) return;
-          previewError.set(problemText(failure));
-          previewLoading.set(false);
-        },
-      );
-  }
+  const hasDependents = () => dependents().length > 0;
   function closeRemoveConfirm() {
     if (removing()) return;
-    previewRequest += 1;
-    confirm.set(false);
+    confirm.set(undefined);
   }
-  async function test() {
+  function test() {
     if (testing()) return;
-    testing.set(true);
     const { id, label, command, args, env } = props.agent;
-    const answer = await host.action(() =>
-      host.call<AcpTestResult>("acp", "test", {
+    void probe.run(
+      {
         machineId: props.machineId,
         agent: { id, label, command, args, env },
-      }),
+      },
+      { onSuccess: (answer) => result.set(answer) },
     );
-    if (answer) result.set(answer);
-    testing.set(false);
   }
-  async function remove() {
+  function remove() {
     if (removing() || previewLoading() || previewError()) return;
-    removing.set(true);
-    const answer = await host.action(() =>
-      host.call("acp", "delete", {
+    void removal.run(
+      {
         machineId: props.machineId,
         id: props.agent.id,
         ...(hasDependents() ? { deleteAgents: true } : {}),
-      }),
+      },
+      { onSuccess: () => props.onClose() },
     );
-    removing.set(false);
-    if (answer) props.onClose();
   }
   return (
     <Modal
@@ -307,7 +287,9 @@ export function ExternalAgentDetail(props: {
               icon="archive"
               style={{ gap: space[4], paddingHorizontal: space[12] }}
               disabled={testing()}
-              onPress={openRemoveConfirm}
+              onPress={() =>
+                confirm.set({ previews: host.can("acp.deletePreview") })
+              }
             />
           </View>
         </If>
@@ -327,7 +309,7 @@ export function ExternalAgentDetail(props: {
               size={props.phone ? control.touch : control.lg}
               busy={testing()}
               style={{ width: "100%", justifyContent: "center" }}
-              onPress={() => void test()}
+              onPress={test}
             />
           </View>
         </If>
@@ -371,13 +353,10 @@ export function ExternalAgentDetail(props: {
               >
                 <Label variant="small" tone="warning">
                   {uiText("acpRemoveCascadeWarning", {
-                    count: preview()?.agents.length ?? 0,
+                    count: dependents().length,
                   })}
                 </Label>
-                <Each
-                  of={preview()?.agents ?? []}
-                  key={(dependent) => dependent.id}
-                >
+                <Each of={dependents()} key={(dependent) => dependent.id}>
                   {(dependent) => (
                     <Label variant="small">
                       {`${
@@ -410,7 +389,7 @@ export function ExternalAgentDetail(props: {
                 tone="danger"
                 busy={removing()}
                 disabled={removing() || previewLoading() || !!previewError()}
-                onPress={() => void remove()}
+                onPress={remove}
               />
             </View>
           </View>

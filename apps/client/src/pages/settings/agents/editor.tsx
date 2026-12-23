@@ -432,7 +432,7 @@ export function AgentEditor(props: AgentEditorProps) {
                     ? undefined
                     : { paddingHorizontal: space[12] }
               }
-              onPress={() => void save()}
+              onPress={save}
             />
           }
         >
@@ -474,7 +474,7 @@ export function AgentEditor(props: AgentEditorProps) {
                 label={localizedText("Delete", "删除")}
                 tone="danger"
                 busy={busy()}
-                onPress={() => void remove()}
+                onPress={remove}
               />
             </View>
           </View>

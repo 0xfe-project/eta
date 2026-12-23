@@ -2,7 +2,7 @@ import type { JSX } from "nsh";
 import { View } from "nsh";
 import { colors, Label, row } from "../../../components";
 import { space, weight } from "../../../components/tokens";
-import { createPressable } from "../../../ui/behaviors";
+import { createPressable } from "../../../ui/pressable";
 
 /** A group's heading row, taller on phones. */
 const headingRow = 40;

@@ -16,6 +16,7 @@ import {
   border,
   control,
   icon,
+  opacity,
   space,
   weight,
 } from "../../components/tokens";
@@ -59,6 +60,7 @@ export function PendingRow(props: {
       accessibilityState={
         props.selected === undefined ? undefined : { selected: props.selected }
       }
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       hoverStyle={{ backgroundColor: c().selected }}
       focusVisibleStyle={focusRing(c(), "inset")}

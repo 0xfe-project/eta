@@ -3,11 +3,12 @@ import type {
   MessageView,
   TaskDraftData,
   TaskDraftStatus,
-  TaskResults,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
 import { draftStatus } from "@eta/client-contracts";
 import { cleanup, signal, View, windowSize } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   Caption,
@@ -98,9 +99,13 @@ export function TaskDraftDetail(props: {
   const title = signal(initialTitle.trim());
   const branch = signal(data().branch ?? "");
   const status = signal<TaskDraftStatus>(draftStatus(data()));
-  const busy = signal(false);
+  const confirmation = useSubmit(tasksApi.mutations.confirmDraft, {
+    errorPolicy: "inline",
+  });
+  const busy = () => confirmation.pending();
   /** Why the last confirmation failed, in the host's words. */
-  const failure = signal("");
+  const failure = () =>
+    confirmation.error() ? problemText(confirmation.error()) : "";
   // The row can become the task's card before the reply comes; the
   // conversation closes the form then, and the reply only adds the toast.
   let open = true;
@@ -125,44 +130,35 @@ export function TaskDraftDetail(props: {
     host.state().status === "open";
   async function confirm() {
     if (!canConfirm()) return;
-    busy.set(true);
-    failure.set("");
-    let result: TaskResults["confirmDraft"];
     const nextBranch = branch().trim();
     const branchChanged =
       data().workspace === "worktree" && nextBranch !== (data().branch ?? "");
-    try {
-      result = await host.call<TaskResults["confirmDraft"]>(
-        "tasks",
-        "confirmDraft",
-        {
-          conversationId: props.message.conversationId,
-          messageId: props.message.id,
-          edits: {
-            title: title().trim(),
-            description: description.read(),
-            status: status(),
-            ...(branchChanged ? { branch: nextBranch } : {}),
-          },
+    await confirmation.run(
+      {
+        conversationId: props.message.conversationId,
+        messageId: props.message.id,
+        edits: {
+          title: title().trim(),
+          description: description.read(),
+          status: status(),
+          ...(branchChanged ? { branch: nextBranch } : {}),
         },
-      );
-    } catch (problem) {
-      busy.set(false);
-      failure.set(problemText(problem));
-      return;
-    }
-    busy.set(false);
-    const { task } = result;
-    showToast({
-      title: uiText(
-        task.status === "backlog"
-          ? "draftBackloggedToast"
-          : "draftCreatedToast",
-        { number: task.number },
-      ),
-      body: toastTitle(task.title),
-    });
-    if (open) props.onClose();
+      },
+      {
+        onSuccess: ({ task }) => {
+          showToast({
+            title: uiText(
+              task.status === "backlog"
+                ? "draftBackloggedToast"
+                : "draftCreatedToast",
+              { number: task.number },
+            ),
+            body: toastTitle(task.title),
+          });
+          if (open) props.onClose();
+        },
+      },
+    );
   }
   const executor = () => {
     const id = data().assignee || props.message.agentId;

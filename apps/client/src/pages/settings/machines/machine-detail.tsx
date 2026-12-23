@@ -4,6 +4,8 @@ import type {
   MachineView,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { machinesApi } from "../../../api/domains/machines";
+import { useSubmit } from "../../../api/use-submit";
 import {
   Button,
   colors,
@@ -41,7 +43,10 @@ export function MachineDetail(props: {
   const fingerprint = signal("");
   const editing = signal(false);
   const removing = signal(false);
-  const busy = signal(false);
+  const approval = useSubmit(machinesApi.mutations.approve, {
+    errorPolicy: "banner",
+  });
+  const busy = () => approval.pending();
   const machineUpdate = useMachineUpdate(() => props.item);
   const pending = () => props.item.status === "pending";
   const candidates = () =>
@@ -99,13 +104,6 @@ export function MachineDetail(props: {
       props.item.status === "online" &&
       (props.item.build === "outdated" || !!props.item.updateError)) ||
     machineUpdate.state() === "updating";
-  async function act(action: () => Promise<unknown>, onSuccess?: () => void) {
-    if (busy()) return;
-    busy.set(true);
-    const result = await host.action(action);
-    busy.set(false);
-    if (result !== undefined) onSuccess?.();
-  }
   return (
     <Modal
       title={props.item.name}
@@ -356,13 +354,12 @@ export function MachineDetail(props: {
               style={props.phone ? { alignSelf: "stretch" } : undefined}
               disabled={busy() || !fingerprint().trim()}
               onPress={() =>
-                void act(
-                  () =>
-                    host.call("machines", "approve", {
-                      machineId: props.item.id,
-                      fingerprint: fingerprint().trim(),
-                    }),
-                  () => fingerprint.set(""),
+                void approval.run(
+                  {
+                    machineId: props.item.id,
+                    fingerprint: fingerprint().trim(),
+                  },
+                  { onSuccess: () => fingerprint.set("") },
                 )
               }
             />

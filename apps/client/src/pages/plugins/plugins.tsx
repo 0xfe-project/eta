@@ -1,10 +1,8 @@
-import type {
-  PluginBundledAgentView,
-  PluginResults,
-  PluginView,
-} from "@eta/client-contracts";
+import type { PluginBundledAgentView, PluginView } from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import { effect, signal, untracked, View } from "nsh";
+import { pluginsApi } from "../../api/domains/plugins";
+import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   Caption,
@@ -151,43 +149,58 @@ export function Plugins(props: {
     list().find((item) => item.name === bundledAgents());
   const warningPlugin = () => list().find((item) => item.name === warnings());
   const sourcePlugin = () => list().find((item) => item.name === source());
-  /** A recheck under way: the refresh icons turn meanwhile. */
-  const refreshing = signal(false);
-  /** The plugin being removed. */
-  const removing = signal(false);
-  /** Plugins currently running a git update. */
-  const updating = signal<string[]>([]);
+  const rechecking = useSubmit(pluginsApi.mutations.recheck, {
+    errorPolicy: "banner",
+  });
+  const removing = useSubmit(pluginsApi.mutations.remove, {
+    errorPolicy: "banner",
+  });
+  /** Git updates, one at a time for each plugin. */
+  const updating = useSubmit(pluginsApi.mutations.update, {
+    errorPolicy: "inline",
+    lock: "each",
+    key: (vars) => vars.name ?? "",
+  });
   async function refreshPlugins() {
-    if (refreshing()) return;
-    refreshing.set(true);
-    await host.action(() => host.call("plugins", "recheck", {}));
-    refreshing.set(false);
+    await rechecking.run({});
   }
-  async function update(name: string) {
-    if (updating().includes(name)) return false;
-    updating.update((all) => [...all, name]);
+  function update(name: string): Promise<boolean> {
+    if (updating.pending(name)) return Promise.resolve(false);
     const progress = startProgress({
       id: `plugin-update-${name}`,
       icon: "plugins",
       title: uiText("update"),
       detail: name,
     });
-    try {
-      await host.call<PluginResults["update"]>("plugins", "update", { name });
-      progress.complete({ title: name, detail: uiText("completed") });
-      return true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      host.error.set(message);
-      progress.fail({
-        title: name,
-        detail: message,
-        onRetry: () => void update(name),
-      });
-      return false;
-    } finally {
-      updating.update((all) => all.filter((item) => item !== name));
-    }
+    return updating.run(
+      { name },
+      {
+        onSuccess: () =>
+          progress.complete({ title: name, detail: uiText("completed") }),
+        onError: (error) => {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          host.error.set(message);
+          progress.fail({
+            title: name,
+            detail: message,
+            onRetry: () => void update(name),
+          });
+        },
+      },
+    );
+  }
+  function removePlugin() {
+    const name = remove();
+    void removing.run(
+      { name },
+      {
+        onSuccess: () => {
+          if (selected() === name) selected.set("");
+          remove.set("");
+        },
+      },
+    );
   }
   follow(() => "plugins");
 
@@ -314,7 +327,7 @@ export function Plugins(props: {
             {(item) => (
               <PluginCard
                 item={item()}
-                updating={updating().includes(item().name)}
+                updating={updating.pending(item().name)}
                 onWarnings={() => warnings.set(item().name)}
                 onSource={() => source.set(item().name)}
                 onUpdate={() => void update(item().name)}
@@ -355,7 +368,7 @@ export function Plugins(props: {
                         label={uiText("refreshPlugins")}
                         icon="refresh"
                         spinIcon
-                        busy={refreshing()}
+                        busy={rechecking.pending()}
                         iconOnly
                         iconSize={icon.md}
                         size={control.touch}
@@ -391,7 +404,7 @@ export function Plugins(props: {
                         label={uiText("refreshPlugins")}
                         icon="refresh"
                         spinIcon
-                        busy={refreshing()}
+                        busy={rechecking.pending()}
                         iconOnly
                         iconSize={icon.md}
                         size={control.sm}
@@ -604,18 +617,8 @@ export function Plugins(props: {
                 size={phone() ? control.touch : control.md}
                 labelWeight={phone() ? weight.regular : undefined}
                 style={phone() ? { flex: 1 } : undefined}
-                busy={removing()}
-                onPress={() => {
-                  removing.set(true);
-                  void host
-                    .action(async () => {
-                      const name = remove();
-                      await host.call("plugins", "remove", { name });
-                      if (selected() === name) selected.set("");
-                      remove.set("");
-                    })
-                    .finally(() => removing.set(false));
-                }}
+                busy={removing.pending()}
+                onPress={removePlugin}
               />
             </View>
           </View>

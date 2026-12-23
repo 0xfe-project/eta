@@ -1,7 +1,7 @@
 /** Sidebar conversation menu and confirmations. Only groups offer rename and archive. */
 import type { ConversationSummary } from "@eta/client-contracts";
 import type { Point } from "nsh";
-import { signal, View } from "nsh";
+import { View } from "nsh";
 import { ActionItem, Button, Label, Modal, row } from "../components";
 import { FieldDialog } from "../components/field-dialog";
 import { MenuFrame } from "../components/menu";
@@ -9,11 +9,10 @@ import { colors } from "../components/theme";
 import { control, shadow, space, weight } from "../components/tokens";
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
-import { problemText } from "../services/problem-text";
 import {
-  archiveGroupAhead,
-  runningReplies,
+  useArchiveGroup,
   useContextReset,
+  useRenameGroup,
 } from "../shared/conversation-actions";
 
 const menuWidth = 188;
@@ -113,33 +112,7 @@ export function RenameGroup(props: {
   phone: boolean;
   onClose: () => void;
 }) {
-  const host = useHost();
-  const name = signal(props.group.name);
-  const busy = signal(false);
-  const error = signal("");
-  const valid = () => !!name().trim() && name().trim() !== props.group.name;
-  async function save() {
-    if (busy() || !valid()) return;
-    busy.set(true);
-    try {
-      await host.call("conversations", "update", {
-        conversationId: props.group.id,
-        name: name().trim(),
-      });
-      props.onClose();
-    } catch (problem) {
-      const message =
-        problem instanceof Error ? problem.message : String(problem);
-      // The host refuses a live group's name in the same project.
-      error.set(
-        /already exists/.test(message)
-          ? uiText("groupNameTaken")
-          : problemText(problem),
-      );
-    } finally {
-      busy.set(false);
-    }
-  }
+  const { name, error, valid, busy, edit, save } = useRenameGroup(props);
   return (
     <FieldDialog
       title={uiText("renameGroupTitle")}
@@ -150,11 +123,8 @@ export function RenameGroup(props: {
       valid={valid()}
       error={error()}
       selectAll
-      onChange={(next) => {
-        name.set(next);
-        error.set("");
-      }}
-      onSave={() => void save()}
+      onChange={edit}
+      onSave={save}
       onClose={props.onClose}
     />
   );
@@ -166,33 +136,7 @@ export function ArchiveGroup(props: {
   onClose: () => void;
   onArchived: (id: string) => void;
 }) {
-  const host = useHost();
-  const busy = signal(false);
-  // Closing ends the dialog's group: hold on to which one it was.
-  const id = props.group.id;
-  const running = () => runningReplies(props.group);
-  async function archive() {
-    if (busy()) return;
-    // A group with no reply running is archived ahead of the host (#380), with a toast to take it
-    // back; stopping replies cannot be taken back quietly, so that one waits for the host.
-    if (!running()) {
-      archiveGroupAhead(host, id);
-      props.onArchived(id);
-      props.onClose();
-      return;
-    }
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("conversations", "update", {
-        conversationId: id,
-        archived: true,
-      }),
-    );
-    busy.set(false);
-    if (result === undefined) return;
-    props.onArchived(id);
-    props.onClose();
-  }
+  const { busy, running, archive } = useArchiveGroup(props);
   const title = () => uiText("archiveGroupTitle", { name: props.group.name });
   const body = () => (
     <>
@@ -245,7 +189,7 @@ export function ArchiveGroup(props: {
                 tone="danger"
                 size={control.md}
                 busy={busy()}
-                onPress={() => void archive()}
+                onPress={archive}
               />
             </View>
           </View>
@@ -272,7 +216,7 @@ export function ArchiveGroup(props: {
             tone="danger"
             size={control.touch}
             busy={busy()}
-            onPress={() => void archive()}
+            onPress={archive}
           />
           <Button
             label={uiText("cancel")}
@@ -324,7 +268,7 @@ export function ResetConversationContext(props: {
         size={size}
         busy={busy()}
         disabled={disabled()}
-        onPress={() => void reset()}
+        onPress={reset}
       />
     </>
   );

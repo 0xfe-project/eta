@@ -9,6 +9,8 @@ import type {
 } from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import { effect, signal } from "nsh";
+import { tasksApi } from "../../api/domains/tasks";
+import { createSubmitLock, useSubmit } from "../../api/use-submit";
 import { showToast } from "../../components/toast";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
@@ -105,7 +107,19 @@ export function createTaskDetailState(props: {
   const statusError = signal("");
   const review = signal<"done" | "todo" | undefined>(undefined);
   const feedback = signal("");
-  const submitting = signal(false);
+  /** One submit at a time across the page, its dialogs and its fields. */
+  const lock = createSubmitLock();
+  const submitting = lock.pending;
+  const locked = { errorPolicy: "banner", lock } as const;
+  const comment = useSubmit(tasksApi.mutations.comment, locked);
+  const changeWaits = useSubmit(tasksApi.mutations.changeWaits, locked);
+  const interrupt = useSubmit(tasksApi.mutations.interrupt, locked);
+  const cancelWatching = useSubmit(tasksApi.mutations.cancelWatch, locked);
+  /** Title, description and status: each says its own failure where it was changed. */
+  const update = useSubmit(tasksApi.mutations.update, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
   const replacing = signal(false);
   const cancelling = signal(false);
   const search = signal("");
@@ -221,29 +235,24 @@ export function createTaskDetailState(props: {
       posting.set(false);
     }
   }
-  async function mutate(work: () => Promise<void>) {
-    if (submitting()) return;
-    submitting.set(true);
-    await host.action(work);
-    submitting.set(false);
+  function toastSaveFailed(problem: unknown, retry: () => void) {
+    showToast({
+      title: uiText("saveFailed"),
+      body: problem instanceof Error ? problem.message : String(problem),
+      tone: "red",
+      action: { label: uiText("retry"), onPress: retry },
+    });
   }
   function applyTitle(title: string) {
-    void host
-      .optimistic(props.id, { title }, () =>
-        host.call("tasks", "update", { taskId: props.id, title }),
-      )
-      .catch((problem: unknown) => {
-        editTitle.set(title);
-        showToast({
-          title: uiText("saveFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-          action: {
-            label: uiText("retry"),
-            onPress: () => applyTitle(title),
-          },
-        });
-      });
+    void update.run(
+      { taskId: props.id, title },
+      {
+        onError: (problem) => {
+          editTitle.set(title);
+          toastSaveFailed(problem, () => applyTitle(title));
+        },
+      },
+    );
   }
   /** Saves the title being edited in place optimistically; an empty or unchanged one is dropped. */
   function saveTitle() {
@@ -254,25 +263,15 @@ export function createTaskDetailState(props: {
     applyTitle(title);
   }
   function applyDescription(text: string) {
-    void host
-      .optimistic(props.id, { description: text }, () =>
-        host.call("tasks", "update", {
-          taskId: props.id,
-          description: text,
-        }),
-      )
-      .catch((problem: unknown) => {
-        editDescription.set(text);
-        showToast({
-          title: uiText("saveFailed"),
-          body: problem instanceof Error ? problem.message : String(problem),
-          tone: "red",
-          action: {
-            label: uiText("retry"),
-            onPress: () => applyDescription(text),
-          },
-        });
-      });
+    void update.run(
+      { taskId: props.id, description: text },
+      {
+        onError: (problem) => {
+          editDescription.set(text);
+          toastSaveFailed(problem, () => applyDescription(text));
+        },
+      },
+    );
   }
   /** Saves `text` (the description editor's Markdown) optimistically; rolls back and preserves text on error. */
   function saveDescription(text: string) {
@@ -305,22 +304,17 @@ export function createTaskDetailState(props: {
     lastStatusTarget = next;
     statusError.set("");
     changing.set(next);
-    void host
-      .optimistic(props.id, { status: next }, () =>
-        host.call("tasks", "update", {
-          taskId: props.id,
-          status: next,
-          ...choices,
-        }),
+    void update
+      .run(
+        { taskId: props.id, status: next, ...choices },
+        {
+          onError: (problem) =>
+            statusError.set(
+              uiText("statusChangeFailed", { message: problemText(problem) }),
+            ),
+        },
       )
-      .catch((problem: unknown) => {
-        statusError.set(
-          uiText("statusChangeFailed", {
-            message: problemText(problem),
-          }),
-        );
-      })
-      .finally(() => {
+      .then(() => {
         if (changing() === next) changing.set(undefined);
       });
   }
@@ -331,33 +325,27 @@ export function createTaskDetailState(props: {
     }
     const body = feedback().trim();
     if (!body) return;
-    void mutate(async () => {
-      feedbackId ??= crypto.randomUUID();
-      await host.call("tasks", "comment", {
-        taskId: props.id,
-        body,
-        clientId: feedbackId,
-      });
-      feedbackId = undefined;
-      feedback.set("");
-      review.set(undefined);
-    });
+    feedbackId ??= crypto.randomUUID();
+    void comment.run(
+      { taskId: props.id, body, clientId: feedbackId },
+      {
+        onSuccess: () => {
+          feedbackId = undefined;
+          feedback.set("");
+          review.set(undefined);
+        },
+      },
+    );
   }
   function resolveBlock(replacement?: string) {
-    void mutate(async () => {
-      const edges = cancelledEdges();
-      if (replacement)
-        await host.call("tasks", "addDependency", {
-          taskId: props.id,
-          dependsOn: replacement,
-        });
-      for (const edge of edges)
-        await host.call("tasks", "removeDependency", {
-          taskId: props.id,
-          dependsOn: edge.taskId,
-        });
-      replacing.set(false);
-    });
+    void changeWaits.run(
+      {
+        taskId: props.id,
+        add: replacement,
+        remove: cancelledEdges().map((edge) => edge.taskId),
+      },
+      { onSuccess: () => replacing.set(false) },
+    );
   }
   function updateFeedback(value: string) {
     if (!submitting() && value !== feedback()) {
@@ -366,17 +354,10 @@ export function createTaskDetailState(props: {
     }
   }
   function stop(run: TaskRunView) {
-    void mutate(async () => {
-      await host.call("tasks", "interrupt", {
-        taskId: props.id,
-        runId: run.id,
-      });
-    });
+    void interrupt.run({ taskId: props.id, runId: run.id });
   }
   function cancelWatch() {
-    void mutate(async () => {
-      await host.call("tasks", "cancelWatch", { taskId: props.id });
-    });
+    void cancelWatching.run({ taskId: props.id });
   }
   return {
     id: props.id,
@@ -405,6 +386,7 @@ export function createTaskDetailState(props: {
     statusError,
     review,
     feedback,
+    lock,
     submitting,
     replacing,
     cancelling,
@@ -415,7 +397,6 @@ export function createTaskDetailState(props: {
     phone,
     side,
     post,
-    mutate,
     change,
     submitReview,
     resolveBlock,

@@ -10,8 +10,9 @@ import type {
   StandaloneChainPlan,
 } from "../../../shared/task-plan";
 import { Image, PanResponder, signal, View } from "nsh";
+import { tasksApi } from "../../../api/domains/tasks";
+import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
 import {
   createDropZoneRegistry,
@@ -79,33 +80,23 @@ function NextAddDependencyModal(props: {
   candidates: BoardTaskView[];
   onClose: () => void;
 }) {
-  const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
-  const busyId = signal("");
+  const lock = createSubmitLock();
+  const locked = { errorPolicy: "banner", lock } as const;
+  const wait = useSubmit(tasksApi.mutations.addDependency, locked);
+  const unwait = useSubmit(tasksApi.mutations.removeDependency, locked);
 
   const toggleDependency = async (target: BoardTaskView) => {
     const src = props.sourceTask;
-    if (!src || busyId()) return;
-    busyId.set(target.id);
+    if (!src) return;
     const alreadyWaits = (target.dependsOn ?? []).some(
       (edge) => edge.taskId === src.id,
     );
-    try {
-      await host.action(() =>
-        host.call(
-          "tasks",
-          alreadyWaits ? "removeDependency" : "addDependency",
-          {
-            taskId: target.id,
-            dependsOn: src.id,
-          },
-        ),
-      );
-      props.onClose();
-    } finally {
-      busyId.set("");
-    }
+    await (alreadyWaits ? unwait : wait).run(
+      { taskId: target.id, dependsOn: src.id },
+      { onSettled: () => props.onClose() },
+    );
   };
 
   return (
@@ -361,7 +352,6 @@ function NextPlanGraphCanvas(props: {
   onSelectTask: (id: string) => void;
   onAddStep?: (dependsOnIds: string[]) => void;
 }) {
-  const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
 
@@ -443,6 +433,11 @@ function NextPlanGraphCanvas(props: {
     });
   };
 
+  const drop = useSubmit(tasksApi.mutations.addDependency, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+
   const endDrag = async (
     fromId: string,
     point: { x: number; y: number },
@@ -457,12 +452,7 @@ function NextPlanGraphCanvas(props: {
     const zones = await pending;
     const hit = hitTestDropZone(point, zones);
     if (hit && hit !== fromId && props.tasks.some((t) => t.id === hit)) {
-      await host.action(() =>
-        host.call("tasks", "addDependency", {
-          taskId: hit,
-          dependsOn: fromId,
-        }),
-      );
+      await drop.run({ taskId: hit, dependsOn: fromId });
     }
   };
 

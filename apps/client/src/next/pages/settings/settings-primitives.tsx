@@ -10,7 +10,11 @@ import {
   reduceMotion,
   View,
 } from "nsh";
+import { createParts } from "nsh-ui-sdk";
+import { switchControl } from "nsh-ui-sdk/primitives";
 import { Input } from "nsh/base";
+import { fromHeldKey } from "../../../shared/key-repeat";
+import { switchTransition } from "../../../shared/motion";
 import {
   colors,
   focusRing,
@@ -185,6 +189,11 @@ export function SetRow(props: {
       role={props.onPress ? "button" : undefined}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={props.accessibilityState}
+      activeStyle={
+        props.onPress && !props.accessibilityState?.disabled
+          ? { opacity: opacity.hover }
+          : undefined
+      }
       onPress={props.onPress}
       hoverStyle={props.onPress ? { backgroundColor: c().selected } : undefined}
       focusVisibleStyle={props.onPress ? focusRing(c()) : undefined}
@@ -340,6 +349,8 @@ export function SetSectionIntro(props: {
   );
 }
 
+const SwitchParts = createParts(switchControl);
+
 /**
  * Pill toggle switch matching concept v73 `.toggle`.
  */
@@ -352,20 +363,22 @@ export function SetToggle(props: {
 }) {
   const c = colors();
   return (
-    <View
+    <SwitchParts.Root
       testID={props.testID}
-      role="switch"
       accessibilityLabel={props.label}
-      accessibilityState={{ checked: props.checked, disabled: props.disabled }}
-      onPress={() => {
-        if (!props.disabled) props.onChange(!props.checked);
+      checked={props.checked}
+      disabled={props.disabled}
+      onCheckedChange={(next, details) => {
+        if (!fromHeldKey(details)) props.onChange(next);
       }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       focusVisibleStyle={focusRing(c())}
       style={{
         width: toggleWidth,
         height: toggleHeight,
         borderRadius: radius.pill,
         backgroundColor: props.checked ? c().button : c().border,
+        ...switchTransition("background-color"),
         justifyContent: "center",
         paddingHorizontal: space[2],
         opacity: props.disabled ? opacity.disabled : 1,
@@ -386,16 +399,10 @@ export function SetToggle(props: {
                 : 0,
             },
           ],
-          ...(reduceMotion()
-            ? {}
-            : {
-                transitionProperty: "transform",
-                transitionDuration: 150,
-                transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
-              }),
+          ...switchTransition("transform"),
         }}
       />
-    </View>
+    </SwitchParts.Root>
   );
 }
 
@@ -526,6 +533,11 @@ export function SetButton(props: {
         disabled: inactive(),
         ...(props.busy ? { busy: true } : {}),
       }}
+      activeStyle={
+        inactive()
+          ? undefined
+          : { opacity: tone() === "primary" ? opacity.muted : opacity.hover }
+      }
       onPress={() => {
         if (!inactive()) props.onPress();
       }}
@@ -635,6 +647,7 @@ export function SetIconButton(props: {
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: props.disabled }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       onPress={() => {
         if (!props.disabled) props.onPress();
       }}

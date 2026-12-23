@@ -5,6 +5,7 @@ import { Input } from "nsh/base";
 import { useMutation } from "tanstack-query-nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useTransport } from "../../../api/transport";
+import { useSubmit } from "../../../api/use-submit";
 import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
@@ -19,6 +20,7 @@ import { buildTaskSharePayload } from "../../../shared/share-format";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
+  failedRunAgentId,
   taskBlockReason,
   taskRunTag,
 } from "../../../shared/task-facts";
@@ -130,17 +132,16 @@ export function NextTaskDetailPane(props: {
     tasksApi.mutations.unarchive(transport),
   );
 
+  const move = useSubmit(tasksApi.mutations.update, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
+
   const shadowSet = () => nextShadowFor(c());
 
-  /** Why the last status change failed, said under the status until the menu opens again. */
-  const statusError = signal("");
-  /** The status a failed change was going to; Retry posts it again. */
-  let lastStatusTarget: BoardTaskStatus | undefined;
-
   /**
-   * Moves the status ahead of the host: every place that shows the task shows it at once. If the
-   * host refuses it, the old status comes back and why is said under the status, where a Retry
-   * posts the same move again.
+   * Moves the status ahead of the host: every place that shows the task shows it at once, and the
+   * old status comes back if the host refuses it.
    */
   async function updateStatus(nextStatus: BoardTaskStatus) {
     const currentTask = task();
@@ -157,29 +158,11 @@ export function NextTaskDetailPane(props: {
       executorName,
     });
     if (!res.confirmed) return;
-    lastStatusTarget = nextStatus;
-    statusError.set("");
-    try {
-      await host.action(() =>
-        host.optimistic(props.taskId, { status: nextStatus }, () =>
-          host.call("tasks", "update", {
-            taskId: props.taskId,
-            status: nextStatus,
-            ...res.choices,
-          }),
-        ),
-      );
-    } catch (problem) {
-      statusError.set(
-        uiText("statusChangeFailed", {
-          message: problem instanceof Error ? problem.message : String(problem),
-        }),
-      );
-    }
-  }
-
-  function retryStatus() {
-    if (lastStatusTarget) void updateStatus(lastStatusTarget);
+    await move.run({
+      taskId: props.taskId,
+      status: nextStatus,
+      ...res.choices,
+    });
   }
 
   function saveTitle() {
@@ -289,8 +272,17 @@ export function NextTaskDetailPane(props: {
           execId()
             ? (host.agent(execId())?.name ?? execId()!)
             : text("nextUnassigned");
-        const runTag = () => taskRunTag(item());
+        /** The agent whose run failed, when one did: a failure reads as its runner's. */
+        const failedByName = () => {
+          const id = failedRunAgentId(item(), detail());
+          return id === null ? undefined : (host.agent(id)?.name ?? id);
+        };
+        const runTag = () => taskRunTag(item(), Date.now(), failedByName());
         const blockError = () => taskBlockReason(item(), detail());
+        const blockedLead = () => {
+          const name = failedByName();
+          return name ? uiText("taskBlockedBy", { name }) : text("nextBlocked");
+        };
         const watch = () => detail()?.watchDetail ?? activeExternalWait(item());
         const taskSummary = () => extractTaskSummaryComment(activity(), item());
         const pullGroups = () => {
@@ -568,8 +560,6 @@ export function NextTaskDetailPane(props: {
                 optionTestIdPrefix="next-pane-status-"
                 variant="inline"
                 waitingCount={detail()?.dependents?.length ?? 0}
-                errorText={statusError() || undefined}
-                onRetry={retryStatus}
               />
 
               <NextText variant="caption" tone="faint">
@@ -666,7 +656,7 @@ export function NextTaskDetailPane(props: {
                     tone="danger"
                     indicator="dot"
                     compact
-                    lead={text("nextBlocked")}
+                    lead={blockedLead()}
                     message={blockError()}
                   />
                 </If>
@@ -888,7 +878,7 @@ export function NextTaskDetailPane(props: {
                 <NextTaskTimeline
                   entries={activity()}
                   runs={detail()?.runs ?? []}
-                  createdBy={item().createdBy}
+                  executorAgentId={execId()}
                   fallbackSeed={resolveAgentAvatarSeed(host, execId())}
                   onSelectTask={props.onSelectTask}
                   onPreviewArtifact={(art) => previewArtifact.set(art)}

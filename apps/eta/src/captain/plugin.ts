@@ -5,6 +5,7 @@ import type {
 import type { ConversationPolicies } from "../conversations/policy";
 import type { ConversationStore } from "../conversations/store";
 import type { CaptainService } from "./service";
+import { checkAvatarSeed } from "../agents/create";
 import { thinkingLevelField } from "../agents/thinking";
 import { Args, productPlugin, publish } from "../wire";
 import { captainPolicy } from "./policy";
@@ -71,6 +72,12 @@ export function captainPlugin(deps: CaptainPluginDeps, applied: () => void) {
                 : { thinkingCleared: saved.thinkingCleared }),
             },
           };
+        }),
+
+        wire.handle("captain", "setAvatar", async (call) => {
+          const avatarSeed = new Args(call).string("avatarSeed");
+          checkAvatarSeed(avatarSeed);
+          return { result: { identity: await service.setAvatar(avatarSeed) } };
         }),
 
         wire.handle("captain", "assign", async (call) => {

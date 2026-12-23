@@ -43,6 +43,7 @@ import { buildTaskSharePayload } from "../../../shared/share-format";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
+  failedRunAgentId,
   isWatchActive,
   taskBlockReason,
 } from "../../../shared/task-facts";
@@ -347,6 +348,11 @@ function DockedTaskDetail(props: {
         const assignee = () => (execId() ? host.agent(execId()) : undefined);
         const assigneeName = () => assignee()?.name ?? text("nextUnassigned");
         const blockError = () => taskBlockReason(item(), item());
+        /** The agent whose run failed, when one did: a failure reads as its runner's. */
+        const failedByName = () => {
+          const id = failedRunAgentId(item(), item());
+          return id === null ? undefined : (host.agent(id)?.name ?? id);
+        };
         const activeWatch = () => {
           const w = item().watchDetail ?? activeExternalWait(item());
           return w && isWatchActive(w) ? w : undefined;
@@ -972,7 +978,7 @@ function DockedTaskDetail(props: {
                 <NextTaskTimeline
                   entries={activity()}
                   runs={item().runs}
-                  createdBy={item().createdBy}
+                  executorAgentId={execId()}
                   fallbackSeed={resolveAgentAvatarSeed(host, execId())}
                   compact
                   bubbleVariant="card"
@@ -1031,7 +1037,11 @@ function DockedTaskDetail(props: {
                       surface="canvas"
                       indicator="dot"
                       compact
-                      lead={text("nextBlocked")}
+                      lead={
+                        failedByName()
+                          ? uiText("taskBlockedBy", { name: failedByName()! })
+                          : text("nextBlocked")
+                      }
                       message={blockError() || undefined}
                       lines={2}
                     />
@@ -1173,6 +1183,7 @@ function TaskTreeRow(props: {
       testID={`next-task-row-${t().id}`}
       role="button"
       accessibilityLabel={`#${t().number} ${t().title}`}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={() => props.onSelectTask(t().id)}
       hoverStyle={{
         backgroundColor: props.active ? el().cardHover : c().selectedSoft,

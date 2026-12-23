@@ -1,8 +1,9 @@
 import type { PluginHeaderView, PluginView } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { pluginsApi } from "../../../api/domains/plugins";
+import { useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
 import {
   customHeaderRow,
   defaultHeaderRow,
@@ -73,7 +74,6 @@ export function NextPluginHeadersEditor(props: {
   plainHttp: boolean;
   declared: readonly string[];
 }) {
-  const host = useHost();
   const c = colors();
   const type = textFaces();
   const isZh = () => formatLocale().startsWith("zh");
@@ -101,10 +101,14 @@ export function NextPluginHeadersEditor(props: {
   const identity = () => `${props.item.name}\n${props.server}`;
   const drafts = signal<Draft[]>(mine().map(draftOf));
   const dirty = signal(false);
-  const saving = signal(false);
+  const submit = useSubmit(pluginsApi.mutations.setHeaders, {
+    errorPolicy: "banner",
+  });
+  const tokenHeader = useSubmit(pluginsApi.mutations.setTokenHeader, {
+    errorPolicy: "banner",
+  });
   const problem = signal("");
   const note = signal("");
-  const tokenHeaderBusy = signal(false);
   const off = () => !props.item.enabled;
 
   let seenIdentity = identity();
@@ -175,7 +179,7 @@ export function NextPluginHeadersEditor(props: {
   }
 
   async function save() {
-    if (off() || saving() || !dirty()) return;
+    if (off() || submit.pending() || !dirty()) return;
     const rows = drafts();
     for (const draft of rows) {
       if (incompleteHeaderOrEnvRow(draft)) {
@@ -190,49 +194,37 @@ export function NextPluginHeadersEditor(props: {
       secret: draft.secret,
       plainOk: draft.plainOk,
     }));
-    saving.set(true);
-    try {
-      await host.action(async () => {
-        await host.call("plugins", "setHeaders", {
-          name: props.item.name,
-          server: props.server,
-          headers,
-        });
-        dirty.set(false);
-        note.set(isZh() ? "请求头已保存" : "Headers saved");
-        drafts.update((all) =>
-          all.map((draft) => ({
-            ...draft,
-            name: draft.name.trim(),
-            value: draft.secret
-              ? ""
-              : (headerValue(draft.value, draft.bearer) ?? draft.value),
-            saved: true,
-            bearer: false,
-            blocked: props.plainHttp && !draft.plainOk ? "plain-http" : null,
-            revealed: false,
-          })),
-        );
-      });
-    } finally {
-      saving.set(false);
-    }
+    await submit.run(
+      { name: props.item.name, server: props.server, headers },
+      {
+        onSuccess: () => {
+          dirty.set(false);
+          note.set(isZh() ? "请求头已保存" : "Headers saved");
+          drafts.update((all) =>
+            all.map((draft) => ({
+              ...draft,
+              name: draft.name.trim(),
+              value: draft.secret
+                ? ""
+                : (headerValue(draft.value, draft.bearer) ?? draft.value),
+              saved: true,
+              bearer: false,
+              blocked: props.plainHttp && !draft.plainOk ? "plain-http" : null,
+              revealed: false,
+            })),
+          );
+        },
+      },
+    );
   }
 
   async function toggleTokenHeader(enabled: boolean) {
-    if (off() || tokenHeaderBusy()) return;
-    tokenHeaderBusy.set(true);
-    try {
-      await host.action(() =>
-        host.call("plugins", "setTokenHeader", {
-          name: props.item.name,
-          server: props.server,
-          header: enabled ? { name: "Authorization", format: "bearer" } : null,
-        }),
-      );
-    } finally {
-      tokenHeaderBusy.set(false);
-    }
+    if (off()) return;
+    await tokenHeader.run({
+      name: props.item.name,
+      server: props.server,
+      header: enabled ? { name: "Authorization", format: "bearer" } : null,
+    });
   }
 
   const inputStyle = () => ({
@@ -287,7 +279,7 @@ export function NextPluginHeadersEditor(props: {
             label={
               isZh() ? "以请求头发送 OAuth 令牌" : "Send OAuth token as header"
             }
-            disabled={off() || tokenHeaderBusy()}
+            disabled={off() || tokenHeader.pending()}
             onChange={(nextVal) => void toggleTokenHeader(nextVal)}
           />
         </View>
@@ -679,12 +671,14 @@ export function NextPluginHeadersEditor(props: {
           <View
             testID={`next-plugin-header-save:${props.server}`}
             role="button"
-            focusable={!off() && dirty() && !saving()}
+            focusable={!off() && dirty() && !submit.pending()}
             accessibilityLabel={uiText("headerSave")}
-            accessibilityState={{ disabled: off() || !dirty() || saving() }}
+            accessibilityState={{
+              disabled: off() || !dirty() || submit.pending(),
+            }}
             onPress={() => void save()}
             hoverStyle={
-              off() || !dirty() || saving()
+              off() || !dirty() || submit.pending()
                 ? undefined
                 : { opacity: opacity.muted }
             }
@@ -694,13 +688,15 @@ export function NextPluginHeadersEditor(props: {
               paddingHorizontal: space[12],
               borderRadius: radius.md,
               backgroundColor: c().button,
-              opacity: off() || !dirty() || saving() ? opacity.disabled : 1,
+              opacity:
+                off() || !dirty() || submit.pending() ? opacity.disabled : 1,
               justifyContent: "center",
-              cursor: off() || !dirty() || saving() ? "default" : "pointer",
+              cursor:
+                off() || !dirty() || submit.pending() ? "default" : "pointer",
             }}
           >
             <NextText variant="caption" tone="buttonInk" weight={weight.strong}>
-              {saving()
+              {submit.pending()
                 ? isZh()
                   ? "保存中…"
                   : "Saving…"

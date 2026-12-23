@@ -4,7 +4,7 @@ import { View } from "nsh";
 import { pickerTarget } from "../components/element-picker";
 import { colors, row } from "../components/theme";
 import { icon, space, weight } from "../components/tokens";
-import { createPressable } from "./behaviors";
+import { createPressable } from "./pressable";
 import { Icon, Label } from "./text";
 
 /**

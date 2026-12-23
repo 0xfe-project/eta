@@ -1,13 +1,7 @@
-import type {
-  RoutineResults,
-  RoutineSummary,
-  WebhookTriggerInfo,
-} from "@eta/client-contracts";
-import { cleanup, Clipboard, effect, signal, untracked, View } from "nsh";
+import type { RoutineSummary } from "@eta/client-contracts";
+import { cleanup, Clipboard, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
-import { problemText } from "../../../services/problem-text";
 import {
   WEBHOOK_SECRET_MASK,
   webhookAuthLabel,
@@ -15,8 +9,8 @@ import {
 import {
   isLoopbackWebhookUrl,
   webhookCurlCommand,
-  webhookFullUrl,
 } from "../../../shared/routines/schedule";
+import { useInboundWebhook } from "../../../shared/routines/use-inbound-webhook";
 import {
   colors,
   fontFamily,
@@ -49,90 +43,36 @@ const copiedFeedbackDurationMs = 1800;
  * and credential rotation inside the Next UI Rule Editor modal.
  */
 export function NextWebhookPanel(props: { routine: RoutineSummary }) {
-  const host = useHost();
   const c = colors();
   const fonts = Fonts();
   const type = textFaces();
 
-  const info = signal<WebhookTriggerInfo | null>(null);
-  const loading = signal(false);
-  const loadError = signal("");
-  const actionError = signal("");
-  const secretVisible = signal(false);
-  const customSecret = signal("");
-  const savingSecret = signal(false);
-  const rotating = signal(false);
-  const confirmRotate = signal(false);
+  const {
+    info,
+    loading,
+    loadError,
+    retry,
+    fullUrl,
+    canRotate,
+    canSetSecret,
+    actionError,
+    secretVisible,
+    customSecret,
+    savingSecret,
+    rotating,
+    confirmRotate,
+    saveSecret,
+    rotateCredentials,
+  } = useInboundWebhook(() => props.routine, {
+    errorPolicy: "inline",
+    releaseStale: false,
+  });
   const copiedField = signal<CopiedWebhookField | null>(null);
 
-  let requestSeq = 0;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => {
     if (copyTimer !== undefined) clearTimeout(copyTimer);
   });
-
-  async function fetchInfo(routineId: string) {
-    const seq = ++requestSeq;
-    loading.set(true);
-    loadError.set("");
-    try {
-      const result = await host.call<RoutineResults["webhookInfo"]>(
-        "routines",
-        "webhookInfo",
-        { routineId },
-      );
-      if (seq !== requestSeq) return;
-      if (result && typeof result.path === "string" && result.path !== "") {
-        info.set(result);
-      } else {
-        info.set(null);
-      }
-    } catch (error) {
-      if (seq !== requestSeq) return;
-      loadError.set(problemText(error));
-    } finally {
-      if (seq === requestSeq) loading.set(false);
-    }
-  }
-
-  effect(() => {
-    const routineId = props.routine.id;
-    const provider = props.routine.trigger?.provider;
-    const configKey = JSON.stringify(props.routine.trigger?.config ?? {});
-    const updatedAt = props.routine.updatedAt;
-    void configKey;
-    void updatedAt;
-    untracked(() => {
-      secretVisible.set(false);
-      customSecret.set("");
-      confirmRotate.set(false);
-      savingSecret.set(false);
-      rotating.set(false);
-      actionError.set("");
-      if (provider !== "webhook") {
-        requestSeq++;
-        info.set(null);
-        loading.set(false);
-        loadError.set("");
-        return;
-      }
-      if (!host.can("routines.webhookInfo") && host.state().ops.length > 0) {
-        return;
-      }
-      void fetchInfo(routineId);
-    });
-  });
-
-  const fullUrl = () => {
-    const current = info();
-    if (!current) return "";
-    return webhookFullUrl(current, host.address()?.origin);
-  };
-
-  const canRotate = () =>
-    host.can("routines.webhookRotate") || host.state().ops.length === 0;
-  const canSetSecret = () =>
-    host.can("routines.webhookSetSecret") || host.state().ops.length === 0;
 
   async function copyValue(field: CopiedWebhookField, value: string) {
     if (!value) return;
@@ -146,58 +86,6 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
       showToast({ title: uiText("copied") });
     } catch {
       // Clipboard may be unavailable in restricted headless contexts.
-    }
-  }
-
-  async function saveSecret() {
-    const trimmed = customSecret().trim();
-    if (!trimmed || savingSecret()) return;
-    const targetId = props.routine.id;
-    const seq = ++requestSeq;
-    savingSecret.set(true);
-    actionError.set("");
-    try {
-      const updated = await host.call<RoutineResults["webhookSetSecret"]>(
-        "routines",
-        "webhookSetSecret",
-        { routineId: targetId, secret: trimmed },
-      );
-      if (seq !== requestSeq || props.routine.id !== targetId) return;
-      if (updated && typeof updated.path === "string") {
-        info.set(updated);
-        customSecret.set("");
-        showToast({ title: uiText("webhookSecretSaved"), tone: "green" });
-      }
-    } catch (error) {
-      if (seq === requestSeq) actionError.set(problemText(error));
-    } finally {
-      if (seq === requestSeq) savingSecret.set(false);
-    }
-  }
-
-  async function rotateCredentials() {
-    if (rotating()) return;
-    const targetId = props.routine.id;
-    const seq = ++requestSeq;
-    rotating.set(true);
-    actionError.set("");
-    try {
-      const updated = await host.call<RoutineResults["webhookRotate"]>(
-        "routines",
-        "webhookRotate",
-        { routineId: targetId },
-      );
-      if (seq !== requestSeq || props.routine.id !== targetId) return;
-      if (updated && typeof updated.path === "string") {
-        info.set(updated);
-        confirmRotate.set(false);
-        secretVisible.set(false);
-        showToast({ title: uiText("webhookRotated"), tone: "green" });
-      }
-    } catch (error) {
-      if (seq === requestSeq) actionError.set(problemText(error));
-    } finally {
-      if (seq === requestSeq) rotating.set(false);
     }
   }
 
@@ -282,7 +170,7 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
                 label={uiText("retry")}
                 variant="secondary"
                 compact
-                onPress={() => void fetchInfo(props.routine.id)}
+                onPress={retry}
               />
             </View>
           </NextStatusBanner>
@@ -333,7 +221,7 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
                 variant="danger"
                 compact
                 disabled={rotating()}
-                onPress={() => void rotateCredentials()}
+                onPress={() => rotateCredentials()}
               />
             </View>
           </NextStatusBanner>
@@ -481,7 +369,7 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
                         placeholder={uiText("webhookCustomSecretPlaceholder")}
                         masked
                         onChange={({ value }) => customSecret.set(value)}
-                        onSubmit={() => void saveSecret()}
+                        onSubmit={() => saveSecret()}
                         focusStyle={{ borderColor: c().strong }}
                         style={secretInputStyle()}
                       />
@@ -491,7 +379,7 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
                         variant="secondary"
                         compact
                         disabled={!customSecret().trim() || savingSecret()}
-                        onPress={() => void saveSecret()}
+                        onPress={() => saveSecret()}
                       />
                     </View>
                   </If>

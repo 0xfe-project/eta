@@ -433,6 +433,13 @@ describe("budget checkpoint unit behavior", () => {
     expect(convLog[0]!.summary.length).toBeLessThanOrEqual(200);
     expect(convLog[0]!.signals).toContain("artifact:Review Report");
 
+    // Half a sentence is shown as such, and is not read as progress.
+    const [cut] = buildConversationProgressLog(
+      [makeMsg({ text: "Opened PR #7, and then", status: "stopped" })],
+      () => "Ada",
+    );
+    expect(cut!.signals).toEqual(["status:stopped"]);
+
     const taskLog = buildTaskProgressLog(
       [
         makeActivity({

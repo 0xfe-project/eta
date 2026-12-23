@@ -104,6 +104,42 @@ describe("briefing", () => {
   const BACKGROUND =
     "(The above is background: handled already, or not for you. Answer only the message below, unless it asks you to take up something above.)";
 
+  it("says a reply the user stopped was stopped, so half a sentence is not read as the answer", () => {
+    const told = tell(
+      [
+        row(1, {
+          text: "The fix is to",
+          author: "agent",
+          agentId: "b",
+          status: "stopped",
+        }),
+        row(2, { text: "Ada, go on" }),
+      ],
+      2,
+    );
+    expect(told.text).toContain(
+      "- Bob: The fix is to (stopped before it was finished)\n",
+    );
+  });
+
+  it("does not count a reply the user stopped as having answered", () => {
+    const told = tell(
+      [
+        row(1, { text: "how do we fix it?", data: { woke: ["b"] } }),
+        row(2, {
+          text: "The fix is to",
+          author: "agent",
+          agentId: "b",
+          replyToId: "m1",
+          status: "stopped",
+        }),
+        row(3, { text: "Ada, go on" }),
+      ],
+      3,
+    );
+    expect(told.text).toContain("- the user: how do we fix it? (to Bob)\n");
+  });
+
   it("says who an earlier message went to and that they replied, so it is not taken up again", () => {
     // The incident: the user asked the steward a question, the steward answered, then Captain
     // named Ada. Ada must see the question as Bob's, already answered.
