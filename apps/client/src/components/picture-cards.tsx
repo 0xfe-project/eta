@@ -17,7 +17,7 @@ import { SkeletonBar } from "./loading-skeleton";
 import { picturePreview } from "./picture-viewer";
 import { Label } from "./text";
 import { colors, focusRing, row } from "./theme";
-import { border, radius, space, weight } from "./tokens";
+import { border, opacity, radius, space, weight } from "./tokens";
 
 export type { ShownPicture } from "../shared/picture-viewer-state";
 
@@ -229,6 +229,7 @@ export function PictureCards(props: {
                             role="button"
                             testID="picture-card"
                             accessibilityLabel={openLabel(picture())}
+                            activeStyle={{ opacity: opacity.hover }}
                             onPress={() => props.onOpen(picture().key)}
                             focusVisibleStyle={focusRing(c())}
                             hoverStyle={{

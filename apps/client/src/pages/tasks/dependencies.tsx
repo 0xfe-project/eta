@@ -312,6 +312,7 @@ function StuckAction(props: {
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: props.disabled ?? false }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       onPress={() => {
         if (!props.disabled) props.onPress();
       }}
@@ -353,6 +354,7 @@ function StripCard(props: {
         <View
           role="button"
           accessibilityLabel={props.task.title}
+          activeStyle={{ opacity: opacity.hover }}
           onPress={() => props.onTask(props.task.taskId)}
           hoverStyle={{ backgroundColor: c().selected }}
           style={{
@@ -378,6 +380,7 @@ function StripCard(props: {
       <View
         role="button"
         accessibilityLabel={props.task.title}
+        activeStyle={{ opacity: opacity.hover }}
         onPress={() => props.onTask(props.task.taskId)}
         hoverStyle={{ backgroundColor: c().selected }}
         style={{

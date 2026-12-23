@@ -12,7 +12,7 @@ import {
 } from "../../components";
 import { EmptyState } from "../../components/empty-state";
 import { dotSize, StatusDot } from "../../components/status-dot";
-import { control, icon, sizes, space } from "../../components/tokens";
+import { control, icon, opacity, sizes, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
@@ -57,6 +57,7 @@ function SubtaskToggle(props: {
         title: props.task.title,
       })}
       accessibilityState={{ expanded: props.open }}
+      activeStyle={{ opacity: opacity.hover }}
       onPress={props.onToggle}
       hoverStyle={{ backgroundColor: c().strong }}
       style={{

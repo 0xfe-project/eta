@@ -153,6 +153,7 @@ function ToolbarButton(props: {
       role="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityState={{ disabled: props.disabled }}
+      activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
       onPress={props.disabled ? undefined : props.onPress}
       hoverStyle={
         props.disabled
