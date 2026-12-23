@@ -2,11 +2,14 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/next-usage-parity.tsx";
 
-async function openNextUsage(url = "https://eta.example/usage") {
+async function openNextUsage(
+  url = "https://eta.example/usage",
+  size: { width: number; locale?: string } = { width: 1440 },
+) {
   const app = await open(fixture, {
-    width: 1440,
     height: 900,
     locale: "zh-CN",
+    ...size,
     platform: "web",
     modules: {
       nsh: {
@@ -85,3 +88,18 @@ test("Next Usage behind a dropped connection says so instead of no usage", async
   await app.waitFor("id:next-usage-error");
   expect(app.shows("text:当前时间范围内暂无用量记录。")).toBe(false);
 });
+
+for (const width of [768, 1024]) {
+  test(`Next Usage beside the sidebar keeps costs and names readable at ${width}`, async () => {
+    const app = await openNextUsage(undefined, { width, locale: "en-US" });
+    await app.waitFor("id:next-usage-leaderboards");
+    const strip = app.layout("id:next-usage-kpi-strip")!;
+    const cost = app.layout("id:next-usage-kpi-strip >> text:Total cost")!;
+    const tokens = app.layout("id:next-usage-kpi-strip >> text:Total tokens")!;
+    expect(strip.x + strip.width).toBeLessThanOrEqual(width);
+    expect(tokens.x - cost.x).toBeGreaterThan(160);
+    await app.press("id:next-usage-lb-seg >> label:Providers");
+    const name = app.layout("id:next-usage-leaderboards >> text:Name");
+    expect(name?.width ?? strip.width).toBeGreaterThan(120);
+  });
+}
