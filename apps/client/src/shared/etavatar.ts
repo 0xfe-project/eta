@@ -1,188 +1,155 @@
-export type ShapeId =
-  | "claude"
-  | "circle"
-  | "pebble"
-  | "squircle"
-  | "capsule"
-  | "triangle"
-  | "hexagon"
-  | "cloud"
-  | "droplet"
-  | "bear"
-  | "ghost"
-  | "bean"
-  | "flower"
-  | "diamond"
-  | "leaf"
-  | "onigiri";
+import { Avatars } from "etavatar";
+import { localizedText } from "../i18n";
+
+/** The states a face acts out in eta, of those etavatar has. */
+export type LifecycleStateId =
+  | "idle"
+  | "thinking"
+  | "streaming"
+  | "working"
+  | "waiting"
+  | "queued"
+  | "stopping"
+  | "finished"
+  | "failed";
 
 export interface AvatarShape {
-  id: ShapeId;
-  label: string;
+  id: string;
+  label: () => string;
 }
-
-export const SHAPES: readonly AvatarShape[] = [
-  { id: "claude", label: "Petal" },
-  { id: "circle", label: "Circle" },
-  { id: "pebble", label: "Pebble" },
-  { id: "squircle", label: "Squircle" },
-  { id: "capsule", label: "Capsule" },
-  { id: "triangle", label: "Triangle" },
-  { id: "hexagon", label: "Hexagon" },
-  { id: "cloud", label: "Cloud" },
-  { id: "droplet", label: "Droplet" },
-  { id: "bear", label: "Bear" },
-  { id: "ghost", label: "Ghost" },
-  { id: "bean", label: "Bean" },
-  { id: "flower", label: "Flower" },
-  { id: "diamond", label: "Diamond" },
-  { id: "leaf", label: "Leaf" },
-  { id: "onigiri", label: "Onigiri" },
-];
-
-const SHAPE_BY_ID = new Map<string, AvatarShape>(
-  SHAPES.map((shape) => [shape.id, shape]),
-);
-
-const DEFAULT_SHAPE: ShapeId = "claude";
-
-export type ColorId =
-  | "coral"
-  | "strawberry"
-  | "tangerine"
-  | "lemon"
-  | "mint"
-  | "sky"
-  | "grape"
-  | "berry"
-  | "obsidian";
 
 export interface AvatarColor {
-  id: ColorId;
-  label: string;
-  /** Main swatch & midtone */
-  hex: `#${string}`;
+  id: string;
+  label: () => string;
+  /** The body's colour. */
+  hex: string;
 }
 
-export const COLORS: readonly AvatarColor[] = [
-  { id: "coral", label: "Coral", hex: "#E67E58" },
-  { id: "strawberry", label: "Strawberry", hex: "#F45D8B" },
-  { id: "tangerine", label: "Tangerine", hex: "#F78E28" },
-  { id: "lemon", label: "Lemon", hex: "#F6C927" },
-  { id: "mint", label: "Mint", hex: "#36CC92" },
-  { id: "sky", label: "Sky", hex: "#3E92F7" },
-  { id: "grape", label: "Grape", hex: "#8C5CF7" },
-  { id: "berry", label: "Berry", hex: "#EA4B52" },
-  { id: "obsidian", label: "Obsidian", hex: "#22242C" },
-];
+const NAMES: Record<string, readonly [en: string, zh: string]> = {
+  claude: ["Petal", "花瓣"],
+  circle: ["Circle", "圆形"],
+  pebble: ["Pebble", "鹅卵石"],
+  squircle: ["Squircle", "方圆"],
+  capsule: ["Capsule", "胶囊"],
+  triangle: ["Triangle", "三角"],
+  hexagon: ["Hexagon", "六边形"],
+  cloud: ["Cloud", "云朵"],
+  droplet: ["Droplet", "水滴"],
+  bear: ["Bear", "小熊"],
+  ghost: ["Ghost", "幽灵"],
+  bean: ["Bean", "豆子"],
+  flower: ["Flower", "花朵"],
+  diamond: ["Diamond", "菱形"],
+  leaf: ["Leaf", "叶子"],
+  onigiri: ["Onigiri", "饭团"],
+  chicken: ["Hen", "叮咚鸡"],
+  dog: ["Dog", "大狗"],
+  lemon: ["Lemon", "柠檬"],
+  frog: ["Frog", "奶呱"],
+};
 
-const COLOR_BY_ID = new Map<string, AvatarColor>(
-  COLORS.map((color) => [color.id, color]),
+const PRESET_NAMES: Record<string, readonly [en: string, zh: string]> = {
+  sunee: ["Sunflower", "太阳花"],
+  strobi: ["Ball", "圆球"],
+  cloudee: ["Cloud", "云朵"],
+  cubee: ["Sugar cube", "方糖"],
+  citrus: ["Droplet", "水滴"],
+  nova: ["Capsule", "胶囊"],
+  freddy: ["Bear", "小熊"],
+  kirby: ["Dumpling", "团子"],
+  onee: ["Onigiri", "饭团"],
+  triangle: ["Cone", "三角"],
+  hexagon: ["Hexagon", "六边形"],
+  ghost: ["Ghost", "幽灵"],
+  bean: ["Bean", "豆子"],
+  flower: ["Flower", "花朵"],
+  diamond: ["Diamond", "菱形"],
+  leaf: ["Leaf", "叶子"],
+  chicken: ["Hen", "叮咚鸡"],
+  dog: ["Dog", "大狗"],
+  lemon: ["Lemon", "柠檬"],
+  frog: ["Frog", "奶呱"],
+};
+
+const COLOR_NAMES: Record<string, readonly [en: string, zh: string]> = {
+  coral: ["Coral", "珊瑚橘"],
+  strawberry: ["Strawberry", "草莓粉"],
+  tangerine: ["Tangerine", "活力橙"],
+  lemon: ["Lemon", "柠檬黄"],
+  mint: ["Mint", "薄荷绿"],
+  sky: ["Sky", "晴空蓝"],
+  grape: ["Grape", "葡萄紫"],
+  berry: ["Berry", "莓果红"],
+  obsidian: ["Obsidian", "曜石黑"],
+};
+
+/** The name of a shape or colour; one etavatar has and this table does not goes by its id. */
+const named =
+  (names: Record<string, readonly [string, string]>, id: string) => () => {
+    const name = names[id];
+    return name ? localizedText(...name) : id;
+  };
+
+/** What a seed's character is called. */
+export function avatarName(seed: string): string {
+  const { mode, preset } = decodeAvatarSeed(seed);
+  return named(mode === "3d" ? PRESET_NAMES : NAMES, preset)();
+}
+
+/** Every silhouette etavatar draws. */
+export const SHAPES: readonly AvatarShape[] = Avatars.shapes().map((id) => ({
+  id,
+  label: named(NAMES, id),
+}));
+
+/** Every solid character etavatar draws. */
+export const PRESETS: readonly AvatarShape[] = Avatars.presets().map((id) => ({
+  id,
+  label: named(PRESET_NAMES, id),
+}));
+
+/** Every colour etavatar has. */
+export const COLORS: readonly AvatarColor[] = Avatars.colors().map(
+  ({ id, hex }) => ({ id, hex, label: named(COLOR_NAMES, id) }),
 );
-
-const DEFAULT_COLOR: ColorId = "coral";
 
 /** The colours a random draw takes: all but obsidian, the ink tone. */
 export const RANDOM_COLORS: readonly AvatarColor[] = COLORS.filter(
   (color) => color.id !== "obsidian",
 );
 
-export type FaceName =
-  | "neutral"
-  | "happy"
-  | "surprised"
-  | "sad"
-  | "sleepy"
-  | "squinted"
-  | "calm"
-  | "inspecting"
-  | "confused";
+/** Whether a face is drawn flat or solid. */
+export type AvatarMode = "2d" | "3d";
 
-/** Full 17 Lifecycle states supported by etavatar */
-export type LifecycleStateId =
-  | "idle"
-  | "listening"
-  | "thinking"
-  | "streaming"
-  | "searching"
-  | "reading"
-  | "working"
-  | "coding"
-  | "running"
-  | "computing"
-  | "controlling"
-  | "waiting"
-  | "blocked"
-  | "finished"
-  | "failed"
-  | "sleeping"
-  | "waking";
-
-/** The 3D presets of the second version, and the silhouettes that take their place. */
-const V2_PRESET_TO_SHAPE: Record<string, ShapeId> = {
-  sunee: "claude",
-  strobi: "circle",
-  cloudee: "cloud",
-  cubee: "squircle",
-  citrus: "droplet",
-  nova: "capsule",
-  freddy: "bear",
-  kirby: "pebble",
-  onee: "onigiri",
-};
-
-/**
- * FNV-1a, finished with murmur3's `fmix32` so every character reaches the low bits a shape is
- * picked from: without it, the shape of a seed depends only on the low four bits of each character.
- */
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b);
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35);
-  h ^= h >>> 16;
-  return h >>> 0;
+/** What a face is made of: `preset` is a silhouette in 2D and a solid character in 3D. */
+export interface AvatarParts {
+  mode: AvatarMode;
+  preset: string;
+  color: string;
 }
 
-export function encodeAvatarSeed(shape: ShapeId, color: ColorId): string {
-  return `etavatar:v3:${shape}:${color}`;
+/** The seed of a silhouette in a colour, or of a solid character with `mode` `3d`. */
+export function encodeAvatarSeed(
+  preset: string,
+  color: string,
+  mode: AvatarMode = "2d",
+): string {
+  return Avatars.encode(mode, preset, color);
 }
 
 /**
- * The shape and colour a seed names. `etavatar:v3` and `etavatar:v1` seeds name a shape directly,
- * `etavatar:v2` seeds a 3D preset, mapped to its silhouette; any other string is hashed into a shape
- * and a colour of a random draw.
+ * The face a seed names, or the flat one any other text always draws; `shape` is the silhouette
+ * itself, or the one closest to a solid character.
  */
-export function decodeAvatarSeed(seed?: string | null): {
-  shape: ShapeId;
-  color: ColorId;
-} {
-  if (!seed) return { shape: DEFAULT_SHAPE, color: DEFAULT_COLOR };
-  const parts = seed.split(":");
-  if (parts[0] === "etavatar" && parts.length >= 4) {
-    const color = COLOR_BY_ID.has(parts[3]!)
-      ? (parts[3] as ColorId)
-      : DEFAULT_COLOR;
-    if (parts[1] === "v3" || parts[1] === "v1") {
-      const shape = SHAPE_BY_ID.has(parts[2]!)
-        ? (parts[2] as ShapeId)
-        : DEFAULT_SHAPE;
-      return { shape, color };
-    }
-    if (parts[1] === "v2") {
-      return { shape: V2_PRESET_TO_SHAPE[parts[2]!] ?? DEFAULT_SHAPE, color };
-    }
+export function decodeAvatarSeed(
+  seed?: string | null,
+): AvatarParts & { shape: string } {
+  if (!seed) {
+    const shape = SHAPES[0]!.id;
+    return { mode: "2d", preset: shape, shape, color: COLORS[0]!.id };
   }
-  const h = hashSeed(seed);
-  const shape = SHAPES[h % SHAPES.length]!.id;
-  const color =
-    RANDOM_COLORS[Math.floor(h / SHAPES.length) % RANDOM_COLORS.length]!.id;
-  return { shape, color };
+  const { mode, preset, shape, color } = Avatars.decode(seed);
+  return { mode: mode === "3d" ? "3d" : "2d", preset, shape, color };
 }
 
 export interface AvatarHostLookup {
@@ -224,7 +191,7 @@ function defaultRandomSeed(): string {
 
 /**
  * Draws a host-compatible (`^[\w-]{1,64}$`) random avatar seed whose decoded
- * `(shape, color)` pair differs from `avoidSeed`.
+ * look differs from `avoidSeed`.
  */
 export function drawDistinctAvatarSeed(
   avoidSeed?: string | null,
@@ -236,7 +203,7 @@ export function drawDistinctAvatarSeed(
     if (candidate !== avoidSeed) {
       if (!current) return candidate;
       const next = decodeAvatarSeed(candidate);
-      if (next.shape !== current.shape || next.color !== current.color) {
+      if (next.preset !== current.preset || next.color !== current.color) {
         return candidate;
       }
     }

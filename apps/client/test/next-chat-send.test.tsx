@@ -4,6 +4,7 @@ const fixture = "./fixtures/next-chat-send.tsx";
 
 test("NextChatPage keeps all prior and new messages visible across first send, streaming reply, and follow-up sends", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -45,6 +46,7 @@ test("NextChatPage keeps all prior and new messages visible across first send, s
 
 test("NextChatPage handles 10+ consecutive sends, active streaming process toggle, and conversation switches", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",
@@ -103,6 +105,7 @@ test("NextChatPage handles 10+ consecutive sends, active streaming process toggl
 
 test("NextComposer supports Markdown list continuation, attach button, and draft persistence via shared eta-editor", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1280,
     height: 800,
     locale: "en-US",

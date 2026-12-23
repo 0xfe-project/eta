@@ -11,7 +11,12 @@ for (const [width, height, open_] of [
   [390, 844, "label:Panel"],
 ] as const) {
   test(`a member row shows its context ring and percentage at ${width}px`, async () => {
-    const app = await open(fixture, { width, height, locale: "en-US" });
+    const app = await open(fixture, {
+      reducedMotion: true,
+      width,
+      height,
+      locale: "en-US",
+    });
     if (open_) await app.press(open_);
     expect(app.shows(`label:${ada}`)).toBe(true);
     expect(app.shows(`label:${bo}`)).toBe(true);
@@ -26,6 +31,7 @@ for (const [width, height, open_] of [
 
 test("root readings change independently of billed tokens and of the other member", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1440,
     height: 900,
     locale: "en-US",

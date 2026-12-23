@@ -69,6 +69,10 @@ import {
 import { ProcessDetails } from "../../../services/process-detail";
 import { groupWatchesByTurnMessageId } from "../../../shared/active-watches";
 import { chatMaxWidth } from "../../../shared/appearance-types";
+import {
+  createReplyOutcome,
+  replyFaceState,
+} from "../../../shared/avatar-state";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { reviewItemsOf } from "../../../shared/captain-review";
 import {
@@ -1350,6 +1354,10 @@ function AgentMessageRow(props: {
       host.section<ViewCore>(id, "core")?.streaming,
     );
   };
+  const outcome = createReplyOutcome(() => props.message.status);
+  const faceState = () =>
+    outcome() ??
+    (active() ? replyFaceState(props.message.status, steps()) : "idle");
   const shownSteps = () => shownProcessSteps(steps(), brief());
   const stepsShown = () =>
     brief() ? shownSteps().length > 0 : !processCollapsed();
@@ -1422,7 +1430,11 @@ function AgentMessageRow(props: {
         }}
       >
         <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
-          <WinkfoldAvatar seed={avatarSeed()} size={messageAvatarSize} />
+          <WinkfoldAvatar
+            seed={avatarSeed()}
+            size={messageAvatarSize}
+            state={faceState()}
+          />
           <NextText
             variant="small"
             weight={weight.strong}

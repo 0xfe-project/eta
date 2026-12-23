@@ -7,6 +7,7 @@ import type {
   MemberView,
   SessionCompaction,
 } from "@eta/client-contracts";
+import type { LifecycleStateId } from "../../shared/etavatar";
 import { displaySpend, isExternalRuntime } from "@eta/client-contracts";
 import { signal, untracked, View } from "nsh";
 import {
@@ -31,6 +32,7 @@ import { avatar, icon, sizes, space } from "../../components/tokens";
 import { formatLocale, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { memberFaceState } from "../../shared/avatar-state";
 import { Badge } from "../../ui";
 import {
   activeReply,
@@ -241,6 +243,7 @@ export function ConversationMembers(props: {
                   agentId={entry().agentId}
                   session={entry().sessionId}
                   compacting={compacting()}
+                  state={memberFaceState(entry().status, compacting())}
                 />
                 <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                   <View style={{ ...row, gap: space[4], minWidth: 0 }}>
@@ -452,6 +455,7 @@ function MemberFace(props: {
   agentId: string;
   session: string | null;
   compacting: boolean;
+  state: LifecycleStateId;
 }) {
   const usage = useContextUsage(() => props.session ?? undefined);
   return (
@@ -467,12 +471,12 @@ function MemberFace(props: {
             flexShrink: 0,
           }}
         >
-          <AgentFace id={props.agentId} size={avatar.md} />
+          <AgentFace id={props.agentId} size={avatar.md} state={props.state} />
         </View>
       }
     >
       <ContextRing usage={usage} size={avatar.xl} compacting={props.compacting}>
-        <AgentFace id={props.agentId} size={avatar.md} />
+        <AgentFace id={props.agentId} size={avatar.md} state={props.state} />
       </ContextRing>
     </If>
   );

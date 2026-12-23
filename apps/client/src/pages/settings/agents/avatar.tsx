@@ -22,7 +22,9 @@ import {
 import { localizedText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { createAvatarLook } from "../../../shared/avatar-look";
 import { drawDistinctAvatarSeed } from "../../../shared/etavatar";
+import { AvatarLookPicker } from "./avatar-look-picker";
 import { EditorRow } from "./editor-row";
 
 /** The avatar row's picker beside its label. */
@@ -153,12 +155,16 @@ export function createAvatarDraw(agentId: string) {
     });
   }
 
+  const look = createAvatarLook(worn, (seed) => wear(seed, "settle"));
+
   return {
     agentId,
+    /** The face put together by hand. */
+    look,
     /** The face worn: the one being saved, else the host's. */
     worn,
-    /** The face the large avatar shows: a passing one while a draw rolls. */
-    shown: () => passing() ?? worn(),
+    /** The face the large avatar shows: a passing one while a draw rolls, or the one being made. */
+    shown: () => passing() ?? (look.changed() ? look.seed() : worn()),
     seeds,
     failure,
     scale,
@@ -184,90 +190,103 @@ export function AvatarRow(props: {
   const draw = props.draw;
   const drawLabel = localizedText("Draw another face", "重新抽一张");
   return (
-    <EditorRow
-      label={localizedText("Avatar", "头像")}
-      stack={props.stacked}
-      phone={props.phone}
-      width={avatarFieldWidth}
-      hint={
-        <If when={draw.failure()}>
-          <Label variant="small" tone="red">
-            {localizedText(
-              `The face was not saved: ${draw.failure()}`,
-              `头像未保存：${draw.failure()}`,
-            )}
-          </Label>
-        </If>
-      }
-    >
-      <View style={{ ...row, gap: space[8] }}>
-        <View
-          testID={`avatar:${draw.shown()}`}
-          style={{
-            scale: draw.scale,
-            rotate: draw.turn,
-            opacity: draw.opacity,
-            flexShrink: 0,
-          }}
-        >
-          <AgentFace
-            id={draw.agentId}
-            seed={draw.shown()}
-            size={props.phone ? avatar.xl : avatar.lg}
-            frozen={false}
-            compact={false}
+    <>
+      <EditorRow
+        label={localizedText("Avatar", "头像")}
+        stack={props.stacked}
+        phone={props.phone}
+        width={avatarFieldWidth}
+        hint={
+          <If when={draw.failure()}>
+            <Label variant="small" tone="red">
+              {localizedText(
+                `The face was not saved: ${draw.failure()}`,
+                `头像未保存：${draw.failure()}`,
+              )}
+            </Label>
+          </If>
+        }
+      >
+        <View style={{ ...row, gap: space[8] }}>
+          <View
+            testID={`avatar:${draw.shown()}`}
+            style={{
+              scale: draw.scale,
+              rotate: draw.turn,
+              opacity: draw.opacity,
+              flexShrink: 0,
+            }}
+          >
+            <AgentFace
+              id={draw.agentId}
+              seed={draw.shown()}
+              size={props.phone ? avatar.xl : avatar.lg}
+              frozen={false}
+              compact={false}
+            />
+          </View>
+          <Button
+            label={drawLabel}
+            icon="dice"
+            iconOnly
+            iconSize={icon.md}
+            tone="ghost"
+            size={props.phone ? control.lg : control.sm}
+            onPress={draw.roll}
           />
+          <View
+            accessibilityLabel={localizedText("Recent faces", "最近的头像")}
+            style={{
+              ...row,
+              flex: 1,
+              minWidth: 0,
+              flexWrap: "wrap",
+              gap: space[4],
+            }}
+          >
+            <Each of={draw.seeds()} key={(face) => face}>
+              {(face, index) => (
+                <View
+                  role="button"
+                  testID={`recent:${index()}:${face()}`}
+                  accessibilityLabel={
+                    face() === draw.worn()
+                      ? localizedText("Current face", "当前头像")
+                      : localizedText("Wear this face again", "换回这张头像")
+                  }
+                  accessibilityState={{ selected: face() === draw.worn() }}
+                  onPress={() => draw.wear(face(), "fade")}
+                  hoverStyle={{ opacity: 1 }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    width: space[24],
+                    height: space[24],
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderWidth: 1,
+                    borderColor:
+                      face() === draw.worn() ? c().ink : "transparent",
+                    opacity: face() === draw.worn() ? 1 : opacity.muted,
+                    cursor: "pointer",
+                  }}
+                >
+                  <AgentFace id={draw.agentId} seed={face()} size={avatar.sm} />
+                </View>
+              )}
+            </Each>
+          </View>
         </View>
-        <Button
-          label={drawLabel}
-          icon="dice"
-          iconOnly
-          iconSize={icon.md}
-          tone="ghost"
-          size={props.phone ? control.lg : control.sm}
-          onPress={draw.roll}
-        />
-        <View
-          accessibilityLabel={localizedText("Recent faces", "最近的头像")}
-          style={{
-            ...row,
-            flex: 1,
-            minWidth: 0,
-            flexWrap: "wrap",
-            gap: space[4],
-          }}
-        >
-          <Each of={draw.seeds()} key={(face) => face}>
-            {(face, index) => (
-              <View
-                role="button"
-                testID={`recent:${index()}:${face()}`}
-                accessibilityLabel={
-                  face() === draw.worn()
-                    ? localizedText("Current face", "当前头像")
-                    : localizedText("Wear this face again", "换回这张头像")
-                }
-                accessibilityState={{ selected: face() === draw.worn() }}
-                onPress={() => draw.wear(face(), "fade")}
-                hoverStyle={{ opacity: 1 }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  width: space[24],
-                  height: space[24],
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderWidth: 1,
-                  borderColor: face() === draw.worn() ? c().ink : "transparent",
-                  opacity: face() === draw.worn() ? 1 : opacity.muted,
-                  cursor: "pointer",
-                }}
-              >
-                <AgentFace id={draw.agentId} seed={face()} size={avatar.sm} />
-              </View>
-            )}
-          </Each>
-        </View>
+      </EditorRow>
+      <View
+        style={{
+          paddingHorizontal: props.stacked && !props.phone ? 0 : space[16],
+          paddingVertical: props.stacked && !props.phone ? 0 : space[8],
+          borderBottomWidth: props.stacked && !props.phone ? 0 : 1,
+          borderColor: c().border,
+        }}
+      >
+        <AvatarLookPicker look={draw.look} phone={props.phone} />
       </View>
-    </EditorRow>
+    </>
   );
 }

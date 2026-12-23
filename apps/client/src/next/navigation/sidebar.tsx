@@ -39,6 +39,7 @@ import { WindowBar } from "../../desktop/window";
 import { uiText, useText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { memberFaceState } from "../../shared/avatar-state";
 import { registerBackHandler } from "../../shared/back-handler";
 import { resolveAgentAvatarSeed } from "../../shared/etavatar";
 import { inboxItemsFromHost } from "../../shared/inbox-items";
@@ -597,10 +598,11 @@ function GroupChatRow(props: {
   const hovered = signal(false);
   const el = () => nextElevation(c());
   const preview = () => props.group.preview.trim();
-  const seeds = () =>
-    props.group.participants
-      .slice(0, 3)
-      .map((p) => resolveAgentAvatarSeed(host, p.agentId));
+  const faces = () =>
+    props.group.participants.slice(0, 3).map((p) => ({
+      seed: resolveAgentAvatarSeed(host, p.agentId),
+      state: memberFaceState(p.status),
+    }));
   const time = () =>
     relativeTime(
       Math.max(props.group.lastMessageAt ?? 0, props.group.updatedAt),
@@ -640,9 +642,9 @@ function GroupChatRow(props: {
         >
           {props.group.name}
         </NextText>
-        <If when={seeds().length > 0}>
+        <If when={faces().length > 0}>
           <WinkfoldAvatarStack
-            seeds={seeds()}
+            faces={faces()}
             active={props.active}
             hovered={hovered()}
           />
@@ -685,6 +687,8 @@ function CollapsedGroupRow(props: {
     const first = props.group.participants[0];
     return first ? resolveAgentAvatarSeed(host, first.agentId) : props.group.id;
   };
+  const leadState = () =>
+    memberFaceState(props.group.participants[0]?.status ?? "idle");
   const working = () =>
     props.group.participants.some((p) => p.status !== "idle");
   const tooltipLabel = () =>
@@ -718,7 +722,12 @@ function CollapsedGroupRow(props: {
         cursor: "pointer",
       }}
     >
-      <WinkfoldAvatar seed={leadSeed()} size={avatar.md} shape="circle" />
+      <WinkfoldAvatar
+        seed={leadSeed()}
+        size={avatar.md}
+        shape="circle"
+        state={leadState()}
+      />
       <If when={props.group.unread > 0 || working()}>
         <View
           style={{

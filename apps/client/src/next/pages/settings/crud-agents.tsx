@@ -32,7 +32,8 @@ import {
   runtimeListFor,
   runtimeReasonOf,
 } from "../../../shared/agent-runtimes";
-import { drawDistinctAvatarSeed } from "../../../shared/etavatar";
+import { createAvatarLook } from "../../../shared/avatar-look";
+import { avatarName, drawDistinctAvatarSeed } from "../../../shared/etavatar";
 import {
   acpMachines,
   buildAgentPatch,
@@ -55,6 +56,7 @@ import {
   WinkfoldAvatar,
 } from "../../ui";
 import { NextAgentPluginSetup } from "./agent-plugin-setup";
+import { AvatarLookPicker } from "./avatar-look-picker";
 import {
   SetButton,
   SetFormField,
@@ -324,7 +326,15 @@ export function AgentsSection(props: {
     }
   }
 
+  const look = createAvatarLook(
+    wornAvatarSeed,
+    (seed) => void wearAvatarSeed(seed),
+  );
+  const shownAvatarSeed = () =>
+    look.changed() ? look.seed() : wornAvatarSeed();
+
   function drawNewAvatar() {
+    look.reset();
     void wearAvatarSeed(drawDistinctAvatarSeed(wornAvatarSeed()));
   }
 
@@ -911,8 +921,8 @@ export function AgentsSection(props: {
                     style={{ ...row, gap: space[12], alignItems: "center" }}
                   >
                     <WinkfoldAvatar
-                      testID={`next-agent-avatar-preview:${wornAvatarSeed()}`}
-                      seed={wornAvatarSeed()}
+                      testID={`next-agent-avatar-preview:${shownAvatarSeed()}`}
+                      seed={shownAvatarSeed()}
                       size={avatar.xl}
                       frozen={false}
                       compact={false}
@@ -932,7 +942,7 @@ export function AgentsSection(props: {
                           return (
                             <View
                               role="button"
-                              accessibilityLabel={seed()}
+                              accessibilityLabel={avatarName(seed())}
                               accessibilityState={{ selected: active() }}
                               onPress={() => void wearAvatarSeed(seed())}
                               focusVisibleStyle={focusRing(c())}
@@ -956,10 +966,9 @@ export function AgentsSection(props: {
                               />
                               <NextText
                                 variant="caption"
-                                mono
                                 weight={weight.medium}
                               >
-                                {seed().slice(0, 8)}
+                                {avatarName(seed())}
                               </NextText>
                             </View>
                           );
@@ -967,6 +976,7 @@ export function AgentsSection(props: {
                       </Each>
                     </View>
                   </View>
+                  <AvatarLookPicker look={look} disabled={busy()} />
                 </SetFormField>
               </If>
             </If>

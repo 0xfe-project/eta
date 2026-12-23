@@ -10,6 +10,7 @@ import {
 
 const fixture = "./fixtures/next-drag-customization.tsx";
 const desktopOptions = {
+  reducedMotion: true,
   width: 1440,
   height: 900,
   locale: "en-US",
@@ -162,7 +163,10 @@ test("Sidebar utility nav supports drag into collapsed/expanded More, drag out t
   const saved = app.storage();
   app.dispose();
 
-  const reopened = await open(fixture, { ...desktopOptions, storage: saved });
+  const reopened = await open(fixture, {
+    ...desktopOptions,
+    storage: saved,
+  });
   await reopened.waitFor("id:next-nav-pending");
   await reopened.waitFor("id:next-nav-more");
   // Start page was chat, so More starts collapsed; pending is pinned, tasks & plugins are inside More
@@ -326,7 +330,10 @@ test("Chat right-sidebar tabs drag horizontally with ghost/indicator, coexist wi
   const saved = app.storage();
   app.dispose();
 
-  const reopened = await open(fixture, { ...desktopOptions, storage: saved });
+  const reopened = await open(fixture, {
+    ...desktopOptions,
+    storage: saved,
+  });
   await reopened.waitFor("id:next-tab-terminal");
   expect(
     sortedTabsByX(reopened, [
@@ -365,6 +372,7 @@ test("Chat right-sidebar tabs drag horizontally with ghost/indicator, coexist wi
 
 test("Web platform supports tab drag persistence and Chinese context menus for sidebar and tabs", async () => {
   const webOptions = {
+    reducedMotion: true,
     width: 1440,
     height: 900,
     locale: "zh-CN",
@@ -404,7 +412,10 @@ test("Web platform supports tab drag persistence and Chinese context menus for s
   const saved = app.storage();
   app.dispose();
 
-  const reopened = await open(fixture, { ...webOptions, storage: saved });
+  const reopened = await open(fixture, {
+    ...webOptions,
+    storage: saved,
+  });
   await reopened.waitFor("id:next-file-node-apps");
   expect(
     sortedTabsByX(reopened, [

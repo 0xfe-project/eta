@@ -4,6 +4,7 @@ const fixture = "./fixtures/next-insert-message.tsx";
 
 test("NextMessageStream renders Insert buttons on active anchors, hides on idle, folds additions, and sends steer with idempotent clientId", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1024,
     height: 800,
     locale: "en-US",
@@ -61,6 +62,7 @@ test("NextMessageStream renders Insert buttons on active anchors, hides on idle,
 
 test("NextInsertPopover folds long pastes into chips, sends blocks, and renders folded chip in NextInsertedAdditions", async () => {
   const app = await open(fixture, {
+    reducedMotion: true,
     width: 1024,
     height: 800,
     locale: "en-US",
