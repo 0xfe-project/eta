@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyClipboard,
+  DOC_NODES,
+  docText,
   docToDraft,
   draftToDoc,
   isBlankDoc,
@@ -190,5 +192,21 @@ describe("document and draft", () => {
       true,
     );
     expect(isBlankDoc(doc)).toBe(false);
+    const quoted = {
+      type: DOC_NODES.doc,
+      content: [
+        {
+          type: DOC_NODES.paragraph,
+          content: [
+            {
+              type: DOC_NODES.quote,
+              attrs: { text: "Line one\n\nLine two" },
+            },
+          ],
+        },
+      ],
+    };
+    expect(isBlankDoc(quoted)).toBe(false);
+    expect(docText(quoted)).toBe("Line one\n\nLine two");
   });
 });

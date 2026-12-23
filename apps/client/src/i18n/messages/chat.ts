@@ -195,6 +195,8 @@ export const chatMessages = {
   inserted: ["Inserted · {{clock}}", "插入 · {{clock}}"],
   insertMessage: ["Insert message", "插入消息"],
   quoteSelection: ["Quote", "引用"],
+  showQuote: ["Show quote", "查看引用"],
+  removeQuote: ["Remove quote", "移除引用"],
   invite: ["Invite {{length}}", "邀请 {{length}} 位"],
   invite2: ["Invite", "邀请"],
   inviteAgents: ["Invite agents", "邀请智能体"],

@@ -34,6 +34,8 @@ export const DOC_NODES = {
   paste: "pasteBlock",
   file: "attachment",
   mention: "mention",
+  /** An inline quote chip in the composer. Written as `>` lines, not kept as a node. */
+  quote: "quoteChip",
 } as const;
 
 /**
@@ -183,6 +185,11 @@ function inlineParts(node: DocNode, parts: DraftPart[], mentions: string[]) {
       parts.push({ type: "text", text: `@${String(node.attrs?.label ?? id)}` });
       return;
     }
+    case DOC_NODES.quote:
+      // The words, so a quote-only draft is not blank and counts toward the limit.
+      // The `>` lines are written by the editor when the message goes (`expandQuotes`).
+      parts.push({ type: "text", text: String(node.attrs?.text ?? "") });
+      return;
     default:
       for (const child of node.content ?? [])
         inlineParts(child, parts, mentions);
