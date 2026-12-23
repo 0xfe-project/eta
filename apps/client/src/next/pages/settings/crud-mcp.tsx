@@ -56,7 +56,6 @@ import {
 const modalWidth = 540;
 const oauthModalWidth = 480;
 const confirmModalWidth = 420;
-const commandInputWidth = 140;
 const COPY_FEEDBACK_MS = 1600;
 
 const mcpProblemMessages: Record<string, Parameters<typeof uiText>[0]> = {
@@ -959,20 +958,28 @@ export function McpServersSection() {
                     mono
                     invalid={Boolean(fieldError("command"))}
                     onChange={(v) => change("command", v)}
-                    style={{ width: commandInputWidth }}
-                  />
-                  <SetInput
-                    testID="next-mcp-args-input"
-                    label="Args"
-                    value={draft().args}
-                    placeholder="-y @modelcontextprotocol/server-github"
-                    mono
-                    onChange={(v) => change("args", v)}
                     style={{ flex: 1, minWidth: 0 }}
                   />
                 </View>
               </If>
             </SetFormField>
+
+            <If when={draft().transport === "command"}>
+              <SetFormField
+                label={uiText("acpArgs")}
+                hint={uiText("acpArgsHint")}
+              >
+                <SetInput
+                  testID="next-mcp-args-input"
+                  label={uiText("acpArgs")}
+                  value={draft().args}
+                  placeholder={"-y\n@modelcontextprotocol/server-github"}
+                  mono
+                  multiline
+                  onChange={(v) => change("args", v)}
+                />
+              </SetFormField>
+            </If>
 
             <If when={fieldError("command") || fieldError("url")}>
               <SetStatusBanner

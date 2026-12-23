@@ -524,13 +524,18 @@ export function ExternalAgentsSection() {
                   onChange={(v) => change("command", v)}
                 />
               </SetFormField>
-              <SetFormField label={uiText("acpArgs")} style={{ flex: 1 }}>
+              <SetFormField
+                label={uiText("acpArgs")}
+                hint={uiText("acpArgsHint")}
+                style={{ flex: 1 }}
+              >
                 <SetInput
                   testID="next-acp-args-input"
                   label={uiText("acpArgs")}
                   value={draft().args}
-                  placeholder="--acp"
+                  placeholder={"-y\n@example/agent\n--acp"}
                   mono
+                  multiline
                   onChange={(v) => change("args", v)}
                 />
               </SetFormField>
