@@ -124,6 +124,7 @@ export function SetSection(props: {
       <View
         style={{
           ...row,
+          flexWrap: "wrap",
           justifyContent: "space-between",
           paddingHorizontal: space[2],
           gap: space[8],
@@ -242,9 +243,11 @@ export function SetRow(props: {
                   <NextText
                     variant="body"
                     weight={weight.medium}
-                    lines={props.titleBadge ? undefined : 1}
+                    lines={props.titleBadge ? undefined : 2}
                     style={
-                      props.titleBadge ? { paddingRight: space[4] } : undefined
+                      props.titleBadge
+                        ? { paddingRight: space[4] }
+                        : { flexShrink: 1, minWidth: 0 }
                     }
                   >
                     {title()}

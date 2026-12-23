@@ -229,3 +229,24 @@ test("an MCP file that could not be read is not shown as one without servers", a
   await app.waitFor("text:MCP servers didn't load");
   expect(app.shows("text:No MCP servers configured in this scope")).toBe(false);
 });
+
+test("memory and MCP keep their controls on a narrow phone", async () => {
+  const width = 360;
+  const app = await open(fixture, { width, height: 844, locale: "en-US" });
+  const right = (query: string) => {
+    const box = app.layout(query)!;
+    return box.x + box.width;
+  };
+  await app.press("id:next-settings-nav-memory");
+  await app.waitFor("id:next-memory-consolidate-btn");
+  expect(right("id:next-memory-consolidate-btn")).toBeLessThanOrEqual(width);
+  expect(right("text:Auto-consolidate overflowing memory")).toBeLessThanOrEqual(
+    app.layout("id:next-memory-auto-consolidate-toggle")!.x,
+  );
+  // The tabs end before the row does, so none of them is cut short.
+  expect(right("id:next-memory-tabs")).toBeLessThan(width - 32);
+  await app.press("label:Back");
+  await app.press("id:next-settings-nav-mcp");
+  await app.waitFor("id:next-mcp-scope-select");
+  expect(right("id:next-mcp-scope-select")).toBeLessThanOrEqual(width);
+});

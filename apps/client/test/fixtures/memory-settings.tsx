@@ -4,7 +4,7 @@ import type {
   MemoryGovernanceSettings,
   MemoryInspectResult,
 } from "@eta/client-contracts";
-import { mount, signal, Storage, View } from "nsh";
+import { mount, signal, Storage, View, windowSize } from "nsh";
 import { MemorySettings } from "../../src/pages/settings/memory";
 import { createHost, Host } from "../../src/services/host";
 
@@ -208,7 +208,7 @@ function Fixture() {
   return (
     <Host.Provider value={stub}>
       <View style={{ flex: 1 }}>
-        <MemorySettings />
+        <MemorySettings phone={windowSize().width < 600} />
       </View>
     </Host.Provider>
   );
