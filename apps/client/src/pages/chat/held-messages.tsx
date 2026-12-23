@@ -1,8 +1,5 @@
-import type {
-  AttachmentView,
-  ConversationResults,
-  MessageView,
-} from "@eta/client-contracts";
+import type { AttachmentView, MessageView } from "@eta/client-contracts";
+import type { RecallKind } from "../../shared/held-recall";
 import type { Outgoing } from "./composer-draft";
 import type { Delivery } from "./outbox";
 import { fileSize } from "@eta/client-contracts/composer-draft";
@@ -13,7 +10,7 @@ import { StatusDot } from "../../components/status-dot";
 import { opacity, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { problemText } from "../../services/problem-text";
+import { useRecall } from "../../shared/held-recall";
 import { DeliveryLine } from "./composer-delivery";
 import { attachmentsOf, formatWaitingNames, heldWokeIds } from "./outbox";
 
@@ -22,8 +19,6 @@ const MAX_NAMES = 3;
 
 /** How wide the tooltip naming who a held message waits for runs before it wraps. */
 const tooltipWidth = 520;
-
-type Busy = "pull" | "drop";
 
 /** The agents a held message waits for (`data.woke`), as one phrase. */
 function waitingNames(
@@ -36,8 +31,6 @@ function waitingNames(
     separator: uiText("queueSeparator"),
   });
 }
-
-const reason = (error: unknown) => problemText(error);
 
 /** The cards' spoken names, which say what the message carries. */
 type Spoken =
@@ -129,46 +122,13 @@ export function HeldMessages(props: {
 }) {
   const host = useHost();
   const c = colors();
-  const busy = signal<{ id: string; kind: Busy } | undefined>(undefined);
-  // What the host said when an action did not do what was asked; it goes by itself.
-  const notice = signal("");
-  effect(() => {
-    if (!notice()) return;
-    const timer = setTimeout(() => notice.set(""), 6000);
-    return () => clearTimeout(timer);
-  });
   const nameOf = (agentId: string) => host.agent(agentId)?.name ?? agentId;
-  // A second press before the first answer would only be told the first one took it.
-  const inFlight = new Set<string>();
-
-  async function take(message: MessageView, kind: "pull" | "drop") {
-    if (inFlight.has(message.id)) return;
-    inFlight.add(message.id);
-    busy.set({ id: message.id, kind });
-    notice.set("");
-    try {
-      const answer = await host.call<ConversationResults["recall"]>(
-        "conversations",
-        "recall",
-        { conversationId: props.conversationId, messageId: message.id },
-      );
-      if (!answer.recalled)
-        notice.set(
-          uiText("queueTaken", { names: waitingNames(message, nameOf) }),
-        );
-      else if (kind === "pull") props.onPullBack(message);
-    } catch (error) {
-      notice.set(
-        uiText(kind === "pull" ? "queuePullFailed" : "queueDropFailed", {
-          reason: reason(error),
-        }),
-      );
-    } finally {
-      inFlight.delete(message.id);
-      busy.set(undefined);
-      props.onSettled();
-    }
-  }
+  const { busy, notice, take } = useRecall({
+    conversationId: () => props.conversationId,
+    waitingNames: (message) => waitingNames(message, nameOf),
+    onPullBack: (message) => props.onPullBack(message),
+    onSettled: () => props.onSettled(),
+  });
 
   return (
     <If when={props.messages.length || props.sending.length || notice()}>
@@ -192,15 +152,15 @@ export function HeldMessages(props: {
             const mine = () =>
               busy()?.id === id
                 ? busy()!.kind
-                : (undefined as Busy | undefined);
+                : (undefined as RecallKind | undefined);
             const names = () => waitingNames(message(), nameOf);
             const files = () => attachmentsOf(message());
             effect(() => {
               if (!focused()) return;
               return keymap.bind(
                 {
-                  e: () => void take(message(), "pull"),
-                  delete: () => void take(message(), "drop"),
+                  e: () => take(message(), "pull"),
+                  delete: () => take(message(), "drop"),
                 },
                 { when: "always" },
               );
@@ -314,13 +274,13 @@ export function HeldMessages(props: {
                   {action(
                     uiText("queuePullBack"),
                     spoken("queuePullBackLabel", message().text, files()),
-                    () => void take(message(), "pull"),
+                    () => take(message(), "pull"),
                   )}
                   <View style={{ flex: 1 }} />
                   {action(
                     uiText("queueDrop"),
                     spoken("queueDropLabel", message().text, files()),
-                    () => void take(message(), "drop"),
+                    () => take(message(), "drop"),
                   )}
                 </View>
               </View>

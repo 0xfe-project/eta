@@ -28,6 +28,8 @@ import {
   View,
   windowSize,
 } from "nsh";
+import { conversationsApi } from "../../../api/domains/conversations";
+import { useSubmit } from "../../../api/use-submit";
 import {
   desktopPanelOpen,
   setDesktopPanelOpen,
@@ -145,6 +147,10 @@ export function NextChatPage(props: {
   const c = colors();
   const text = useText();
   const el = () => nextElevation(c());
+  const unarchive = useSubmit(conversationsApi.mutations.unarchive, {
+    errorPolicy: "banner",
+    lock: "open",
+  });
   const narrowRightDrawerOpen = signal(false);
   const rightSheetDetent = signal<SheetDetent>("medium");
   const dockedTaskLeaving = signal(false);
@@ -1090,17 +1096,9 @@ export function NextChatPage(props: {
               }
               onResolveBlock={() => {
                 if (info()?.archived ?? conversation()?.archived) {
-                  void host.action(() =>
-                    host.optimistic(
-                      props.conversationId,
-                      { archived: false },
-                      () =>
-                        host.call("conversations", "update", {
-                          conversationId: props.conversationId,
-                          archived: false,
-                        }),
-                    ),
-                  );
+                  void unarchive.run({
+                    conversationId: props.conversationId,
+                  });
                 } else {
                   inviteOpen.set(true);
                 }
