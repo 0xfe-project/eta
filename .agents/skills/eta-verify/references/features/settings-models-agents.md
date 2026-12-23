@@ -23,6 +23,7 @@ bun run --cwd apps/client test test/next-agent-avatar.test.tsx
 bun run --cwd apps/client test test/agent-avatar.test.tsx
 ```
 
+- Run `bun run --cwd apps/eta test test/providers.test.ts` and `bun run --cwd packages/eta-server test test/providers-wire-characterization.test.ts`. A local Chat Completions endpoint returns a synthetic `extra_content.google.thought_signature` on a tool call. Verify the same call carries it after execution and after reopening the host (`sessions/<id>/journal.jsonl`), not on unsigned calls or after switching provider, model or endpoint. Use fixtures, not real signatures, in logs and reports.
 - Add/edit/remove a model provider, confirm `$HOME/.eta/config.json` writes (and stale revision rejection), then restart host to verify reload read-back.
 - Create/edit/delete an agent, verify `agent` in `eta.sqlite` across reload, test invalid field validation, and add/test/remove an external ACP agent.
 - Jump from New Agent to Plugins Market and confirm returning preserves the unsaved draft.

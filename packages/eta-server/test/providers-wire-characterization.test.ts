@@ -210,3 +210,137 @@ describe("xsai-adapter boundary mapping", () => {
     expect(aborted.message.stopReason).toBe("aborted");
   });
 });
+
+describe("chat completions tool thought signatures", () => {
+  const { stream, streamSimple } = xsaiProviderStreams();
+  const user = { role: "user", content: "hi", timestamp: 0 } as const;
+  const extra = (signature: unknown) => ({
+    google: { thought_signature: signature },
+  });
+  const chunk = (delta: unknown, finish_reason: string | null = null) => ({
+    choices: [{ index: 0, delta, finish_reason }],
+  });
+  const call = (index: number, id: string, args = "{}") => ({
+    index,
+    id,
+    type: "function",
+    function: { name: "search", arguments: args },
+  });
+  const reply = (chunks: unknown[]) =>
+    (async () => sseResponse(chunks)) as unknown as typeof fetch;
+
+  function receive(model: typeof MODEL, id: string, signature?: unknown) {
+    const tool = call(0, id);
+    const signed =
+      signature === undefined
+        ? tool
+        : { ...tool, extra_content: extra(signature) };
+    const fetch = reply([chunk({ tool_calls: [signed] }, "tool_calls")]);
+    return collect(streamSimple(model, { messages: [user] }, { fetch }));
+  }
+
+  async function replay(messages: Context["messages"], model = MODEL) {
+    let body: { messages: { tool_calls?: unknown[] }[] } | undefined;
+    const capture = (async (input: unknown, init?: RequestInit) => {
+      body =
+        input instanceof Request
+          ? await input.json()
+          : JSON.parse(String(init?.body));
+      return sseResponse([chunk({ content: "ok" }, "stop")]);
+    }) as typeof fetch;
+    const { message } = await collect(
+      streamSimple(model, { messages }, { fetch: capture }),
+    );
+    expect(message.stopReason).toBe("stop");
+    return body!.messages.flatMap((m) => m.tool_calls ?? []);
+  }
+
+  it("keeps signatures on the original parallel call across interleaved deltas", async () => {
+    // xsai content indexes include text and reasoning, unlike Chat tool indexes.
+    const { events, message } = await collect(
+      stream(
+        MODEL,
+        { messages: [user] },
+        {
+          fetch: reply([
+            chunk({ reasoning_content: "thinking", content: "looking up" }),
+            chunk({ tool_calls: [call(1, "b"), call(0, "a", "{")] }),
+            chunk({ tool_calls: [{ index: 0, function: { arguments: "}" } }] }),
+            chunk(
+              {
+                tool_calls: [{ index: 0, extra_content: extra("opaque+/==") }],
+              },
+              "tool_calls",
+            ),
+          ]),
+        },
+      ),
+    );
+    const calls = events
+      .filter((e) => e.type === "toolcall_end")
+      .map((e) => e.toolCall);
+    expect(calls[0]).not.toHaveProperty("thoughtSignature");
+    expect(calls[1]).toMatchObject({
+      id: "a",
+      arguments: {},
+      thoughtSignature: "opaque+/==",
+    });
+    const wire = await replay([user, message]);
+    expect(wire[0]).not.toHaveProperty("extra_content");
+    expect(wire[1]).toMatchObject({
+      id: "a",
+      extra_content: extra("opaque+/=="),
+    });
+  });
+
+  it("scopes repeated IDs to their own assistant message and never invents a signature", async () => {
+    const model = { ...MODEL, id: "gemini-test" };
+    const history: Context["messages"] = [user];
+    for (const signature of ["first", undefined, "second", "", 42]) {
+      const { message } = await receive(model, "same", signature);
+      history.push(message, {
+        role: "toolResult",
+        toolCallId: "same",
+        toolName: "search",
+        content: [{ type: "text", text: "ok" }],
+        isError: false,
+        timestamp: 1,
+      });
+    }
+    const wire = await replay(history, model);
+    expect(wire).toHaveLength(5);
+    expect(wire[0]).toHaveProperty("extra_content", extra("first"));
+    expect(wire[2]).toHaveProperty("extra_content", extra("second"));
+    for (const i of [1, 3, 4])
+      expect(wire[i]).not.toHaveProperty("extra_content");
+  });
+
+  it("leaves an unsigned Gemini relay request unchanged", async () => {
+    const model = { ...MODEL, id: "google/gemini-relay" };
+    const { message } = await receive(model, "c");
+    expect(message.content).toEqual([
+      { type: "toolCall", id: "c", name: "search", arguments: {} },
+    ]);
+    expect(await replay([user, message], model)).toEqual([
+      {
+        id: "c",
+        type: "function",
+        function: { name: "search", arguments: "{}" },
+      },
+    ]);
+  });
+
+  it("does not replay a signature to a different provider, model, or endpoint", async () => {
+    const { message } = await receive(MODEL, "x", "private");
+    expect(message.content[0]).toHaveProperty("thoughtSignature", "private");
+    for (const change of [
+      { provider: "other" },
+      { id: "other" },
+      { baseUrl: "http://127.0.0.1:2/v1" },
+    ]) {
+      const [wire] = await replay([user, message], { ...MODEL, ...change });
+      expect(wire).toHaveProperty("id", "x");
+      expect(wire).not.toHaveProperty("extra_content");
+    }
+  });
+});
