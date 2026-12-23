@@ -1,6 +1,7 @@
-# A `v*` tag becomes a GitHub Release of the host: for each platform the host as one file, the
-# daemon for each platform it runs on (eta-daemon-<platform>.gz), with eta-host.json and SHA256SUMS. The desktop app is released apart, from `desktop-v*` tags
-# (release-desktop.yml). How to cut either is in docs/release.md.
+# A `v*` tag becomes a GitHub Release of the host: for each platform the host as one file and the
+# terminal app (eta-<platform>.gz), the daemon for each platform it runs on
+# (eta-daemon-<platform>.gz), with eta-host.json and SHA256SUMS. The desktop app is released apart,
+# from `desktop-v*` tags (release-desktop.yml). How to cut either is in docs/release.md.
 name: Release
 
 on:
@@ -141,6 +142,7 @@ jobs:
     env:
       HOST: eta-host${{ matrix.exe }}
       ASSET: eta-host-${{ matrix.platform }}${{ matrix.exe }}
+      TUI: eta-${{ matrix.platform }}${{ matrix.exe }}
       ETA_DAEMON_VERSION: ${{ needs.prepare.outputs.version }}
       # The repository a build upgrades from: this one, so a fork's builds follow the fork.
       ETA_HOST_UPSTREAM: ${{ github.api_url }}/repos/${{ github.repository }}
@@ -183,6 +185,7 @@ jobs:
       - run: bun apps/eta/scripts/build-host.ts
         env:
           ETA_DAEMON_DIST: ${{ runner.temp }}/daemons
+      - run: bun run --cwd apps/tui build:binaries ${{ matrix.platform }}
 
       - name: Run the file on its own
         run: |
@@ -228,6 +231,17 @@ jobs:
           fi
           cat eta-host.json
 
+      - name: Run the terminal app
+        run: |
+          cp "apps/tui/out/$TUI.gz" "$RUNNER_TEMP/try/$TUI.gz"
+          gzip -dc "$RUNNER_TEMP/try/$TUI.gz" > "$RUNNER_TEMP/try/$TUI"
+          chmod +x "$RUNNER_TEMP/try/$TUI"
+          actual=$("$RUNNER_TEMP/try/$TUI" --version)
+          if [[ $actual != "eta $ETA_DAEMON_VERSION" ]]; then
+            echo "::error::$TUI --version says '$actual', not 'eta $ETA_DAEMON_VERSION'."
+            exit 1
+          fi
+
       - name: The build left the checkout as it was
         run: |
           changed=$(git status --porcelain)
@@ -242,7 +256,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP/try"
-          files=("$ASSET")
+          files=("$ASSET" "$TUI.gz")
           if [[ -f eta-host.json ]]; then files+=(eta-host.json); fi
           gh release upload "$TAG" "${files[@]}" --clobber
 
@@ -290,10 +304,10 @@ jobs:
       # the ones the hosts were built to name: a host hands a machine the hash from this manifest.
       - name: Add SHA256SUMS
         run: |
-          gh release download "$TAG" --pattern 'eta-host*' --pattern 'eta-daemon*' --dir assets
+          gh release download "$TAG" --pattern 'eta-*' --dir assets
           cd assets
           jq -r '.builds[] | "\(.asset.sha256)  \(.asset.file)"' ../manifest/manifest.json | sha256sum -c -
-          sha256sum eta-host* eta-daemon* | tee SHA256SUMS
+          sha256sum eta-* | tee SHA256SUMS
           gh release upload "$TAG" SHA256SUMS --clobber
 
       - run: gh release edit "$TAG" --draft=false

@@ -72,6 +72,22 @@
 
 习惯浏览器或终端？所有 `eta-host` 均自带完整的 **Web UI**（默认端口 `:8787`），独立的终端 **TUI**（`eta`）也让你在命令行中顺滑操控。桌面端（`.dmg`、`.zip`、`.tar.gz`）与 Android 客户端还可在 **Settings → Update** 直接接收带签名的 **应用内 / OTA 热更新**。
 
+### 终端应用与宿主：一条命令
+
+支持 Linux x64、macOS arm64 与 Windows x64。它把终端应用 `eta` 与 `eta-host` 装进 `~/.eta/bin`，并用该版本的 `SHA256SUMS` 校验：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/0xfe-project/eta/main/scripts/install/install.sh | sh -s -- --rc
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/0xfe-project/eta/main/scripts/install/install.ps1))) -Rc
+```
+
+这两条装上面推荐的最新 RC。正式版从 v0.6.0 起带 `eta`，它的安装命令与其余选项见 [docs/release.md](docs/release.md#terminal-app-and-install-scripts)。
+
+已有的 `eta-host` 不会被替换，请用 `eta-host upgrade` 升级。
+
 ### 方式三：常驻宿主（7×24 小时舰队与多设备协同）
 
 `eta-host` 是发布在 [Latest Releases](https://github.com/0xfe-project/eta/releases/latest) 的单文件可执行程序，集成了 Web 界面与完整编排能力，全部数据保存在 `~/.eta`：
