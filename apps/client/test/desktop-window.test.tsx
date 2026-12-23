@@ -276,3 +276,32 @@ test("Settings in a narrow window leaves the window controls uncovered", async (
     maximize.y + maximize.height,
   );
 });
+
+for (const [width, steps, heading, maximize] of [
+  [500, [], "text:Tasks", "id:window-maximize"],
+  [
+    1280,
+    ["text:Open task"],
+    "label:Back",
+    "id:task-layer >> id:window-maximize",
+  ],
+] as const) {
+  test(`a task opened from Pending starts below the window controls at ${width}`, async () => {
+    const app = await open("./fixtures/pending-nav.tsx", {
+      platform: "windows",
+      width,
+      height: 800,
+      locale: "en-US",
+    });
+    const row = "text:#481 Keep phone list timestamps on a single line";
+    for (const step of ["text:Pending", row, ...steps]) {
+      await app.waitFor(step);
+      await app.press(step);
+    }
+    await app.waitFor("id:task-layer");
+    const controls = app.layout(maximize)!;
+    expect(app.layout(`id:task-layer >> ${heading}`)!.y).toBeGreaterThanOrEqual(
+      controls.y + controls.height,
+    );
+  });
+}

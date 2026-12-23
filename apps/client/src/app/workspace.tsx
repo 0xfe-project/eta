@@ -1099,13 +1099,23 @@ export function Workspace(props: {
         {() => {
           return (
             <View
+              testID="task-layer"
               style={{
                 ...fill,
                 zIndex: paneOrder.task,
+                top:
+                  desktopWindow && props.layout !== "desktop"
+                    ? control.touch
+                    : 0,
+                backgroundColor: c().canvas,
                 ...taskPush.style(),
                 pointerEvents: taskPush.leaving() ? "none" : "auto",
               }}
             >
+              {/* A wide window's bar is in the sidebar, which the task covers. */}
+              <If when={desktopWindow && props.layout === "desktop"}>
+                <WindowBar />
+              </If>
               <Each of={[task() || leavingTask]}>
                 {(id) => (
                   <TaskDetail
