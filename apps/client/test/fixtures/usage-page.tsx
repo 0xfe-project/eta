@@ -456,6 +456,8 @@ function Fixture() {
   const free = params.get("free") === "1";
   // `slow=<ms>`: the host takes that long to answer a usage read, as a real one can.
   const slowMs = Number(params.get("slow") ?? 0);
+  // `refuse=1`: the first usage read is refused, the next one answered.
+  let refusals = params.get("refuse") === "1" ? 1 : 0;
   const answer = async <T,>(value: T): Promise<T> => {
     if (slowMs > 0) await new Promise((done) => setTimeout(done, slowMs));
     return value;
@@ -733,6 +735,10 @@ function Fixture() {
         ...prev,
         `usage.query:${payload.window}:${payload.provider ?? "all"}`,
       ]);
+      if (refusals > 0) {
+        refusals -= 1;
+        throw new Error("refused by host");
+      }
       const result = computeQueryResult(payload, empty);
       return (await answer(free ? withoutCosts(result) : result)) as T;
     }
