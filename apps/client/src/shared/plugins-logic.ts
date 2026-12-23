@@ -417,11 +417,20 @@ export const customHeaderRow = () => ({
 export const headerValue = (value: string, bearer: boolean): string | null =>
   value === "" ? null : bearer ? `Bearer ${value}` : value;
 
-export const incompleteHeaderOrEnvRow = (row: {
-  name: string;
-  value: string;
-  saved: boolean;
-}): boolean => row.name.trim() === "" || (row.value === "" && !row.saved);
+/**
+ * Whether a header or variable row still needs a name or a value. An empty box on a saved row keeps
+ * the saved value only where that value was never shown: a secret's. One that was shown and then
+ * cleared has none, and the host takes no empty value.
+ */
+export const incompleteHeaderOrEnvRow = (
+  row: { name: string; value: string; saved: boolean },
+  saved: readonly { name: string; value: string | null }[],
+): boolean => {
+  const name = row.name.trim();
+  if (name === "") return true;
+  if (row.value !== "") return false;
+  return !row.saved || saved.some((one) => one.name === name && !!one.value);
+};
 
 // ---------------------------------------------------------------------------
 // Plugin Config Field Validation & Payload Helpers

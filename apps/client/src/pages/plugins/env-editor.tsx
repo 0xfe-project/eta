@@ -6,7 +6,7 @@ import { Button, colors, Field, Label, row, textFaces } from "../../components";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { looksSecret, secretLabel } from "./headers-model";
+import { incomplete, looksSecret, secretLabel } from "./headers-model";
 
 interface Draft {
   id: number;
@@ -101,11 +101,7 @@ export function EnvEditor(props: { item: PluginView; server: string }) {
     const rows = drafts();
     for (const d of rows) {
       const name = d.name.trim();
-      if (
-        name === "" ||
-        (d.value === "" && !d.saved) ||
-        locked().includes(name)
-      ) {
+      if (incomplete(d, mine()) || locked().includes(name)) {
         problem.set(
           uiText(locked().includes(name) ? "envLocked" : "envIncomplete"),
         );

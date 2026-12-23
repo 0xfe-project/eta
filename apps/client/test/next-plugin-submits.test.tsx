@@ -563,7 +563,7 @@ test("servers: a finished Cursor sign-in tests the server; a refused one says so
   await sent(app, "testServer", 1);
 });
 
-test("env: saving sends once; a refusal reaches the banner and the note still says saved", async () => {
+test("env: saving sends once, and only a success says saved", async () => {
   const app = await plugin("env-plugin");
   await app.type("label:Value", "secret");
   await app.press("id:next-plugin-env-save:std");
@@ -574,6 +574,12 @@ test("env: saving sends once; a refusal reaches the banner and the note still sa
   );
   await refuse(app);
   await banner(app);
+  expect(app.texts()).not.toContain("Environment saved");
+  // What was typed is still there to be sent again.
+  await app.press("id:next-plugin-env-save:std");
+  await sent(app, "setEnv", 2);
+  expect(last(app, "setEnv")).toContain('"value":"secret"');
+  await resolve(app);
   await shown(app, "Environment saved");
 });
 
@@ -595,12 +601,15 @@ test("headers: saving sends once, and only a success says saved", async () => {
   await shown(app, "Headers saved");
 });
 
-test("headers: the token header switch sends once", async () => {
+test("headers: the token header switch needs another header's name, and sends once", async () => {
   const app = await plugin("signed-plugin");
   await app.press("id:next-plugin-server-drawer:api");
+  await press(app, "id:next-plugin-token-header:api");
+  await app.type("id:next-plugin-token-header-name:api", "X-Token");
   await app.press("id:next-plugin-token-header:api");
   await press(app, "id:next-plugin-token-header:api");
   await sent(app, "setTokenHeader", 1);
+  expect(last(app, "setTokenHeader")).toContain('"name":"X-Token"');
   await refuse(app);
   await banner(app);
   await app.press("id:next-plugin-token-header:api");
