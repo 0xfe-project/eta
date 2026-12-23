@@ -458,6 +458,10 @@ function Fixture() {
   const slowMs = Number(params.get("slow") ?? 0);
   // `refuse=1`: the first usage read is refused, the next one answered.
   let refusals = params.get("refuse") === "1" ? 1 : 0;
+  // `offline=1`: the connection dropped before any usage came.
+  const offline = params.get("offline") === "1";
+  // `subs=refused`: the subscriptions cannot be read the first time, and can the next.
+  let subsRefusals = params.get("subs") === "refused" ? 1 : 0;
   const answer = async <T,>(value: T): Promise<T> => {
     if (slowMs > 0) await new Promise((done) => setTimeout(done, slowMs));
     return value;
@@ -679,7 +683,7 @@ function Fixture() {
 
   host.state.update((state) => ({
     ...state,
-    status: "open",
+    status: offline ? "reconnecting" : "open",
     ops:
       subsMode === null
         ? ["usage.query", "llm.refresh"]
@@ -713,19 +717,24 @@ function Fixture() {
           quota: noGateway ? [] : initialQuotas,
         },
       },
-      usage: {
-        version: 1,
-        revisions: {},
-        sections: {
-          agents: [],
-          routines: [],
-          models: [],
-          days: [],
-          providers: [],
-        },
-      },
+      ...(offline
+        ? {}
+        : {
+            usage: {
+              version: 1,
+              revisions: {},
+              sections: {
+                agents: [],
+                routines: [],
+                models: [],
+                days: [],
+                providers: [],
+              },
+            },
+          }),
     },
   }));
+  if (offline) host.disconnected.set(true);
   host.address.set({ origin: "http://example.invalid" });
 
   host.call = async <T,>(target: string, action: string, args?: unknown) => {
@@ -735,6 +744,7 @@ function Fixture() {
         ...prev,
         `usage.query:${payload.window}:${payload.provider ?? "all"}`,
       ]);
+      if (offline) throw new Error("Failed to fetch");
       if (refusals > 0) {
         refusals -= 1;
         throw new Error("refused by host");
@@ -748,6 +758,10 @@ function Fixture() {
         ...prev,
         `usage.subscriptions:${fresh ? "fresh" : "cached"}`,
       ]);
+      if (subsRefusals > 0) {
+        subsRefusals -= 1;
+        throw new Error("refused by host");
+      }
       return (await answer({
         subscriptions: subsMode === "1" ? cliSubscriptions(Date.now()) : [],
         observedAt: null,

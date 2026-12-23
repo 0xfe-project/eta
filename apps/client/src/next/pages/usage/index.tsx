@@ -57,9 +57,10 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
     activeReport,
     estimatedCosts,
     loading,
-    subscriptionsLoading,
     error,
     subscriptions,
+    subscriptionsFailed,
+    retrySubscriptions,
     refreshing,
     providerName,
     knownProviders,
@@ -117,11 +118,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
     })),
   ];
 
-  const isInitialLoading = () =>
-    (loading() && report() === null) ||
-    (subscriptionsLoading() &&
-      (subscriptions()?.length ?? 0) === 0 &&
-      report() === null);
+  const isInitialLoading = () => report() === null && error() === null;
 
   return (
     <View
@@ -186,11 +183,13 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
           }}
         >
           <If
-            when={isInitialLoading() && error() === null}
+            when={isInitialLoading()}
             else={
               <>
                 <SubscriptionsTray
                   subscriptions={subscriptions()}
+                  failed={subscriptionsFailed()}
+                  onRetry={retrySubscriptions}
                   knownProviders={knownProviders()}
                   providerFilter={providerFilter()}
                   onToggleProvider={toggleProvider}
@@ -290,42 +289,44 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
                       description: error() ?? undefined,
                       retry: () => void retry(),
                       retryTestID: "next-usage-retry-btn",
-                      retrying: refreshing(),
+                      retrying: loading(),
                     }}
                     empty={{ title: "" }}
                   />
                 </If>
 
-                <UsageKpiStrip
-                  window={activeWindow()}
-                  totals={activeReport().totals}
-                  priorTotals={activeReport().priorTotals}
-                  estimatedCosts={estimatedCosts()}
-                />
+                <If when={report() !== null}>
+                  <UsageKpiStrip
+                    window={activeWindow()}
+                    totals={activeReport().totals}
+                    priorTotals={activeReport().priorTotals}
+                    estimatedCosts={estimatedCosts()}
+                  />
 
-                <DailyTrendCard
-                  window={activeWindow()}
-                  totals={activeReport().totals}
-                  days={activeReport().days}
-                  asOf={activeReport().asOf}
-                  metric={effectiveMetric()}
-                  estimatedCosts={estimatedCosts()}
-                  providerFilter={providerFilter()}
-                  providersOrder={knownProviders()}
-                  providerName={providerName}
-                  loading={loading()}
-                  onMetric={onMetricChange}
-                />
+                  <DailyTrendCard
+                    window={activeWindow()}
+                    totals={activeReport().totals}
+                    days={activeReport().days}
+                    asOf={activeReport().asOf}
+                    metric={effectiveMetric()}
+                    estimatedCosts={estimatedCosts()}
+                    providerFilter={providerFilter()}
+                    providersOrder={knownProviders()}
+                    providerName={providerName}
+                    loading={loading()}
+                    onMetric={onMetricChange}
+                  />
 
-                <UsageLeaderboards
-                  report={activeReport()}
-                  estimatedCosts={estimatedCosts()}
-                  metric={effectiveMetric()}
-                  loading={loading()}
-                  providerFilter={providerFilter()}
-                  providerName={providerName}
-                  onToggleProvider={toggleProvider}
-                />
+                  <UsageLeaderboards
+                    report={activeReport()}
+                    estimatedCosts={estimatedCosts()}
+                    metric={effectiveMetric()}
+                    loading={loading()}
+                    providerFilter={providerFilter()}
+                    providerName={providerName}
+                    onToggleProvider={toggleProvider}
+                  />
+                </If>
               </>
             }
           >

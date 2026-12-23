@@ -47,6 +47,8 @@ export function UsagePage(props: {
     activeReport,
     estimatedCosts,
     subscriptions,
+    subscriptionsFailed,
+    retrySubscriptions,
     refreshing,
     providerName,
     knownProviders,
@@ -111,6 +113,8 @@ export function UsagePage(props: {
             providerFilter={providerFilter()}
             knownProviders={knownProviders()}
             subscriptions={subscriptions()}
+            failed={subscriptionsFailed()}
+            onRetry={retrySubscriptions}
             onToggleProvider={(id) =>
               providerFilter.set(providerFilter() === id ? "all" : id)
             }

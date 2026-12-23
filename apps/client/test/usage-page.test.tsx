@@ -309,3 +309,22 @@ test("usage that could not be read says so, and Retry reads it again", async () 
   await app.waitFor("text:Total tokens");
   expect(app.shows("text:Could not load usage data.")).toBe(false);
 });
+
+test("usage behind a dropped connection says so instead of no usage", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?offline=1",
+  });
+  await app.waitFor("text:Could not load usage data.");
+  expect(app.shows(NO_USAGE)).toBe(false);
+  expect(app.shows("text:Total tokens")).toBe(false);
+});
+
+test("quotas that could not be read are not shown as none", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?subs=refused&gateway=none",
+  });
+  await app.waitFor("text:Could not read subscription quotas.");
+  expect(app.shows("text:No subscription quota to show")).toBe(false);
+  await app.press("label:Retry");
+  await app.waitFor("text:No subscription quota to show");
+});
