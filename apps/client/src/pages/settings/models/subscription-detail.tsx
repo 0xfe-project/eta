@@ -5,6 +5,8 @@ import type {
   LlmQuota,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { llmApi } from "../../../api/domains/llm";
+import { useSubmit } from "../../../api/use-submit";
 import {
   Button,
   colors,
@@ -39,13 +41,12 @@ export function SubscriptionDetail(props: {
   const c = colors();
   const logo = useSourceLogos();
   const tab = signal<"models" | "connection">("models");
-  const refreshing = signal(false);
-  async function refresh() {
-    if (refreshing() || !host.can("llm.refresh")) return;
-    refreshing.set(true);
-    const ok = await host.action(() => host.call("llm", "refresh", {}));
-    refreshing.set(false);
-    if (ok) showToast({ title: uiText("refreshList") });
+  const refresh = useSubmit(llmApi.mutations.refresh, {
+    errorPolicy: "banner",
+  });
+  async function refreshList() {
+    if (!host.can("llm.refresh")) return;
+    if (await refresh.run({})) showToast({ title: uiText("refreshList") });
   }
   const accounts = () => host.section<LlmAccounts>("llm", "accounts");
   const connections = () =>
@@ -94,11 +95,11 @@ export function SubscriptionDetail(props: {
             label={uiText("refreshList")}
             icon="refresh"
             spinIcon
-            busy={refreshing()}
+            busy={refresh.pending()}
             iconOnly
             iconSize={icon.md}
             tone="ghost"
-            onPress={() => void refresh()}
+            onPress={() => void refreshList()}
           />
         </If>
       </SectionHeader>
