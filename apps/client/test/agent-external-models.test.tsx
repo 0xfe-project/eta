@@ -215,7 +215,9 @@ test("Next Create: lazy single-model ACP probe shows loading state, skips non-re
   await app.press("id:next-agent-model-select");
   await app.waitFor("label:DeepSeek Flash");
   await app.press("label:DeepSeek Flash");
+  await app.waitFor("text:INFLIGHT:deepseek-flash");
   await app.waitFor("id:next-agent-thinking-select-spinner");
+  await app.keyboard.press("f8");
   await app.waitFor("text:PROBES:deepseek-flash");
   await app.waitFor("text:Model default");
   await app.press("id:next-agent-thinking-select");
@@ -230,6 +232,9 @@ test("Next Create: lazy single-model ACP probe shows loading state, skips non-re
   await app.press("id:next-agent-model-select");
   await app.waitFor("label:Kimi Pro");
   await app.press("label:Kimi Pro");
+  await app.waitFor("text:INFLIGHT:kimi-pro");
+  await app.waitFor("id:next-agent-thinking-select-spinner");
+  await app.keyboard.press("f8");
   await app.waitFor("text:PROBES:deepseek-flash,kimi-pro");
   await app.waitFor("text:Model default");
   await app.press("id:next-agent-thinking-select");
@@ -241,8 +246,11 @@ test("Next Create: lazy single-model ACP probe shows loading state, skips non-re
   await app.press("id:next-agent-model-select");
   await app.waitFor("label:No Think Unknown");
   await app.press("label:No Think Unknown");
+  await app.waitFor("text:INFLIGHT:no-think-unknown");
+  await app.waitFor("id:next-agent-thinking-select-spinner");
+  await app.keyboard.press("f8");
   await app.waitFor("text:PROBES:deepseek-flash,kimi-pro,no-think-unknown");
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await app.waitUntil(() => app.count("id:next-agent-thinking-select") === 0);
   expect(app.count("id:next-agent-thinking-select")).toBe(0);
 
   // Pick DeepSeek Flash (cached — no second probe!) + medium and save.
@@ -281,7 +289,9 @@ test("Legacy Create: lazy single-model ACP probe hides selector on basis=none an
   await app.press("label:Model");
   await app.waitFor("label:DeepSeek Flash");
   await app.press("label:DeepSeek Flash");
+  await app.waitFor("text:INFLIGHT:deepseek-flash");
   await app.waitFor("text:Loading thinking levels…");
+  await app.keyboard.press("f8");
   await app.waitFor("text:PROBES:deepseek-flash");
   await app.waitFor("text:Model default");
   await app.press("label:Thinking level");

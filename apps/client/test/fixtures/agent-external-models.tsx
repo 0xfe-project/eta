@@ -4,7 +4,7 @@ import type {
   MachineView,
   ProvidersView,
 } from "@eta/client-contracts";
-import { mount, signal, Text, UrlScheme, View } from "nsh";
+import { keymap, mount, signal, Text, UrlScheme, View } from "nsh";
 import { AgentsSection } from "../../src/next/pages/settings/crud-agents";
 import { AgentEditor } from "../../src/pages/settings/agents/editor";
 import { createHost, Host } from "../../src/services/host";
@@ -148,7 +148,17 @@ function Fixture() {
 
   const savedCalls = signal<string[]>([]);
   const probeCalls = signal<string[]>([]);
+  const inflightProbes = signal<string[]>([]);
+  const pendingProbes: Array<() => void> = [];
   let runtimeCalls = 0;
+
+  keymap.bind(
+    "f8",
+    () => {
+      pendingProbes.shift()?.();
+    },
+    { when: "always" },
+  );
 
   const host = createHost();
   host.state.update((prev) => ({
@@ -187,7 +197,11 @@ function Fixture() {
     }
     if (target === "agents" && action === "probeModel") {
       const { modelId } = args as { runtime: string; modelId: string };
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      inflightProbes.update((list) => [...list, modelId]);
+      await new Promise<void>((resolve) => {
+        pendingProbes.push(resolve);
+      });
+      inflightProbes.update((list) => list.filter((id) => id !== modelId));
       const efforts = PROBED_EFFORTS[modelId] ?? [];
       const probed = {
         id: modelId,
@@ -223,6 +237,7 @@ function Fixture() {
         >
           <Text testID="saved-calls">{savedCalls().join("\n")}</Text>
           <Text testID="probe-calls">{`PROBES:${probeCalls().join(",")}`}</Text>
+          <Text testID="inflight-probes">{`INFLIGHT:${inflightProbes().join(",")}`}</Text>
           <If when={savedCalls().length}>
             <Text>SAVED</Text>
           </If>
