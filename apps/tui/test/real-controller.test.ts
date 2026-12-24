@@ -137,7 +137,9 @@ it("goes from the first start to a temporary host, loses it, starts another and 
     () => controller.getState().phase.name === "stopped",
     30_000,
     "the stop",
-  );
+  ).catch((error: Error) => {
+    throw new Error(`${error.message}, asked ${quits} times, on:\n${plain(r)}`);
+  });
   expect(quits).toBe(1);
   await until(() => !alive(second), 15_000, "the second host to end");
   expect(alive(first)).toBe(false);
