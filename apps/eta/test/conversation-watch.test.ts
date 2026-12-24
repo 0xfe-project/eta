@@ -1173,6 +1173,10 @@ describe("conversation & captain non-blocking watches", () => {
     expect(liveTimer.mode).toBe("timer");
     expect(liveTimer.agentId).toBe(ada.id);
     expect(liveTimer.summary).toBe("Check staging in 20m");
+    expect(liveTimer.currentState).toBe("waiting");
+    expect(liveTimer.intervalMs).toBeNull();
+    expect(liveTimer.consecutiveFailures).toBe(0);
+    expect(liveTimer.lastError).toBeNull();
     expect(liveTimer.lastCheckedAt).toBeNull();
     expect(liveTimer.deadlineAt).toBe(liveTimer.nextCheckAt);
 
@@ -1515,5 +1519,54 @@ describe("conversation & captain non-blocking watches", () => {
     for (const item of kept) {
       expect(item.turnMessageId).toBe(firstReply.id);
     }
+
+    // Declarative conversation watch exposes currentState, intervalMs, consecutiveFailures, and lastError.
+    const decl = w.host.product.watches.store.create({
+      ownerKind: "conversation",
+      ownerId: group.id,
+      agentId: ada.id,
+      turnMessageId: secondReply.id,
+      mode: "declarative",
+      summary: "Staging health",
+      spec: {
+        mode: "declarative",
+        probe: { adapter: "http", url: "https://staging.example.test/health" },
+        initial: "down",
+        states: {
+          down: { label: "Health probe", intervalMs: 30_000, on: [] },
+          up: { label: "Healthy", wake: true },
+        },
+        handoff: "",
+        timeoutMs: 3_600_000,
+        onTimeout: "wake",
+        maxProbeFailures: 5,
+      },
+      initialState: "down",
+      phaseLabel: "Health probe",
+      nextCheckAt: Date.now() + 120_000,
+      expiresAt: Date.now() + 3_600_000,
+    });
+    w.host.product.watches.store.checkpoint(decl.id, {
+      consecutiveFailures: 2,
+      lastError: "HTTP 502 Bad Gateway",
+    });
+    await until(() =>
+      (
+        w.client.section<ConversationWatchView[]>(
+          `conversations.${group.id}`,
+          "watches",
+        ) ?? []
+      ).some((item) => item.id === decl.id && item.consecutiveFailures === 2),
+    );
+    const declView = w.client
+      .section<ConversationWatchView[]>(`conversations.${group.id}`, "watches")!
+      .find((item) => item.id === decl.id)!;
+    expect(declView).toMatchObject({
+      currentState: "down",
+      phaseLabel: "Health probe",
+      intervalMs: 30_000,
+      consecutiveFailures: 2,
+      lastError: "HTTP 502 Bad Gateway",
+    });
   });
 });

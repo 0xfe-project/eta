@@ -12,9 +12,11 @@ import {
   dryRunWatch,
   evaluateCondition,
   validateWatchMachine,
+  WATCH_MAX_PROBE_BACKOFF_MS,
   WATCH_MAX_TIMEOUT_MS,
   WATCH_MIN_INTERVAL_MS,
   WATCH_OPERATORS,
+  watchProbeBackoffMs,
 } from "../src/watches/tree";
 
 /** A pull request's CI: running, then red or green. */
@@ -582,7 +584,7 @@ describe("decideWatch", () => {
     });
   });
 
-  it("counts a probe with no answer as a failure, and wakes at the limit", () => {
+  it("counts a probe with no answer as a failure, backs off exponentially, and wakes at the limit", () => {
     const failed: WatchProbeResult = {
       adapter: "github_pr",
       via: "gh",
@@ -598,11 +600,54 @@ describe("decideWatch", () => {
       error: "gh is not installed on the task's machine",
       failures: 1,
       exhausted: false,
-      intervalMs: 60_000,
+      intervalMs: 120_000,
+    });
+    expect(decideWatch(machine, "ci", failed, 1)).toMatchObject({
+      failures: 2,
+      exhausted: false,
+      intervalMs: 240_000,
     });
     expect(decideWatch(machine, "ci", failed, 2)).toMatchObject({
       failures: 3,
       exhausted: true,
+      intervalMs: 480_000,
+    });
+  });
+
+  it("keeps fixed intervalMs on healthy ticks, caps error backoff, and resets immediately on recovery", () => {
+    expect(watchProbeBackoffMs(60_000, 0)).toBe(60_000);
+    expect(watchProbeBackoffMs(60_000, 1)).toBe(120_000);
+    expect(watchProbeBackoffMs(60_000, 2)).toBe(240_000);
+    expect(watchProbeBackoffMs(60_000, 3)).toBe(480_000);
+    expect(watchProbeBackoffMs(60_000, 10)).toBe(WATCH_MAX_PROBE_BACKOFF_MS);
+    expect(watchProbeBackoffMs(60_000, 5, 300_000)).toBe(300_000);
+    // Cap never drops below the state's own configured base interval.
+    expect(watchProbeBackoffMs(600_000, 2, 300_000)).toBe(600_000);
+
+    const failed: WatchProbeResult = {
+      adapter: "github_pr",
+      via: "api",
+      ok: false,
+      truncated: false,
+      elapsedMs: 1,
+      data: null,
+      error: "502 Bad Gateway",
+    };
+    const healthy = pr({ pending: 2 });
+
+    // Healthy checks stay fixed even if prior failures were passed in.
+    expect(decideWatch(machine, "ci", healthy, 0)).toMatchObject({
+      kind: "checked",
+      intervalMs: 60_000,
+    });
+    expect(decideWatch(machine, "ci", healthy, 2)).toMatchObject({
+      kind: "checked",
+      intervalMs: 60_000,
+    });
+    expect(decideWatch(machine, "ci", failed, 2, 180_000)).toMatchObject({
+      kind: "probe_failed",
+      failures: 3,
+      intervalMs: 180_000,
     });
   });
 

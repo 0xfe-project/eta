@@ -18,20 +18,32 @@ function makeBoundWatch(
   index: number,
   turnMessageId: string | null,
   mode: ConversationWatchView["mode"] = "timer",
+  overrides?: Partial<ConversationWatchView>,
 ): ConversationWatchView {
   const delta =
-    index === 1 ? 6_480_000 : index === 2 ? 240_000 : index * 900_000;
+    mode === "declarative" ? 45_000 : mode === "timer" ? 240_000 : 7_200_000;
   return {
     id: `w-${index}`,
     agentId: "neon",
     turnMessageId,
     mode,
     summary: `Background trigger ${index}`,
-    phaseLabel: mode === "timer" ? "wake at soon" : "pending",
+    currentState:
+      mode === "declarative" ? "ci" : mode === "event" ? "waiting" : "waiting",
+    phaseLabel:
+      mode === "timer"
+        ? "wake at soon"
+        : mode === "event"
+          ? "Waiting for reply"
+          : "CI running",
+    intervalMs: mode === "declarative" ? 60_000 : null,
+    consecutiveFailures: 0,
+    lastError: null,
     createdAt: baseNow - (10 - index) * 1000,
     deadlineAt: baseNow + (mode === "timer" ? delta : 7_200_000),
     lastCheckedAt: mode === "timer" ? null : baseNow - 5_000,
     nextCheckAt: baseNow + delta,
+    ...overrides,
   };
 }
 
@@ -254,6 +266,24 @@ function Fixture() {
               }
             >
               <Text>3</Text>
+            </View>
+            <View
+              testID="set-watches-error"
+              role="button"
+              onPress={() =>
+                setWatches([
+                  makeBoundWatch(1, "reply-1", "declarative", {
+                    phaseLabel: "Health probe",
+                    intervalMs: 30_000,
+                    consecutiveFailures: 2,
+                    lastError: "HTTP 502 Bad Gateway",
+                    nextCheckAt: baseNow + 240_000,
+                    deadlineAt: baseNow + 3_600_000,
+                  }),
+                ])
+              }
+            >
+              <Text>err</Text>
             </View>
             <View
               testID="toggle-theme"

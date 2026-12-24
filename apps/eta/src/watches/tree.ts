@@ -69,6 +69,8 @@ export const WATCH_MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 export const WATCH_MAX_PERSISTED_TIMEOUT_MS = 72 * 60 * 60 * 1000;
 /** A state's wait between checks when it does not say. */
 const DEFAULT_INTERVAL_MS = 60_000;
+/** Default ceiling for exponential backoff after explicit probe errors (15 min). */
+export const WATCH_MAX_PROBE_BACKOFF_MS = 15 * 60_000;
 /** Failed probes in a row before the watch fails, when the machine does not say. */
 const DEFAULT_MAX_PROBE_FAILURES = 3;
 
@@ -912,17 +914,35 @@ export type WatchDecision =
     };
 
 /**
+ * Bounded exponential backoff applied ONLY after consecutive probe errors (`failures >= 1`).
+ * Healthy checks (`failures <= 0`) keep the state's fixed `baseIntervalMs`.
+ */
+export function watchProbeBackoffMs(
+  baseIntervalMs: number,
+  failures: number,
+  capMs = WATCH_MAX_PROBE_BACKOFF_MS,
+): number {
+  if (failures <= 0) return baseIntervalMs;
+  const cap = Math.max(baseIntervalMs, capMs);
+  const scaled = baseIntervalMs * 2 ** Math.min(failures, 30);
+  return Math.min(cap, Math.max(baseIntervalMs, scaled));
+}
+
+/**
  * One check: from `state`, given what the probe answered, where the watch goes.
  *
- * A probe with no data is a failure and moves nothing (an HTTP 503 has data and is evaluated). With
- * data, the first transition of the state whose condition holds is taken, then the next state's, all
- * on the same answer, until none holds, a wake state is reached, or a state comes round again.
+ * A probe with no data is a failure and moves nothing (an HTTP 503 has data and is evaluated),
+ * applying bounded exponential backoff until the next healthy answer resets to the state's fixed
+ * `intervalMs`. With data, the first transition of the state whose condition holds is taken, then
+ * the next state's, all on the same answer, until none holds, a wake state is reached, or a state
+ * comes round again.
  */
 export function decideWatch(
   machine: WatchMachine,
   state: string,
   result: WatchProbeResult,
   consecutiveFailures = 0,
+  backoffCapMs?: number,
 ): WatchDecision {
   const here = machine.states[state];
   if (here === undefined)
@@ -935,7 +955,7 @@ export function decideWatch(
       error: result.error ?? "the probe got no answer",
       failures,
       exhausted: failures >= machine.maxProbeFailures,
-      intervalMs: here.intervalMs,
+      intervalMs: watchProbeBackoffMs(here.intervalMs, failures, backoffCapMs),
     };
   }
   const scope: Scope = { root: result, item: null, missing: new Set() };
