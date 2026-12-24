@@ -255,10 +255,15 @@ export function InviteAgents(props: {
       { onSuccess: () => props.onClose() },
     );
   }
+  const popoverWidth = () =>
+    Math.min(dialogWidth.md, Math.max(0, windowSize().width - space[32]));
   const placement = () => ({
     left: Math.max(
-      16,
-      Math.min(windowSize().width / 2 + 16, windowSize().width - 400),
+      space[16],
+      Math.min(
+        windowSize().width / 2 + space[16],
+        windowSize().width - (dialogWidth.md + space[16]),
+      ),
     ),
     top: Math.max(
       space[16],
@@ -455,7 +460,7 @@ export function InviteAgents(props: {
           style={{
             position: "absolute",
             ...placement(),
-            width: dialogWidth.md,
+            width: popoverWidth(),
             maxWidth: "100%",
             borderWidth: 1,
             borderColor: c().strong,
