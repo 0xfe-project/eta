@@ -2,6 +2,7 @@ import type { ViewStyle } from "nsh";
 import type { light } from "../shared/theme";
 import { platform, signal, Storage } from "nsh";
 import { isAvailable } from "nsh/desktop";
+import { palette } from "../shared/theme";
 import { border, shadow } from "../shared/tokens";
 
 export const desktopWindow =
@@ -53,9 +54,14 @@ export function navigationFill(color: string) {
   return transparentNavigation() ? tint(color, fillAlpha) : color;
 }
 
-/** The palette on the window material, where faint text needs the contrast of muted text. */
+const etaMuted = [palette("light").muted, palette("dark").muted];
+
+/** The palette on the window material, where faint text needs the contrast of muted text. Several
+ * themes' muted text falls below 4.5:1 there, so a theme's `mutedInk` takes its place. */
 export function materialPalette(c: typeof light): typeof light {
-  return transparentNavigation() ? { ...c, faint: c.muted } : c;
+  if (!transparentNavigation()) return c;
+  const muted = etaMuted.includes(c.muted) ? c.muted : c.mutedInk;
+  return { ...c, muted, faint: muted };
 }
 
 /** A denser tint than the sidebar keeps text legible over other content. */
