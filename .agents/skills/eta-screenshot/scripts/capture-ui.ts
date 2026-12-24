@@ -18,7 +18,13 @@ import { buildEtaStorageInitEntries } from "./video-helpers.ts";
 
 type ThemeMode = "light" | "dark";
 type UiMode = "legacy" | "next";
-type SeedPreset = "none" | "basic" | "rich" | "inbox" | "markdown-blocks";
+type SeedPreset =
+  | "none"
+  | "basic"
+  | "rich"
+  | "inbox"
+  | "markdown-blocks"
+  | "reply-watches";
 
 interface ViewportSpec {
   width: number;
@@ -32,6 +38,7 @@ interface ShotSpec {
   viewport: ViewportSpec;
   theme: ThemeMode;
   ui: UiMode;
+  touch?: boolean;
 }
 
 interface ShotActionSpec {
@@ -153,6 +160,7 @@ interface PlaywrightBrowser {
     colorScheme: ThemeMode;
     reducedMotion: "reduce";
     locale: string;
+    hasTouch?: boolean;
   }) => Promise<PlaywrightContext>;
   close: () => Promise<void>;
 }
@@ -224,15 +232,15 @@ function usageText(): string {
     "                       Presets: desktop, wide, tablet, phone, WxH, or width",
     "  --themes <csv>       Themes: light, dark, or light,dark (default: light,dark)",
     "  --shots <csv>        Explicit shot list overriding --routes:",
-    "                       name:route[@WxH][@light|dark][@legacy|next]",
-    "                       Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light",
+    "                       name:route[@WxH][@light|dark][@legacy|next][@touch]",
+    "                       Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light@touch",
     "  --ui <legacy|next>   Default UI shell version (default: legacy)",
     '  --locale <bcp47>     Browser context locale (default: "en-US")',
     "  --click <spec>       Repeatable click before capture: [shotName:]selector",
     "  --fill <spec>        Repeatable fill before capture: [shotName:]selector=value",
     "  --type <spec>        Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
     "  --scale <number>     Device scale factor (default: 2)",
-    "  --seed <preset>      Seed preset: none | basic | rich | inbox | markdown-blocks (default: basic)",
+    "  --seed <preset>      Seed preset: none | basic | rich | inbox | markdown-blocks | reply-watches (default: basic)",
     "  --html               Generate self-contained <out>/index.html for publish_artifact",
     '  --title <text>       HTML gallery title (default: "Eta UI Captures")',
     "  --full-page          Capture full scrollable page instead of viewport",
@@ -306,12 +314,13 @@ function parseSeedPreset(raw: string): SeedPreset {
     token === "basic" ||
     token === "rich" ||
     token === "inbox" ||
-    token === "markdown-blocks"
+    token === "markdown-blocks" ||
+    token === "reply-watches"
   ) {
     return token;
   }
   failCli(
-    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, or markdown-blocks)`,
+    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, markdown-blocks, or reply-watches)`,
   );
 }
 
@@ -397,6 +406,7 @@ function buildShots(options: {
       let explicitViewport: ViewportSpec | undefined;
       let explicitTheme: ThemeMode | undefined;
       let explicitUi: UiMode | undefined;
+      let explicitTouch = false;
 
       for (const modifier of parts.slice(1)) {
         const lower = modifier.toLowerCase();
@@ -404,6 +414,8 @@ function buildShots(options: {
           explicitTheme = lower;
         } else if (lower === "legacy" || lower === "next") {
           explicitUi = lower;
+        } else if (lower === "touch") {
+          explicitTouch = true;
         } else {
           explicitViewport = parseViewport(modifier);
         }
@@ -420,7 +432,14 @@ function buildShots(options: {
           const name = multi
             ? `${baseName}-${viewport.label}-${theme}`
             : baseName;
-          result.push({ name, route, viewport, theme, ui });
+          result.push({
+            name,
+            route,
+            viewport,
+            theme,
+            ui,
+            touch: explicitTouch || undefined,
+          });
         }
       }
     }
@@ -1347,6 +1366,219 @@ async function seedHostData(
     return summary;
   }
 
+  if (preset === "reply-watches") {
+    const { conversation } = await wire.call<{ conversation: { id: string } }>(
+      "conversations",
+      "create",
+      {
+        projectId: project.id,
+        agentIds: [ada.id, lin.id],
+        stewardId: null,
+        name: "Reply Triggers",
+      },
+    );
+    summary.conversationId = conversation.id;
+    const db = new Database(join(shotHome, ".eta", "eta.sqlite"));
+    try {
+      db.exec("PRAGMA busy_timeout = 5000;");
+      const baseNow = Date.now();
+      const takeSeqStmt = db.query<{ last_seq: number }, [number, string]>(
+        "UPDATE conversation SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
+      );
+      const msgStmt = db.query(
+        `INSERT INTO message
+           (id, conversation_id, seq, kind, author, agent_id, text, thinking, status, revision,
+            mentions, root_message_id, reply_to_id, data, created_at, updated_at)
+         VALUES (?, ?, ?, 'message', ?, ?, ?, '', 'done', 1, '[]', ?, ?, '{}', ?, ?)`,
+      );
+      const watchStmt = db.query(
+        `INSERT INTO task_watch
+           (id, owner_kind, owner_id, task_id, agent_id, turn_message_id, dedupe_key, notify_on_timeout,
+            run_id, machine_id, mode, status, summary, handoff, spec_json, current_state,
+            phase_label, vars_json, history_json, last_effects_json, last_result_json,
+            last_error, consecutive_failures, consecutive_timeouts, next_check_at, expires_at,
+            created_at, updated_at, finished_at)
+         VALUES (?, 'conversation', ?, NULL, ?, 'msg-shot-reply-watches', NULL, 0, NULL, NULL, ?, 'active', ?, '', ?, ?, ?, '{}', '[]', '[]', NULL, ?, ?, 0, ?, ?, ?, ?, NULL)`,
+      );
+      const insertAll = db.transaction(() => {
+        const userSeq = takeSeqStmt.get(baseNow - 10_000, conversation.id);
+        if (!userSeq) {
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        }
+        msgStmt.run(
+          "msg-shot-user-watches",
+          conversation.id,
+          userSeq.last_seq,
+          "user",
+          null,
+          "Watch PR #1694 CI, staging health, steward reply, and reminder timer.",
+          null,
+          null,
+          baseNow - 10_000,
+          baseNow - 10_000,
+        );
+        const replySeq = takeSeqStmt.get(baseNow - 5_000, conversation.id);
+        if (!replySeq) {
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        }
+        msgStmt.run(
+          "msg-shot-reply-watches",
+          conversation.id,
+          replySeq.last_seq,
+          "agent",
+          ada.id,
+          "Armed four background triggers on this reply — polling CI & health checks, waiting on a reply event, and holding a 4-minute reminder timer.",
+          "msg-shot-user-watches",
+          "msg-shot-user-watches",
+          baseNow - 5_000,
+          baseNow - 5_000,
+        );
+
+        const timerSpec = {
+          mode: "timer",
+          kind: "timer",
+          wakeAt: baseNow + 252_000,
+          delayMs: 252_000,
+          handoff: "",
+        };
+        watchStmt.run(
+          "w-shot-timer",
+          conversation.id,
+          ada.id,
+          "timer",
+          "Recheck canary metrics",
+          JSON.stringify(timerSpec),
+          "waiting",
+          "wake at soon",
+          null,
+          0,
+          baseNow + 252_000,
+          baseNow + 252_000,
+          baseNow - 1_000,
+          baseNow - 1_000,
+        );
+
+        const ciSpec = {
+          mode: "declarative",
+          probe: {
+            adapter: "github_pr",
+            repo: "0xfe-project/eta",
+            number: 1694,
+          },
+          initial: "ci",
+          states: {
+            ci: {
+              label: "CI running",
+              intervalMs: 60_000,
+              on: [
+                {
+                  when: { eq: [{ path: "data.summary.pending" }, 0] },
+                  to: "green",
+                },
+              ],
+            },
+            green: { label: "CI passed", wake: true },
+          },
+          handoff: "",
+          timeoutMs: 7_200_000,
+          onTimeout: "wake",
+          maxProbeFailures: 3,
+        };
+        watchStmt.run(
+          "w-shot-ci",
+          conversation.id,
+          ada.id,
+          "declarative",
+          "PR #1694 3-platform CI",
+          JSON.stringify(ciSpec),
+          "ci",
+          "CI running",
+          null,
+          0,
+          baseNow + 42_000,
+          baseNow + 6_480_000,
+          baseNow - 2_000,
+          baseNow - 2_000,
+        );
+
+        const backoffSpec = {
+          mode: "declarative",
+          probe: {
+            adapter: "http",
+            url: "https://staging.example.test/health",
+          },
+          initial: "down",
+          states: {
+            down: {
+              label: "Health probe",
+              intervalMs: 30_000,
+              on: [
+                {
+                  when: { eq: [{ path: "data.status" }, 200] },
+                  to: "up",
+                },
+              ],
+            },
+            up: { label: "Healthy", wake: true },
+          },
+          handoff: "",
+          timeoutMs: 3_600_000,
+          onTimeout: "wake",
+          maxProbeFailures: 5,
+        };
+        watchStmt.run(
+          "w-shot-backoff",
+          conversation.id,
+          ada.id,
+          "declarative",
+          "Staging health endpoint",
+          JSON.stringify(backoffSpec),
+          "down",
+          "Health probe",
+          "HTTP 502 Bad Gateway from staging.example.test",
+          2,
+          baseNow + 120_000,
+          baseNow + 3_600_000,
+          baseNow - 3_000,
+          baseNow - 3_000,
+        );
+
+        const eventSpec = {
+          mode: "event",
+          condition: {
+            kind: "reply",
+            from: null,
+            since: null,
+            group: { conversationId: conversation.id, afterSeq: 1 },
+          },
+          handoff: "",
+          timeoutMs: 7_200_000,
+          onTimeout: "wake",
+        };
+        watchStmt.run(
+          "w-shot-event",
+          conversation.id,
+          ada.id,
+          "event",
+          "Steward sign-off reply",
+          JSON.stringify(eventSpec),
+          "waiting",
+          "Waiting for reply",
+          null,
+          0,
+          baseNow + 7_200_000,
+          baseNow + 7_200_000,
+          baseNow - 4_000,
+          baseNow - 4_000,
+        );
+      });
+      insertAll();
+    } finally {
+      db.close();
+    }
+    return summary;
+  }
+
   const { conversation } = await wire.call<{ conversation: { id: string } }>(
     "conversations",
     "create",
@@ -2083,6 +2315,7 @@ async function main(): Promise<void> {
         colorScheme: shot.theme,
         reducedMotion: "reduce",
         locale: config.locale,
+        ...(shot.touch ? { hasTouch: true } : {}),
       });
       try {
         await context.addInitScript(
@@ -2119,7 +2352,9 @@ async function main(): Promise<void> {
             ? config.seed === "markdown-blocks"
               ? (resolvedConv && seeded.expectedTexts?.[resolvedConv]) ||
                 "Latency by Region"
-              : "Pure Graphite"
+              : config.seed === "reply-watches"
+                ? "Armed four background triggers"
+                : "Pure Graphite"
             : undefined;
         await waitForAppReady(
           page,

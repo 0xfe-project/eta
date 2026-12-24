@@ -24,7 +24,8 @@ const previewMaxWidth = 420;
  * sits in a line of text (Paper "Eta · Text", Components › Inline chips): its icon or thumbnail,
  * its name, then fainter detail. A press on its body does the block's own thing (unfold, retry,
  * open), the × takes it out (Backspace does too, and undo brings it back). The × shows while the
- * pointer is over the block where there is a pointer, and always on a touch screen.
+ * pointer is over the block where there is a pointer, and always on a touch screen (or when
+ * `removeAlways` says so). `removeSide` puts that × before the label.
  */
 export function Chip(props: {
   label: string;
@@ -50,6 +51,10 @@ export function Chip(props: {
   onPress?: () => void;
   onRemove?: () => void;
   removeLabel?: string;
+  /** `start`: the × sits before the label. Otherwise it sits after, as a file's does. */
+  removeSide?: "start" | "end";
+  /** Show the × even where a pointer can rest and is not over the chip. */
+  removeAlways?: boolean;
   children?: JSX.Element;
 }) {
   const c = colors();
@@ -74,7 +79,28 @@ export function Chip(props: {
     </Text>
   );
   const removable = () =>
-    !!props.onRemove && (!canHover || hovered() || !!props.selected);
+    !!props.onRemove &&
+    (!!props.removeAlways || !canHover || hovered() || !!props.selected);
+  const removeFirst = () => removable() && props.removeSide === "start";
+  const removeButton = () => (
+    <View
+      role="button"
+      accessibilityLabel={props.removeLabel ?? "Remove"}
+      activeStyle={{ opacity: opacity.hover }}
+      onPress={props.onRemove}
+      hoverStyle={{ backgroundColor: c().border }}
+      focusVisibleStyle={focusRing(c(), "inset")}
+      style={{
+        width: type("small").line,
+        height: type("small").line,
+        alignItems: "center",
+        justifyContent: "center",
+        cursor: "pointer",
+      }}
+    >
+      {text(c().muted, "×")}
+    </View>
+  );
   return (
     <View
       onMouseEnter={() => hovered.set(true)}
@@ -88,8 +114,8 @@ export function Chip(props: {
             : chipMaxWidth,
         overflow: "hidden",
         height: type("small").line + 4,
-        paddingLeft: props.thumbnail ? space[2] : space[4],
-        paddingRight: removable() ? space[2] : space[8],
+        paddingLeft: props.thumbnail || removeFirst() ? space[2] : space[4],
+        paddingRight: removable() && !removeFirst() ? space[2] : space[8],
         marginHorizontal: 1,
         borderWidth: 1,
         borderColor: props.selected
@@ -103,6 +129,7 @@ export function Chip(props: {
         opacity: props.dim ? opacity.muted : 1,
       }}
     >
+      <If when={removeFirst()}>{removeButton()}</If>
       <View
         role="button"
         tooltip={props.tooltip}
@@ -149,25 +176,7 @@ export function Chip(props: {
           )}
         </If>
       </View>
-      <If when={removable()}>
-        <View
-          role="button"
-          accessibilityLabel={props.removeLabel ?? "Remove"}
-          activeStyle={{ opacity: opacity.hover }}
-          onPress={props.onRemove}
-          hoverStyle={{ backgroundColor: c().border }}
-          focusVisibleStyle={focusRing(c(), "inset")}
-          style={{
-            width: type("small").line,
-            height: type("small").line,
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-          }}
-        >
-          {text(c().muted, "×")}
-        </View>
-      </If>
+      <If when={removable() && !removeFirst()}>{removeButton()}</If>
       <If when={props.progress !== undefined}>
         <View
           role="progressbar"

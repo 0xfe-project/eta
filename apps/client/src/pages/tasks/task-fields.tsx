@@ -23,7 +23,6 @@ import {
   textFaces,
 } from "../../components";
 import { CheckControl } from "../../components/check-control";
-import { touchScreen } from "../../components/menu";
 import { Spinner } from "../../components/spinner";
 import { StatusDot } from "../../components/status-dot";
 import { densityDefaults } from "../../components/theme";
@@ -228,7 +227,7 @@ function CommentBox(props: {
             </CheckControl>
           </If>
           <View style={{ flex: 1 }} />
-          <If when={!props.phone && !touchScreen}>
+          <If when={!props.phone && input.enterSends}>
             <Label variant="caption" tone="faint">
               {uiText("commentKeysHint")}
             </Label>

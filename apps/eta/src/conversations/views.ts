@@ -11,7 +11,7 @@ import type {
   PendingView,
 } from "@eta/client-contracts";
 import type { SessionsService } from "@eta/server";
-import type { WatchStore } from "../watches/store";
+import type { WatchRecord, WatchStore } from "../watches/store";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { Timeline } from "./timeline";
 
@@ -120,6 +120,21 @@ export function infoOf(
   };
 }
 
+function currentStateIntervalMs(watch: WatchRecord): number | null {
+  if (watch.mode !== "declarative" && watch.mode !== "esm") return null;
+  if (typeof watch.spec !== "object" || watch.spec === null) return 60_000;
+  const states = (watch.spec as { states?: unknown }).states;
+  if (typeof states !== "object" || states === null) return 60_000;
+  const state = (states as Record<string, unknown>)[watch.currentState];
+  if (typeof state !== "object" || state === null) return 60_000;
+  const interval = (state as { intervalMs?: unknown }).intervalMs;
+  return typeof interval === "number" &&
+    Number.isFinite(interval) &&
+    interval > 0
+    ? interval
+    : 60_000;
+}
+
 /** Active non-blocking external watches owned by a conversation (`[]` when idle). */
 export function watchesOf(
   deps: ViewDeps,
@@ -145,7 +160,11 @@ export function watchesOf(
           turnMessageId: watch.turnMessageId,
           mode: watch.mode,
           summary: watch.summary,
+          currentState: watch.currentState,
           phaseLabel: watch.phaseLabel,
+          intervalMs: currentStateIntervalMs(watch),
+          consecutiveFailures: watch.consecutiveFailures,
+          lastError: watch.lastError,
           createdAt: watch.createdAt,
           deadlineAt: watch.expiresAt,
           lastCheckedAt,

@@ -22,19 +22,142 @@ export function formatWatchDuration(
   return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
 }
 
-/** Countdown string shown for one watch row (`1h 48m left`, `4m 12s left`, or `due now`). */
-export function watchRowCountdownText(
+export interface WatchInlineStatus {
+  text: string;
+  tone: "muted" | "warningInk";
+  mono: boolean;
+}
+
+export interface WatchDetailLine {
+  text: string;
+  tone: "muted" | "red";
+  mono: boolean;
+  lines?: number;
+}
+
+/** Non-timer watches keep cadence, expiry, and backoff details behind progressive disclosure. */
+export function watchHasTimingDetails(watch: ConversationWatchView): boolean {
+  return watch.mode !== "timer";
+}
+
+/**
+ * Compact inline status shown on one watch row.
+ * Live countdown is shown ONLY for `timer` mode (wake countdown); polling and event
+ * watches show their current phase/status (or `"Backing off"` on probe errors).
+ */
+export function watchRowInlineStatus(
   watch: ConversationWatchView,
   now: number,
-): string {
-  const targetAt =
-    watch.mode === "timer" ? watch.nextCheckAt : watch.deadlineAt;
-  const formatted = formatWatchDuration(targetAt - now, {
-    showSecondsUnder10m: watch.mode === "timer",
+): WatchInlineStatus {
+  if (watch.mode === "timer") {
+    const formatted = formatWatchDuration(watch.nextCheckAt - now, {
+      showSecondsUnder10m: true,
+    });
+    return {
+      text:
+        formatted === null
+          ? uiText("watchDueNowShort")
+          : uiText("watchCountdownLeft", { time: formatted }),
+      tone: "muted",
+      mono: true,
+    };
+  }
+  if ((watch.consecutiveFailures ?? 0) > 0) {
+    return {
+      text: uiText("watchPhaseBackingOff"),
+      tone: "warningInk",
+      mono: false,
+    };
+  }
+  const phase = watch.phaseLabel?.trim() || watch.currentState?.trim() || "";
+  return {
+    text:
+      phase ||
+      (watch.mode === "event"
+        ? uiText("watchPhaseWaiting")
+        : uiText("watchPhaseMonitoring")),
+    tone: "muted",
+    mono: false,
+  };
+}
+
+/** Timing, expiry, and error/backoff lines revealed when a non-timer watch row is expanded. */
+export function watchTimingDetails(
+  watch: ConversationWatchView,
+  now: number,
+): WatchDetailLine[] {
+  if (watch.mode === "timer") return [];
+  const lines: WatchDetailLine[] = [];
+  const failures = watch.consecutiveFailures ?? 0;
+  const phase = watch.phaseLabel?.trim() || watch.currentState?.trim() || "";
+
+  if (failures > 0) {
+    const failLabel =
+      failures === 1
+        ? uiText("watchBackoffOne")
+        : uiText("watchBackoffMany", { count: failures });
+    lines.push({
+      text: phase ? `${phase} · ${failLabel}` : failLabel,
+      tone: "red",
+      mono: true,
+    });
+    if (watch.lastError?.trim()) {
+      lines.push({
+        text: watch.lastError.trim(),
+        tone: "red",
+        mono: true,
+        lines: 2,
+      });
+    }
+  }
+
+  const exp = formatWatchDuration(watch.deadlineAt - now);
+  const expText =
+    exp === null
+      ? uiText("watchExpiresDueNow")
+      : uiText("watchExpiresIn", { time: exp });
+
+  if (watch.mode === "event") {
+    lines.push({
+      text: `${uiText("watchEventDriven")} · ${expText}`,
+      tone: "muted",
+      mono: true,
+    });
+    if (failures === 0 && watch.lastError?.trim()) {
+      lines.push({
+        text: watch.lastError.trim(),
+        tone: "red",
+        mono: true,
+        lines: 2,
+      });
+    }
+    return lines;
+  }
+
+  const nextDur = formatWatchDuration(watch.nextCheckAt - now, {
+    showSecondsUnder10m: true,
   });
-  return formatted === null
-    ? uiText("watchDueNowShort")
-    : uiText("watchCountdownLeft", { time: formatted });
+  const nextText =
+    nextDur === null
+      ? uiText("watchNextCheckDueNow")
+      : uiText("watchNextCheckIn", { time: nextDur });
+  const everyDur =
+    failures === 0 && (watch.intervalMs ?? 0) > 0
+      ? formatWatchDuration(watch.intervalMs!)
+      : null;
+  lines.push({
+    text: everyDur
+      ? `${uiText("watchPollsEvery", { time: everyDur })} · ${nextText}`
+      : nextText,
+    tone: "muted",
+    mono: true,
+  });
+  lines.push({
+    text: expText,
+    tone: "muted",
+    mono: true,
+  });
+  return lines;
 }
 
 /** Compact inline label placed below the originating agent reply (`3 triggers running`). */

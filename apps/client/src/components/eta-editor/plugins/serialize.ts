@@ -10,6 +10,7 @@ import { serializeDoc } from "@eta/client-contracts/composer-doc";
 import { docToMarkdown } from "@eta/client-contracts/composer-markdown";
 import { signal, untracked } from "nsh";
 import { docToStoredMarkdown } from "../markdown";
+import { expandQuotes } from "./quote";
 
 export interface Outgoing extends Omit<SerializedDraft, "files"> {
   attachments: AttachmentView[];
@@ -43,12 +44,18 @@ export function serialize(uploads?: Uploads): TextPlugin & {
   const mentions = signal<readonly string[]>([]);
   let cachedDoc: DocNode | undefined;
   let cachedQuick: SerializedDraft | undefined;
+  /** Chips become `>` lines before anything reads the document as text. */
+  const written = (handle: EtaEditorHandle) =>
+    expandQuotes(handle.doc(), handle.rich);
   /** What goes, cheaply: Markdown as written, unchecked (the words and files, not their escaping). */
   const quick = (handle: EtaEditorHandle): SerializedDraft => {
     const doc = handle.doc();
     if (doc === cachedDoc && cachedQuick !== undefined) return cachedQuick;
     cachedDoc = doc;
-    cachedQuick = handle.rich ? docToMarkdown(doc) : serializeDoc(doc);
+    const expanded = written(handle);
+    cachedQuick = handle.rich
+      ? docToMarkdown(expanded)
+      : serializeDoc(expanded);
     return cachedQuick;
   };
   function measure() {
@@ -99,8 +106,8 @@ export function serialize(uploads?: Uploads): TextPlugin & {
     text: () => (editor ? quick(editor).text : ""),
     read() {
       const sent = editor!.rich
-        ? docToStoredMarkdown(editor!.doc())
-        : serializeDoc(editor!.doc());
+        ? docToStoredMarkdown(written(editor!))
+        : serializeDoc(written(editor!));
       const attachments: AttachmentView[] = [];
       for (const id of sent.files) {
         const upload = uploads?.state(id);

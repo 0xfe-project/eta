@@ -13,7 +13,9 @@ import type { EventCheck } from "./event";
  * - **A probe pool per machine.** At most {@link WATCH_PROBES_PER_MACHINE} checks run at once for
  *   the watches of one machine (the one whose `gh` a GitHub check falls back to); the others stay
  *   due and are taken as checks end. A watch is never checked twice at once.
- * - **Failures.** A probe that gets no answer is counted; the count resets on an answer. When the
+ * - **Failures.** A probe that gets no answer is counted and rescheduled with bounded exponential
+ *   backoff (capped at {@link WATCH_MAX_PROBE_BACKOFF_MS} and `expiresAt`); the count and interval
+ *   reset immediately to the state's fixed `intervalMs` on the next healthy answer. When the
  *   machine's `maxProbeFailures` is reached the watch ends `failed` and the owner handler decides
  *   whether to wake or stay silent. A failed check moves nothing (state, vars and transitions stay
  *   as the last answer left them).
@@ -47,6 +49,7 @@ import {
   decideWatch,
   validateWatchMachine,
   WATCH_MAX_PERSISTED_TIMEOUT_MS,
+  watchProbeBackoffMs,
 } from "./tree";
 
 /** Checks of one machine's watches that may run at once. */
@@ -109,6 +112,7 @@ export interface WatchSchedulerDeps {
   now?: () => number;
   probesPerMachine?: number;
   probeTimeoutMs?: number;
+  backoffMaxMs?: number | undefined;
 }
 
 const messageOf = (error: unknown): string =>
@@ -384,11 +388,16 @@ export class WatchScheduler {
       if (!tick.ok) {
         const failures = watch.consecutiveFailures + 1;
         const here = machine.states[watch.currentState];
+        const backoffMs = watchProbeBackoffMs(
+          here?.intervalMs ?? 60_000,
+          failures,
+          this.#deps.backoffMaxMs,
+        );
         const patch = {
           consecutiveFailures: failures,
           lastError: tick.error,
           lastEffects: tick.effects,
-          nextCheckAt: next(here?.intervalMs ?? 60_000),
+          nextCheckAt: next(backoffMs),
         };
         if (failures >= machine.maxProbeFailures)
           this.#end(watch, "failed", patch);
@@ -431,6 +440,7 @@ export class WatchScheduler {
       watch.currentState,
       result,
       watch.consecutiveFailures,
+      this.#deps.backoffMaxMs,
     );
     const lastEffects = [effectOf(result)];
     const next = (interval: number) => Math.min(at + interval, watch.expiresAt);

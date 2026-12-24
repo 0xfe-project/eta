@@ -15,6 +15,7 @@ import {
   loadMigrations,
   openDatabase,
 } from "../src/db";
+import { validateEsmWatchMachine } from "../src/watches/realm";
 import { WatchScheduler } from "../src/watches/scheduler";
 import { WatchStore } from "../src/watches/store";
 import { validateWatchMachine } from "../src/watches/tree";
@@ -273,6 +274,238 @@ describe("the watch scheduler", () => {
     expect(store.get(convDead.id)).toMatchObject({
       status: "cancelled",
       lastError: "Conversation deleted.",
+    });
+  });
+
+  it("keeps fixed intervalMs on healthy declarative ticks, backs off only on probe errors, caps at backoffMaxMs/expiresAt, and resets on recovery", async () => {
+    let clock = 1_000_000;
+    let mode: "ok" | "fail" = "ok";
+    const db = openDatabase(databasePath(join(await tempDir(), "eta.sqlite")));
+    applyMigrations(db, loadMigrations());
+    open.push(db);
+    const store = new WatchStore(db);
+    db.query(
+      "INSERT INTO task (id, title, created_at, updated_at) VALUES ('t-decl', 't-decl', ?, ?)",
+    ).run(clock, clock);
+    const declChecked = validateWatchMachine({
+      mode: "declarative",
+      probe: { adapter: "http", url: "http://example.test/decl" },
+      initial: "pending",
+      states: {
+        pending: {
+          intervalMs: 15_000,
+          on: [{ when: { eq: [{ path: "data.body" }, "READY"] }, to: "ready" }],
+        },
+        ready: { wake: true },
+      },
+      timeoutMs: 3_600_000,
+      maxProbeFailures: 5,
+    });
+    if (!declChecked.ok) throw new Error("bad declarative machine");
+    const expiresAt = clock + 100_000;
+    const watch = store.create({
+      taskId: "t-decl",
+      machineId: "m1",
+      mode: "declarative",
+      summary: "decl backoff",
+      spec: declChecked.machine,
+      initialState: "pending",
+      nextCheckAt: clock + 1,
+      expiresAt,
+    });
+    const scheduler = new WatchScheduler({
+      store,
+      now: () => clock,
+      backoffMaxMs: 90_000,
+      probe: async (spec) =>
+        mode === "ok"
+          ? answer((spec as { url: string }).url, "PENDING")
+          : {
+              adapter: "http",
+              ok: false,
+              truncated: false,
+              elapsedMs: 1,
+              data: null,
+              error: "HTTP probe failed",
+            },
+      warn: () => {},
+    });
+    schedulers.push(scheduler);
+    scheduler.start();
+    clock += 1;
+
+    // Healthy ticks always schedule clock + 15_000 (no slowdown).
+    for (let i = 0; i < 3; i++) {
+      await scheduler.tick();
+      const row = store.get(watch.id)!;
+      expect(row.consecutiveFailures).toBe(0);
+      expect(row.lastError).toBeNull();
+      expect(row.nextCheckAt).toBe(clock + 15_000);
+      clock = row.nextCheckAt;
+    }
+
+    // Consecutive probe errors back off exponentially (2x, 4x) and clamp to backoffMaxMs/expiresAt.
+    mode = "fail";
+    await scheduler.tick();
+    expect(store.get(watch.id)!).toMatchObject({
+      status: "active",
+      consecutiveFailures: 1,
+      lastError: "HTTP probe failed",
+      nextCheckAt: clock + 30_000,
+    });
+
+    clock += 30_000;
+    await scheduler.tick();
+    // 15_000 * 4 = 60_000, which exceeds remaining expiresAt so clamps to expiresAt.
+    expect(store.get(watch.id)!).toMatchObject({
+      status: "active",
+      consecutiveFailures: 2,
+      nextCheckAt: expiresAt,
+    });
+
+    // Extend expiresAt to verify backoffMaxMs cap (90_000) and immediate recovery reset.
+    db.query("UPDATE task_watch SET expires_at = ? WHERE id = ?").run(
+      clock + 500_000,
+      watch.id,
+    );
+    clock += 60_000;
+    await scheduler.tick();
+    // 15_000 * 8 = 120_000 -> capped at backoffMaxMs (90_000).
+    expect(store.get(watch.id)!).toMatchObject({
+      status: "active",
+      consecutiveFailures: 3,
+      nextCheckAt: clock + 90_000,
+    });
+
+    // Next healthy probe resets consecutiveFailures=0, lastError=null, and fixed 15_000 cadence.
+    mode = "ok";
+    clock += 90_000;
+    await scheduler.tick();
+    expect(store.get(watch.id)!).toMatchObject({
+      status: "active",
+      consecutiveFailures: 0,
+      lastError: null,
+      nextCheckAt: clock + 15_000,
+    });
+
+    // A later failure starts fresh at failures=1 -> 2x base (30_000).
+    mode = "fail";
+    clock += 15_000;
+    await scheduler.tick();
+    expect(store.get(watch.id)!).toMatchObject({
+      status: "active",
+      consecutiveFailures: 1,
+      nextCheckAt: clock + 30_000,
+    });
+  });
+
+  it("keeps fixed intervalMs on healthy ESM ticks, backs off on !tick.ok, and resets on recovery", async () => {
+    let clock = 2_000_000;
+    let shouldFail = false;
+    const db = openDatabase(databasePath(join(await tempDir(), "eta.sqlite")));
+    applyMigrations(db, loadMigrations());
+    open.push(db);
+    const store = new WatchStore(db);
+    db.query(
+      "INSERT INTO task (id, title, created_at, updated_at) VALUES ('t-esm', 't-esm', ?, ?)",
+    ).run(clock, clock);
+    const esmChecked = validateEsmWatchMachine({
+      mode: "esm",
+      script: `
+        import { http } from "eta:watch";
+        export default async function check() {
+          const res = await http.get("http://example.test/esm");
+          if (res.data === null) throw new Error(res.error ?? "probe failed");
+          return res.data.body === "READY" ? { to: "ready" } : { to: "pending" };
+        }
+      `,
+      initial: "pending",
+      states: {
+        pending: { intervalMs: 15_000 },
+        ready: { wake: true },
+      },
+      timeoutMs: 3_600_000,
+      maxProbeFailures: 5,
+    });
+    if (!esmChecked.ok) {
+      throw new Error(JSON.stringify(esmChecked.errors));
+    }
+    const expiresAt = clock + 500_000;
+    const watch = store.create({
+      taskId: "t-esm",
+      machineId: "m1",
+      mode: "esm",
+      summary: "esm backoff",
+      spec: esmChecked.machine,
+      initialState: "pending",
+      nextCheckAt: clock + 1,
+      expiresAt,
+    });
+    const scheduler = new WatchScheduler({
+      store,
+      now: () => clock,
+      backoffMaxMs: 90_000,
+      probe: async (spec) =>
+        shouldFail
+          ? {
+              adapter: "http",
+              ok: false,
+              truncated: false,
+              elapsedMs: 1,
+              data: null,
+              error: "ESM boom",
+            }
+          : answer((spec as { url: string }).url, "PENDING"),
+      warn: () => {},
+    });
+    schedulers.push(scheduler);
+    scheduler.start();
+    clock += 1;
+
+    // Healthy ticks remain fixed at 15_000.
+    await scheduler.tick();
+    expect(store.get(watch.id)!).toMatchObject({
+      consecutiveFailures: 0,
+      nextCheckAt: clock + 15_000,
+    });
+    clock += 15_000;
+    await scheduler.tick();
+    expect(store.get(watch.id)!).toMatchObject({
+      consecutiveFailures: 0,
+      nextCheckAt: clock + 15_000,
+    });
+
+    // Consecutive ESM probe failures back off: 30_000, 60_000, capped 90_000.
+    shouldFail = true;
+    clock += 15_000;
+    await scheduler.tick();
+    expect(store.get(watch.id)!).toMatchObject({
+      consecutiveFailures: 1,
+      nextCheckAt: clock + 30_000,
+    });
+
+    clock += 30_000;
+    await scheduler.tick();
+    expect(store.get(watch.id)!).toMatchObject({
+      consecutiveFailures: 2,
+      nextCheckAt: clock + 60_000,
+    });
+
+    clock += 60_000;
+    await scheduler.tick();
+    expect(store.get(watch.id)!).toMatchObject({
+      consecutiveFailures: 3,
+      nextCheckAt: clock + 90_000,
+    });
+
+    // Recovery resets immediately back to fixed 15_000.
+    shouldFail = false;
+    clock += 90_000;
+    await scheduler.tick();
+    expect(store.get(watch.id)!).toMatchObject({
+      consecutiveFailures: 0,
+      lastError: null,
+      nextCheckAt: clock + 15_000,
     });
   });
 });

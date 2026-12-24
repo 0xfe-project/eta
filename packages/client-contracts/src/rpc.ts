@@ -123,6 +123,7 @@ export const RPC_METHOD_KINDS = {
     delete: "mutation",
     runtimes: "query",
     runtimeAccount: "query",
+    probeModel: "mutation",
   },
   artifacts: {
     share: "mutation",
@@ -426,6 +427,7 @@ export const RPC_METHOD_KINDS = {
   usage: {
     query: "query",
     subscriptions: "query",
+    modelPrices: "query",
   },
 } as const satisfies RpcMethodKindsCatalog;
 

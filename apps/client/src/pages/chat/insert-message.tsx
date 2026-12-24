@@ -109,7 +109,7 @@ function InsertBody(props: {
         }}
       >
         <Label variant="caption" tone="faint" lines={1} style={{ flex: 1 }}>
-          {props.phone
+          {props.phone || !input.enterSends
             ? uiText("to", { join: input.names() })
             : uiText("insertHint", { names: input.names() })}
         </Label>

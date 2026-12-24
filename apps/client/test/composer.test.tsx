@@ -383,7 +383,7 @@ test("a quoted selection goes after the draft, and a second quote after the firs
   const app = await fixture();
   await app.type(input, "Look at this:");
   await app.press("label:Quote");
-  // The caret is on the line below the quote.
+  // The chip sits on the caret's line; what is typed next follows it, and goes out after the quote.
   await app.type(input, "Why?");
   await app.press("label:Quote");
   await app.type(input, "And this?");
@@ -434,6 +434,47 @@ test("one undo takes a quote back out", async () => {
   expect(screen(app)).not.toContain("Line one");
   await app.keyboard.press("enter");
   await app.waitFor(sent(["alpha", "keep", "queue", []]));
+});
+
+test("removing a quote chip is undone in one step and the quote still sends as lines", async () => {
+  const app = await fixture();
+  await app.press("label:Quote");
+  await app.waitFor("label:Remove quote");
+  await app.wait(600);
+  await app.press("label:Remove quote");
+  expect(app.shows("text:Line one")).toBe(false);
+  await app.keyboard.press("mod+z");
+  await app.waitFor("text:Line one");
+  await app.keyboard.press("enter");
+  await app.waitFor(sent(["alpha", quoted, "queue", []]));
+});
+
+test("a quote chip shows its first line, and the rest when the pointer rests on it", async () => {
+  const app = await fixture();
+  await app.press("label:Quote");
+  await app.waitFor("text:Line one");
+  const whole = "Line one\n\nLine two";
+  expect(app.shows(`text:${whole}`)).toBe(false);
+  await app.hover("label:Show quote");
+  await app.waitFor(`text:${whole}`);
+});
+
+test("where the pointer cannot rest, pressing the quote chip shows it and the × still removes it", async () => {
+  const app = await open("./composer-fixture.tsx", {
+    platform: "ios",
+    width: 390,
+    height: 700,
+    clock: { time: 1000 },
+    locale: "en-US",
+  });
+  await app.press("label:Quote");
+  await app.waitFor("label:Show quote");
+  const whole = "Line one\n\nLine two";
+  expect(app.shows(`text:${whole}`)).toBe(false);
+  await app.press("label:Show quote");
+  await app.waitFor(`text:${whole}`);
+  await app.press("label:Remove quote");
+  expect(app.shows("text:Line one")).toBe(false);
 });
 
 test("Markdown typed turns into formatting and goes out as Markdown; Enter is a list's and a code block's own", async () => {

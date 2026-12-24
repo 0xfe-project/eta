@@ -13,6 +13,7 @@ import {
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
 import { problemText } from "../services/problem-text";
+import { isTouchIme } from "../shared/pointer";
 import { EditorSurfaceSkin } from "./editor-skin";
 
 /** Opens the persisted `EtaEditor` draft document for a steer/insert popover. */
@@ -56,9 +57,18 @@ export function createInsertInput(options: InsertInputOptions) {
   /** One id per wording, so a retry of the same words is the same message. */
   let attempt: { text: string; id: string } | undefined;
 
+  const enterSends = !isTouchIme();
   const editor = chatText.createEditor({
     doc: untracked(() => options.store.doc()),
-    plugins: [submitKeys({ onSubmit: () => void send() }), drafts, limits, out],
+    plugins: [
+      submitKeys({
+        enter: enterSends ? "send" : "newline",
+        onSubmit: () => void send(),
+      }),
+      drafts,
+      limits,
+      out,
+    ],
   });
   editor.onChange(() => error.set(""));
 
@@ -114,6 +124,7 @@ export function createInsertInput(options: InsertInputOptions) {
 
   return {
     editor,
+    enterSends,
     sending,
     error,
     targets,
