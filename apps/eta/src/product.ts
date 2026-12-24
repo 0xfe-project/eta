@@ -1,7 +1,6 @@
 import type {
   AgentRuntimeAccount,
   AgentRuntimeInfo,
-  AgentRuntimeModel,
   InteractionView,
   MessageView,
   PrivateNetworkConfig,
@@ -15,7 +14,6 @@ import type { ChannelFile } from "@eta/plugin-sdk";
 import type { AcpRuntimes } from "@eta/runtime-acp";
 import type {
   AssembledServer,
-  ModelsDevCache,
   RemoteSessions,
   RuntimeCapabilities,
   RuntimeExtras,
@@ -546,20 +544,6 @@ export function createProduct(options: {
     | undefined;
   /** The ACP agents this host runs (`~/.eta/acp.json`), for the `acp` target; absent has none. */
   acp?: AcpRuntimes | undefined;
-  /** Lazily probe a single local ACP model's `thought_level` options. */
-  probeRuntimeModel?:
-    | ((
-        runtime: string,
-        modelId: string,
-      ) => Promise<{
-        model: AgentRuntimeModel | null;
-        models: AgentRuntimeModel[];
-      }>)
-    | undefined;
-  /** Shared Host-side `models.dev/api.json` cache. */
-  modelsDev?: ModelsDevCache | undefined;
-  /** Whether on-demand reads may fetch `models.dev` when no cache file exists yet. */
-  modelsDevRefresh?: boolean | undefined;
   /**
    * Tailscale on this host: discovery of the tailnet's nodes, the address new machines dial, and
    * letting the user's own nodes in without a fingerprint. Absent means the tailnet is not used.
@@ -855,12 +839,9 @@ export function createProduct(options: {
   // the Usage page reads this table only, so nothing is counted twice there.
   // The server once it is up: prices, other machines and the runtimes read its models when asked.
   let running: AssembledServer | undefined;
-  const priceOf = catalogPrice((provider, model) => {
-    const found = running?.models.getModel(provider, model);
-    if (found?.cost !== undefined) return found;
-    const pricing = options.modelsDev?.lookupModel(model, provider)?.pricing;
-    return pricing === undefined ? found : { cost: pricing };
-  });
+  const priceOf = catalogPrice((provider, model) =>
+    running?.models.getModel(provider, model),
+  );
   const runUsage: RunUsageSink = (owner, reported) => {
     if (closed) return;
     const meta = {
@@ -1957,26 +1938,6 @@ export function createProduct(options: {
         `[eta] could not count earlier task runs on the Usage page: ${String(error)}`,
       ),
     );
-  const enrichAcpModel = (model: AgentRuntimeModel): AgentRuntimeModel => {
-    if (
-      model.effortsUnknown === true &&
-      options.modelsDev?.lookupModel(model.id)?.reasoning === false
-    ) {
-      return {
-        id: model.id,
-        name: model.name,
-        default: model.default,
-        efforts: [],
-      };
-    }
-    return model;
-  };
-  const enrichAcpRuntimes = (list: AgentRuntimeInfo[]): AgentRuntimeInfo[] =>
-    list.map((entry) =>
-      entry.id.startsWith("acp.")
-        ? { ...entry, models: entry.models.map(enrichAcpModel) }
-        : entry,
-    );
   const machineRuntimes = async (machineId: string, fresh: boolean) => {
     const link = hub.link(machineId);
     if (link === undefined)
@@ -1988,27 +1949,7 @@ export function createProduct(options: {
       { fresh },
       { timeoutMs: 60_000 },
     );
-    return enrichAcpRuntimes(runtimes);
-  };
-  const machineProbeRuntimeModel = async (
-    machineId: string,
-    runtime: string,
-    modelId: string,
-  ) => {
-    const link = hub.link(machineId);
-    if (link === undefined)
-      throw new Error(
-        `${machines.get(machineId)?.name ?? machineId} is not online`,
-      );
-    const res = await link.daemon(
-      "probeRuntimeModel",
-      { runtime, modelId },
-      { timeoutMs: 60_000 },
-    );
-    return {
-      model: res.model === null ? null : enrichAcpModel(res.model),
-      models: res.models.map(enrichAcpModel),
-    };
+    return runtimes;
   };
   const captain = new CaptainService({
     dataDir,
@@ -2995,8 +2936,6 @@ export function createProduct(options: {
               return found === undefined ? undefined : thinkingLevelsFor(found);
             },
             machineRuntimes,
-            probeRuntimeModel: options.probeRuntimeModel,
-            machineProbeRuntimeModel,
             runtimeAccount: options.runtimeAccount,
             machineRuntimeAccount: async (machineId, runtime) => {
               const link = hub.link(machineId);
@@ -3358,17 +3297,7 @@ export function createProduct(options: {
       });
       server.mount(
         "usage",
-        usagePlugin(
-          usage,
-          applied("usage"),
-          subscriptions,
-          options.modelsDev === undefined
-            ? undefined
-            : {
-                cache: options.modelsDev,
-                refresh: options.modelsDevRefresh,
-              },
-        ),
+        usagePlugin(usage, applied("usage"), subscriptions),
       );
       server.mount(
         "data",

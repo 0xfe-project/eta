@@ -2,7 +2,6 @@ import type {
   AgentRuntime,
   AgentRuntimeAccount,
   AgentRuntimeInfo,
-  AgentRuntimeModel,
   AgentView,
   ModelThinking,
   ThinkingLevel,
@@ -87,27 +86,6 @@ export interface AgentsDeps {
   /** The same on a daemon machine, asked over its link. */
   machineRuntimeAccount?:
     | ((machineId: string, runtime: string) => Promise<AgentRuntimeAccount>)
-    | undefined;
-  /** Lazily probe a single external runtime model's `thought_level` options on the primary host. */
-  probeRuntimeModel?:
-    | ((
-        runtime: string,
-        modelId: string,
-      ) => Promise<{
-        model: AgentRuntimeModel | null;
-        models: AgentRuntimeModel[];
-      }>)
-    | undefined;
-  /** The same on an online daemon machine, asked over its link. */
-  machineProbeRuntimeModel?:
-    | ((
-        machineId: string,
-        runtime: string,
-        modelId: string,
-      ) => Promise<{
-        model: AgentRuntimeModel | null;
-        models: AgentRuntimeModel[];
-      }>)
     | undefined;
   /** Append prompt history for user edits as well as Captain edits. */
   capturePrompt?: AgentCreateDeps["capturePrompt"];
@@ -338,44 +316,6 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
             },
           };
         }),
-
-        wire.handle(
-          "agents",
-          "probeModel",
-          async (call) => {
-            const args = new Args(call);
-            const runtime = args.string("runtime");
-            if (!isAgentRuntime(runtime))
-              throw new Error(`unknown runtime: ${runtime}`);
-            const modelId = args.string("modelId");
-            const machineId = args.optionalString("machineId");
-            const machine =
-              machineId === undefined ? undefined : machines.get(machineId);
-            if (machineId !== undefined && machine === undefined)
-              throw new Error(`no such machine: ${machineId}`);
-            if (machine === undefined || machine.kind === "primary") {
-              return {
-                result: (await deps.probeRuntimeModel?.(runtime, modelId)) ?? {
-                  model: null,
-                  models: [],
-                },
-              };
-            }
-            if (
-              machine.status !== "online" ||
-              deps.machineProbeRuntimeModel === undefined
-            )
-              throw new Error(`${machine.name} is not online`);
-            return {
-              result: await deps.machineProbeRuntimeModel(
-                machine.id,
-                runtime,
-                modelId,
-              ),
-            };
-          },
-          { unordered: true },
-        ),
       ];
       return () => {
         for (const off of offs.splice(0)) off();

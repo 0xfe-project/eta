@@ -4,7 +4,6 @@ import type { MachinePlaceOp, MachinePlaceReply } from "./places/types";
 import type {
   AgentRuntimeAccount,
   AgentRuntimeInfo,
-  AgentRuntimeModel,
   ProcessStep,
   ToolActivity,
 } from "./product";
@@ -295,8 +294,6 @@ export interface DaemonServiceParams {
   upgrade: { version: string; sha256: string; asset?: DaemonAsset };
   /** The external agent runtimes this machine has, with their models; `fresh` asks them again. */
   runtimes: { fresh?: boolean };
-  /** Probe a single ACP model's `thought_level` options on this machine and restore its initial model. */
-  probeRuntimeModel: { runtime: string; modelId: string };
   /** One of this machine's runtimes' sign-in and plan usage, as it reports them. */
   runtimeAccount: { runtime: string };
   /**
@@ -382,10 +379,6 @@ export interface DaemonServiceResults {
   backgrounded: Backgrounded;
   upgrade: { ok: true } | { ok: false; reason: string };
   runtimes: { runtimes: AgentRuntimeInfo[] };
-  probeRuntimeModel: {
-    model: AgentRuntimeModel | null;
-    models: AgentRuntimeModel[];
-  };
   runtimeAccount: AgentRuntimeAccount;
   runtimeUsage: { usage: AgentRuntimeAccount["usage"] | null };
   acpList: { agents: AcpAgentView[] };

@@ -61,7 +61,6 @@ export function AgentGeneral(props: {
     chooseModel,
     thinking,
     thinkingCleared,
-    probingThinking,
     levels,
     chooseThinking,
     missingModel,
@@ -363,56 +362,33 @@ export function AgentGeneral(props: {
           />
         </If>
       </EditorRow>
-      <If
-        when={
-          probingThinking() ||
-          levels().basis !== "none" ||
-          thinking() !== null ||
-          Boolean(thinkingCleared())
-        }
+      <EditorRow
+        label={uiText("thinkingLevel")}
+        stack={stacked()}
+        phone={phoneEditor()}
+        hint={thinkingHint()}
       >
-        <EditorRow
+        <ActionMenu
           label={uiText("thinkingLevel")}
-          stack={stacked()}
-          phone={phoneEditor()}
-          hint={probingThinking() ? undefined : thinkingHint()}
+          value={thinking() ?? uiText("modelDefault")}
+          triggerStyle={selectStyle()}
         >
-          <If
-            when={probingThinking()}
-            else={
-              <ActionMenu
-                label={uiText("thinkingLevel")}
-                value={thinking() ?? uiText("modelDefault")}
-                triggerStyle={selectStyle()}
-              >
-                <ActionItem
-                  label={uiText("modelDefault")}
-                  checked={!thinking()}
-                  onSelect={() => chooseThinking(null)}
-                />
-                <Each of={levels().levels}>
-                  {(option) => (
-                    <ActionItem
-                      label={option()}
-                      checked={thinking() === option()}
-                      onSelect={() => chooseThinking(option())}
-                    />
-                  )}
-                </Each>
-              </ActionMenu>
-            }
-          >
-            <ActionMenu
-              label={uiText("thinkingLevel")}
-              value={uiText("loadingThinkingLevels")}
-              valueTone="muted"
-              leading={<Spinner size={icon.sm} tone="muted" />}
-              disabled
-              triggerStyle={selectStyle()}
-            />
-          </If>
-        </EditorRow>
-      </If>
+          <ActionItem
+            label={uiText("modelDefault")}
+            checked={!thinking()}
+            onSelect={() => chooseThinking(null)}
+          />
+          <Each of={levels().levels}>
+            {(option) => (
+              <ActionItem
+                label={option()}
+                checked={thinking() === option()}
+                onSelect={() => chooseThinking(option())}
+              />
+            )}
+          </Each>
+        </ActionMenu>
+      </EditorRow>
       <If when={!creating && !isExternalRuntime(runtime())}>
         <PersonaField form={props.form} />
       </If>

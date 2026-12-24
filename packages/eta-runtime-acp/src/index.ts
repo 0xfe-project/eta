@@ -12,8 +12,6 @@ import type {
   SessionRuntimeInput,
   SessionRuntimes,
 } from "@eta/server";
-import type { AcpModelCapabilityLookup } from "./models";
-import { dirname, join } from "node:path";
 import { AcpCatalog } from "./catalog";
 import { acpAgentId, AcpConfigFile, defaultAcpConfigPath } from "./config";
 import { AcpDelegate } from "./delegate";
@@ -45,12 +43,6 @@ export interface AcpRuntimesOptions {
   warn?: (message: string) => void;
   /** How long a catalog answer is good for. */
   ttlMs?: number;
-  /** How long an agent may take to answer each step. */
-  timeoutMs?: number;
-  /** Optional path to persist learned `(runtime, modelId)` `thought_level` options. */
-  thoughtLevelsCachePath?: string;
-  /** Optional capability lookup (e.g. Host-side `models.dev` cache). */
-  modelCapabilities?: AcpModelCapabilityLookup;
 }
 
 export function createAcpRuntimes(
@@ -63,16 +55,7 @@ export function createAcpRuntimes(
   const catalog = new AcpCatalog({
     config,
     warn,
-    thoughtLevelsCachePath:
-      options.thoughtLevelsCachePath ??
-      join(dirname(config.path), "cache", "acp-thought-levels.json"),
     ...(options.ttlMs === undefined ? {} : { ttlMs: options.ttlMs }),
-    ...(options.timeoutMs === undefined
-      ? {}
-      : { timeoutMs: options.timeoutMs }),
-    ...(options.modelCapabilities === undefined
-      ? {}
-      : { modelCapabilities: options.modelCapabilities }),
   });
   return {
     catalog,

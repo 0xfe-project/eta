@@ -278,57 +278,11 @@ function tail(stderr: readonly string[]): string {
   return stderr.length === 0 ? "" : `: ${stderr.slice(-3).join(" | ")}`;
 }
 
-const DETAIL_MAX_LENGTH = 500;
-
-function truncate(text: string): string {
-  return text.length > DETAIL_MAX_LENGTH
-    ? `${text.slice(0, DETAIL_MAX_LENGTH - 1)}…`
-    : text;
-}
-
-/** Extract a concise detail from a JSON-RPC error's `data` payload, if present. */
-function detailOf(data: unknown): string | undefined {
-  if (data === undefined || data === null) return undefined;
-  if (typeof data === "string") {
-    const trimmed = data.trim();
-    return trimmed === "" ? undefined : truncate(trimmed);
-  }
-  if (typeof data === "number" || typeof data === "boolean")
-    return String(data);
-  if (typeof data === "object") {
-    const record = data as Record<string, unknown>;
-    for (const key of ["message", "details", "detail", "error"]) {
-      const value = record[key];
-      if (typeof value === "string" && value.trim() !== "")
-        return truncate(value.trim());
-    }
-    try {
-      const json = JSON.stringify(data);
-      if (json === undefined || json === "{}" || json === "[]")
-        return undefined;
-      return truncate(json);
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
-}
-
 export function messageOf(error: unknown): string {
-  const base =
-    error instanceof Error
-      ? error.message
-      : typeof error === "object" && error !== null && "message" in error
-        ? String((error as { message: unknown }).message)
-        : String(error);
-  const detail =
-    typeof error === "object" && error !== null && "data" in error
-      ? detailOf((error as { data: unknown }).data)
-      : undefined;
-  if (detail === undefined) return base;
-  if (base.trim() === "") return detail;
-  if (base.includes(detail)) return base;
-  return `${base}: ${detail}`;
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error)
+    return String((error as { message: unknown }).message);
+  return String(error);
 }
 
 /**

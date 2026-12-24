@@ -21,20 +21,6 @@ import { MODEL_THINKING_LEVELS } from "./config-types";
 
 export const MODELS_DEV_URL = "https://models.dev/api.json";
 
-/** Reader returning the parsed `models.dev/api.json` provider map (from cache or network). */
-export type ModelsDevReader = (
-  signal?: AbortSignal,
-) => Promise<Record<string, unknown>>;
-
-function readCatalog(
-  sendOrRead: typeof fetch | { read: ModelsDevReader },
-  signal?: AbortSignal,
-): Promise<Record<string, unknown>> {
-  return typeof sendOrRead === "function"
-    ? fetchModelsDev(sendOrRead, signal)
-    : sendOrRead.read(signal);
-}
-
 // Exact official endpoints, not provider names or arbitrary compatible proxies.
 const ENDPOINTS: Record<string, string> = Object.fromEntries([
   ...(Object.values(MODEL_SOURCES) as ModelSource[]).flatMap((source) =>
@@ -319,7 +305,7 @@ export function modelsDevByModelId(
 /** Names, context windows and inputs for explicit model IDs at an exact official endpoint. */
 export async function publicModelMetadata(
   args: { kind: ProviderKind; baseUrl: string; modelIds: readonly string[] },
-  send: typeof fetch | { read: ModelsDevReader } = fetch,
+  send: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<{ models: ({ id: string } & ModelCapabilities)[] }> {
   let url: URL;
@@ -334,7 +320,7 @@ export async function publicModelMetadata(
     return endpoint === source.baseUrl
       ? {
           models: modelsDevByModelId(
-            await readCatalog(send, signal),
+            await fetchModelsDev(send, signal),
             args.modelIds,
           ),
         }
@@ -349,7 +335,7 @@ export async function publicModelMetadata(
     return { models: [] };
 
   const provider = modelsDevProvider(
-    await readCatalog(send, signal),
+    await fetchModelsDev(send, signal),
     providerId,
   );
   if (provider === undefined) return { models: [] };
@@ -402,10 +388,10 @@ const GATEWAY_FACTS = [
  */
 export async function gatewayModelFacts(
   modelIds: readonly string[],
-  send: typeof fetch | { read: ModelsDevReader } = fetch,
+  send: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<Map<string, GatewayFacts>> {
-  const body = await readCatalog(send, signal);
+  const body = await fetchModelsDev(send, signal);
   const providers: ModelsDevProvider[] = [];
   for (const providerId of Object.keys(body)) {
     try {
