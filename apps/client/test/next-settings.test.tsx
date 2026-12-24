@@ -217,25 +217,3 @@ test("maximum automatic wake-ups defaults to 10, validates bounds, and saves upw
   await app.waitFor('text:tasks.setSettings {"maxAutoWakeLimit":20}');
   expect(app.value(input)).toBe("20");
 });
-
-test("External agents modal accepts multiline arguments (one per line) on Enter", async () => {
-  const app = await open(fixture, {
-    width: 1280,
-    height: 820,
-    locale: "en-US",
-  });
-  await app.press("id:next-settings-nav-external");
-  await app.waitFor("id:next-settings-external");
-  await app.press("id:next-acp-add-btn");
-  await app.waitFor("id:next-acp-modal");
-  await app.type("id:next-acp-label-input", "TRAE CLI");
-  await app.type("id:next-acp-command-input", "traecli");
-  await app.type("id:next-acp-args-input", "acp");
-  await app.keyboard.press("enter");
-  await app.type("id:next-acp-args-input", "serve");
-  expect(app.value("id:next-acp-args-input")).toBe("acp\nserve");
-  await app.press("id:next-acp-modal-save");
-  await app.waitFor(
-    'text:acp.save {"machineId":"mac-1","agent":{"id":"trae-cli","label":"TRAE CLI","command":"traecli","args":["acp","serve"],"env":{}}}',
-  );
-});

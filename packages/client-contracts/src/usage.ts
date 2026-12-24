@@ -94,26 +94,8 @@ export interface UsageSections {
 }
 
 /** The RPC actions the `usage` target exposes. */
-export const USAGE_ACTIONS = ["query", "subscriptions", "modelPrices"] as const;
+export const USAGE_ACTIONS = ["query", "subscriptions"] as const;
 export type UsageAction = (typeof USAGE_ACTIONS)[number];
-
-/** Per-1M-token USD pricing from the Host's cached `models.dev` catalog. */
-export interface UsageModelPrice {
-  /** USD per 1M input tokens */
-  input: number;
-  /** USD per 1M output tokens */
-  output: number;
-  /** USD per 1M cache read tokens */
-  cacheRead: number;
-  /** USD per 1M cache write tokens */
-  cacheWrite: number;
-}
-
-export interface UsageModelPricesResult {
-  hasCatalog: boolean;
-  byProviderModel: Record<string, UsageModelPrice>;
-  byModel: Record<string, UsageModelPrice>;
-}
 
 export interface UsageQueryArgs {
   window: UsageWindow;
@@ -230,11 +212,9 @@ export interface UsageSubscriptionsResult {
 export interface UsageArgs {
   query: UsageQueryArgs;
   subscriptions: UsageSubscriptionsArgs;
-  modelPrices: Record<string, never>;
 }
 
 export interface UsageResults {
   query: UsageQueryResult;
   subscriptions: UsageSubscriptionsResult;
-  modelPrices: UsageModelPricesResult;
 }

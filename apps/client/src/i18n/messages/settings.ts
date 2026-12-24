@@ -417,7 +417,6 @@ export const settingsMessages = {
   ],
   runtimeDefault: ["Runtime default", "运行时默认模型"],
   loadingModels: ["Loading models…", "正在加载模型…"],
-  loadingThinkingLevels: ["Loading thinking levels…", "正在加载思考档…"],
   runtimeModelsLoadFailed: ["Failed to load models.", "加载模型失败。"],
   signIn: ["Sign in", "登录"],
   signInToOnThenChoose: [

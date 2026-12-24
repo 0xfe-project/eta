@@ -4,7 +4,6 @@ import type {
   AssembledServer,
   AssembleOptions,
   ListedRuntimes,
-  ModelsDevCacheOptions,
 } from "@eta/server";
 /**
  * The host: the upstream server floor, plus what a product around it needs.
@@ -50,9 +49,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { etaCompaction } from "@eta/compaction";
-import { acpAgentId, createAcpRuntimes } from "@eta/runtime-acp";
+import { createAcpRuntimes } from "@eta/runtime-acp";
 import { createOarRuntimes } from "@eta/runtime-oar";
-import { assembleServer, composeRuntimes, ModelsDevCache } from "@eta/server";
+import { assembleServer, composeRuntimes } from "@eta/server";
 import { createAccess } from "./access";
 import { stageAvatarPins } from "./agents/avatar-pin";
 import { backupBeforeMigrating, listBackups, migrationsToRun } from "./backups";
@@ -144,14 +143,6 @@ export interface HostOptions {
   llm?: boolean | LlmOptions;
   /** The model layer, when the caller has its own (a test with scripted answers). */
   models?: AssembleOptions["models"];
-  /**
-   * Local Host-side `models.dev/api.json` cache (`<dataDir>/cache/models-dev.json`). `true` enables
-   * non-blocking 24h background refresh (used by `main.ts`); off by default in tests unless passed.
-   */
-  modelsDev?:
-    | boolean
-    | ModelsDevCache
-    | Partial<Omit<ModelsDevCacheOptions, "cachePath">>;
   /** Where the agent's home is, for personas. Defaults to the real one. */
   home?: string;
   /** The primary's directories (`@eta/places`); a test hands in one with a home of its own. */
@@ -471,18 +462,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
       warn(
         `[eta] the database has ${ahead.length} migration(s) this build (${VERSION}) does not carry, the last ${ahead.at(-1)}: another build wrote it`,
       );
-    const modelsDevCache =
-      options.modelsDev instanceof ModelsDevCache
-        ? options.modelsDev
-        : new ModelsDevCache({
-            cachePath: join(options.dataDir, "cache", "models-dev.json"),
-            warn,
-            ...(typeof options.modelsDev === "object" ? options.modelsDev : {}),
-          });
-    const modelsDevRefresh =
-      options.modelsDev === true ||
-      (typeof options.modelsDev === "object" &&
-        !(options.modelsDev instanceof ModelsDevCache));
     const mcpBridge = COMPILED
       ? {
           command: process.execPath,
@@ -495,12 +474,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
         : (options.acp ??
           createAcpRuntimes({
             configPath: join(options.dataDir, "acp.json"),
-            thoughtLevelsCachePath: join(
-              options.dataDir,
-              "cache",
-              "acp-thought-levels.json",
-            ),
-            modelCapabilities: (modelId) => modelsDevCache.lookupModel(modelId),
             ...(mcpBridge === undefined ? {} : { mcpBridge }),
             warn,
           }));
@@ -559,18 +532,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
             runtimeUsage: async (runtime) =>
               await runtimes.catalog.usage?.(runtime),
           }),
-      ...(acp === undefined
-        ? {}
-        : {
-            acp,
-            probeRuntimeModel: async (runtime, modelId) => {
-              const id = acpAgentId(runtime);
-              if (id === undefined) return { model: null, models: [] };
-              return await acp.catalog.probeModel(id, modelId);
-            },
-          }),
-      modelsDev: modelsDevCache,
-      modelsDevRefresh,
+      ...(acp === undefined ? {} : { acp }),
       ...(options.tailscale === undefined || options.tailscale === false
         ? {}
         : {
@@ -666,8 +628,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
       // `@eta/runtime-acp`).
       ...(runtimes === undefined ? {} : { runtimes }),
       ...(options.models === undefined ? {} : { models: options.models }),
-      modelsDev: modelsDevCache,
-      modelsDevRefresh,
       ...(options.llm !== undefined && options.llm !== false
         ? { overlayModels: gatewayModels.overlay }
         : {}),

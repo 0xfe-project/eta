@@ -1,7 +1,5 @@
 import type {
   AgentArgs,
-  AgentResults,
-  AgentRuntime,
   AgentRuntimeInfo,
   MachineView,
 } from "@eta/client-contracts";
@@ -9,9 +7,7 @@ import type { QueryClient } from "tanstack-query-nsh";
 import type { ApiTransport } from "../transport";
 import { keepPreviousData, queryOptions, skipToken } from "tanstack-query-nsh";
 import {
-  askProbeRuntimeModel,
   askRuntimes,
-  mergeProbedRuntimeModels,
   normalizeRuntimeMachineId,
   RUNTIMES_TIMEOUT_MS,
 } from "../../shared/agent-runtimes";
@@ -102,30 +98,5 @@ export const agentsApi = {
       staleTime: 0,
       meta: { errorPolicy: "silent" as const },
     });
-  },
-
-  /** Lazily probe a single ACP model's `thought_level` options and update the cached runtime list. */
-  probeRuntimeModel: async (
-    queryClient: QueryClient,
-    transport: ApiTransport,
-    args: {
-      runtime: AgentRuntime;
-      modelId: string;
-      machineId: string | null | undefined;
-      machines?: readonly MachineView[];
-    },
-  ): Promise<AgentResults["probeModel"]> => {
-    const normalized = normalizeRuntimeMachineId(args.machineId, args.machines);
-    const result = await askProbeRuntimeModel(transport.host, {
-      runtime: args.runtime,
-      modelId: args.modelId,
-      machineId: normalized,
-    });
-    queryClient.setQueryData<AgentRuntimeInfo[]>(
-      queryKeys.agents.runtimes(normalized),
-      (prev) =>
-        prev ? mergeProbedRuntimeModels(prev, args.runtime, result) : prev,
-    );
-    return result;
   },
 };

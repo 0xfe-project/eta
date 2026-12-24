@@ -12,7 +12,6 @@ import {
   agentThinking,
   isExternalRuntime,
   keptLevel,
-  levelSupport,
 } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
 import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
@@ -27,14 +26,11 @@ import {
   externalModelPickerState,
   externalRuntimeInfo,
   LOGIN_COMMANDS,
-  mergeProbedRuntimeModels,
-  normalizeRuntimeMachineId,
   preferredMachineId,
   reasonText,
   runtimeLabelFor,
   runtimeListFor,
   runtimeReasonOf,
-  unprobedAcpModelId,
 } from "../../../shared/agent-runtimes";
 import { createAvatarLook } from "../../../shared/avatar-look";
 import { avatarName, drawDistinctAvatarSeed } from "../../../shared/etavatar";
@@ -160,9 +156,6 @@ export function AgentsSection(props: {
   const error = signal("");
   const listError = signal("");
   const manualProbing = signal(false);
-  const probingThinkingKey = signal<string | null>(null);
-  const switchedModelSinceOpen = signal(false);
-  const attemptedModelProbes = new Set<string>();
 
   // The market's "back to new agent" lands here: each bump past the one seen at mount
   // reopens the create form, the way the classic tree's showSettings("Agents", "new") did.
@@ -196,7 +189,6 @@ export function AgentsSection(props: {
 
   async function reprobe() {
     if (probing() || !host.can("agents.runtimes")) return;
-    attemptedModelProbes.clear();
     manualProbing.set(true);
     try {
       await agentsApi.reprobeRuntimes(
@@ -276,76 +268,6 @@ export function AgentsSection(props: {
 
   const thinkingSpec = () =>
     agentThinking(runtime(), model(), { runtimes: installed() });
-  const pendingProbeModelId = () =>
-    modalOpen() && host.can("agents.probeModel")
-      ? unprobedAcpModelId(runtime(), model(), installed())
-      : undefined;
-  const currentProbeKey = () => {
-    const mid = pendingProbeModelId();
-    if (!mid) return null;
-    const norm =
-      normalizeRuntimeMachineId(machineId(), machines()) ?? "primary";
-    return `${norm}:${runtime()}:${mid}`;
-  };
-  const probingThinking = () => {
-    const key = probingThinkingKey();
-    return key !== null && key === currentProbeKey();
-  };
-
-  effect(() => {
-    const key = currentProbeKey();
-    if (!key || attemptedModelProbes.has(key)) return;
-    attemptedModelProbes.add(key);
-    const shouldSettle = untracked(switchedModelSinceOpen);
-    const rt = untracked(runtime);
-    const mid = untracked(pendingProbeModelId)!;
-    const mach = untracked(machineId);
-    const machs = untracked(machines);
-    const norm = normalizeRuntimeMachineId(mach, machs) ?? "primary";
-    probingThinkingKey.set(key);
-    void agentsApi
-      .probeRuntimeModel(queryClient(), transport, {
-        runtime: rt,
-        modelId: mid,
-        machineId: mach,
-        machines: machs,
-      })
-      .then((result) => {
-        if (!shouldSettle || !modalOpen() || runtime() !== rt) return;
-        const curNorm =
-          normalizeRuntimeMachineId(machineId(), machines()) ?? "primary";
-        if (curNorm !== norm) return;
-        const merged = mergeProbedRuntimeModels(installed() ?? [], rt, result);
-        const raw = model().trim();
-        const bare = raw.startsWith(`${rt}:`) ? raw.slice(rt.length + 1) : raw;
-        const activeId =
-          bare === ""
-            ? externalRuntimeInfo(merged, rt)?.models.find(
-                (item) => item.default,
-              )?.id
-            : bare;
-        if (activeId !== mid) return;
-        const nextSpec = agentThinking(rt, model(), { runtimes: merged });
-        thinkingLevel.set(keptLevel(nextSpec, thinkingLevel()));
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (probingThinkingKey() === key) probingThinkingKey.set(null);
-      });
-  });
-
-  const showThinking = () =>
-    probingThinking() ||
-    thinkingSpec().basis !== "none" ||
-    thinkingLevel() !== null;
-  const thinkingWarning = () => {
-    if (probingThinking()) return undefined;
-    const level = thinkingLevel();
-    return level !== null &&
-      levelSupport(thinkingSpec(), level) === "unsupported"
-      ? uiText("thinkingUnsupported", { level })
-      : undefined;
-  };
 
   const modelsLoadFailed = () =>
     isExternalRuntime(runtime()) && modelPickerState() === "error";
@@ -382,9 +304,6 @@ export function AgentsSection(props: {
     setupPlugin.set("");
     error.set("");
     avatarPending.set(undefined);
-    attemptedModelProbes.clear();
-    switchedModelSinceOpen.set(false);
-    probingThinkingKey.set(null);
     if (ag) {
       editingId.set(ag.id);
       name.set(ag.name);
@@ -773,7 +692,6 @@ export function AgentsSection(props: {
                         if (next === runtime()) return;
                         runtime.set(next);
                         model.set("");
-                        switchedModelSinceOpen.set(true);
                         if (isExternalRuntime(next)) {
                           persona.set("");
                           if (!machineId()) {
@@ -826,7 +744,6 @@ export function AgentsSection(props: {
                               style={controlLine}
                               onChange={(v) => {
                                 model.set(v);
-                                switchedModelSinceOpen.set(true);
                                 thinkingLevel.set(
                                   keptLevel(
                                     agentThinking(runtime(), v, {
@@ -857,7 +774,6 @@ export function AgentsSection(props: {
                             options={externalModelOptions()}
                             onChange={(v) => {
                               model.set(v);
-                              switchedModelSinceOpen.set(true);
                               thinkingLevel.set(
                                 keptLevel(thinkingSpec(), thinkingLevel()),
                               );
@@ -952,62 +868,49 @@ export function AgentsSection(props: {
                 />
               </View>
 
-              <If when={showThinking() || !isExternalRuntime(runtime())}>
-                <View
-                  style={{ ...row, gap: space[12], alignItems: "flex-start" }}
+              <View
+                style={{ ...row, gap: space[12], alignItems: "flex-start" }}
+              >
+                <SetFormField
+                  label={uiText("thinkingLevel")}
+                  style={{ flex: 1 }}
                 >
-                  <If when={showThinking()}>
-                    <SetFormField
-                      label={uiText("thinkingLevel")}
-                      error={thinkingWarning()}
-                      style={{ flex: 1 }}
-                    >
-                      <SetSelect
-                        testID="next-agent-thinking-select"
-                        label={uiText("thinkingLevel")}
-                        value={probingThinking() ? "" : (thinkingLevel() ?? "")}
-                        placeholder={uiText("loadingThinkingLevels")}
-                        busy={probingThinking()}
-                        fullWidth
-                        options={
-                          probingThinking()
-                            ? []
-                            : [
-                                { value: "", label: uiText("modelDefault") },
-                                ...thinkingSpec().levels.map((lvl) => ({
-                                  value: lvl,
-                                  label: lvl,
-                                })),
-                              ]
-                        }
-                        onChange={(v) =>
-                          thinkingLevel.set(v ? (v as ThinkingLevel) : null)
-                        }
-                      />
-                    </SetFormField>
-                  </If>
-                  <If
-                    when={!isExternalRuntime(runtime())}
-                    else={<View style={{ flex: 1 }} />}
+                  <SetSelect
+                    testID="next-agent-thinking-select"
+                    label={uiText("thinkingLevel")}
+                    value={thinkingLevel() ?? ""}
+                    fullWidth
+                    options={[
+                      { value: "", label: uiText("modelDefault") },
+                      ...thinkingSpec().levels.map((lvl) => ({
+                        value: lvl,
+                        label: lvl,
+                      })),
+                    ]}
+                    onChange={(v) =>
+                      thinkingLevel.set(v ? (v as ThinkingLevel) : null)
+                    }
+                  />
+                </SetFormField>
+                <If
+                  when={!isExternalRuntime(runtime())}
+                  else={<View style={{ flex: 1 }} />}
+                >
+                  <SetFormField
+                    label={lang() === "zh" ? "角色设定（Persona）" : "Persona"}
+                    style={{ flex: 1 }}
                   >
-                    <SetFormField
-                      label={
-                        lang() === "zh" ? "角色设定（Persona）" : "Persona"
-                      }
-                      style={{ flex: 1 }}
-                    >
-                      <SetInput
-                        testID="next-agent-persona-input"
-                        label="Persona"
-                        value={persona()}
-                        placeholder={lang() === "zh" ? "可选" : "Optional"}
-                        style={controlLine}
-                        onChange={persona.set}
-                      />
-                    </SetFormField>
-                  </If>
-                </View>
-              </If>
+                    <SetInput
+                      testID="next-agent-persona-input"
+                      label="Persona"
+                      value={persona()}
+                      placeholder={lang() === "zh" ? "可选" : "Optional"}
+                      style={controlLine}
+                      onChange={persona.set}
+                    />
+                  </SetFormField>
+                </If>
+              </View>
 
               <If when={editingId()}>
                 <SetFormField

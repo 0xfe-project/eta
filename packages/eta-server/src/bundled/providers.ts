@@ -27,7 +27,6 @@ import type {
   SourceSummaryUpdate,
 } from "@eta/client-contracts";
 import type { DiscoveryResult } from "../providers/discovery";
-import type { ModelsDevCache } from "../providers/models-dev-cache";
 import type { ProviderConfigStore } from "../providers/store";
 import type { WireService } from "../wire-service";
 import { modelSource } from "@eta/client-contracts";
@@ -58,8 +57,6 @@ export interface ProvidersPluginOptions {
    * makes the refresh path the same client the requests go through.
    */
   fetch?: typeof fetch | undefined;
-  /** Shared local Host-side `models.dev/api.json` cache. */
-  modelsDev?: Pick<ModelsDevCache, "read" | "refresh"> | undefined;
   /** Diagnostics. */
   warn?: ((message: string) => void) | undefined;
   /**
@@ -161,12 +158,7 @@ export function providersPlugin(options: ProvidersPluginOptions) {
           options.fetch,
           options.warn,
         );
-        const logos = new ProviderLogos(
-          options.fetch,
-          options.modelsDev === undefined
-            ? undefined
-            : (signal) => options.modelsDev!.read({ signal }),
-        );
+        const logos = new ProviderLogos(options.fetch);
         let checksRevision = 0;
         const record = (id: string, check: ProviderCheck | undefined): void => {
           if (check === undefined) {
@@ -342,12 +334,6 @@ export function providersPlugin(options: ProvidersPluginOptions) {
               headers: args.headers ?? undefined,
               signal,
               ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-              ...(options.modelsDev === undefined
-                ? {}
-                : {
-                    modelsDev: (reqSignal) =>
-                      options.modelsDev!.read({ signal: reqSignal }),
-                  }),
             });
             if (signal.aborted) throw new Error("discovery_timeout");
             if (discovered.failure !== undefined)
@@ -382,12 +368,6 @@ export function providersPlugin(options: ProvidersPluginOptions) {
               headers: provider.headers,
               signal,
               ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-              ...(options.modelsDev === undefined
-                ? {}
-                : {
-                    modelsDev: (reqSignal) =>
-                      options.modelsDev!.refresh({ signal: reqSignal }),
-                  }),
             });
             const at = new Date().toISOString();
             // A list fetched with the saved key is a check of it too.
