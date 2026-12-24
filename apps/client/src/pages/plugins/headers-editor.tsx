@@ -121,7 +121,7 @@ export function HeadersEditor(props: {
   function save() {
     const rows = drafts();
     for (const draft of rows)
-      if (incomplete(draft)) {
+      if (incomplete(draft, mine())) {
         problem.set(uiText("headerIncomplete"));
         return;
       }

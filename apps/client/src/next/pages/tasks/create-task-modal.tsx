@@ -50,6 +50,13 @@ const pickerListMaxHeight = 160;
 // design-value: concept v73 form input font size 13px
 const inputFontSize = 13;
 
+/** One of two choices side by side; each has its own line where its labels would be cut short. */
+const choiceColumn = {
+  flexGrow: 1,
+  flexBasis: 152,
+  gap: space[4],
+} as const;
+
 /**
  * Full-featured Create Task modal for Next UI Tasks:
  * supports title, description, assignee picker, conversation/group selector,
@@ -116,7 +123,7 @@ export function CreateTaskModal(props: {
 
   const effectiveConversation = () => {
     const cid = conversationId() || selectedParent()?.conversationId || "";
-    return cid ? groups().find((g) => g.id === cid) : undefined;
+    return cid ? host.conversation(cid) : undefined;
   };
 
   const effectiveProject = () => {
@@ -235,7 +242,11 @@ export function CreateTaskModal(props: {
       footer={
         <>
           <NextText variant="caption" tone="muted" style={{ flex: 1 }}>
-            {hasPlace() ? "" : uiText("taskNeedsPlace")}
+            {!hasPlace()
+              ? uiText("taskNeedsPlace")
+              : executorId()
+                ? ""
+                : uiText("taskNeedsExecutor")}
           </NextText>
           <View style={{ ...row, gap: space[8] }}>
             <View
@@ -568,8 +579,8 @@ export function CreateTaskModal(props: {
           </View>
 
           {/* Row 2: Initial Status + Workspace Mode */}
-          <View style={{ ...row, gap: space[12] }}>
-            <View style={{ flex: 1, gap: space[4] }}>
+          <View style={{ ...row, flexWrap: "wrap", gap: space[12] }}>
+            <View style={choiceColumn}>
               <NextText variant="caption" tone="muted">
                 {text("nextInitialStatus")}
               </NextText>
@@ -584,7 +595,7 @@ export function CreateTaskModal(props: {
               />
             </View>
 
-            <View style={{ flex: 1, gap: space[4] }}>
+            <View style={choiceColumn}>
               <NextText variant="caption" tone="muted">
                 {text("nextWorkspaceMode")}
               </NextText>

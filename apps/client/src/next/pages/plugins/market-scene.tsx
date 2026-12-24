@@ -708,13 +708,7 @@ export function MarketScene(props: {
                 testID="next-market-empty"
                 size="page"
                 status={
-                  props.query.trim() || hasActiveFacet()
-                    ? "empty"
-                    : !marketSettled()
-                      ? "loading"
-                      : props.error
-                        ? "error"
-                        : "empty"
+                  !marketSettled() ? "loading" : props.error ? "error" : "empty"
                 }
                 loading={
                   <NextCardSkeleton

@@ -6,6 +6,7 @@ import type {
 } from "@eta/client-contracts";
 import type { ErrorPolicy } from "../eta-query";
 import type { ApiTransport } from "../transport";
+import type { SubscriptionReader } from "../use-subscription";
 import { queryOptions, skipToken } from "tanstack-query-nsh";
 import { etaMutationOptions } from "../eta-query";
 import { queryKeys } from "../keys";
@@ -14,9 +15,9 @@ export const mcpApi = {
   subscriptions: {
     servers: () => ({
       target: "mcp",
-      ready: () => true,
-      select: (reader: { list: <T>(key?: string) => T[] }) =>
-        reader.list<McpServerView>(),
+      ready: (reader: SubscriptionReader) =>
+        reader.section<McpServerView[]>("list") !== undefined,
+      select: (reader: SubscriptionReader) => reader.list<McpServerView>(),
     }),
   },
 

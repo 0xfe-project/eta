@@ -139,6 +139,7 @@ export function AddPluginModal(props: {
     value: () => string,
     onChange: (next: string) => void,
     placeholder: string,
+    autoFocus = false,
   ) => (
     <View style={{ gap: space[4] }}>
       <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
@@ -164,7 +165,9 @@ export function AddPluginModal(props: {
           accessibilityLabel={label}
           placeholder={placeholder}
           value={value()}
+          autoFocus={autoFocus}
           onChange={({ value: next }) => onChange(next)}
+          onSubmit={() => void inspectCommit()}
           style={{
             ...textStyle(type("small")),
             fontFamily: nextMonoFont,
@@ -389,6 +392,7 @@ export function AddPluginModal(props: {
               repo,
               handleRepoInput,
               "https://github.com/org/repo/tree/main/plugins/my-plugin",
+              true,
             )}
             <View
               style={{

@@ -23,6 +23,10 @@ import { emptyStyle, SectionHeader } from "./section";
 
 const daysFieldWidth = 72;
 const targetMenuWidth = 220;
+/** Leaves the button its place beside the menu on the narrowest phones. */
+const phoneTargetMenuWidth = 180;
+/** Narrower than this, the menu and the button go under the text. */
+const targetTextWidth = 200;
 
 const TABS: readonly (readonly [MemoryTab, Parameters<typeof uiText>[0]])[] = [
   ["pinned", "memoryTabPinned"],
@@ -60,6 +64,7 @@ export function MemorySettings(props: { phone?: boolean }) {
     topicList,
     topicEntriesFor,
     expandedTopic,
+    emptyText,
     loadingTopic,
     journalMonths,
     journalEntriesFor,
@@ -173,8 +178,16 @@ export function MemorySettings(props: { phone?: boolean }) {
               </View>
             }
           >
-            <View style={rowStyle}>
-              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+            <View style={{ ...rowStyle, flexWrap: "wrap" }}>
+              <View
+                style={{
+                  flexGrow: 1,
+                  flexShrink: 1,
+                  flexBasis: targetTextWidth,
+                  minWidth: 0,
+                  gap: space[2],
+                }}
+              >
                 <Label>{uiText("memoryScopeTarget")}</Label>
                 <If when={stats() !== undefined}>
                   <Label
@@ -193,37 +206,39 @@ export function MemorySettings(props: { phone?: boolean }) {
                   </Label>
                 </If>
               </View>
-              <ActionMenu
-                label={uiText("memoryScopeTarget")}
-                value={currentTarget()?.label ?? ""}
-                triggerStyle={{
-                  width: targetMenuWidth,
-                  height: space[24],
-                  paddingLeft: space[12],
-                  paddingRight: space[8],
-                }}
-              >
-                <Each of={targets()} key={(item) => item.key}>
-                  {(item) => (
-                    <ActionItem
-                      label={item().label}
-                      checked={item().key === currentTarget()?.key}
-                      onSelect={() => selectTarget(item().key)}
-                    />
+              <View style={{ ...row, gap: space[16] }}>
+                <ActionMenu
+                  label={uiText("memoryScopeTarget")}
+                  value={currentTarget()?.label ?? ""}
+                  triggerStyle={{
+                    width: props.phone ? phoneTargetMenuWidth : targetMenuWidth,
+                    height: space[24],
+                    paddingLeft: space[12],
+                    paddingRight: space[8],
+                  }}
+                >
+                  <Each of={targets()} key={(item) => item.key}>
+                    {(item) => (
+                      <ActionItem
+                        label={item().label}
+                        checked={item().key === currentTarget()?.key}
+                        onSelect={() => selectTarget(item().key)}
+                      />
+                    )}
+                  </Each>
+                </ActionMenu>
+                <Button
+                  label={uiText(
+                    consolidating()
+                      ? "memoryConsolidating"
+                      : "memoryConsolidateNow",
                   )}
-                </Each>
-              </ActionMenu>
-              <Button
-                label={uiText(
-                  consolidating()
-                    ? "memoryConsolidating"
-                    : "memoryConsolidateNow",
-                )}
-                tone="plain"
-                busy={consolidating()}
-                disabled={consolidating() || loading()}
-                onPress={() => void consolidateNow()}
-              />
+                  tone="plain"
+                  busy={consolidating()}
+                  disabled={consolidating() || loading()}
+                  onPress={() => void consolidateNow()}
+                />
+              </View>
             </View>
 
             <View style={rowStyle}>
@@ -291,7 +306,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyPinned")}
+                            {emptyText("memoryEmptyPinned")}
                           </Label>
                         </View>
                       }
@@ -312,7 +327,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyCore")}
+                            {emptyText("memoryEmptyCore")}
                           </Label>
                         </View>
                       }
@@ -345,7 +360,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyTopics")}
+                            {emptyText("memoryEmptyTopics")}
                           </Label>
                         </View>
                       }
@@ -431,7 +446,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyJournal")}
+                            {emptyText("memoryEmptyJournal")}
                           </Label>
                         </View>
                       }
@@ -507,7 +522,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                       else={
                         <View style={rowStyle}>
                           <Label variant="small" tone="muted">
-                            {uiText("memoryEmptyArchive")}
+                            {emptyText("memoryEmptyArchive")}
                           </Label>
                         </View>
                       }
@@ -541,7 +556,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                 else={
                   <View style={rowStyle}>
                     <Label variant="small" tone="muted">
-                      {uiText("memorySearchEmpty")}
+                      {emptyText("memorySearchEmpty")}
                     </Label>
                   </View>
                 }

@@ -1,7 +1,7 @@
 export {
   activeExternalWait,
   dependentsOf,
-  externalWaitPhase,
+  externalWaitText,
   isWaiting,
   runningFor,
   standaloneDependencyChains,

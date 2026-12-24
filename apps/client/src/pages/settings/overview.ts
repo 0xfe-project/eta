@@ -3,6 +3,7 @@ import type {
   BoardTaskView,
   ChannelView,
   DiagnosticsStatus,
+  LlmAccounts,
   MachineView,
   McpServerView,
   MemoryGovernanceSettings,
@@ -116,8 +117,15 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
         };
       }
       case "Model services": {
-        const sources = providers()?.providers ?? [];
-        const count = sources.filter((source) => !source.models.length).length;
+        const sources = [
+          ...(providers()?.providers ?? []).map(
+            (source) => source.models.length > 0,
+          ),
+          ...(
+            host.section<LlmAccounts>("llm", "accounts")?.connections ?? []
+          ).map((connection) => connection.state !== "needs_login"),
+        ];
+        const count = sources.filter((works) => !works).length;
         return count
           ? {
               text: uiText("settingsNeedsAttentionCount", { count }),

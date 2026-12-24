@@ -1,5 +1,6 @@
 import type {
   BoardTaskDetail,
+  BoardTaskView,
   RunPendingView,
   TaskRunView,
 } from "@eta/client-contracts";
@@ -12,6 +13,21 @@ export function isActiveRunStatus(status: TaskRunView["status"]): boolean {
 
 export function activeTaskRun(run: TaskRunView): boolean {
   return isActiveRunStatus(run.status);
+}
+
+/** The task itself and the tasks under it whose run is active. */
+export function tasksRunningUnder(
+  tasks: readonly BoardTaskView[],
+  taskId: string,
+): BoardTaskView[] {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const under = (task: BoardTaskView | undefined): boolean =>
+    task !== undefined &&
+    (task.id === taskId || (!!task.parentId && under(byId.get(task.parentId))));
+  return tasks.filter(
+    (task) =>
+      task.runStatus && isActiveRunStatus(task.runStatus) && under(task),
+  );
 }
 
 /**
@@ -178,6 +194,7 @@ export function runState(run: TaskRunView): string {
     case "completed":
       return uiText("taskRunDone");
     case "failed":
+      return uiText("taskRunFailed");
     case "interrupted":
       return uiText("taskRunStopped");
     case "queued":

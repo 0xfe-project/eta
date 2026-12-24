@@ -33,7 +33,7 @@ import {
   weight,
 } from "../../../shared/tokens";
 import { NextText } from "../../ui";
-import { SetToggle } from "../settings/settings-primitives";
+import { SetInput, SetToggle } from "../settings/settings-primitives";
 
 interface Draft {
   id: number;
@@ -47,6 +47,7 @@ interface Draft {
   revealed: boolean;
 }
 
+const tokenHeaderNameWidth = 160;
 const secretColumnWidth = 84; // design-value: fixed Secret SetToggle + label column width
 
 let nextId = 1;
@@ -108,6 +109,7 @@ export function NextPluginHeadersEditor(props: {
     errorPolicy: "banner",
   });
   const problem = signal("");
+  const tokenHeaderName = signal("");
   const note = signal("");
   const off = () => !props.item.enabled;
 
@@ -182,7 +184,7 @@ export function NextPluginHeadersEditor(props: {
     if (off() || submit.pending() || !dirty()) return;
     const rows = drafts();
     for (const draft of rows) {
-      if (incompleteHeaderOrEnvRow(draft)) {
+      if (incompleteHeaderOrEnvRow(draft, mine())) {
         problem.set(uiText("headerIncomplete"));
         return;
       }
@@ -218,12 +220,19 @@ export function NextPluginHeadersEditor(props: {
     );
   }
 
+  /** The sign-in already sends the token in Authorization; the host takes any other name. */
+  const tokenHeaderReady = () => {
+    const name = tokenHeaderName().trim().toLowerCase();
+    return name !== "" && name !== "authorization";
+  };
   async function toggleTokenHeader(enabled: boolean) {
-    if (off()) return;
+    if (off() || (enabled && !tokenHeaderReady())) return;
     await tokenHeader.run({
       name: props.item.name,
       server: props.server,
-      header: enabled ? { name: "Authorization", format: "bearer" } : null,
+      header: enabled
+        ? { name: tokenHeaderName().trim(), format: "bearer" }
+        : null,
     });
   }
 
@@ -270,16 +279,34 @@ export function NextPluginHeadersEditor(props: {
             <NextText variant="caption" tone="muted" mono>
               {currentTokenHeader()
                 ? `${currentTokenHeader()!.name} (${currentTokenHeader()!.format})`
-                : "Authorization: Bearer <token>"}
+                : isZh()
+                  ? "令牌已在 Authorization 中发送。要同时用另一个请求头，先填写名称。"
+                  : "Authorization already carries it. Name another header to send it there too."}
             </NextText>
           </View>
+          <If when={currentTokenHeader() === undefined}>
+            <View style={{ width: tokenHeaderNameWidth }}>
+              <SetInput
+                testID={`next-plugin-token-header-name:${props.server}`}
+                label={uiText("headerName")}
+                value={tokenHeaderName()}
+                placeholder="X-Access-Token"
+                mono
+                onChange={tokenHeaderName.set}
+              />
+            </View>
+          </If>
           <SetToggle
             testID={`next-plugin-token-header:${props.server}`}
             checked={currentTokenHeader() !== undefined}
             label={
               isZh() ? "以请求头发送 OAuth 令牌" : "Send OAuth token as header"
             }
-            disabled={off() || tokenHeader.pending()}
+            disabled={
+              off() ||
+              tokenHeader.pending() ||
+              (currentTokenHeader() === undefined && !tokenHeaderReady())
+            }
             onChange={(nextVal) => void toggleTokenHeader(nextVal)}
           />
         </View>

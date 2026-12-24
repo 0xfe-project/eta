@@ -179,6 +179,19 @@ test("next models: a newly typed key is what discover is asked with", async () =
   expect(argsOf(calls(app)[0]!).apiKey).toBe("sk-fresh");
 });
 
+test("next models: discover names the config it read, and a removed key is not sent to a new address", async () => {
+  const app = await start("next-models");
+  await app.press("id:next-model-edit-source");
+  await app.press("label:Clear key");
+  await app.clear("id:next-model-url-input");
+  await app.type("id:next-model-url-input", "https://other.example.com/v1");
+  await app.press("id:next-model-modal-discover");
+  await sent(app, 1);
+  const asked = argsOf(calls(app)[0]!);
+  expect(asked.apiKey).toBeNull();
+  expect(typeof asked.revision).toBe("string");
+});
+
 test("next models: subscriptions are refreshed once, with a toast on success", async () => {
   const app = await start("next-models");
   await app.press("id:next-models-refresh-subs-btn");
@@ -277,7 +290,7 @@ test("detail: every submit shares one lock and a refusal goes to the banner", as
       name: "Source",
       baseUrl: "https://api.deepseek.com",
       kind: "deepseek",
-      models: [],
+      models: [{ id: "model-b", name: "Model B" }],
     },
   });
   await answer(app, "refuse");
@@ -566,3 +579,10 @@ for (const view of ["add", "next-add"]) {
     );
   });
 }
+
+test("detail: the last model of a service stays on, and the page says why", async () => {
+  const app = await start("last-model");
+  await app.press("label:Only");
+  await app.waitFor("text:toasts: Keep at least one model on");
+  await sent(app, 0);
+});

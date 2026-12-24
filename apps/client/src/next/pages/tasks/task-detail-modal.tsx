@@ -1,7 +1,6 @@
 import type {
   BoardTaskDetail,
   BoardTaskStatus,
-  BoardTaskView,
   TaskActivityView,
   TaskRunView,
 } from "@eta/client-contracts";
@@ -27,6 +26,7 @@ import { useArchiveAhead } from "../../../shared/task-archive";
 import {
   activeExternalWait,
   failedRunAgentId,
+  followsSubtasks,
   formatTaskUsage,
   taskBlockReason,
   taskCompactTime,
@@ -36,7 +36,11 @@ import {
   confirmNextTaskMove,
   confirmNextTaskRerun,
 } from "../../../shared/task-run-confirm";
-import { isActiveRunStatus } from "../../../shared/task-runs";
+import {
+  isActiveRunStatus,
+  runState,
+  tasksRunningUnder,
+} from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
@@ -178,7 +182,7 @@ export function NextTaskDetailModal(props: {
     if (!currentTask || currentTask.status === nextStatus) return false;
     const execId = taskExecutorId(currentTask);
     const executorName = execId
-      ? (host.agent(execId)?.name ?? execId)
+      ? (host.agent(execId)?.name ?? uiText("taskDeletedAgent"))
       : uiText("theExecutor");
     const res = await confirmNextTaskMove({
       host,
@@ -196,28 +200,9 @@ export function NextTaskDetailModal(props: {
     return true;
   }
 
-  /**
-   * The tasks in this task's subtree whose run is active: archiving with them going stops their
-   * runs, and that much cannot be taken back quietly — the dialog says so and waits for the host.
-   */
-  const activeArchiveTargets = () => {
-    const current = summary();
-    if (!current) return [];
-    const byId = new Map(host.tasks().map((item) => [item.id, item]));
-    const targets: { number: number; status: BoardTaskStatus }[] = [];
-    for (const item of byId.values()) {
-      if (!item.runStatus || !isActiveRunStatus(item.runStatus)) continue;
-      let next: BoardTaskView | undefined = item;
-      while (next) {
-        if (next.id === current.id) {
-          targets.push({ number: item.number, status: item.status });
-          break;
-        }
-        next = next.parentId ? byId.get(next.parentId) : undefined;
-      }
-    }
-    return targets;
-  };
+  /** Archiving stops these runs, and that cannot be taken back: the dialog says so first. */
+  const activeArchiveTargets = () =>
+    tasksRunningUnder(host.tasks(), props.taskId);
 
   /** What the archive dialog's confirm does: stop runs through the host, or go ahead undoably. */
   function archiveConfirmed(stopRuns: boolean) {
@@ -293,12 +278,22 @@ export function NextTaskDetailModal(props: {
     await stopWatching.run({ taskId: props.taskId });
   }
 
+  /** The host starts a run over only where the task runs itself and nothing of it is going. */
+  const canRerun = () => {
+    const current = task();
+    return (
+      !!current &&
+      !followsSubtasks(current) &&
+      !(current.runStatus && isActiveRunStatus(current.runStatus))
+    );
+  };
+
   async function rerunTask() {
     const currentTask = detail() ?? summary();
     if (!currentTask) return;
     const execId = taskExecutorId(currentTask);
     const executorName = execId
-      ? (host.agent(execId)?.name ?? execId)
+      ? (host.agent(execId)?.name ?? uiText("taskDeletedAgent"))
       : uiText("theExecutor");
     const confirmed = await confirmNextTaskRerun({
       task: currentTask,
@@ -325,12 +320,14 @@ export function NextTaskDetailModal(props: {
         const execId = () => taskExecutorId(item());
         const assigneeName = () =>
           execId()
-            ? (host.agent(execId())?.name ?? execId()!)
+            ? (host.agent(execId())?.name ?? uiText("taskDeletedAgent"))
             : text("nextUnassigned");
         /** The agent whose run failed, when one did: a failure reads as its runner's. */
         const failedByName = () => {
           const id = failedRunAgentId(item(), detail());
-          return id === null ? undefined : (host.agent(id)?.name ?? id);
+          return id === null
+            ? undefined
+            : (host.agent(id)?.name ?? uiText("taskDeletedAgent"));
         };
         const runTag = () => taskRunTag(item(), Date.now(), failedByName());
         const usageText = () => formatTaskUsage(item()) || "—";
@@ -494,26 +491,28 @@ export function NextTaskDetailModal(props: {
                       </NextText>
                     </View>
 
-                    <View
-                      testID="next-modal-rerun"
-                      role="button"
-                      onPress={() => void rerunTask()}
-                      hoverStyle={{ backgroundColor: c().selected }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        height: control.md,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <KubaiIcon name="refresh" sm />
-                      <NextText variant="small" tone="mutedInk">
-                        {text("nextRetry")}
-                      </NextText>
-                    </View>
+                    <If when={canRerun()}>
+                      <View
+                        testID="next-modal-rerun"
+                        role="button"
+                        onPress={() => void rerunTask()}
+                        hoverStyle={{ backgroundColor: c().selected }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          ...row,
+                          gap: space[4],
+                          height: control.md,
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.md,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <KubaiIcon name="refresh" sm />
+                        <NextText variant="small" tone="mutedInk">
+                          {text("nextRetry")}
+                        </NextText>
+                      </View>
+                    </If>
 
                     <View
                       testID="next-modal-archive"
@@ -559,7 +558,12 @@ export function NextTaskDetailModal(props: {
                   </View>
 
                   <View style={{ ...row, gap: space[8] }}>
-                    <If when={item().status === "in_review"}>
+                    <If
+                      when={
+                        item().status === "in_review" &&
+                        !followsSubtasks(item())
+                      }
+                    >
                       <View
                         testID="next-modal-return-btn"
                         role="button"
@@ -646,6 +650,8 @@ export function NextTaskDetailModal(props: {
                   <View style={{ ...row, gap: space[8] }}>
                     <Input
                       testID="next-modal-title-input"
+                      autoFocus
+                      accessibilityLabel={uiText("taskTitle")}
                       value={titleDraft()}
                       onChange={({ value }) => titleDraft.set(value)}
                       onSubmit={() => void saveTitle()}
@@ -709,6 +715,7 @@ export function NextTaskDetailModal(props: {
                       </NextText>
                       <NextTaskStatusPicker
                         status={item().status}
+                        subtasks={item().subtasks}
                         onSelectStatus={updateStatus}
                         buttonTestID="next-modal-status-btn"
                         optionTestIdPrefix="next-modal-status-"
@@ -832,25 +839,28 @@ export function NextTaskDetailModal(props: {
                     >
                       {text("nextTaskGoal")}
                     </NextText>
-                    <View
-                      testID="next-modal-edit-desc-btn"
-                      role="button"
-                      onPress={() => {
-                        descDraft.set(detail()?.description ?? "");
-                        editingDesc.set(!editingDesc());
-                      }}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
-                      style={{
-                        paddingVertical: space[2],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText variant="caption" tone="mutedInk">
-                        {text("nextEdit")}
-                      </NextText>
-                    </View>
+                    {/* Edited only once it is here: an edit starts from the text there is. */}
+                    <If when={detail()}>
+                      <View
+                        testID="next-modal-edit-desc-btn"
+                        role="button"
+                        onPress={() => {
+                          descDraft.set(detail()?.description ?? "");
+                          editingDesc.set(!editingDesc());
+                        }}
+                        hoverStyle={{ backgroundColor: c().selectedSoft }}
+                        style={{
+                          paddingVertical: space[2],
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.sm,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText variant="caption" tone="mutedInk">
+                          {text("nextEdit")}
+                        </NextText>
+                      </View>
+                    </If>
                   </View>
 
                   <If
@@ -860,7 +870,9 @@ export function NextTaskDetailModal(props: {
                         when={detail()?.description?.trim()}
                         else={
                           <NextText variant="small" tone="muted">
-                            {text("nextNoDescription")}
+                            {detail()
+                              ? text("nextNoDescription")
+                              : uiText("loadingEllipsis")}
                           </NextText>
                         }
                       >
@@ -877,6 +889,8 @@ export function NextTaskDetailModal(props: {
                     <View style={{ gap: space[8] }}>
                       <Input
                         testID="next-modal-desc-input"
+                        autoFocus
+                        accessibilityLabel={uiText("description")}
                         value={descDraft()}
                         onChange={({ value }) => descDraft.set(value)}
                         multiline
@@ -987,7 +1001,9 @@ export function NextTaskDetailModal(props: {
                     when={children().length > 0}
                     else={
                       <NextText variant="caption" tone="muted">
-                        {text("nextSubtasksEmpty")}
+                        {detail()
+                          ? text("nextSubtasksEmpty")
+                          : uiText("loadingEllipsis")}
                       </NextText>
                     }
                   >
@@ -1636,8 +1652,7 @@ export function NextTaskDetailModal(props: {
                                 lines={1}
                                 style={{ flex: 1 }}
                               >
-                                {run().workspace ||
-                                  `${run().status} (${run().id.slice(0, 8)})`}
+                                {run().workspace || runState(run())}
                               </NextText>
                             </View>
                             <View

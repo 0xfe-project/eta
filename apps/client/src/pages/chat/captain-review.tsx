@@ -118,9 +118,6 @@ function Observation(props: {
             {uiText(kind().label)}
           </Label>
         </View>
-        <Label variant="caption" tone="faint">
-          {props.item.kind}
-        </Label>
       </View>
       <Label tone={ordinary() ? "muted" : "ink"}>{props.item.body}</Label>
       <If when={context().length}>

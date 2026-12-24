@@ -109,6 +109,7 @@ export function NextWeixinConnect(props: {
                     testID="next-channel-scan-code"
                     label={uiText("channelScanCode")}
                     value={code()}
+                    autoFocus
                     onChange={code.set}
                     onSubmit={() => send()}
                     style={{ flex: 1, minWidth: 0 }}

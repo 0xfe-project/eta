@@ -694,19 +694,17 @@ export function Market(props: {
     allToolkits().length > 0 ||
     failed().length > 0 ||
     composioNotes().length > 0;
-  const pendingSources = () =>
-    loading() &&
-    (catalog()?.sources.some(
+  const unreadSources = () =>
+    catalog()?.sources.some(
       (item) =>
         item.entries === null &&
         item.toolkits == null &&
         item.error === null &&
         item.status === undefined,
-    ) ??
-      false);
+    ) ?? false;
   const pageStatus = (): "loading" | "error" | "empty" => {
     if (!catalog()) return loading() ? "loading" : "error";
-    if (pendingSources()) return "loading";
+    if (unreadSources()) return loading() ? "loading" : "error";
     return "empty";
   };
   const settingsActions = () => [

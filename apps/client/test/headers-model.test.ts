@@ -23,16 +23,24 @@ test("the primary add is an Authorization row: secret, Bearer, nothing typed", (
 });
 
 test("an empty value is not saved, a saved secret may be left alone", () => {
-  expect(incomplete({ name: "Authorization", value: "", saved: false })).toBe(
-    true,
-  );
-  expect(incomplete({ name: "", value: "x", saved: false })).toBe(true);
-  expect(incomplete({ name: "Authorization", value: "", saved: true })).toBe(
-    false,
-  );
+  const secret = [{ name: "Authorization", value: null }];
+  expect(
+    incomplete({ name: "Authorization", value: "", saved: false }, []),
+  ).toBe(true);
+  expect(incomplete({ name: "", value: "x", saved: false }, [])).toBe(true);
+  expect(
+    incomplete({ name: "Authorization", value: "", saved: true }, secret),
+  ).toBe(false);
   expect(headerValue("", true)).toBeNull();
   expect(headerValue("abc", true)).toBe("Bearer abc");
   expect(headerValue("abc", false)).toBe("abc");
+});
+
+test("a saved value that was shown and then cleared is not kept", () => {
+  const shown = [{ name: "X-Region", value: "eu" }];
+  expect(incomplete({ name: "X-Region", value: "", saved: true }, shown)).toBe(
+    true,
+  );
 });
 
 test("an Authorization header already there is found whatever the case", () => {

@@ -115,8 +115,14 @@ export function activeExternalWait(
   return task.activeWatch;
 }
 
-export function externalWaitPhase(watch: TaskWatchSummaryView): string {
-  return watch.phaseLabel?.trim() || watch.currentState;
+/** What a parked task waits for: its phase, or a state its agent named; a timer's own is no news. */
+export function externalWaitText(watch: TaskWatchSummaryView): string {
+  const phase =
+    watch.phaseLabel?.trim() ||
+    (watch.currentState === "waiting" ? "" : watch.currentState);
+  return phase
+    ? uiText("taskExternalWait", { phase })
+    : uiText("taskExternalWaiting");
 }
 
 export function watchFutureTime(at: number, expired?: boolean): string {
@@ -437,6 +443,20 @@ export function taskWaitingLabel(task: BoardTaskView): string | null {
 
 export const ALL_TASK_STATUSES: readonly BoardTaskStatus[] = TASK_STATUSES;
 
+/** Whether a task's status follows from its subtasks: it is not run, sent back or moved itself. */
+export const followsSubtasks = (task: Pick<BoardTaskView, "subtasks">) =>
+  !!task.subtasks?.total;
+
+/** The statuses a task can be moved to. One with subtasks can only be cancelled, with all of them. */
+export const reachableStatuses = (
+  task: Pick<BoardTaskView, "subtasks" | "status">,
+): readonly BoardTaskStatus[] =>
+  followsSubtasks(task) && task.status !== "cancelled"
+    ? ALL_TASK_STATUSES.filter(
+        (status) => status === task.status || status === "cancelled",
+      )
+    : ALL_TASK_STATUSES;
+
 /** Filters board tasks by archived state, tab, showDone, agentId, and search query. */
 export function filterBoardTasks(
   tasks: readonly BoardTaskView[],
@@ -570,23 +590,29 @@ export function boardExecutorIds(tasks: readonly BoardTaskView[]): string[] {
   return ids;
 }
 
-/** Filters agents eligible to execute a task in the selected conversation/project. */
+/**
+ * The agents the host takes as a task's executor: never Captain, only members in a group (none, when
+ * it has no member left who can), and only those who may run in the project.
+ */
 export function eligibleTaskExecutors(
   agents: readonly AgentView[],
-  conversation: { participants: readonly { agentId: string }[] } | undefined,
+  conversation:
+    | { kind?: string; participants: readonly { agentId: string }[] }
+    | undefined,
   project: Pick<ProjectView, "machineId" | "ownerAgentId"> | undefined,
   agentAllowed: (
     agent: AgentView,
     project: Pick<ProjectView, "machineId" | "ownerAgentId"> | undefined,
   ) => boolean,
 ): AgentView[] {
-  const allowed = agents.filter((entry) => agentAllowed(entry, project));
-  if (!conversation) return allowed;
+  const allowed = agents.filter(
+    (entry) => entry.systemRole !== "captain" && agentAllowed(entry, project),
+  );
+  if (conversation?.kind !== "group") return allowed;
   const members = new Set(
     conversation.participants.map((member) => member.agentId),
   );
-  const inGroup = allowed.filter((entry) => members.has(entry.id));
-  return inGroup.length > 0 ? inGroup : allowed;
+  return allowed.filter((entry) => members.has(entry.id));
 }
 
 /** Whether an external watch view represents an active (cancellable) wait. */

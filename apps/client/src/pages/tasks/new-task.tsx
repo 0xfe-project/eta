@@ -64,9 +64,8 @@ export function NewTask(props: {
   });
   const effectiveGroup = () => {
     const chosenId = conversation() || selectedParent()?.conversationId;
-    return chosenId
-      ? groups().find((entry) => entry.id === chosenId)
-      : undefined;
+    const chosen = chosenId ? host.conversation(chosenId) : undefined;
+    return chosen?.kind === "group" ? chosen : undefined;
   };
   const project = () => {
     const projectId = effectiveGroup()?.projectId;
@@ -330,7 +329,11 @@ export function NewTask(props: {
         </View>
         <View style={{ ...row, gap: space[8], justifyContent: "flex-end" }}>
           <Label variant="caption" tone="muted" style={{ flex: 1 }}>
-            {hasPlace() ? "" : uiText("taskNeedsPlace")}
+            {!hasPlace()
+              ? uiText("taskNeedsPlace")
+              : executor()
+                ? ""
+                : uiText("taskNeedsExecutor")}
           </Label>
           <Button label={uiText("cancel")} onPress={props.onClose} />
           <Button

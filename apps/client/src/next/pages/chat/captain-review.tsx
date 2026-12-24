@@ -89,9 +89,6 @@ function NextReviewObservation(props: {
             {uiText(meta().label)}
           </NextText>
         </View>
-        <NextText variant="caption" tone="faint" mono>
-          {props.item.kind}
-        </NextText>
       </View>
 
       <NextText variant="body" tone={ordinary() ? "mutedInk" : "ink"}>

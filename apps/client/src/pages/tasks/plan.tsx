@@ -24,7 +24,10 @@ import {
 import { EmptyState } from "../../components/empty-state";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
+import { agentAllowedInProject } from "../../services/agent-machine";
 import { useHost } from "../../services/host";
+import { taskExecutorId } from "../../shared/chat-helpers";
+import { eligibleTaskExecutors } from "../../shared/task-facts";
 import {
   lastPlanStepIds as lastStep,
   buildPlanGraph as planGraph,
@@ -467,8 +470,25 @@ function PlanCard(props: {
   );
 }
 
+/** Who a step added under a task goes to: that task's executor, or else the first the host takes. */
+function stepExecutor(host: ReturnType<typeof useHost>, parentId: string) {
+  const parent = host.tasks().find((task) => task.id === parentId);
+  const conversation = parent?.conversationId
+    ? host.conversation(parent.conversationId)
+    : undefined;
+  const candidates = eligibleTaskExecutors(
+    host.people(),
+    conversation,
+    host.projects().find((project) => project.id === conversation?.projectId),
+    agentAllowedInProject,
+  );
+  const own = parent && taskExecutorId(parent);
+  return candidates.find((agent) => agent.id === own) ?? candidates[0];
+}
+
 /** Adding to a plan: a step at its end, a subtask, or a wait between two of its tasks. */
-function createPlanEditing(owner: () => string | undefined) {
+function createPlanEditing() {
+  const host = useHost();
   const lock = createSubmitLock();
   const saving = lock.pending;
   const locked = { errorPolicy: "banner", lock } as const;
@@ -481,9 +501,13 @@ function createPlanEditing(owner: () => string | undefined) {
   const connecting = signal<{ tasks: BoardTaskView[] } | undefined>(undefined);
   const prerequisite = signal("");
   const dependent = signal("");
+  const executor = () => {
+    const target = adding();
+    return target && stepExecutor(host, target.parent);
+  };
   async function create() {
     const target = adding();
-    const assignee = owner();
+    const assignee = executor()?.id;
     if (!target || !assignee || !stepTitle().trim() || saving()) return;
     await addTask.run(
       {
@@ -538,10 +562,15 @@ function createPlanEditing(owner: () => string | undefined) {
                   onChange={stepTitle.set}
                   onSubmit={() => void create()}
                 />
+                <Label variant="small" tone="muted">
+                  {executor()
+                    ? `${uiText("executor")}: ${executor()!.name}`
+                    : uiText("taskNeedsExecutor")}
+                </Label>
                 <Button
                   label={uiText("addTask")}
                   tone="primary"
-                  disabled={!stepTitle().trim()}
+                  disabled={!stepTitle().trim() || !executor()}
                   busy={saving()}
                   onPress={() => void create()}
                 />
@@ -700,11 +729,7 @@ export function TaskPlan(props: {
 }) {
   const c = colors();
   const host = useHost();
-  const owner = () =>
-    props.task().assigneeAgentId ??
-    props.task().createdBy.agentId ??
-    host.people()[0]?.id;
-  const editing = createPlanEditing(owner);
+  const editing = createPlanEditing();
   const children = computed(() => {
     const known = new Map(
       [...host.list<BoardTaskView>("tasks", "archived"), ...host.tasks()].map(
@@ -762,7 +787,7 @@ export function TaskPlan(props: {
               onConnect={(from, to) => void editing.connect(from, to)}
               onConnectFrom={(id) => editing.startConnecting(children(), id)}
               onAddStep={
-                owner()
+                host.people().length > 0
                   ? () =>
                       editing.startAdding(
                         props.task().id,
@@ -795,8 +820,7 @@ export function TaskPlanBoard(props: {
   onOpen: (id: string) => void;
 }) {
   const c = colors();
-  const host = useHost();
-  const editing = createPlanEditing(() => host.people()[0]?.id);
+  const editing = createPlanEditing();
   /** The parents among the tasks, each with its children among them, and standalone chains; in one pass. */
   const groups = computed(() => {
     const items = props.items;

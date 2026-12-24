@@ -13,6 +13,7 @@ import { StatusDot } from "../../../components/status-dot";
 import { space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import { problemText } from "../../../services/problem-text";
 import { ListRow } from "../../../ui";
 import { onThisMachine, when } from "./format";
 import { Group } from "./group";
@@ -205,7 +206,17 @@ export function OverviewPage(props: {
       >
         <If
           when={items().length + groups().length > 0}
-          else={<ListRow title={uiText("overviewAllGood")} />}
+          else={
+            <ListRow
+              title={
+                problems.value()
+                  ? uiText("overviewAllGood")
+                  : problems.problem() === undefined
+                    ? uiText("loadingEllipsis")
+                    : problemText(problems.problem())
+              }
+            />
+          }
         >
           <Each of={items()}>
             {(item) => (

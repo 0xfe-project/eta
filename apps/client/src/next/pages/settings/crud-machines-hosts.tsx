@@ -890,7 +890,9 @@ export function MachinesSection() {
                   testID="next-machine-rename-input"
                   label={uiText("machineName")}
                   value={editName()}
+                  autoFocus
                   onChange={editName.set}
+                  onSubmit={saveMachineEdit}
                 />
               </SetFormField>
               <SetFormField
@@ -903,6 +905,7 @@ export function MachinesSection() {
                   value={editMaxRuns()}
                   mono
                   onChange={editMaxRuns.set}
+                  onSubmit={saveMachineEdit}
                 />
               </SetFormField>
               <If when={editError()}>
@@ -1241,6 +1244,7 @@ export function HostsSection(props: {
               testID="next-host-rename-input"
               label="Alias"
               value={renameDraft()}
+              autoFocus
               onChange={renameDraft.set}
               onSubmit={saveRename}
             />

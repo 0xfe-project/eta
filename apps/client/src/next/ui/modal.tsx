@@ -107,6 +107,8 @@ export function Modal(props: {
   dismissible?: boolean;
   headerLeading?: JSX.Element;
   headerActions?: JSX.Element;
+  /** The dialog's own tabs: beside the title, or under it on a phone. */
+  headerTabs?: JSX.Element;
   footer?: JSX.Element;
   testID?: string;
   scroll?: boolean;
@@ -291,6 +293,7 @@ export function Modal(props: {
                     </View>
                   </View>
                   <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                    <If when={!isPhone()}>{props.headerTabs}</If>
                     {props.headerActions}
                     <If when={props.dismissible !== false}>
                       <View
@@ -326,6 +329,17 @@ export function Modal(props: {
                     </If>
                   </View>
                 </View>
+                <If when={isPhone() ? props.headerTabs : undefined}>
+                  <View
+                    style={{
+                      paddingHorizontal: space[20],
+                      paddingBottom: space[12],
+                      flexShrink: 0,
+                    }}
+                  >
+                    {props.headerTabs}
+                  </View>
+                </If>
               </If>
               <If
                 when={props.scroll !== false}

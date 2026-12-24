@@ -51,6 +51,9 @@ const shareColWidth = 112;
 const sharePctWidth = 36;
 const numColWidth = 76;
 const sortColWidth = 88;
+/** Room for a name of 128 beside the columns, without and with the token split. */
+const fullTableMinWidth = 584;
+const splitTableMinWidth = 848;
 const lbTrackHeight = 4;
 const logoTileSize = 20;
 const logoImgSize = 12;
@@ -126,8 +129,10 @@ export function UsageLeaderboards(props: {
       { value: "routines" as const, label: uiText("usageRoutinesShort") },
     ] as const;
 
-  const showTokenSplit = () => windowSize().width >= 900;
-  const compactRows = () => windowSize().width < 600;
+  /** The table's own width: beside the sidebar it is far narrower than the window. */
+  const width = signal(windowSize().width);
+  const showTokenSplit = () => width() >= splitTableMinWidth;
+  const compactRows = () => width() < fullTableMinWidth;
 
   const emptyMessage = () =>
     query().trim()
@@ -139,6 +144,7 @@ export function UsageLeaderboards(props: {
   return (
     <View
       testID="next-usage-leaderboards"
+      onLayout={({ bounds }) => width.set(bounds.size.width)}
       style={{
         ...el().surfaceStyle,
         borderRadius: radius.lg,

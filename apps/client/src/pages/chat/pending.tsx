@@ -28,6 +28,7 @@ import { CaptainFace } from "../../navigation/captain";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { routineDraftData, routineDraftTitle } from "../../shared/chat-helpers";
+import { proposalDisplayTitle } from "../../shared/inbox-items";
 import { routineModeBadgeLabel } from "../../shared/routines/automations";
 import { RoutineEditor } from "../routines/editor";
 import { TaskGlyph, taskNeedsAttention } from "../tasks/status";
@@ -290,11 +291,7 @@ export function Pending(props: {
               {(op) => (
                 <AskRow
                   caption={uiText("proposalFromCaptain")}
-                  text={String(
-                    op().payload.title ??
-                      op().payload.name ??
-                      op().kind.replaceAll("_", " "),
-                  )}
+                  text={proposalDisplayTitle(op())}
                   onPress={() => proposalId.set(op().id)}
                 />
               )}
@@ -497,11 +494,7 @@ export function Pending(props: {
           <Each of={proposals()} key={(item) => item.id}>
             {(item, index) => (
               <PendingRow
-                title={String(
-                  item().payload.title ??
-                    item().payload.name ??
-                    item().kind.replaceAll("_", " "),
-                )}
+                title={proposalDisplayTitle(item())}
                 detail={uiText("proposalFromCaptain")}
                 agent={host.captain()?.id}
                 attention

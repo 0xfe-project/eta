@@ -40,7 +40,7 @@ import {
   buildQuestionResponse,
   extractProposalFields,
   proposalDisplayTitle,
-  proposalKindKey,
+  proposalKindName,
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
 import { messageTime } from "../../../shared/message-time";
@@ -86,6 +86,8 @@ import { NextSpinner } from "./process-step";
 
 const proposalKeyWidth = 88;
 const draftModalWidth = 640;
+/** With less than this beside the buttons, the pending item's title has a line of its own. */
+const jumpTextMinWidth = 200;
 // design-value: document-first modal height tier (65%+ editorial body viewport share)
 const draftModalHeight = "82%" as const;
 const draftModalPhoneHeight = "92%" as const;
@@ -230,10 +232,7 @@ export function NextProposalCard(props: {
 
   const shadowSet = () => nextShadowFor(c());
 
-  const kindLabel = () => {
-    const key = proposalKindKey(props.operation.kind);
-    return key ? uiText(key) : props.operation.kind.replaceAll("_", " ");
-  };
+  const kindLabel = () => proposalKindName(props.operation.kind);
   const statusPill = () => proposalStatusSpec(props.operation.status, text);
   const fields = () =>
     extractProposalFields(props.operation, (id) => host.agent(id)?.name);
@@ -1537,14 +1536,17 @@ export function NextPendingJumpBar(props: {
                   width: "100%",
                   maxWidth: chatMaxWidth(props.chatWidth ?? "standard"),
                   alignSelf: "center",
+                  flexWrap: "wrap",
                   justifyContent: "space-between",
-                  gap: space[12],
+                  gap: space[8],
                 }}
               >
                 <View
                   style={{
                     ...row,
-                    flex: 1,
+                    flexGrow: 1,
+                    flexShrink: 1,
+                    flexBasis: jumpTextMinWidth,
                     minWidth: 0,
                     gap: space[8],
                   }}
@@ -1565,7 +1567,14 @@ export function NextPendingJumpBar(props: {
                   </NextText>
                 </View>
 
-                <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+                <View
+                  style={{
+                    ...row,
+                    gap: space[8],
+                    flexShrink: 0,
+                    marginLeft: "auto",
+                  }}
+                >
                   <If when={props.items.length > 1}>
                     <View style={{ ...row, gap: space[4] }}>
                       <View

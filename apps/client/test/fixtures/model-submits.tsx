@@ -27,7 +27,18 @@ const config: ProvidersView = {
       name: "Source",
       baseUrl: "https://api.deepseek.com",
       hasApiKey: true,
-      models: [{ id: "model-a", name: "Model A" }],
+      models: [
+        { id: "model-a", name: "Model A" },
+        { id: "model-b", name: "Model B" },
+      ],
+    },
+    {
+      id: "single",
+      kind: "deepseek",
+      name: "Single",
+      baseUrl: "https://api.deepseek.com",
+      hasApiKey: true,
+      models: [{ id: "only", name: "Only" }],
     },
     {
       id: "deepseek",
@@ -241,6 +252,7 @@ function Fixture() {
               "next-add",
               "add",
               "detail",
+              "last-model",
               "subscription",
               "list",
             ].map((name) => (
@@ -265,6 +277,13 @@ function Fixture() {
             <If when={view() === "detail"}>
               <ProviderDetail
                 id="source"
+                phone={false}
+                onClose={() => view.set("none")}
+              />
+            </If>
+            <If when={view() === "last-model"}>
+              <ProviderDetail
+                id="single"
                 phone={false}
                 onClose={() => view.set("none")}
               />

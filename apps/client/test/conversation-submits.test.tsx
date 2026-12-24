@@ -594,7 +594,7 @@ test("next members tab: invite, remove, restart, compaction and steward submit t
   await app.press(compact);
   await sent(app, "sessions.compact", 1);
   expect(argsOf(app, "sessions.compact")).toEqual([{ session: "s-ada" }]);
-  expect(line(app, "timeouts:")).toBe("timeouts: undefined");
+  expect(line(app, "timeouts:")).toBe("timeouts: 600000");
   await menu();
   expect(disabled(app, compact)).toBe(true);
   expect(disabled(app, release)).toBe(true);

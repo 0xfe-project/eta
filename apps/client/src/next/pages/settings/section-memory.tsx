@@ -1,8 +1,9 @@
 import type { MemoryTab } from "../../../api/domains/memory";
 import { MEMORY_TRASH_DAYS } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { signal, View, windowSize } from "nsh";
 import { useMemoryGovernance } from "../../../api/domains/memory";
 import { formatLocale, uiText, useText } from "../../../i18n";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { formatMemoryEntryMeta } from "../../../shared/settings-builders";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
@@ -52,6 +53,7 @@ export function MemorySection() {
     topicList,
     topicEntriesFor,
     expandedTopic,
+    emptyText,
     loadingTopic,
     journalMonths,
     journalEntriesFor,
@@ -68,6 +70,39 @@ export function MemorySection() {
     archiveEntry,
     restoreEntry,
   } = mem;
+
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  /** Which memory is shown and its button: beside the usage, or under it on a phone. */
+  const targetControls = () => (
+    <View style={{ ...row, gap: space[8], flex: isPhone() ? 1 : undefined }}>
+      <View style={{ flex: isPhone() ? 1 : undefined, minWidth: 0 }}>
+        <SetSelect
+          testID="next-memory-target-select"
+          label={uiText("memoryScopeTarget")}
+          value={currentTarget()?.key ?? ""}
+          options={targets().map((t) => ({
+            value: t.key,
+            label: t.label,
+          }))}
+          onChange={selectTarget}
+          fullWidth={isPhone()}
+        />
+      </View>
+      <If when={host.can("memory.consolidate")}>
+        <SetButton
+          testID="next-memory-consolidate-btn"
+          label={uiText(
+            consolidating() ? "memoryConsolidating" : "memoryConsolidateNow",
+          )}
+          disabled={consolidating() || loading()}
+          onPress={() => {
+            notice.set(undefined);
+            void consolidateNow();
+          }}
+        />
+      </If>
+    </View>
+  );
 
   return (
     <View testID="next-settings-memory" style={{ gap: space[24] }}>
@@ -170,36 +205,11 @@ export function MemorySection() {
                     })
                   : undefined
               }
-              trailing={
-                <View style={{ ...row, gap: space[8] }}>
-                  <SetSelect
-                    testID="next-memory-target-select"
-                    label={uiText("memoryScopeTarget")}
-                    value={currentTarget()?.key ?? ""}
-                    options={targets().map((t) => ({
-                      value: t.key,
-                      label: t.label,
-                    }))}
-                    onChange={selectTarget}
-                  />
-                  <If when={host.can("memory.consolidate")}>
-                    <SetButton
-                      testID="next-memory-consolidate-btn"
-                      label={uiText(
-                        consolidating()
-                          ? "memoryConsolidating"
-                          : "memoryConsolidateNow",
-                      )}
-                      disabled={consolidating() || loading()}
-                      onPress={() => {
-                        notice.set(undefined);
-                        void consolidateNow();
-                      }}
-                    />
-                  </If>
-                </View>
-              }
+              trailing={isPhone() ? undefined : targetControls()}
             />
+            <If when={isPhone()}>
+              <SetRow style={{ paddingTop: 0 }}>{targetControls()}</SetRow>
+            </If>
             <SetRow divider>
               <View style={{ ...row, gap: space[8], flex: 1 }}>
                 <SetInput
@@ -229,7 +239,10 @@ export function MemorySection() {
             </SetRow>
 
             <If when={submittedQuery().trim() === ""}>
-              <SetRow divider>
+              <SetRow
+                divider
+                style={isPhone() ? { paddingHorizontal: space[12] } : undefined}
+              >
                 <SegControl
                   testID="next-memory-tabs"
                   value={tab()}
@@ -241,6 +254,7 @@ export function MemorySection() {
                     { value: "archive", label: uiText("memoryTabArchive") },
                   ]}
                   onChange={(next) => tab.set(next as MemoryTab)}
+                  style={isPhone() ? { flexWrap: "wrap", gap: 0 } : undefined}
                 />
               </SetRow>
             </If>
@@ -255,7 +269,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyPinned")}
+                          description={emptyText("memoryEmptyPinned")}
                         />
                       }
                     >
@@ -271,7 +285,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyCore")}
+                          description={emptyText("memoryEmptyCore")}
                         />
                       }
                     >
@@ -301,7 +315,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyTopics")}
+                          description={emptyText("memoryEmptyTopics")}
                         />
                       }
                     >
@@ -366,7 +380,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyJournal")}
+                          description={emptyText("memoryEmptyJournal")}
                         />
                       }
                     >
@@ -430,7 +444,7 @@ export function MemorySection() {
                       else={
                         <SetRow
                           divider
-                          description={uiText("memoryEmptyArchive")}
+                          description={emptyText("memoryEmptyArchive")}
                         />
                       }
                     >
@@ -458,7 +472,10 @@ export function MemorySection() {
               <If
                 when={searchHits().length > 0}
                 else={
-                  <SetRow divider description={uiText("memorySearchEmpty")} />
+                  <SetRow
+                    divider
+                    description={emptyText("memorySearchEmpty")}
+                  />
                 }
               >
                 <Each of={searchHits()} key={(hit) => hit.entry.id}>

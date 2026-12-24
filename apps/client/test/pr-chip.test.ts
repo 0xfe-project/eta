@@ -171,6 +171,24 @@ test("resolvePrChipMarker falls back to conflict vs clean when no CI checks exis
   });
 });
 
+test("a PR whose conflicts GitHub has not worked out yet has no mark", () => {
+  expect(
+    resolvePrChipMarker(
+      pr({
+        checksSummary: {
+          total: 0,
+          passed: 0,
+          failed: 0,
+          pending: 0,
+          skipped: 0,
+        },
+        mergeable: null,
+        mergeableState: "unknown",
+      }),
+    ),
+  ).toBeNull();
+});
+
 test("PR chip formatting helpers format repo short name, checks, state badge, and merge status", () => {
   expect(formatPrRepoShortName("0xfe-project/eta")).toBe("eta");
   expect(formatPrRepoShortName("eta")).toBe("eta");

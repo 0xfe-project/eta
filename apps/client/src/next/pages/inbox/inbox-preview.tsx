@@ -46,7 +46,7 @@ import {
   isTaskWaitingOnCancelled,
   latestAttentionRun,
   proposalDisplayTitle,
-  proposalKindKey,
+  proposalKindName,
   recentAttentionRuns,
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
@@ -106,6 +106,15 @@ import {
 import { NextSpinner } from "../chat/process-step";
 
 const previewBarHeight = 44;
+/** A check's outcome; GitHub's own word for it ("TIMED_OUT") is not for people. */
+const checkText = {
+  pass: "checkPassed",
+  fail: "failed",
+  pending: "checkPending",
+  skipping: "checkSkipped",
+  cancel: "taskCancelled",
+} as const;
+
 /** The buttons at the foot of an item: a second line where the pane is narrow. */
 const dockRow = { ...row, flexWrap: "wrap", gap: space[8] } as const;
 const detailMaxWidth = 680;
@@ -254,11 +263,7 @@ export function inboxItemSubtitle(
       );
     }
     case "proposal": {
-      const kindKey = proposalKindKey(item.operation.kind);
-      const kindLabel = kindKey
-        ? uiText(kindKey)
-        : item.operation.kind.replaceAll("_", " ");
-      return join(kindLabel, meta?.convName);
+      return join(proposalKindName(item.operation.kind), meta?.convName);
     }
     case "routine":
       return item.routine.unseenFailures
@@ -345,6 +350,8 @@ function InboxDeliverablePrRow(props: {
         tone: "warningInk" as const,
       };
     }
+    // All of them skipped or cancelled: nothing passed, and nothing is wrong.
+    if (summary.pass === 0) return null;
     return {
       label: `✓ ${summary.pass}/${summary.total}`,
       bg: c().greenFill,
@@ -655,7 +662,7 @@ function InboxDeliverablePrRow(props: {
                     </NextText>
                   </View>
                   <NextText variant="caption" tone={tone()} mono>
-                    {chk().state}
+                    {uiText(checkText[chk().bucket])}
                   </NextText>
                 </View>
               );

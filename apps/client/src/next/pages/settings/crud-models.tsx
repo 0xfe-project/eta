@@ -40,6 +40,7 @@ import {
 } from "../../../shared/model-sources";
 import {
   buildProviderHeaders,
+  headerErrorText,
   validateProviderUrl,
 } from "../../../shared/provider-connection";
 import {
@@ -54,6 +55,7 @@ import { useSourceSummaries } from "../../../shared/source-summaries";
 import { row } from "../../../shared/theme";
 import { showToast } from "../../../shared/toast-store";
 import { space, weight } from "../../../shared/tokens";
+import { quotaWindowLabel } from "../../../shared/usage-format";
 import {
   Modal,
   NextEmptyState,
@@ -82,6 +84,30 @@ const modalWidth = 560;
 const providerKinds: ProviderKind[] = Object.keys(
   MODEL_SOURCES,
 ) as ProviderKind[];
+
+/** How the gateway treats an account now, as a pill. */
+function accountPill(acc: LlmConnection) {
+  if (acc.state === "disabled") {
+    return { label: uiText("sourceDisabled"), tone: "muted" as const };
+  }
+  if (acc.state === "needs_login") {
+    return { label: uiText("sourceNeedsLogin"), tone: "warning" as const };
+  }
+  if (acc.state === "error") {
+    if (acc.error?.code === "invalid_api_key")
+      return { label: uiText("sourceKeyRefused"), tone: "red" as const };
+    return acc.error?.code === "upstream_error"
+      ? { label: uiText("sourceRefused"), tone: "red" as const }
+      : { label: uiText("sourceNeedsLogin"), tone: "warning" as const };
+  }
+  if (acc.state === "rate_limited") {
+    return { label: uiText("sourceRateLimited"), tone: "red" as const };
+  }
+  if (acc.state === "degraded") {
+    return { label: uiText("sourceRecovering"), tone: "warning" as const };
+  }
+  return { label: uiText("sourceWorking"), tone: "green" as const };
+}
 
 export function ModelServicesSection() {
   const host = useHost();
@@ -253,9 +279,15 @@ export function ModelServicesSection() {
       void discover.run(
         {
           id,
+          revision: config()?.revision,
           kind: kind(),
           baseUrl: urlCheck.url,
-          ...(apiKey().trim() ? { apiKey: apiKey().trim() } : {}),
+          // A key that is to be removed is not sent to the new address either.
+          ...(clearSavedKey()
+            ? { apiKey: null }
+            : apiKey().trim()
+              ? { apiKey: apiKey().trim() }
+              : {}),
           ...(headersRes.ok && headersRes.headers
             ? { headers: headersRes.headers }
             : {}),
@@ -277,11 +309,7 @@ export function ModelServicesSection() {
     }
     const headersResult = buildProviderHeaders(parseHeaderLines(headersText()));
     if (!headersResult.ok) {
-      error.set(
-        lang() === "zh"
-          ? `自定义 Header 格式无效 (${headersResult.error.kind})`
-          : `Invalid custom header (${headersResult.error.kind})`,
-      );
+      error.set(headerErrorText(headersResult.error));
       return;
     }
     const current = editingProvider();
@@ -415,27 +443,6 @@ export function ModelServicesSection() {
           `${line.currency} ${/^-?0+(?:\.0+)?$/.test(line.available) ? "0.00" : line.available}`,
       )
       .join(" · ");
-  };
-
-  const accountPill = (acc: LlmConnection) => {
-    if (acc.state === "disabled") {
-      return { label: uiText("sourceDisabled"), tone: "muted" as const };
-    }
-    if (acc.state === "needs_login") {
-      return { label: uiText("sourceNeedsLogin"), tone: "warning" as const };
-    }
-    if (acc.state === "error") {
-      return acc.error?.code === "invalid_api_key"
-        ? { label: uiText("sourceKeyRefused"), tone: "red" as const }
-        : { label: uiText("sourceNeedsLogin"), tone: "warning" as const };
-    }
-    if (acc.state === "rate_limited") {
-      return {
-        label: lang() === "zh" ? "限流" : "Rate limited",
-        tone: "red" as const,
-      };
-    }
-    return { label: uiText("sourceWorking"), tone: "green" as const };
   };
 
   const providerPill = (p: ProviderSummary) => {
@@ -771,7 +778,8 @@ export function ModelServicesSection() {
                     busy.pending() ||
                     discovering.pending() ||
                     !name().trim() ||
-                    !baseUrl().trim()
+                    !baseUrl().trim() ||
+                    modelsDraft().length === 0
                   }
                   onPress={saveProvider}
                 />
@@ -867,8 +875,8 @@ export function ModelServicesSection() {
             <SetFormField
               label={
                 lang() === "zh"
-                  ? `启用模型 · ${modelsDraft().length}`
-                  : `Enabled Models · ${modelsDraft().length}`
+                  ? `启用模型 · ${modelsDraft().length || uiText("sourceNeedsModel")}`
+                  : `Enabled Models · ${modelsDraft().length || uiText("sourceNeedsModel")}`
               }
               trailing={
                 <SetButton
@@ -1006,7 +1014,7 @@ function NextSubscriptionDetailModal(props: {
       title={connectorName()}
       width={modalWidth}
       onClose={props.onClose}
-      headerActions={
+      headerTabs={
         <SegControl
           testID="next-model-sub-detail-tabs"
           value={tab()}
@@ -1126,16 +1134,7 @@ function NextSubscriptionDetailModal(props: {
                               <If when={plan()}>
                                 {(p) => <SetPill label={p()} />}
                               </If>
-                              <SetPill
-                                label={conn().state}
-                                tone={
-                                  conn().state === "active"
-                                    ? "green"
-                                    : conn().state === "disabled"
-                                      ? "muted"
-                                      : "warning"
-                                }
-                              />
+                              <SetPill {...accountPill(conn())} />
                             </View>
                             <If when={quota()?.windows.length}>
                               <Each of={quota()!.windows} key={(w) => w.kind}>
@@ -1143,7 +1142,7 @@ function NextSubscriptionDetailModal(props: {
                                   <View style={{ gap: space[4] }}>
                                     <SetProgressBar
                                       percent={w().used}
-                                      label={`${w().kind} ${percentText(w().used)}`}
+                                      label={`${quotaWindowLabel(w().kind)} ${percentText(w().used)}`}
                                       tone={
                                         w().used >= 90
                                           ? "red"
@@ -1154,7 +1153,7 @@ function NextSubscriptionDetailModal(props: {
                                     />
                                     <NextText variant="caption" tone="muted">
                                       {[
-                                        `${w().kind}: ${uiText("modelQuotaUsed", { percent: percentText(w().used) })}`,
+                                        `${quotaWindowLabel(w().kind)}: ${uiText("modelQuotaUsed", { percent: percentText(w().used) })}`,
                                         w().resetsAt
                                           ? uiText("modelQuotaResetsAt", {
                                               time: localTime(w().resetsAt),
