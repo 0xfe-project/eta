@@ -36,7 +36,7 @@ bun run --cwd apps/client test test/next-settings-updates.test.tsx
 ## Gotchas
 
 - `eta.appearance.uiVersion` retains `"legacy"` for Minimalist (default) and `"next"` for Colorful on disk. The style selection is independent of viewport. `eta.messages.pictures` defaults to `"expanded"`.
-- Check Window transparency in both desktop styles and reload. `eta.appearance.windowTransparency` stores `"true"` or `"false"`. Defaults are on for Windows/macOS and off for Linux, where blur depends on the compositor. Turning it off restores solid fills.
+- Check Window transparency in both desktop styles and reload. `eta.appearance.windowTransparency` stores `"true"` or `"false"`. Defaults are on for Windows/macOS and off for Linux, where blur depends on the compositor. Turning it off restores solid fills. On macOS, put a colorful window behind Eta and focus Eta: both sidebars pick up its colors. They turn solid while another app has focus, as system sidebars do. In Settings the section list shows them too, up to the top of the window, and the bar above the section stays solid. A window-only capture (`screencapture -l`, a ScreenCaptureKit window filter) leaves out what is behind, so capture the display.
 - Both shells lay out the Settings column from `SETTINGS_GROUPS` in `src/shared/settings-sections.ts`: Back and search at the top, three groups, short counts on the right. In Minimalist a row search result opens its section without scrolling to or highlighting the row; Colorful does both.
 - `NextFontPicker` switches to manual input if native or browser Local Font Access enumeration is denied or unsupported.
 - `eta-host restore` and `eta-host reset` require the host stopped; diagnostics bundles omit `eta.sqlite` and `config.json` values.

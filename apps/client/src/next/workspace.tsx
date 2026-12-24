@@ -40,7 +40,7 @@ import {
   setActiveIconVariant,
 } from "../app/appearance-preferences";
 import { NextEditorSkinScope } from "../app/editor-skin";
-import { desktopWindow } from "../desktop/material";
+import { desktopWindow, materialPalette } from "../desktop/material";
 import { WindowBar } from "../desktop/window";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
@@ -56,7 +56,14 @@ import { bindSystemNotifications } from "../shared/system-notifications";
 import { openAgentChat } from "../shared/templates/agent-chat";
 import { pluginBundledAgentDraft } from "../shared/templates/gallery-helpers";
 import { requestedTemplate } from "../shared/templates/link";
-import { colors, focusRing, grow, nextElevation, row } from "../shared/theme";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  Palette,
+  row,
+} from "../shared/theme";
 import { border, control, radius, space, weight } from "../shared/tokens";
 import { NextClientUpdateNotice } from "./navigation/client-update-notice";
 import { NextPhoneChatList } from "./navigation/phone-chat-list";
@@ -76,7 +83,7 @@ import { NextChatPage } from "./pages/chat/chat-page";
 import { NextNewConversation } from "./pages/chat/new-conversation";
 import { NextInboxPage } from "./pages/inbox/inbox-page";
 import { PluginsPage } from "./pages/plugins";
-import { NextSettingsPage } from "./pages/settings";
+import { nextSettingsColumn, NextSettingsPage } from "./pages/settings";
 import { NextTaskRunConfirm } from "./pages/tasks/task-run-confirm";
 import { NextTasksPage } from "./pages/tasks/tasks-page";
 import { NextTemplateGallery } from "./pages/templates/template-gallery";
@@ -899,25 +906,27 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             minHeight: 0,
           }}
         >
-          <NextSidebar
-            page={workspacePage()}
-            selectedConversation={conversation()}
-            collapsed={responsive().sidebarCollapsed}
-            previewStyle={
-              sidebarPreviewActive()
-                ? { transformOrigin: "left center", ...sidebarPreview.style }
-                : undefined
-            }
-            onToggleCollapse={toggleSidebar}
-            onNavigate={navigate}
-            onSelectConversation={selectConversation}
-            onArchived={leaveArchived}
-            onCreateGroup={() => newGroup.set(true)}
-            onSearch={() => searching.set(true)}
-            onSwitchHost={props.onSwitchHost}
-            onAddHost={props.onConnect}
-            onManageHosts={() => openSettings("hosts")}
-          />
+          <Palette.Provider value={() => materialPalette(c())}>
+            <NextSidebar
+              page={workspacePage()}
+              selectedConversation={conversation()}
+              collapsed={responsive().sidebarCollapsed}
+              previewStyle={
+                sidebarPreviewActive()
+                  ? { transformOrigin: "left center", ...sidebarPreview.style }
+                  : undefined
+              }
+              onToggleCollapse={toggleSidebar}
+              onNavigate={navigate}
+              onSelectConversation={selectConversation}
+              onArchived={leaveArchived}
+              onCreateGroup={() => newGroup.set(true)}
+              onSearch={() => searching.set(true)}
+              onSwitchHost={props.onSwitchHost}
+              onAddHost={props.onConnect}
+              onManageHosts={() => openSettings("hosts")}
+            />
+          </Palette.Provider>
 
           <If
             when={workspacePage() === "chat" || workspacePage() === "captain"}
@@ -958,7 +967,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         }}
       >
         <If when={desktopWindow && (isPhone() || page() === "settings")}>
-          <WindowBar />
+          <WindowBar column={isPhone() ? undefined : nextSettingsColumn(c())} />
         </If>
         <If when={host.disconnected()}>
           <NextReconnectingBanner
@@ -973,6 +982,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           open={page() === "settings"}
           animated={isPhone()}
           native={isPhone()}
+          clear={!isPhone()}
           backPriority="navigation"
           onBack={() => navigate(previousPage())}
           base={renderMainWorkspace}

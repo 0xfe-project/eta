@@ -1,13 +1,13 @@
-import type { JSX } from "nsh";
+import type { JSX, ViewStyle } from "nsh";
 import type { WindowRef } from "nsh/desktop";
 import { cleanup, Image, platform, signal, View } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Application, Window, windowState } from "nsh/desktop";
 import { paneWidth } from "../app/pane-width";
 import { useText } from "../i18n";
-import { colors, light, row } from "../shared/theme";
+import { colors, fill, light, row } from "../shared/theme";
 import { control, opacity, radius, space } from "../shared/tokens";
-import { loadWindowMaterial, navigationFill, windowMaterial } from "./material";
+import { loadWindowMaterial, windowMaterial } from "./material";
 
 const mac = platform.os === "macos";
 // design-value: match the diameter of the native macOS controls.
@@ -165,6 +165,8 @@ export function WindowBar(props: {
   embedded?: boolean;
   rail?: boolean;
   height?: number;
+  /** The look of a navigation column below a full-width bar, which then reaches the window's top. */
+  column?: ViewStyle;
   children?: JSX.Element;
 }) {
   const c = colors();
@@ -173,11 +175,18 @@ export function WindowBar(props: {
       style={{
         height: props.height ?? control.touch,
         flexShrink: 0,
-        backgroundColor: props.embedded
-          ? undefined
-          : navigationFill(c().surface),
+        backgroundColor:
+          props.embedded || props.column ? undefined : c().canvas,
       }}
     >
+      <If when={props.column}>
+        {(column) => (
+          <View style={{ ...fill, ...row, alignItems: "stretch" }}>
+            <View testID="desktop-window-bar-column" style={column()} />
+            <View style={{ flex: 1, backgroundColor: c().canvas }} />
+          </View>
+        )}
+      </If>
       <View
         testID="desktop-window-bar"
         style={{
