@@ -254,6 +254,10 @@ const powershell = (shell: string): Installer => ({
   program: compile,
 });
 
+/** Without it the first command of a line makes PowerShell 5.1 look through every module. */
+const WITH_MODULES =
+  "Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility";
+
 const shells = WINDOWS ? ["powershell", "pwsh"] : [];
 const installers: Installer[] = [posix, ...shells.map(powershell)];
 
@@ -990,7 +994,7 @@ describe.each(shells)("install.ps1 (%s) only", { timeout: 60_000 }, (shell) => {
         [
           "-NoProfile",
           "-Command",
-          `${prelude}\ntry { & ([scriptblock]::Create((Get-Content -Raw '${quoted}'))) } catch { [Console]::Error.WriteLine("$_"); exit 1 }`,
+          `${WITH_MODULES}\n${prelude}\ntry { & ([scriptblock]::Create((Get-Content -Raw '${quoted}'))) } catch { [Console]::Error.WriteLine("$_"); exit 1 }`,
         ],
       ],
       environment(home, { ETA_RELEASES_URL: server.api }),
@@ -1067,7 +1071,7 @@ describe.runIf(WINDOWS)(
           [
             "-NoProfile",
             "-Command",
-            `try { Get-Content -Raw '${script}' | iex } catch { "caught $_" }; "preference $ErrorActionPreference"`,
+            `${WITH_MODULES}; try { Get-Content -Raw '${script}' | iex } catch { "caught $_" }; "preference $ErrorActionPreference"`,
           ],
         ],
         environment(newHome(), { ETA_RELEASES_URL: server.api }),
@@ -1095,7 +1099,7 @@ describe.runIf(WINDOWS)(
           [
             "-NoProfile",
             "-Command",
-            `& ([scriptblock]::Create((Get-Content -Raw '${script}'))) -Rc`,
+            `${WITH_MODULES}; & ([scriptblock]::Create((Get-Content -Raw '${script}'))) -Rc`,
           ],
         ],
         environment(newHome(), { ETA_RELEASES_URL: server.api }),
