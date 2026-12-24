@@ -288,7 +288,7 @@ function ComposerBody(
               label={uiText("send")}
               icon={props.phone ? "arrowUp" : undefined}
               iconOnly={props.phone}
-              end={props.phone ? undefined : "return"}
+              end={props.phone || !input.enterSends ? undefined : "return"}
               size={props.phone ? control.lg : control.sm}
               iconSize={props.phone ? icon.md : undefined}
               labelWeight={weight.regular}

@@ -32,6 +32,7 @@ interface ShotSpec {
   viewport: ViewportSpec;
   theme: ThemeMode;
   ui: UiMode;
+  touch?: boolean;
 }
 
 interface ShotActionSpec {
@@ -153,6 +154,7 @@ interface PlaywrightBrowser {
     colorScheme: ThemeMode;
     reducedMotion: "reduce";
     locale: string;
+    hasTouch?: boolean;
   }) => Promise<PlaywrightContext>;
   close: () => Promise<void>;
 }
@@ -224,8 +226,8 @@ function usageText(): string {
     "                       Presets: desktop, wide, tablet, phone, WxH, or width",
     "  --themes <csv>       Themes: light, dark, or light,dark (default: light,dark)",
     "  --shots <csv>        Explicit shot list overriding --routes:",
-    "                       name:route[@WxH][@light|dark][@legacy|next]",
-    "                       Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light",
+    "                       name:route[@WxH][@light|dark][@legacy|next][@touch]",
+    "                       Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light@touch",
     "  --ui <legacy|next>   Default UI shell version (default: legacy)",
     '  --locale <bcp47>     Browser context locale (default: "en-US")',
     "  --click <spec>       Repeatable click before capture: [shotName:]selector",
@@ -397,6 +399,7 @@ function buildShots(options: {
       let explicitViewport: ViewportSpec | undefined;
       let explicitTheme: ThemeMode | undefined;
       let explicitUi: UiMode | undefined;
+      let explicitTouch = false;
 
       for (const modifier of parts.slice(1)) {
         const lower = modifier.toLowerCase();
@@ -404,6 +407,8 @@ function buildShots(options: {
           explicitTheme = lower;
         } else if (lower === "legacy" || lower === "next") {
           explicitUi = lower;
+        } else if (lower === "touch") {
+          explicitTouch = true;
         } else {
           explicitViewport = parseViewport(modifier);
         }
@@ -420,7 +425,14 @@ function buildShots(options: {
           const name = multi
             ? `${baseName}-${viewport.label}-${theme}`
             : baseName;
-          result.push({ name, route, viewport, theme, ui });
+          result.push({
+            name,
+            route,
+            viewport,
+            theme,
+            ui,
+            touch: explicitTouch || undefined,
+          });
         }
       }
     }
@@ -2083,6 +2095,7 @@ async function main(): Promise<void> {
         colorScheme: shot.theme,
         reducedMotion: "reduce",
         locale: config.locale,
+        ...(shot.touch ? { hasTouch: true } : {}),
       });
       try {
         await context.addInitScript(

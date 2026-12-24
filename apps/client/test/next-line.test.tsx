@@ -156,7 +156,7 @@ test("a phone fills from the button and does not take Tab", async () => {
   await app.press("id:next-line-fill");
   expect(screen(app)).not.toContain("sent [");
   expect(app.shows(ghost)).toBe(false);
-  await app.keyboard.press("enter");
+  await app.press("label:Send");
   await app.waitFor(
     `text:sent ${JSON.stringify(["alpha", sentence, "queue", []])}`,
   );

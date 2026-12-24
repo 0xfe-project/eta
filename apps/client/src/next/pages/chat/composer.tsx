@@ -444,9 +444,11 @@ function NextComposerBody(
             </View>
 
             <View style={{ ...row, gap: space[8] }}>
-              <NextText variant="caption" tone="faint" mono>
-                {`↵ ${text("nextSend")}`}
-              </NextText>
+              <If when={input.enterSends}>
+                <NextText variant="caption" tone="faint" mono>
+                  {`↵ ${text("nextSend")}`}
+                </NextText>
+              </If>
               <View
                 testID="next-composer-send-btn"
                 role="button"
