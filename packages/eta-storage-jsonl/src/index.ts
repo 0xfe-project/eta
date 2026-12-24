@@ -78,6 +78,7 @@ export class JsonlStorage implements StorageService {
   private dirty = false;
   private closed = false;
   private journalBytes = 0;
+  private needsNewline = false;
   private pendingRepair = {
     keptBytes: 0,
     brokenBytes: 0,
@@ -120,6 +121,7 @@ export class JsonlStorage implements StorageService {
     }
     const keptBytes = Math.min(parsed.keptBytes, size);
     storage.journalBytes = size;
+    storage.needsNewline = raw.length > 0 && !raw.endsWith("\n");
     storage.pendingRepair = {
       keptBytes,
       brokenBytes: parsed.brokenBytes,
@@ -153,13 +155,19 @@ export class JsonlStorage implements StorageService {
       const handle = await this.appendHandle();
       const result = this.state.commit(writes);
       const line = `${JSON.stringify({ w: writes, t: result.timestamp } satisfies JournalLine)}\n`;
-      await handle.write(line);
+      // A final line can be complete or torn. Never join it to a new commit.
+      const append = this.needsNewline ? `\n${line}` : line;
+      await handle.write(append);
+      this.needsNewline = false;
+      // A repair must now preserve the new commit after the damaged line.
+      if (this.pendingRepair.brokenRecords > 0)
+        this.pendingRepair.trailingOnly = false;
       this.dirty = true;
       if (this.options.fsyncOnCommit !== false) {
         await handle.sync();
         this.dirty = false;
       }
-      this.journalBytes += new TextEncoder().encode(line).length;
+      this.journalBytes += new TextEncoder().encode(append).length;
       return result;
     });
     this.writeTail = write.catch(() => undefined);
@@ -212,17 +220,18 @@ export class JsonlStorage implements StorageService {
     if (brokenRecords === 0)
       return { droppedBytes: 0, droppedRecords: 0, trailingOnly: true };
 
-    if (trailingOnly) {
-      const currentSize = await stat(this.path).then(
-        (stats) => stats.size,
-        () => -1,
+    // Another writer may have appended since open, even if we also committed.
+    const currentSize = await stat(this.path).then(
+      (stats) => stats.size,
+      () => -1,
+    );
+    if (currentSize !== this.journalBytes) {
+      this.options.warn?.(
+        `[eta-journal] ${this.path}: unreadable journal and a concurrent writer, leaving it alone`,
       );
-      if (currentSize !== this.journalBytes) {
-        this.options.warn?.(
-          `[eta-journal] ${this.path}: unreadable tail and a concurrent writer, leaving it alone`,
-        );
-        return { droppedBytes: 0, droppedRecords: 0, trailingOnly: true };
-      }
+      return { droppedBytes: 0, droppedRecords: 0, trailingOnly };
+    }
+    if (trailingOnly) {
       await this.closeHandle();
       const handle = await open(this.path, "r+");
       try {
@@ -232,6 +241,7 @@ export class JsonlStorage implements StorageService {
         await handle.close();
       }
       this.journalBytes = keptBytes;
+      this.needsNewline = false;
       this.pendingRepair = {
         keptBytes,
         brokenBytes: 0,
@@ -314,6 +324,7 @@ export class JsonlStorage implements StorageService {
       await handle.close();
     }
     await rename(tempPath, this.path);
+    this.needsNewline = false;
     await syncDirectory(dirname(this.path));
     this.journalBytes =
       content.length === 0 ? 0 : new TextEncoder().encode(content).length;
