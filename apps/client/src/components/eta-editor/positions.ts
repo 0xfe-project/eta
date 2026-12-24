@@ -5,6 +5,7 @@ const LEAVES = new Set<string>([
   DOC_NODES.paste,
   DOC_NODES.file,
   DOC_NODES.mention,
+  DOC_NODES.quote,
   "hardBreak",
   "horizontalRule",
 ]);
