@@ -36,6 +36,7 @@ import {
   runtimeListFor,
   runtimeReasonOf,
 } from "../../../shared/agent-runtimes";
+import { listAvailableEtaModels } from "../../../shared/captain-model";
 import {
   acpMachines,
   buildAgentPatch,
@@ -255,26 +256,11 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
 
   const manualProbing = signal(false);
 
-  const configuredModels = () => {
-    const fromProviders = (
-      host.section<ProvidersView>("providers", "config")?.providers ?? []
-    ).flatMap((p) =>
-      p.models.map((m) => ({
-        id: `${p.id}:${m.id}`,
-        label: `${m.name || m.id} (${p.name || p.id})`,
-      })),
-    );
-    const fromLlm = host.list<LlmModel>("llm", "models").map((m) => ({
-      id: m.id,
-      label: `${m.name || m.id} (${m.connector})`,
-    }));
-    const seen = new Set<string>();
-    return [...fromProviders, ...fromLlm].filter((m) => {
-      if (seen.has(m.id)) return false;
-      seen.add(m.id);
-      return true;
-    });
-  };
+  const configuredModels = () =>
+    listAvailableEtaModels(
+      host.list<LlmModel>("llm", "models"),
+      host.section<ProvidersView>("providers", "config"),
+    ).map((m) => ({ id: m.id, label: `${m.name} (${m.provider})` }));
 
   function uniqueNameFor(base: string): string {
     const taken = new Set(
@@ -545,6 +531,8 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
   const thinkingSpec = () =>
     agentThinking(runtime(), effectiveModelValue(), {
       runtimes: installedRuntimes(),
+      llm: host.list<LlmModel>("llm", "models"),
+      providers: host.section<ProvidersView>("providers", "config")?.providers,
     });
 
   const noEtaModels = () =>

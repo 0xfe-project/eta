@@ -137,7 +137,15 @@ export function DiagnosticsSection(props: {
           />
         </View>
 
-        <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+        <View
+          style={{
+            ...row,
+            gap: space[8],
+            flexWrap: "wrap",
+            flexShrink: 1,
+            minWidth: 0,
+          }}
+        >
           <If when={supported() && host.can("diagnostics.report")}>
             <SetButton
               testID="next-diagnostics-copy-report-btn"
@@ -168,6 +176,7 @@ export function DiagnosticsSection(props: {
         options={tabOptions()}
         value={activeTab()}
         onChange={setActiveTab}
+        style={{ flexWrap: "wrap" }}
       />
 
       <If

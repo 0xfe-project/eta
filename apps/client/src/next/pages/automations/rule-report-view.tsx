@@ -91,6 +91,7 @@ export function RuleReportView(props: {
   const currentBrief = () => briefs()[0];
 
   const fullRuns = () => host.list<RunView>(target(), "runs");
+  const detailHere = () => host.section(target(), "runs") !== undefined;
   const runs = (): RunView[] => {
     const detailed = fullRuns();
     if (detailed.length > 0) return detailed;
@@ -602,7 +603,9 @@ export function RuleReportView(props: {
                       <NextText variant="small" tone="muted">
                         {run().status === "running"
                           ? (run().activeStepTitle ?? runHeadline(run()))
-                          : uiText("noReport")}
+                          : uiText(
+                              detailHere() ? "noReport" : "loadingEllipsis",
+                            )}
                       </NextText>
                     </If>
                   </View>

@@ -15,7 +15,7 @@ import type {
   UiVersion,
 } from "../../src/shared/appearance-types";
 import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
-import { colorScheme, mount, signal, Text, UrlScheme } from "nsh";
+import { colorScheme, mount, signal, Storage, Text, UrlScheme } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextSettingsPage } from "../../src/next/pages/settings";
 import { createHost, Host } from "../../src/services/host";
@@ -278,6 +278,9 @@ function Fixture() {
       }));
     }
     if (target === "mcp" && action === "servers") {
+      // Storage `mcp` "broken": the file is not valid JSON.
+      if ((await Storage.getItem("mcp")) === "broken")
+        throw new Error("mcp.json is not valid JSON");
       return { path: "~/.eta/mcp.json", servers: mcpFileServers };
     }
     if (target === "machines" && action === "enroll") {

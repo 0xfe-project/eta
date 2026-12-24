@@ -532,6 +532,10 @@ export const settingsMessages = {
   sourceNeedsLogin: ["Sign in again", "需要重新登录"],
   sourceUnreachable: ["Unreachable", "连不上"],
   sourceDisabled: ["Disabled", "已停用"],
+  sourceNeedsModel: ["Keep at least one model on", "至少保留一个启用的模型"],
+  sourceRateLimited: ["Rate limited", "已限流"],
+  sourceRecovering: ["Recovering", "恢复中"],
+  sourceRefused: ["Refused by the provider", "提供方拒绝"],
   sourceRecommended: ["Recommended", "推荐"],
   sourceStep: ["Step {{step}} of 3", "第 {{step}} 步，共 3 步"],
   sourceStepSource: ["Source", "来源"],
@@ -783,6 +787,7 @@ export const settingsMessages = {
   ],
   memorySearchButton: ["Search", "搜索"],
   memorySearchClear: ["Clear", "清除"],
+  memoryReadFailed: ["Could not read these notes.", "无法读取这些记忆。"],
   memorySearchEmpty: ["No matching notes found.", "没有找到匹配的记忆条目。"],
   memoryHotUsage: [
     "Hot: {{used}} / {{cap}} chars · {{topics}} topics · {{archived}} in trash",

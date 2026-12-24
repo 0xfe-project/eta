@@ -5,6 +5,7 @@ import { pluginsApi } from "../../../api/domains/plugins";
 import { useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
 import {
+  incompleteHeaderOrEnvRow,
   looksSecret,
   parseDotEnvBlock,
   secretLabel,
@@ -197,11 +198,7 @@ export function NextPluginEnvEditor(props: {
     const rows = drafts();
     for (const d of rows) {
       const name = d.name.trim();
-      if (
-        name === "" ||
-        (d.value === "" && !d.saved) ||
-        locked().includes(name)
-      ) {
+      if (incompleteHeaderOrEnvRow(d, mine()) || locked().includes(name)) {
         problem.set(
           locked().includes(name)
             ? uiText("envLocked")
@@ -219,8 +216,7 @@ export function NextPluginEnvEditor(props: {
     await submit.run(
       { name: props.item.name, server: props.server, env },
       {
-        // A refused save is marked saved too; the banner says why.
-        onSettled: () => {
+        onSuccess: () => {
           dirty.set(false);
           note.set(isZh() ? "环境变量已保存" : "Environment saved");
           drafts.update((all) =>

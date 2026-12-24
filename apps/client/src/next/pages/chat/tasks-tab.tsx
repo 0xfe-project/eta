@@ -44,6 +44,7 @@ import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
   failedRunAgentId,
+  followsSubtasks,
   isWatchActive,
   taskBlockReason,
 } from "../../../shared/task-facts";
@@ -51,7 +52,11 @@ import {
   confirmNextTaskMove,
   confirmNextTaskRerun,
 } from "../../../shared/task-run-confirm";
-import { activeTaskRun, nextTaskRunAt } from "../../../shared/task-runs";
+import {
+  activeTaskRun,
+  nextTaskRunAt,
+  tasksRunningUnder,
+} from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
@@ -83,6 +88,7 @@ import {
 } from "../../ui";
 import { NextExternalWaitCard } from "../tasks/external-wait-card";
 import {
+  NextTaskArchiveModal,
   NextTaskDeleteModal,
   NextTaskEditModal,
 } from "../tasks/task-action-modals";
@@ -174,6 +180,7 @@ function DockedTaskDetail(props: {
   const editingOpen = signal(false);
   const returning = signal(false);
   const confirmDelete = signal(false);
+  const confirmArchive = signal(false);
   const detailModalOpen = signal(false);
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
@@ -259,17 +266,19 @@ function DockedTaskDetail(props: {
     interruptMutation.mutate({ taskId: props.taskId, runId });
   }
 
-  async function toggleArchive(archived: boolean) {
+  const archiveTargets = () => tasksRunningUnder(host.tasks(), props.taskId);
+
+  function toggleArchive(archived: boolean) {
     actionsOpen.set(false);
-    if (archived) {
-      unarchiveMutation.mutate({ taskId: props.taskId });
-      return;
-    }
+    if (archived) unarchiveMutation.mutate({ taskId: props.taskId });
+    else if (archiveTargets().length > 0) confirmArchive.set(true);
+    else void archiveTask(false);
+  }
+
+  async function archiveTask(stopRuns: boolean) {
+    confirmArchive.set(false);
     try {
-      await archiveMutation.mutateAsync({
-        taskId: props.taskId,
-        stopRuns: false,
-      });
+      await archiveMutation.mutateAsync({ taskId: props.taskId, stopRuns });
       props.onBack();
     } catch {
       // Global errorPolicy routes wire/server failures through MutationCache.
@@ -440,6 +449,7 @@ function DockedTaskDetail(props: {
               <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
                 <NextTaskStatusPicker
                   status={item().status}
+                  subtasks={item().subtasks}
                   onSelectStatus={updateStatus}
                   buttonTestID="next-docked-status-btn"
                   popoverTestID="next-docked-status-picker"
@@ -533,7 +543,12 @@ function DockedTaskDetail(props: {
                       <NextText variant="caption">{text("nextEdit")}</NextText>
                     </View>
 
-                    <If when={item().status === "in_review"}>
+                    <If
+                      when={
+                        item().status === "in_review" &&
+                        !followsSubtasks(item())
+                      }
+                    >
                       <View
                         testID="next-docked-action-return"
                         role="button"
@@ -560,24 +575,26 @@ function DockedTaskDetail(props: {
                     <If
                       when={activeRuns().length > 0}
                       else={
-                        <View
-                          testID="next-docked-action-rerun"
-                          role="button"
-                          onPress={() => void rerunTask()}
-                          hoverStyle={{
-                            backgroundColor: nextElevation(c()).cardHover,
-                          }}
-                          style={{
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[8],
-                            borderRadius: radius.sm,
-                            cursor: "pointer",
-                          }}
-                        >
-                          <NextText variant="caption">
-                            {uiText("rerun")}
-                          </NextText>
-                        </View>
+                        !followsSubtasks(item()) && (
+                          <View
+                            testID="next-docked-action-rerun"
+                            role="button"
+                            onPress={() => void rerunTask()}
+                            hoverStyle={{
+                              backgroundColor: nextElevation(c()).cardHover,
+                            }}
+                            style={{
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.sm,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <NextText variant="caption">
+                              {uiText("rerun")}
+                            </NextText>
+                          </View>
+                        )
                       }
                     >
                       <View
@@ -601,9 +618,7 @@ function DockedTaskDetail(props: {
                     <View
                       testID="next-docked-action-archive"
                       role="button"
-                      onPress={() =>
-                        void toggleArchive(Boolean(item().archivedAt))
-                      }
+                      onPress={() => toggleArchive(Boolean(item().archivedAt))}
                       hoverStyle={{
                         backgroundColor: nextElevation(c()).cardHover,
                       }}
@@ -1076,6 +1091,17 @@ function DockedTaskDetail(props: {
               onClose={() => confirmDelete.set(false)}
               onDeleted={props.onBack}
               confirmTestID="next-docked-confirm-delete"
+            />
+
+            <NextTaskArchiveModal
+              task={item()}
+              open={confirmArchive()}
+              activeTargets={archiveTargets()}
+              busy={archiveMutation.isPending()}
+              onClose={() => confirmArchive.set(false)}
+              onConfirm={(stopRuns) => void archiveTask(stopRuns)}
+              testID="next-docked-archive-confirm"
+              confirmTestID="next-docked-archive-confirm-btn"
             />
 
             {/* Shared Return / Rework Modal */}

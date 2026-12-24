@@ -11,7 +11,7 @@ import { border, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { openExternalLink } from "../../shared/browsers";
 import { canHover } from "../../shared/pointer";
-import { externalWaitPhase, watchFutureTime } from "./facts";
+import { externalWaitText, watchFutureTime } from "./facts";
 
 function statusBadge(watch: TaskWatchDetailView) {
   switch (watch.status) {
@@ -73,8 +73,7 @@ export function TaskWatchPanel(props: {
   return (
     <If when={watch()}>
       {(current) => {
-        const labelText = () =>
-          uiText("taskExternalWait", { phase: externalWaitPhase(current()) });
+        const labelText = () => externalWaitText(current());
         const link = () => current().link ?? null;
         const linkLabel = () => link()?.label.trim() || uiText("watchViewCi");
         const shownLinkLabel = () =>

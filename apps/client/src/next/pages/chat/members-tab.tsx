@@ -30,6 +30,7 @@ import {
   isActiveRun,
   taskExecutorId,
 } from "../../../shared/chat-helpers";
+import { compactNote } from "../../../shared/compact-note";
 import {
   activeReply,
   filterRegularMembers,
@@ -37,6 +38,7 @@ import {
 } from "../../../shared/member-status";
 import { useReleaseSession } from "../../../shared/session-actions";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import { showToast } from "../../../shared/toast-store";
 import {
   border,
   control,
@@ -505,7 +507,7 @@ function MemberCard(props: {
     errorPolicy: "banner",
     lock: "open",
   });
-  const compact = useSubmit(sessionsApi.mutations.compact, {
+  const compact = useSubmit(sessionsApi.mutations.compactAwaited, {
     errorPolicy: "banner",
   });
   const release = useReleaseSession();
@@ -597,7 +599,22 @@ function MemberCard(props: {
     const session = props.member.sessionId;
     if (!session || isCompacting() || working() || releasing()) return;
     props.onCloseMenu();
-    void compact.run({ session });
+    void compact.run(
+      { session },
+      {
+        onSuccess: (result) =>
+          showToast(
+            compactNote(
+              result,
+              name(),
+              host.section<SessionCompaction>(
+                `sessions.${session}`,
+                "compaction",
+              )?.last,
+            ),
+          ),
+      },
+    );
   }
 
   function makeSteward() {

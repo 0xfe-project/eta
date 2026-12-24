@@ -39,7 +39,7 @@
   | Linux                  | 无，模糊取决于合成器                            | 90%（`e6`）  | 实色     | 透明时 5.2 / 4.7          | 不变           |
 
 - 导航列整列使用材质，一直通到窗口顶部，内容区从上到下为实色。设置页没有工作区侧栏，窗口栏按分区列表的宽度延续同一种填充（`WindowBar` 的 `column`）。没有导航列的页面和窄窗口使用实色窗口栏。
-- 材质上最浅的文字（`faint`）按次要文字（`muted`）的颜色显示（`materialPalette`）。`faint` 在 macOS 的 50% 填充上最低只有 3.4:1。
+- 材质上最浅的文字（`faint`）按次要文字（`muted`）的颜色显示（`materialPalette`）。`faint` 在 macOS 的 50% 填充上最低只有 3.4:1。其他配色的次要文字在材质上换用该配色的 `mutedInk`：One 深色的 `muted` 最低为 3.1:1，Nord 深色和 Catppuccin Frappé 为 3.9 和 4.0，Rosé Pine 浅色为 4.1，换用后依次为 3.9、5.2、4.9 和 4.8。One 深色、Solarized 和 Tokyo Night 浅色换用后仍低于 4.5:1，其中 Solarized 浅色和 Tokyo Night 浅色在实色上也达不到。
 - 数值来源：macOS 为 15.6 实窗取色。Windows 为 11（22635）上以同一 DWM 材质接口绘制的示意窗口取色，不是 Eta 客户端。Linux 按填充直接叠加计算，未实测。
 - macOS 的材质依据 Apple 的指引：[`NSVisualEffectView`](https://developer.apple.com/documentation/appkit/nsvisualeffectview) 要求按用途选材质，侧栏背景用 `sidebar`；[Windows](https://developer.apple.com/design/human-interface-guidelines/windows) 一节说明后台窗口不使用材质。系统侧栏不加填充，靠鲜明（vibrant）文字色保证可读。NSH 的文字没有这种效果，因此保留 50% 填充。
 - Windows 使用 Acrylic。微软建议主窗口用 [Mica](https://learn.microsoft.com/en-us/windows/apps/design/style/mica)，[Acrylic](https://learn.microsoft.com/en-us/windows/apps/design/style/acrylic) 用于临时界面。Mica 只取桌面壁纸的色调，不加填充时侧栏内的最大色差为 2（深色）和 5（浅色），看起来是实色。Acrylic 加 84% 填充为 22 和 17，与 macOS 的 22 和 14 接近，文字对比度也足够。

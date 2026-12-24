@@ -102,7 +102,7 @@ export function NextTaskTimeline(props: {
   const actorName = (actor: TaskActor) => {
     if (actor.kind === "user") return text("nextYou");
     if (actor.kind === "agent" && actor.agentId)
-      return host.agent(actor.agentId)?.name ?? actor.agentId;
+      return host.agent(actor.agentId)?.name ?? uiText("taskDeletedAgent");
     return "Eta";
   };
 
@@ -626,7 +626,10 @@ export function NextTaskTimeline(props: {
               <NextText variant="caption" tone="muted">
                 {uiText("commentImagesUnseen", {
                   names: unseenBy()
-                    .map((id) => host.agent(id)?.name ?? id)
+                    .map(
+                      (id) =>
+                        host.agent(id)?.name ?? uiText("taskDeletedAgent"),
+                    )
                     .join(", "),
                 })}
               </NextText>
@@ -673,7 +676,10 @@ export function NextTaskTimeline(props: {
               <NextText variant="caption" tone="muted">
                 {uiText("commentImagesUnseen", {
                   names: unseenBy()
-                    .map((id) => host.agent(id)?.name ?? id)
+                    .map(
+                      (id) =>
+                        host.agent(id)?.name ?? uiText("taskDeletedAgent"),
+                    )
                     .join(", "),
                 })}
               </NextText>

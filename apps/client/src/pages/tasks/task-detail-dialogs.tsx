@@ -1,7 +1,6 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import type { TaskDetailState } from "./task-detail-state";
-import { TASK_STATUSES } from "@eta/client-contracts";
 import { untracked, View } from "nsh";
 import { tasksApi } from "../../api/domains/tasks";
 import { useSubmit } from "../../api/use-submit";
@@ -24,6 +23,7 @@ import { control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useArchiveAhead } from "../../shared/task-archive";
+import { reachableStatuses } from "../../shared/task-facts";
 import { createDescription, DescriptionBox } from "./description-box";
 import { TaskReviewDialog } from "./review-dialog";
 import { TaskRunLog } from "./run-log";
@@ -131,7 +131,7 @@ export function TaskDetailDialogs(props: {
           onClose={() => status.set(false)}
         >
           <View style={{ paddingTop: space[4], paddingBottom: space[20] }}>
-            <Each of={TASK_STATUSES}>
+            <Each of={task() ? reachableStatuses(task()!) : []}>
               {(entry) => (
                 <>
                   <If when={entry() === "blocked"}>

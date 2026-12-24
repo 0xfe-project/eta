@@ -21,6 +21,7 @@ import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
   failedRunAgentId,
+  followsSubtasks,
   taskBlockReason,
   taskRunTag,
 } from "../../../shared/task-facts";
@@ -148,7 +149,7 @@ export function NextTaskDetailPane(props: {
     if (!currentTask || currentTask.status === nextStatus) return;
     const execId = taskExecutorId(currentTask);
     const executorName = execId
-      ? (host.agent(execId)?.name ?? execId)
+      ? (host.agent(execId)?.name ?? uiText("taskDeletedAgent"))
       : uiText("theExecutor");
     const res = await confirmNextTaskMove({
       host,
@@ -270,12 +271,14 @@ export function NextTaskDetailPane(props: {
         const execId = () => taskExecutorId(item());
         const assigneeName = () =>
           execId()
-            ? (host.agent(execId())?.name ?? execId()!)
+            ? (host.agent(execId())?.name ?? uiText("taskDeletedAgent"))
             : text("nextUnassigned");
         /** The agent whose run failed, when one did: a failure reads as its runner's. */
         const failedByName = () => {
           const id = failedRunAgentId(item(), detail());
-          return id === null ? undefined : (host.agent(id)?.name ?? id);
+          return id === null
+            ? undefined
+            : (host.agent(id)?.name ?? uiText("taskDeletedAgent"));
         };
         const runTag = () => taskRunTag(item(), Date.now(), failedByName());
         const blockError = () => taskBlockReason(item(), detail());
@@ -369,6 +372,8 @@ export function NextTaskDetailPane(props: {
                 >
                   <Input
                     testID="next-task-pane-title-input"
+                    autoFocus
+                    accessibilityLabel={uiText("taskTitle")}
                     value={titleDraft()}
                     onChange={({ value }) => titleDraft.set(value)}
                     onSubmit={() => void saveTitle()}
@@ -391,7 +396,11 @@ export function NextTaskDetailPane(props: {
               </View>
 
               <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-                <If when={item().status === "in_review"}>
+                <If
+                  when={
+                    item().status === "in_review" && !followsSubtasks(item())
+                  }
+                >
                   <View
                     testID="next-task-detail-return-btn"
                     role="button"
@@ -554,6 +563,7 @@ export function NextTaskDetailPane(props: {
             >
               <NextTaskStatusPicker
                 status={item().status}
+                subtasks={item().subtasks}
                 onSelectStatus={updateStatus}
                 buttonTestID="next-task-detail-status-btn"
                 popoverTestID="next-task-pane-status-picker"
@@ -811,6 +821,8 @@ export function NextTaskDetailPane(props: {
                       <View style={{ gap: space[8] }}>
                         <Input
                           testID="next-task-pane-desc-input"
+                          autoFocus
+                          accessibilityLabel={uiText("description")}
                           value={descDraft()}
                           onChange={({ value }) => descDraft.set(value)}
                           multiline

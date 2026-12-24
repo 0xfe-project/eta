@@ -104,6 +104,15 @@ export function MachineDetail(props: {
       props.item.status === "online" &&
       (props.item.build === "outdated" || !!props.item.updateError)) ||
     machineUpdate.state() === "updating";
+  function approve() {
+    const typed = fingerprint().trim();
+    if (busy() || !typed) return;
+    void approval.run(
+      { machineId: props.item.id, fingerprint: typed },
+      { onSuccess: () => fingerprint.set("") },
+    );
+  }
+
   return (
     <Modal
       title={props.item.name}
@@ -291,6 +300,7 @@ export function MachineDetail(props: {
               placeholder={uiText("pasteTheFingerprintFromTheTerminal")}
               value={fingerprint()}
               onChange={fingerprint.set}
+              onSubmit={approve}
             />
             <Label variant="small" tone="muted">
               {uiText("agentsRunOnThatMachineWith")}
@@ -353,15 +363,7 @@ export function MachineDetail(props: {
               size={props.phone ? control.lg : undefined}
               style={props.phone ? { alignSelf: "stretch" } : undefined}
               disabled={busy() || !fingerprint().trim()}
-              onPress={() =>
-                void approval.run(
-                  {
-                    machineId: props.item.id,
-                    fingerprint: fingerprint().trim(),
-                  },
-                  { onSuccess: () => fingerprint.set("") },
-                )
-              }
+              onPress={approve}
             />
           </If>
         </View>

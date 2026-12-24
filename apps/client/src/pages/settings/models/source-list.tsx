@@ -135,10 +135,17 @@ export function ModelSourceList(props: {
   const accountStatus = (item: LlmConnection): EntityStatus => {
     if (item.state === "disabled")
       return { label: uiText("sourceDisabled"), color: c().faint };
-    if (item.state === "needs_login" || item.state === "error")
-      return item.error?.code === "invalid_api_key"
-        ? { label: uiText("sourceKeyRefused"), color: c().red }
+    if (item.state === "needs_login" || item.state === "error") {
+      if (item.error?.code === "invalid_api_key")
+        return { label: uiText("sourceKeyRefused"), color: c().red };
+      return item.error?.code === "upstream_error"
+        ? { label: uiText("sourceRefused"), color: c().red }
         : { label: uiText("sourceNeedsLogin"), color: c().warning };
+    }
+    if (item.state === "rate_limited")
+      return { label: uiText("sourceRateLimited"), color: c().red };
+    if (item.state === "degraded")
+      return { label: uiText("sourceRecovering"), color: c().warning };
     return { label: uiText("sourceWorking"), color: c().green };
   };
   return (

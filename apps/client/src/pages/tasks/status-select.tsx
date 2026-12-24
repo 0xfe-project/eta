@@ -124,6 +124,7 @@ export function StatusSelect(props: {
         >
           <StatusOptions
             current={props.item.status}
+            subtasks={props.item.subtasks}
             waiting={props.item.dependents?.length ?? 0}
             dense
             onChange={change}

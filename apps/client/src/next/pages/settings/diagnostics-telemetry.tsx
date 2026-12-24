@@ -82,13 +82,23 @@ export function TelemetryTab(props: {
     );
   };
 
-  const saveEndpoint = () => void saving.run({ endpoint: endpoint().trim() });
+  /** With no address there is nowhere to export to, so clearing it turns the export off. */
+  const saveEndpoint = () => {
+    const next = endpoint().trim();
+    void saving.run(
+      next === "" ? { endpoint: next, enabled: false } : { endpoint: next },
+    );
+  };
 
+  /** A header goes with the saved address, and the host takes none without a value. */
+  const canAddHeader = () =>
+    savedEndpoint().trim() !== "" &&
+    headerName().trim() !== "" &&
+    headerValue().trim() !== "";
   const addHeader = () => {
-    const name = headerName().trim();
-    if (!name) return;
+    if (!canAddHeader()) return;
     void heading.run(
-      { name, value: headerValue() },
+      { name: headerName().trim(), value: headerValue() },
       {
         onSuccess: () => {
           headerName.set("");
@@ -136,6 +146,9 @@ export function TelemetryTab(props: {
                   placeholder="http://localhost:4318"
                   mono
                   onChange={endpoint.set}
+                  onSubmit={() => {
+                    if (endpoint().trim() !== savedEndpoint()) saveEndpoint();
+                  }}
                 />
               </View>
               <SetButton
@@ -241,7 +254,7 @@ export function TelemetryTab(props: {
               label={uiText("diagnosticsHeaderAdd")}
               icon="plus"
               busy={heading.pending()}
-              disabled={!headerName().trim()}
+              disabled={!canAddHeader()}
               onPress={addHeader}
             />
           </View>

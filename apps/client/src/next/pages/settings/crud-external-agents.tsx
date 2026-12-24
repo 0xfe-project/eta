@@ -15,7 +15,7 @@ import { signal, View } from "nsh";
 import { acpApi } from "../../../api/domains/acp";
 import { useRead } from "../../../api/use-read";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
-import { formatLocale, uiText, useText } from "../../../i18n";
+import { formatLocale, localizedText, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
@@ -53,6 +53,15 @@ const acpProblemMessages: Record<string, Parameters<typeof uiText>[0]> = {
   "errors.env.emptyKey": "acpErrorEnvEmptyKey",
   "errors.env.duplicate": "acpErrorEnvDuplicate",
 };
+
+const agentStatusText = (status: AcpAgentView["status"]) =>
+  status === "available"
+    ? localizedText("Available", "可用")
+    : status === "unauthenticated"
+      ? localizedText("Sign in", "未登录")
+      : status === "missing"
+        ? uiText("externalAgentMissing")
+        : localizedText("Error", "错误");
 
 export function ExternalAgentsSection() {
   const host = useHost();
@@ -189,7 +198,7 @@ export function ExternalAgentsSection() {
           } else {
             banner.set({
               tone: res.status === "error" ? "red" : "warning",
-              text: `${checked.config.label}: ${res.status}`,
+              text: `${checked.config.label}: ${agentStatusText(res.status)}`,
               detail: res.detail,
             });
           }
@@ -348,19 +357,7 @@ export function ExternalAgentsSection() {
                       title={ag().label}
                       titleBadge={
                         <SetPill
-                          label={
-                            ag().status === "available"
-                              ? lang() === "zh"
-                                ? "可用"
-                                : "Available"
-                              : ag().status === "unauthenticated"
-                                ? lang() === "zh"
-                                  ? "未登录"
-                                  : "Sign in"
-                                : lang() === "zh"
-                                  ? "错误"
-                                  : "Error"
-                          }
+                          label={agentStatusText(ag().status)}
                           tone={
                             ag().status === "available"
                               ? "green"

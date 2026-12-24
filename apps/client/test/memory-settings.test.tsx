@@ -39,3 +39,27 @@ test("lists core notes, pinned rules, topics, and supports consolidate + archive
   await app.press("label:Restore");
   await app.waitUntil(() => app.shows("Trash is empty."));
 });
+
+test("notes that could not be read are not shown as none", async () => {
+  const app = await open("./fixtures/memory-settings.tsx", {
+    ...OPEN,
+    storage: { inspect: "refused" },
+  });
+  await app.waitFor("text:Could not read these notes.");
+  expect(app.shows("text:No core notes yet.")).toBe(false);
+});
+
+for (const width of [360, 390]) {
+  test(`the target, its usage and Consolidate now stay on a phone at ${width}`, async () => {
+    const app = await open("./fixtures/memory-settings.tsx", {
+      width,
+      height: 800,
+    });
+    await app.waitUntil(() => app.shows("Always run checks before release"));
+    const target = app.layout("text:Target")!;
+    expect(target.width).toBeGreaterThan(40);
+    const button = app.layout("label:Consolidate now")!;
+    expect(button.x).toBeGreaterThanOrEqual(0);
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
+  });
+}

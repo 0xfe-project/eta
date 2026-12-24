@@ -145,3 +145,24 @@ test("Phone (<768px) collapses run rail to .phone-run-picker opening bottom shee
   await app.waitFor("id:next-auto-phone-run-sheet", { state: "gone" });
   await app.waitFor("id:next-auto-spine-gate-stop");
 });
+
+test("an event trigger's list and yes-or-no settings are saved as the host's own values", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 1400,
+    locale: "en-US",
+  });
+  await app.press("id:next-auto-new-btn");
+  await app.waitFor("id:next-auto-config-view");
+  await app.type("id:next-auto-name-input", "Feed digest");
+  await app.type("id:next-auto-brief-input", "Summarize new items");
+  await app.press("id:next-auto-add-trigger-btn");
+  await app.type("label:Feed URL", "https://example.com/feed.xml");
+  await app.press("label:Body");
+  await app.press("text:Summary");
+  await app.press("label:With images");
+  await app.press("id:next-auto-save-btn");
+  await app.waitFor(
+    'text:trigger:{"url":"https://example.com/feed.xml","body":"summary","images":true}',
+  );
+});

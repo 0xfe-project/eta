@@ -229,6 +229,8 @@ export function DataTab(props: {
       },
     });
   };
+  const saveCopyTo = () =>
+    updateSettings({ copyTo: copyToDraft().trim() || null });
 
   const confirmDelete = () => {
     const name = deletingName();
@@ -683,16 +685,13 @@ export function DataTab(props: {
                         placeholder={uiText("dataCopyToNone")}
                         mono
                         onChange={copyToDraft.set}
+                        onSubmit={saveCopyTo}
                       />
                     </View>
                     <SetButton
                       label={uiText("save")}
                       busy={changing.pending()}
-                      onPress={() =>
-                        updateSettings({
-                          copyTo: copyToDraft().trim() || null,
-                        })
-                      }
+                      onPress={saveCopyTo}
                     />
                   </View>
                 </SetFormField>
@@ -1012,6 +1011,7 @@ export function DataTab(props: {
                         label={word()}
                         value={confirmWord()}
                         placeholder={word()}
+                        autoFocus
                         onChange={confirmWord.set}
                       />
                     </SetFormField>

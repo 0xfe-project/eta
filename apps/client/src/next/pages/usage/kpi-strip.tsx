@@ -1,8 +1,7 @@
 import type { UsageTotals, UsageWindow } from "@eta/client-contracts";
 import type { EstimatedUsageCosts } from "../../../shared/usage-model";
-import { View, windowSize } from "nsh";
+import { signal, View, windowSize } from "nsh";
 import { uiText } from "../../../i18n";
-import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { colors, nextElevation, row } from "../../../shared/theme";
 import { radius, space, weight } from "../../../shared/tokens";
 import {
@@ -15,6 +14,9 @@ import {
   formatEstimatedCost,
 } from "../../../shared/usage-model";
 import { NextText } from "../../ui";
+
+/** Narrower than this, a cost in the thousands no longer fits a quarter of the strip. */
+const oneRowMinWidth = 640;
 
 function formatDeltaText(delta: number, suffix: "%" | "pp"): string {
   const sign = delta >= 0 ? "+" : "";
@@ -30,7 +32,9 @@ export function UsageKpiStrip(props: {
   estimatedCosts?: EstimatedUsageCosts;
 }) {
   const c = colors();
-  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  /** The strip's own width: beside the sidebar it is far narrower than the window. */
+  const width = signal(windowSize().width);
+  const twoRows = () => width() < oneRowMinWidth;
   const metrics = () =>
     computeKpiMetrics(
       props.window,
@@ -122,10 +126,14 @@ export function UsageKpiStrip(props: {
   ];
 
   const cardRows = () =>
-    isPhone() ? [cards().slice(0, 2), cards().slice(2, 4)] : [cards()];
+    twoRows() ? [cards().slice(0, 2), cards().slice(2, 4)] : [cards()];
 
   return (
-    <View testID="next-usage-kpi-strip" style={{ gap: space[12] }}>
+    <View
+      testID="next-usage-kpi-strip"
+      onLayout={({ bounds }) => width.set(bounds.size.width)}
+      style={{ gap: space[12] }}
+    >
       <Each of={cardRows()} key={(group) => group.map((g) => g.key).join("-")}>
         {(group) => (
           <View style={{ ...row, alignItems: "stretch", gap: space[12] }}>
@@ -139,7 +147,7 @@ export function UsageKpiStrip(props: {
                     ...nextElevation(c()).surfaceStyle,
                     borderRadius: radius.lg,
                     paddingVertical: space[12],
-                    paddingHorizontal: isPhone() ? space[12] : space[16],
+                    paddingHorizontal: twoRows() ? space[12] : space[16],
                     gap: space[4],
                   }}
                 >

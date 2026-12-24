@@ -277,7 +277,13 @@ export function NextTasksList(props: {
                               focusVisibleStyle={focusRing(c(), "inset")}
                               style={{
                                 ...row,
-                                height: taskRowHeight,
+                                // On a phone the title has the first line to itself.
+                                ...(isPhone()
+                                  ? {
+                                      flexWrap: "wrap" as const,
+                                      paddingVertical: space[8],
+                                    }
+                                  : { height: taskRowHeight }),
                                 paddingLeft: inParentGroup()
                                   ? space[8] + subtaskIndent
                                   : space[8],
@@ -344,6 +350,12 @@ export function NextTasksList(props: {
                                   ...row,
                                   gap: space[8],
                                   flexShrink: 0,
+                                  ...(isPhone()
+                                    ? {
+                                        width: "100%",
+                                        paddingLeft: idColWidth + space[8],
+                                      }
+                                    : {}),
                                 }}
                               >
                                 <If when={props.showProps.run ? run() : null}>
@@ -421,10 +433,14 @@ export function NextTasksList(props: {
                                   style={{
                                     ...row,
                                     gap: space[4],
-                                    width: ownerColWidth,
+                                    ...(isPhone()
+                                      ? { flex: 1 }
+                                      : {
+                                          width: ownerColWidth,
+                                          flexShrink: 0,
+                                        }),
                                     minWidth: 0,
                                     overflow: "hidden",
-                                    flexShrink: 0,
                                   }}
                                 >
                                   <If when={execId()}>

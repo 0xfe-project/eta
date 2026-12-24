@@ -30,6 +30,7 @@ import {
   Icon,
   Label,
   Modal,
+  Palette,
   PaneHandle,
   row,
 } from "../../components";
@@ -45,6 +46,7 @@ import {
   space,
   weight,
 } from "../../components/tokens";
+import { materialPalette } from "../../desktop/material";
 import { uiText, useText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
 import { RailButton } from "../../navigation/rail-controls";
@@ -1031,7 +1033,9 @@ export function Conversation(props: {
               flexShrink: 0,
             }}
           >
-            <Panel />
+            <Palette.Provider value={() => materialPalette(c())}>
+              <Panel />
+            </Palette.Provider>
             <PaneHandle pane="panel" />
           </View>
         </If>

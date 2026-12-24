@@ -1,8 +1,10 @@
 import type { ConversationSummary } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
-import { mount, View, windowSize } from "nsh";
+import type { PaletteId } from "../../src/components/palettes";
+import { mount, Storage, View, windowSize } from "nsh";
 import { Workspace } from "../../src/app/workspace";
 import { createHost, Host } from "../../src/services/host";
+import { Palette, palette } from "../../src/shared/theme";
 
 const group: ConversationSummary = {
   id: "group-1",
@@ -21,7 +23,7 @@ const group: ConversationSummary = {
   updatedAt: 0,
 };
 
-function Fixture() {
+function Fixture(props: { paletteId: PaletteId }) {
   const host = createHost();
   const list = <T,>(items: T[]) => ({
     sections: { list: items },
@@ -53,25 +55,29 @@ function Fixture() {
   const noop = () => {};
   return (
     <Host.Provider value={host}>
-      <View style={{ flex: 1 }}>
-        <Workspace
-          layout={layout()}
-          theme="light"
-          onTheme={noop}
-          paletteId="default"
-          onPalette={noop}
-          flavor="mocha"
-          onFlavor={noop}
-          chatWidth="wide"
-          onChatWidth={noop}
-          chatRail={false}
-          onChatRail={noop}
-          onFonts={noop}
-          onConnect={noop}
-        />
-      </View>
+      <Palette.Provider value={() => palette("light", props.paletteId)}>
+        <View style={{ flex: 1 }}>
+          <Workspace
+            layout={layout()}
+            theme="light"
+            onTheme={noop}
+            paletteId={props.paletteId}
+            onPalette={noop}
+            flavor="mocha"
+            onFlavor={noop}
+            chatWidth="wide"
+            onChatWidth={noop}
+            chatRail={false}
+            onChatRail={noop}
+            onFonts={noop}
+            onConnect={noop}
+          />
+        </View>
+      </Palette.Provider>
     </Host.Provider>
   );
 }
 
-mount(Fixture);
+void Storage.getItem("fixturePalette").then((id) =>
+  mount(() => <Fixture paletteId={(id ?? "default") as PaletteId} />),
+);

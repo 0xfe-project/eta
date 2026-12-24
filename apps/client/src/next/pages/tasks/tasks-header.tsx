@@ -516,7 +516,8 @@ export function NextTasksHeader(props: {
               >
                 {(aid) => {
                   const active = () => props.agentFilter === aid();
-                  const name = () => host.agent(aid())?.name ?? aid();
+                  const name = () =>
+                    host.agent(aid())?.name ?? uiText("taskDeletedAgent");
                   return (
                     <View
                       testID={`next-tasks-av-${aid()}`}

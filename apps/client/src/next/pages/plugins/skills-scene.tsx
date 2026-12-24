@@ -108,7 +108,15 @@ export function NextSkillsScene(props: {
   const selectedKey = signal("");
   const focusedKey = signal("");
   const loading = signal(false);
-  const failure = signal<unknown>(undefined);
+  /** Why a place could not be read: the other place and the plugins' skills are still listed. */
+  const failures = signal<{ personal?: unknown; project?: unknown }>({});
+  /** The failure that matters to what is listed now. */
+  const failure = () => {
+    const filter = scopeFilter();
+    if (filter === "plugin") return undefined;
+    if (filter !== "all") return failures()[filter];
+    return failures().project ?? failures().personal;
+  };
   const retry = signal(0);
   const rowRefs = new Map<string, ViewRef>();
   // The detail that asked keeps its own guard against a second press.
@@ -226,7 +234,7 @@ export function NextSkillsScene(props: {
     projectRoot.set("");
     projectTarget.set(undefined);
     projectMissing.set(false);
-    failure.set(undefined);
+    failures.set({});
 
     const anyLocation = Boolean(pKey || projKey);
     loading.set(anyLocation);
@@ -267,14 +275,19 @@ export function NextSkillsScene(props: {
         }
         const results = await Promise.allSettled(tasks);
         if (!active) return;
-        const allFailed =
-          results.length > 0 && results.every((r) => r.status === "rejected");
-        if (allFailed) {
-          const first = results.find(
-            (r) => r.status === "rejected",
-          ) as PromiseRejectedResult;
-          failure.set(first.reason ?? new Error("failed"));
-        }
+        const places = [
+          ...(pKey ? (["personal"] as const) : []),
+          ...(projKey ? (["project"] as const) : []),
+        ];
+        failures.set(
+          Object.fromEntries(
+            results.flatMap((result, index) =>
+              result.status === "rejected"
+                ? [[places[index]!, result.reason ?? new Error("failed")]]
+                : [],
+            ),
+          ),
+        );
       } finally {
         if (active) {
           loading.set(false);
@@ -374,7 +387,7 @@ export function NextSkillsScene(props: {
   });
 
   effect(() => {
-    const count = visible().length;
+    const count = allItems().length;
     untracked(() => props.onCountChange?.(count));
   });
 
@@ -937,6 +950,22 @@ export function NextSkillsScene(props: {
             paddingBottom: space[12],
           }}
         >
+          <If when={visible().length > 0 && !loading() && failure()}>
+            {(problem) => (
+              <NextEmptyState
+                testID="next-skills-partial-failure"
+                size="row"
+                status="error"
+                loading={null}
+                error={{
+                  title: uiText("unableToLoadSkills"),
+                  description: problemText(problem()),
+                  retry: refresh,
+                }}
+                empty={{ title: "" }}
+              />
+            )}
+          </If>
           <If
             when={visible().length > 0}
             else={

@@ -19,7 +19,7 @@ import {
   activeExternalWait,
   boardProgressColor,
   canDragBoardTask,
-  externalWaitPhase,
+  externalWaitText,
   formatTaskUsage,
   taskCompactTime,
   taskRunTag,
@@ -249,9 +249,7 @@ function BoardCard(props: {
               lines={1}
               style={{ flexShrink: 1 }}
             >
-              {uiText("taskExternalWait", {
-                phase: externalWaitPhase(watch()),
-              })}
+              {externalWaitText(watch())}
             </NextText>
           </View>
         )}

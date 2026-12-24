@@ -40,7 +40,13 @@ export function taskMentionMembers(params: {
   activity: readonly TaskActivityView[];
   agents: readonly AgentView[];
   projects: readonly ProjectView[];
-  conversation: { projectId?: string | null } | undefined;
+  conversation:
+    | {
+        projectId?: string | null;
+        kind?: string;
+        participants?: readonly { agentId: string }[];
+      }
+    | undefined;
 }): TaskMentionMember[] {
   const { task, activity, agents, projects, conversation } = params;
   const projectId = task?.projectId ?? conversation?.projectId;
@@ -52,8 +58,15 @@ export function taskMentionMembers(params: {
   for (const run of task?.runs ?? []) if (run.agentId) own.add(run.agentId);
   for (const entry of activity)
     if (entry.actor.agentId) own.add(entry.actor.agentId);
-  const allowed = agents.filter((agent) =>
-    agentAllowedInProject(agent, project),
+  // On a group's task the host wakes the group's members and refuses a comment naming anyone else.
+  const members =
+    conversation?.kind === "group" && conversation.participants
+      ? new Set(conversation.participants.map((member) => member.agentId))
+      : undefined;
+  const allowed = agents.filter(
+    (agent) =>
+      agentAllowedInProject(agent, project) &&
+      (members === undefined || members.has(agent.id)),
   );
   const ordered = [
     ...allowed.filter((agent) => own.has(agent.id)),

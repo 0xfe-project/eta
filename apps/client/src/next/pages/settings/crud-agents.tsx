@@ -37,6 +37,7 @@ import {
   unprobedAcpModelId,
 } from "../../../shared/agent-runtimes";
 import { createAvatarLook } from "../../../shared/avatar-look";
+import { listAvailableEtaModels } from "../../../shared/captain-model";
 import { avatarName, drawDistinctAvatarSeed } from "../../../shared/etavatar";
 import {
   acpMachines,
@@ -104,26 +105,11 @@ export function AgentsSection(props: {
   const agentsLoad = useLoadState({ targets: () => ["agents"] });
   const machines = () => acpMachines(host.list<MachineView>("machines"));
   const installedPlugins = () => host.list<PluginView>("plugins");
-  const configuredModels = () => {
-    const fromProviders = (
-      host.section<ProvidersView>("providers", "config")?.providers ?? []
-    ).flatMap((p) =>
-      p.models.map((m) => ({
-        id: `${p.id}:${m.id}`,
-        label: `${m.name || m.id} (${p.name || p.id})`,
-      })),
-    );
-    const fromLlm = host.list<LlmModel>("llm", "models").map((m) => ({
-      id: m.id,
-      label: `${m.name || m.id} (${m.connector})`,
-    }));
-    const seen = new Set<string>();
-    return [...fromProviders, ...fromLlm].filter((m) => {
-      if (seen.has(m.id)) return false;
-      seen.add(m.id);
-      return true;
-    });
-  };
+  const configuredModels = () =>
+    listAvailableEtaModels(
+      host.list<LlmModel>("llm", "models"),
+      host.section<ProvidersView>("providers", "config"),
+    ).map((m) => ({ id: m.id, label: `${m.name} (${m.provider})` }));
 
   const modalOpen = signal(false);
   const editingId = signal<string | undefined>(undefined);
@@ -132,6 +118,9 @@ export function AgentsSection(props: {
   const name = signal("");
   const runtime = signal<AgentRuntime>("eta");
   const machineId = signal<string>("");
+  /** A machine still waiting to be let in runs nothing. */
+  const runnableMachines = () =>
+    machines().filter((m) => m.status !== "pending" || m.id === machineId());
   const model = signal("");
   const thinkingLevel = signal<ThinkingLevel | null>(null);
   const persona = signal("");
@@ -274,8 +263,14 @@ export function AgentsSection(props: {
     return undefined;
   };
 
+  /** What the levels an agent can be set to are read from: they are the chosen model's. */
+  const thinkingCatalog = () => ({
+    runtimes: installed(),
+    llm: host.list<LlmModel>("llm", "models"),
+    providers: host.section<ProvidersView>("providers", "config")?.providers,
+  });
   const thinkingSpec = () =>
-    agentThinking(runtime(), model(), { runtimes: installed() });
+    agentThinking(runtime(), model(), thinkingCatalog());
   const pendingProbeModelId = () =>
     modalOpen() && host.can("agents.probeModel")
       ? unprobedAcpModelId(runtime(), model(), installed())
@@ -325,7 +320,10 @@ export function AgentsSection(props: {
               )?.id
             : bare;
         if (activeId !== mid) return;
-        const nextSpec = agentThinking(rt, model(), { runtimes: merged });
+        const nextSpec = agentThinking(rt, model(), {
+          ...thinkingCatalog(),
+          runtimes: merged,
+        });
         thinkingLevel.set(keptLevel(nextSpec, thinkingLevel()));
       })
       .catch(() => undefined)
@@ -433,6 +431,21 @@ export function AgentsSection(props: {
     look.reset();
     wearAvatarSeed(drawDistinctAvatarSeed(wornAvatarSeed()));
   }
+
+  const personaOptions = () => {
+    const cards = host.list<{ id: string; name: string }>("personas", "cards");
+    const chosen = persona();
+    return [
+      {
+        value: "",
+        label: localizedText("Project default", "使用项目默认人设"),
+      },
+      ...cards.map((card) => ({ value: card.id, label: card.name })),
+      ...(chosen && !cards.some((card) => card.id === chosen)
+        ? [{ value: chosen, label: chosen }]
+        : []),
+    ];
+  };
 
   function togglePlugin(pluginName: string) {
     selectedPlugins.update((list) =>
@@ -628,7 +641,7 @@ export function AgentsSection(props: {
           headerLeading={
             <WinkfoldAvatar seed={wornAvatarSeed()} size={avatarSize} />
           }
-          headerActions={
+          headerTabs={
             <SegControl
               testID="next-agent-modal-tabs"
               value={tab()}
@@ -732,7 +745,7 @@ export function AgentsSection(props: {
                             ? "默认（主节点）"
                             : "Default (Primary)",
                       },
-                      ...machines().map((m) => ({
+                      ...runnableMachines().map((m) => ({
                         value: m.id,
                         label: m.name,
                       })),
@@ -898,54 +911,29 @@ export function AgentsSection(props: {
                         </If>
                       }
                     >
-                      <If
-                        when={configuredModels().length > 0}
-                        else={
-                          <SetInput
-                            testID="next-agent-model-input"
-                            label={
-                              lang() === "zh" ? "默认模型" : "Default Model"
-                            }
-                            value={model()}
-                            placeholder="gemini-4-neon"
-                            mono
-                            style={controlLine}
-                            onChange={(v) => {
-                              model.set(v);
-                              thinkingLevel.set(
-                                keptLevel(
-                                  agentThinking(runtime(), v, {}),
-                                  thinkingLevel(),
-                                ),
-                              );
-                            }}
-                          />
-                        }
-                      >
-                        <SetSelect
-                          testID="next-agent-model-select"
-                          label={lang() === "zh" ? "默认模型" : "Default Model"}
-                          value={model()}
-                          placeholder={uiText("selectModel")}
-                          fullWidth
-                          options={[
-                            ...configuredModels().map((m) => ({
-                              value: m.id,
-                              label: m.label,
-                            })),
-                            ...(model() &&
-                            !configuredModels().some((m) => m.id === model())
-                              ? [{ value: model(), label: model() }]
-                              : []),
-                          ]}
-                          onChange={(v) => {
-                            model.set(v);
-                            thinkingLevel.set(
-                              keptLevel(thinkingSpec(), thinkingLevel()),
-                            );
-                          }}
-                        />
-                      </If>
+                      <SetSelect
+                        testID="next-agent-model-select"
+                        label={lang() === "zh" ? "默认模型" : "Default Model"}
+                        value={model()}
+                        placeholder={uiText("selectModel")}
+                        fullWidth
+                        options={[
+                          ...configuredModels().map((m) => ({
+                            value: m.id,
+                            label: m.label,
+                          })),
+                          ...(model() &&
+                          !configuredModels().some((m) => m.id === model())
+                            ? [{ value: model(), label: model() }]
+                            : []),
+                        ]}
+                        onChange={(v) => {
+                          model.set(v);
+                          thinkingLevel.set(
+                            keptLevel(thinkingSpec(), thinkingLevel()),
+                          );
+                        }}
+                      />
                     </If>
                   </SetFormField>
                 </View>
@@ -1000,12 +988,12 @@ export function AgentsSection(props: {
                       }
                       style={{ flex: 1 }}
                     >
-                      <SetInput
-                        testID="next-agent-persona-input"
+                      <SetSelect
+                        testID="next-agent-persona-select"
                         label="Persona"
                         value={persona()}
-                        placeholder={lang() === "zh" ? "可选" : "Optional"}
-                        style={controlLine}
+                        fullWidth
+                        options={personaOptions()}
                         onChange={persona.set}
                       />
                     </SetFormField>
@@ -1180,7 +1168,11 @@ export function AgentsSection(props: {
                               role="button"
                               accessibilityLabel={pl().name}
                               accessibilityState={{ selected: active() }}
-                              onPress={() => togglePlugin(pl().name)}
+                              onPress={() =>
+                                needs() && !active()
+                                  ? openSetup(pl().name)
+                                  : togglePlugin(pl().name)
+                              }
                               focusVisibleStyle={focusRing(c())}
                               style={{
                                 paddingVertical: space[4],

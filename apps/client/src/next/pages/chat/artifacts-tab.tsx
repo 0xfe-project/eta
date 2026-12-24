@@ -143,7 +143,7 @@ export function NextArtifactsTab(props: {
 
   const publisherName = (id: string) => {
     if (id === NO_PUBLISHER) return text("nextUnknown");
-    return host.agent(id)?.name ?? id;
+    return host.agent(id)?.name ?? uiText("taskDeletedAgent");
   };
 
   const activeFilterSummary = () => {

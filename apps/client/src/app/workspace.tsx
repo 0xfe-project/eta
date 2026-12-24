@@ -34,12 +34,20 @@ import {
 } from "nsh";
 import { captainApi } from "../api/domains/captain";
 import { useSubmit } from "../api/use-submit";
-import { colors, fill, grow, keyboardShown, row, sizes } from "../components";
+import {
+  colors,
+  fill,
+  grow,
+  keyboardShown,
+  Palette,
+  row,
+  sizes,
+} from "../components";
 import { useModels } from "../components/model-select";
 import { fadeIn, motion, passing, pushed } from "../components/motion";
 import { SystemNotifications } from "../components/system-notifications";
 import { control } from "../components/tokens";
-import { desktopWindow } from "../desktop/material";
+import { desktopWindow, materialPalette } from "../desktop/material";
 import { WindowBar } from "../desktop/window";
 import { ChatList } from "../navigation/chat-list";
 import {
@@ -790,21 +798,23 @@ export function Workspace(props: {
       </If>
       <View style={{ ...row, ...grow, alignItems: "stretch" }}>
         <If when={props.layout === "desktop" && !settings()}>
-          <DesktopSidebar
-            page={page()}
-            onNavigate={navigate}
-            // A group reads as current only while its conversation is open.
-            selected={page() === "chat" ? conversation() : ""}
-            onConversation={open}
-            onCreate={() => newGroup.set(true)}
-            onArchived={leaveArchived}
-            onSearch={() => searching.set(true)}
-            collapsed={collapsed()}
-            onToggle={() => collapsed.set(!collapsed())}
-            onSwitchHost={props.onSwitchHost}
-            onAddHost={props.onConnect}
-            onManageHosts={() => showSettings("Hosts")}
-          />
+          <Palette.Provider value={() => materialPalette(c())}>
+            <DesktopSidebar
+              page={page()}
+              onNavigate={navigate}
+              // A group reads as current only while its conversation is open.
+              selected={page() === "chat" ? conversation() : ""}
+              onConversation={open}
+              onCreate={() => newGroup.set(true)}
+              onArchived={leaveArchived}
+              onSearch={() => searching.set(true)}
+              collapsed={collapsed()}
+              onToggle={() => collapsed.set(!collapsed())}
+              onSwitchHost={props.onSwitchHost}
+              onAddHost={props.onConnect}
+              onManageHosts={() => showSettings("Hosts")}
+            />
+          </Palette.Provider>
         </If>
         <If when={props.layout === "tablet"}>
           <TabletRail

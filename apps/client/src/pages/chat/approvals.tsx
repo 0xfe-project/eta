@@ -36,6 +36,12 @@ import {
   useOperationDecision,
 } from "../../shared/decision-submits";
 import {
+  extractProposalFields,
+  proposalCreates,
+  proposalDisplayTitle,
+  proposalKindName,
+} from "../../shared/inbox-items";
+import {
   formatTriggerConfigSummary,
   scheduleFor,
   scheduleLabel,
@@ -406,8 +412,7 @@ function SheetProposal(props: {
   const working = decision.busy;
   const op = () => props.operation;
   const pending = () => op().requiresApproval && op().status === "pending";
-  const title = () =>
-    String(op().payload.name ?? op().payload.title ?? kindName(op().kind));
+  const title = () => proposalDisplayTitle(op());
   const conversation = () =>
     host.conversation(op().payload.originConversationId as string | undefined);
   async function decide(choice: "approve" | "reject") {
@@ -428,7 +433,7 @@ function SheetProposal(props: {
             <View style={{ ...row, gap: space[8] }}>
               <Caption
                 text={[
-                  kindName(op().kind),
+                  proposalKindName(op().kind),
                   conversation()?.name,
                   relativeTime(op().createdAt),
                 ]
@@ -463,7 +468,7 @@ function SheetProposal(props: {
               >
                 {op().status === "failed"
                   ? op().error?.trim() || uiText("proposalFailed")
-                  : uiText(proposalStatusBadge(op().status)[0])}
+                  : uiText(proposalStatusBadge(op())[0])}
               </Label>
             }
           >
@@ -503,7 +508,9 @@ function SheetProposal(props: {
             <View style={{ flex: 1 }} />
           </If>
           <Button
-            label={uiText("proposalCreate")}
+            label={uiText(
+              proposalCreates(op().kind) ? "proposalCreate" : "approve",
+            )}
             tone="primary"
             size={props.wide ? control.lg : control.touch}
             shortcut={props.keys ? sendShortcut : undefined}
@@ -519,26 +526,17 @@ function SheetProposal(props: {
   );
 }
 
-const proposalKinds: Record<string, Parameters<typeof uiText>[0]> = {
-  create_group: "proposalNewGroup",
-  create_agent: "proposalNewAgent",
-  create_routine: "proposalNewRoutine",
-};
-
-function kindName(kind: string) {
-  return proposalKinds[kind]
-    ? uiText(proposalKinds[kind]!)
-    : kind.replaceAll("_", " ");
-}
-
 function proposalStatusBadge(
-  status: CaptainOperationView["status"],
+  op: Pick<CaptainOperationView, "status" | "kind">,
 ): [Parameters<typeof uiText>[0], "ink" | "green" | "muted" | "red"] {
-  switch (status) {
+  switch (op.status) {
     case "pending":
       return ["proposalAwaiting", "ink"];
     case "applied":
-      return ["proposalCreated", "green"];
+      return [
+        proposalCreates(op.kind) ? "proposalCreated" : "proposalApproved",
+        "green",
+      ];
     case "rejected":
       return ["proposalRejected", "muted"];
     case "failed":
@@ -684,7 +682,9 @@ function proposalFields(
       ];
     }
     default:
-      return [];
+      return extractProposalFields(op, (id) => host.agent(id)?.name).flatMap(
+        (row) => (row.key ? [[row.key, row.value]] : []),
+      );
   }
 }
 
@@ -1051,14 +1051,10 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
   const failed = () => op().status === "failed";
   const open = signal<boolean | undefined>(undefined);
   const expanded = () => open() ?? (pending() || failed());
-  const payload = () => op().payload;
-  const text = (key: string) =>
-    typeof payload()[key] === "string" ? (payload()[key] as string) : "";
-  const title = () =>
-    text("name") || text("title") || op().kind.replaceAll("_", " ");
+  const title = () => proposalDisplayTitle(op());
   const fields = () => proposalFields(op(), host);
   const shownFields = () => fields().filter(([, value]) => value);
-  const badge = () => proposalStatusBadge(op().status);
+  const badge = () => proposalStatusBadge(op());
   const result = () =>
     failed()
       ? (op().error?.trim() ?? "")
@@ -1096,7 +1092,7 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
           tone="muted"
           style={{ textTransform: "uppercase" }}
         >
-          {kindName(op().kind)}
+          {proposalKindName(op().kind)}
         </Label>
         <Label
           variant="small"
@@ -1152,7 +1148,9 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
           <If when={pending()}>
             <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
               <Button
-                label={uiText("proposalCreate")}
+                label={uiText(
+                  proposalCreates(op().kind) ? "proposalCreate" : "approve",
+                )}
                 tone="primary"
                 size={control.sm}
                 labelVariant="caption"

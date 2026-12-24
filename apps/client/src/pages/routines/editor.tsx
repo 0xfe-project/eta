@@ -1427,7 +1427,7 @@ export function RoutineEditor(props: {
           <Segmented<RoutineTriggerKind>
             value={triggerKind()}
             height={sheet() ? controlHeight.lg : controlHeight.md}
-            paddingHorizontal={sheet() ? space[8] : space[12]}
+            paddingHorizontal={props.phone ? space[8] : space[12]}
             strong={Boolean(props.tablet)}
             options={[
               { value: "schedule", label: uiText("triggerKindSchedule") },

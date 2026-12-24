@@ -1,4 +1,5 @@
 import type { ProviderHeaders } from "@eta/client-contracts";
+import { uiText } from "../i18n";
 
 /** RFC 7230 token: the header names the host accepts. */
 const HEADER_NAME_PATTERN = /^[!#$%&'*+.^\w`|~-]+$/;
@@ -132,4 +133,22 @@ export function formatHeadersSummary(
       value === null ? `${name} (${labels.suppressed})` : name,
     )
     .join(", ");
+}
+
+/** Why the custom headers cannot be saved, in the user's language. */
+export function headerErrorText(error: HeaderValidationError): string {
+  switch (error.kind) {
+    case "name_required":
+      return uiText("sourceHeaderNameRequired");
+    case "invalid_name":
+      return uiText("sourceHeaderInvalidName", { name: error.name });
+    case "duplicate_name":
+      return uiText("sourceHeaderDuplicate", { name: error.name });
+    case "value_newline":
+      return uiText("sourceHeaderValueNewline", { name: error.name });
+    case "value_too_long":
+      return uiText("sourceHeaderValueTooLong", { name: error.name });
+    case "too_many":
+      return uiText("sourceHeadersTooMany", { max: error.max });
+  }
 }

@@ -239,3 +239,82 @@ test("External agents modal accepts multiline arguments (one per line) on Enter"
     'text:acp.save {"machineId":"mac-1","agent":{"id":"trae-cli","label":"TRAE CLI","command":"traecli","args":["acp","serve"],"env":{}}}',
   );
 });
+
+test("an MCP file that could not be read is not shown as one without servers", async () => {
+  const app = await open("./fixtures/next-settings.tsx", {
+    width: 1280,
+    height: 900,
+    locale: "en-US",
+    storage: { mcp: "broken" },
+  });
+  await app.press("id:next-settings-nav-mcp");
+  await app.waitFor("text:MCP servers didn't load");
+  expect(app.shows("text:No MCP servers configured in this scope")).toBe(false);
+});
+
+test("memory and MCP keep their controls on a narrow phone", async () => {
+  const width = 360;
+  const app = await open(fixture, { width, height: 844, locale: "en-US" });
+  const right = (query: string) => {
+    const box = app.layout(query)!;
+    return box.x + box.width;
+  };
+  await app.press("id:next-settings-nav-memory");
+  await app.waitFor("id:next-memory-consolidate-btn");
+  expect(right("id:next-memory-consolidate-btn")).toBeLessThanOrEqual(width);
+  expect(right("text:Auto-consolidate overflowing memory")).toBeLessThanOrEqual(
+    app.layout("id:next-memory-auto-consolidate-toggle")!.x,
+  );
+  // The tabs end before the row does, so none of them is cut short.
+  expect(right("id:next-memory-tabs")).toBeLessThan(width - 32);
+  await app.press("label:Back");
+  await app.press("id:next-settings-nav-mcp");
+  await app.waitFor("id:next-mcp-scope-select");
+  expect(right("id:next-mcp-scope-select")).toBeLessThanOrEqual(width);
+});
+
+test("on a narrow phone settings put wide controls under their text", async () => {
+  const width = 360;
+  const app = await open(fixture, { width, height: 844, locale: "en-US" });
+  const box = (query: string) => app.layout(query)!;
+  await app.press("id:next-settings-nav-network");
+  await app.waitFor("id:next-settings-network");
+  const mode = box("text:Search mode");
+  expect(box("label:Built-in SearXNG").y).toBeGreaterThan(mode.y + mode.height);
+  await app.press("label:Back");
+
+  await app.press("id:next-settings-nav-machines");
+  await app.press("id:next-machines-add-btn");
+  await app.waitFor("id:next-machine-modal");
+  const generate = box("id:next-machine-generate-btn");
+  expect(generate.x + generate.width).toBeLessThanOrEqual(width);
+});
+
+test("on a narrow phone every tab of Logs & debugging can be read", async () => {
+  const app = await open(fixture, {
+    width: 360,
+    height: 844,
+    locale: "en-US",
+  });
+  await app.press("id:next-settings-nav-diagnostics");
+  await app.waitFor("id:next-diagnostics-tabs");
+  const first = app.layout("id:next-diagnostics-tabs >> text:Overview")!;
+  const last = app.layout("id:next-diagnostics-tabs >> text:OpenTelemetry")!;
+  expect(last.y).toBeGreaterThan(first.y);
+  expect(last.width).toBeGreaterThan(80);
+});
+
+test("on a narrow phone a dialog's tabs go under its title", async () => {
+  const app = await open(fixture, {
+    width: 360,
+    height: 844,
+    locale: "en-US",
+  });
+  await app.press("id:next-settings-nav-agents");
+  await app.press("id:next-agents-new-btn");
+  await app.waitFor("id:next-agent-modal");
+  const title = app.layout("id:next-agent-modal >> text:New agent")!;
+  const tabs = app.layout("id:next-agent-modal-tabs")!;
+  expect(title.width).toBeGreaterThan(120);
+  expect(tabs.y).toBeGreaterThanOrEqual(title.y + title.height);
+});

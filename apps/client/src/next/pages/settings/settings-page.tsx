@@ -3,6 +3,7 @@ import type {
   BoardTaskView,
   ChannelView,
   DiagnosticsStatus,
+  LlmAccounts,
   MachineView,
   McpServerView,
   MemoryGovernanceSettings,
@@ -179,13 +180,20 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
       case "agents":
         return { text: String(host.people().length) };
       case "models": {
-        const providers =
-          host.section<ProvidersView>("providers", "config")?.providers ?? [];
-        const broken = providers.filter((p) => !p.models.length).length;
+        // A signed-in subscription is a source of models as much as a configured service.
+        const sources = [
+          ...(
+            host.section<ProvidersView>("providers", "config")?.providers ?? []
+          ).map((provider) => provider.models.length > 0),
+          ...(
+            host.section<LlmAccounts>("llm", "accounts")?.connections ?? []
+          ).map((connection) => connection.state !== "needs_login"),
+        ];
+        const broken = sources.filter((works) => !works).length;
         return broken
           ? { text: String(broken), tone: "warning" }
-          : providers.length
-            ? { text: String(providers.length) }
+          : sources.length
+            ? { text: String(sources.length) }
             : undefined;
       }
       case "external": {
