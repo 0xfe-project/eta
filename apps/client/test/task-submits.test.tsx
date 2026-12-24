@@ -196,7 +196,7 @@ test("legacy tasks saves its view and list grouping across reload", async () => 
   const app = await open("./fixtures/task-submits.tsx", opts);
   await app.press("label:show board-legacy");
   await app.waitFor("label:refuse");
-  await app.waitFor("label:In progress");
+  await app.waitFor("text:In progress");
 
   await app.press("label:List");
   await app.waitFor("text:Group: Part of");
@@ -220,7 +220,7 @@ test("legacy tasks saves its view and list grouping across reload", async () => 
   await reopened.press("label:show board-legacy");
   await reopened.waitFor("label:refuse");
   await reopened.waitFor("text:Group: Status");
-  expect(reopened.shows("label:In progress")).toBe(false);
+  expect(reopened.shows("text:In progress")).toBe(false);
   reopened.dispose();
 });
 
