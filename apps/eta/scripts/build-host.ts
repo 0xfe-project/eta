@@ -168,7 +168,12 @@ const outfile = process.platform === "win32" ? "eta-host.exe" : "eta-host";
 // Minified whole: the host's own code is 28 MB as written and 16 MB like this. Whitespace and
 // syntax alone leave 4.8 MB of that on the table, which is why identifiers go too. An error still
 // says what it is, and where by line and column of this build's bundle, but a frame reads
-// `at CVo (/$bunfs/root/eta-host:6468:22479)` where it read `at startHost`.
-await $`${bunExecutable()} build --compile --minify --target=bun ${defines} ${externals} ${entries} --outfile ${join(out, outfile)}`;
+// `at qEt (/$bunfs/root/main-pqcterr9.js:2694:3580)` where it read `at backgroundCommand`.
+//
+// Split, so that a start parses only the modules it runs: what the host loads with `import()` waits
+// until then, and the service shells load none of it. The file is smaller too: Bun keeps a script
+// with any character outside ASCII at two bytes a character, and one `©` in a license comment did
+// that to the whole host; now it does it to one chunk.
+await $`${bunExecutable()} build --compile --minify --splitting --target=bun ${defines} ${externals} ${entries} --outfile ${join(out, outfile)}`;
 
 console.log(`built the host ${version} in ${out}`);
