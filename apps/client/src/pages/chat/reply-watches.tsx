@@ -4,6 +4,7 @@ import { effect, reduceMotion, signal, untracked, View } from "nsh";
 import { conversationsApi } from "../../api/domains/conversations";
 import { useSubmit } from "../../api/use-submit";
 import {
+  ChromeText,
   colors,
   focusRing,
   Icon,
@@ -206,45 +207,47 @@ function ReplyWatchRow(props: {
               cursor: "pointer",
             }}
           >
-            <Icon
-              name={watchModeIcon(props.watch.mode)}
-              size={icon.sm}
-              tone={failing() ? "warning" : "muted"}
-            />
-            <Label
-              variant="small"
-              tone="ink"
-              weight={weight.regular}
-              lines={1}
-              style={{ flex: 1, minWidth: 0 }}
-            >
-              {props.watch.summary}
-            </Label>
-            <Label
-              variant="caption"
-              tone={status().tone}
-              weight={weight.regular}
-              lines={1}
-              style={{ flexShrink: 0, maxWidth: statusMaxWidth }}
-            >
-              {status().text}
-            </Label>
-            <View
-              style={{
-                flexShrink: 0,
-                transform: [{ rotate: props.expanded ? "90deg" : "0deg" }],
-                ...(reduceMotion()
-                  ? {}
-                  : {
-                      transitionProperty: "transform",
-                      transitionDuration: 140,
-                      transitionTimingFunction:
-                        "cubic-bezier(0.23, 1, 0.32, 1)",
-                    }),
-              }}
-            >
-              <Icon name="right" size={icon.sm} tone="muted" />
-            </View>
+            <ChromeText>
+              <Icon
+                name={watchModeIcon(props.watch.mode)}
+                size={icon.sm}
+                tone={failing() ? "warning" : "muted"}
+              />
+              <Label
+                variant="small"
+                tone="ink"
+                weight={weight.regular}
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {props.watch.summary}
+              </Label>
+              <Label
+                variant="caption"
+                tone={status().tone}
+                weight={weight.regular}
+                lines={1}
+                style={{ flexShrink: 0, maxWidth: statusMaxWidth }}
+              >
+                {status().text}
+              </Label>
+              <View
+                style={{
+                  flexShrink: 0,
+                  transform: [{ rotate: props.expanded ? "90deg" : "0deg" }],
+                  ...(reduceMotion()
+                    ? {}
+                    : {
+                        transitionProperty: "transform",
+                        transitionDuration: 140,
+                        transitionTimingFunction:
+                          "cubic-bezier(0.23, 1, 0.32, 1)",
+                      }),
+                }}
+              >
+                <Icon name="right" size={icon.sm} tone="muted" />
+              </View>
+            </ChromeText>
           </View>
           {stopButton()}
         </View>
@@ -386,14 +389,16 @@ export function ReplyWatches(props: {
                 cursor: "pointer",
               }}
             >
-              <Label
-                variant="small"
-                tone={open() || triggerHovered() ? "ink" : "muted"}
-                weight={weight.regular}
-                tabular
-              >
-                {replyWatchesTriggerText(props.watches.length)}
-              </Label>
+              <ChromeText>
+                <Label
+                  variant="small"
+                  tone={open() || triggerHovered() ? "ink" : "muted"}
+                  weight={weight.regular}
+                  tabular
+                >
+                  {replyWatchesTriggerText(props.watches.length)}
+                </Label>
+              </ChromeText>
             </View>
           }
         >

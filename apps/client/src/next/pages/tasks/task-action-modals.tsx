@@ -23,7 +23,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { Modal, NextText } from "../../ui";
+import { Modal, NextChromeText, NextText } from "../../ui";
 
 const editModalWidth = 480;
 const deleteModalWidth = 400;
@@ -121,9 +121,11 @@ function EditModalBody(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="small" tone="ink" weight={weight.medium}>
-                {text("nextCancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="ink" weight={weight.medium}>
+                  {text("nextCancel")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID={props.saveTestID ?? "next-task-edit-save"}
@@ -143,9 +145,15 @@ function EditModalBody(props: {
                 cursor: canSave() ? "pointer" : "default",
               }}
             >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("saveTask")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText("saveTask")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </View>
@@ -298,9 +306,11 @@ export function NextTaskDeleteModal(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText variant="small" tone="ink" weight={weight.medium}>
-                  {text("nextCancel")}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="small" tone="ink" weight={weight.medium}>
+                    {text("nextCancel")}
+                  </NextText>
+                </NextChromeText>
               </View>
               <View
                 testID={props.confirmTestID ?? "next-task-confirm-delete"}
@@ -320,13 +330,15 @@ export function NextTaskDeleteModal(props: {
                   cursor: deleting() ? "default" : "pointer",
                 }}
               >
-                <NextText
-                  variant="small"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {text("nextConfirmDeleteAction")}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {text("nextConfirmDeleteAction")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
           }
@@ -407,9 +419,11 @@ export function NextTaskArchiveModal(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText variant="small" tone="ink" weight={weight.medium}>
-                  {uiText("keepIt")}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="small" tone="ink" weight={weight.medium}>
+                    {uiText("keepIt")}
+                  </NextText>
+                </NextChromeText>
               </View>
               <View
                 testID={props.confirmTestID ?? "next-task-confirm-archive"}
@@ -429,13 +443,15 @@ export function NextTaskArchiveModal(props: {
                   cursor: props.busy ? "default" : "pointer",
                 }}
               >
-                <NextText
-                  variant="small"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {confirmLabel()}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {confirmLabel()}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
           }
@@ -491,9 +507,11 @@ export function NextTaskCancelModal(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText variant="small" tone="ink" weight={weight.medium}>
-                  {text("nextCancel")}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="small" tone="ink" weight={weight.medium}>
+                    {text("nextCancel")}
+                  </NextText>
+                </NextChromeText>
               </View>
               <View
                 testID={props.confirmTestID ?? "next-task-confirm-cancel"}
@@ -513,13 +531,15 @@ export function NextTaskCancelModal(props: {
                   cursor: props.busy ? "default" : "pointer",
                 }}
               >
-                <NextText
-                  variant="small"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {uiText("cancelTask")}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {uiText("cancelTask")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
           }

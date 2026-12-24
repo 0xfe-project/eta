@@ -3,7 +3,14 @@ import type {
   StarterRecipeId,
 } from "../../shared/routines/recipes";
 import { View } from "nsh";
-import { Button, colors, focusRing, Label, row } from "../../components";
+import {
+  Button,
+  ChromeText,
+  colors,
+  focusRing,
+  Label,
+  row,
+} from "../../components";
 import { border, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { recipeText, STARTER_RECIPES } from "../../shared/routines/recipes";
@@ -190,19 +197,21 @@ export function StarterRecipes(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <MonoKubaiIcon
-                    name={recipe().icon}
-                    size={chipIconSize}
-                    tone={active() ? "ink" : "mutedInk"}
-                  />
-                  <Label
-                    variant="caption"
-                    tone={active() ? "ink" : "mutedInk"}
-                    weight={active() ? weight.strong : weight.regular}
-                    lines={1}
-                  >
-                    {recipeText(recipe().title)}
-                  </Label>
+                  <ChromeText>
+                    <MonoKubaiIcon
+                      name={recipe().icon}
+                      size={chipIconSize}
+                      tone={active() ? "ink" : "mutedInk"}
+                    />
+                    <Label
+                      variant="caption"
+                      tone={active() ? "ink" : "mutedInk"}
+                      weight={active() ? weight.strong : weight.regular}
+                      lines={1}
+                    >
+                      {recipeText(recipe().title)}
+                    </Label>
+                  </ChromeText>
                 </View>
               );
             }}

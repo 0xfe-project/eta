@@ -7,6 +7,7 @@ import { Clipboard, signal, View } from "nsh";
 import {
   Button,
   Caption,
+  ChromeText,
   colors,
   focusRing,
   grow,
@@ -466,13 +467,15 @@ function ActionRow(props: {
         cursor: "pointer",
       }}
     >
-      <Icon name={props.icon} size={icon.md} />
-      <View style={{ flex: 1, gap: space[2] }}>
-        <Label>{props.label}</Label>
-        <Label variant="caption" tone="muted">
-          {props.hint}
-        </Label>
-      </View>
+      <ChromeText>
+        <Icon name={props.icon} size={icon.md} />
+        <View style={{ flex: 1, gap: space[2] }}>
+          <Label>{props.label}</Label>
+          <Label variant="caption" tone="muted">
+            {props.hint}
+          </Label>
+        </View>
+      </ChromeText>
     </View>
   );
 }

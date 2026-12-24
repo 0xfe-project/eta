@@ -35,6 +35,7 @@ import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   Caption,
+  ChromeText,
   colors,
   Compact,
   focusRing,
@@ -177,14 +178,16 @@ function InsertTrigger(props: {
               cursor: "pointer",
             }}
           >
-            <Label
-              tracking="caps"
-              variant="caption"
-              tone={props.inserting ? "ink" : "muted"}
-              style={{ textTransform: "uppercase" }}
-            >
-              {uiText("insert")}
-            </Label>
+            <ChromeText>
+              <Label
+                tracking="caps"
+                variant="caption"
+                tone={props.inserting ? "ink" : "muted"}
+                style={{ textTransform: "uppercase" }}
+              >
+                {uiText("insert")}
+              </Label>
+            </ChromeText>
           </View>
         }
       >
@@ -1453,40 +1456,42 @@ export function Message(props: {
                   cursor: "pointer",
                 }}
               >
-                <Icon
-                  name="right"
-                  size={icon.sm}
-                  tone={props.phone ? "faint" : "muted"}
-                />
-                <Caption
-                  text={uiText("thinkingProcess")}
-                  style={{ color: c().faint }}
-                />
-                <If
-                  when={brief()}
-                  else={
-                    <>
-                      <View style={{ flex: 1 }} />
-                      <Caption
-                        mono
-                        style={{ color: c().faint }}
-                        text={finishedCount()}
-                      />
-                    </>
-                  }
-                >
-                  <ProcessTally
-                    count={finishedCount()}
-                    steps={steps()}
-                    align="flex-end"
-                    // Tool names read as their step rows write them: not in capitals.
-                    line={(text) => (
-                      <Label variant="caption" tone="faint" mono lines={1}>
-                        {text}
-                      </Label>
-                    )}
+                <ChromeText>
+                  <Icon
+                    name="right"
+                    size={icon.sm}
+                    tone={props.phone ? "faint" : "muted"}
                   />
-                </If>
+                  <Caption
+                    text={uiText("thinkingProcess")}
+                    style={{ color: c().faint }}
+                  />
+                  <If
+                    when={brief()}
+                    else={
+                      <>
+                        <View style={{ flex: 1 }} />
+                        <Caption
+                          mono
+                          style={{ color: c().faint }}
+                          text={finishedCount()}
+                        />
+                      </>
+                    }
+                  >
+                    <ProcessTally
+                      count={finishedCount()}
+                      steps={steps()}
+                      align="flex-end"
+                      // Tool names read as their step rows write them: not in capitals.
+                      line={(text) => (
+                        <Label variant="caption" tone="faint" mono lines={1}>
+                          {text}
+                        </Label>
+                      )}
+                    />
+                  </If>
+                </ChromeText>
               </View>
             </If>
           }
@@ -1623,9 +1628,11 @@ export function Message(props: {
               focusVisibleStyle={focusRing(c())}
               style={{ cursor: stepCount() ? "pointer" : undefined }}
             >
-              <Label variant="caption" tone="muted">
-                {uiText("processViewMore")}
-              </Label>
+              <ChromeText>
+                <Label variant="caption" tone="muted">
+                  {uiText("processViewMore")}
+                </Label>
+              </ChromeText>
             </View>
           </View>
         </If>

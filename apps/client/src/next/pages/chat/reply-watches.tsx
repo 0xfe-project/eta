@@ -22,6 +22,7 @@ import {
 } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   nextHintTooltip,
   NextPopover,
   NextScroll,
@@ -203,34 +204,36 @@ function NextReplyWatchRow(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon
-              name={watchModeIcon(props.watch.mode)}
-              sm
-              tone={failing() ? "warning" : "muted"}
-            />
-            <NextText
-              variant="small"
-              tone="ink"
-              weight={weight.regular}
-              lines={1}
-              style={{ flex: 1, minWidth: 0 }}
-            >
-              {props.watch.summary}
-            </NextText>
-            <NextText
-              variant="caption"
-              tone={status().tone}
-              lines={1}
-              style={{ flexShrink: 0, maxWidth: statusMaxWidth }}
-            >
-              {status().text}
-            </NextText>
-            <KubaiIcon
-              name="down"
-              size={icon.sm}
-              tone="muted"
-              rotateDeg={props.expanded ? 0 : -90}
-            />
+            <NextChromeText>
+              <KubaiIcon
+                name={watchModeIcon(props.watch.mode)}
+                sm
+                tone={failing() ? "warning" : "muted"}
+              />
+              <NextText
+                variant="small"
+                tone="ink"
+                weight={weight.regular}
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {props.watch.summary}
+              </NextText>
+              <NextText
+                variant="caption"
+                tone={status().tone}
+                lines={1}
+                style={{ flexShrink: 0, maxWidth: statusMaxWidth }}
+              >
+                {status().text}
+              </NextText>
+              <KubaiIcon
+                name="down"
+                size={icon.sm}
+                tone="muted"
+                rotateDeg={props.expanded ? 0 : -90}
+              />
+            </NextChromeText>
           </View>
           {stopButton()}
         </View>
@@ -370,14 +373,16 @@ export function NextReplyWatches(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText
-                variant="small"
-                tone={open() || triggerHovered() ? "ink" : "muted"}
-                weight={weight.regular}
-                tabular
-              >
-                {replyWatchesTriggerText(props.watches.length)}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone={open() || triggerHovered() ? "ink" : "muted"}
+                  weight={weight.regular}
+                  tabular
+                >
+                  {replyWatchesTriggerText(props.watches.length)}
+                </NextText>
+              </NextChromeText>
             </View>
           }
         >

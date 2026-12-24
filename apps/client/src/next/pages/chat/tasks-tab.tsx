@@ -74,6 +74,7 @@ import {
 import {
   ArtifactPreviewModal,
   KubaiIcon,
+  NextChromeText,
   NextDetailSkeleton,
   NextEmptyState,
   nextHintTooltip,
@@ -146,14 +147,16 @@ function DockedEdgeSection(props: {
                   cursor: "pointer",
                 }}
               >
-                <TaskGlyph status={edge().status} />
-                <NextText variant="caption" tone="faint" mono>
-                  {`#${edge().number}`}
-                </NextText>
-                <NextText variant="caption" lines={1} style={{ flex: 1 }}>
-                  {edge().title}
-                </NextText>
-                <KubaiIcon name="right" sm tone="faint" />
+                <NextChromeText>
+                  <TaskGlyph status={edge().status} />
+                  <NextText variant="caption" tone="faint" mono>
+                    {`#${edge().number}`}
+                  </NextText>
+                  <NextText variant="caption" lines={1} style={{ flex: 1 }}>
+                    {edge().title}
+                  </NextText>
+                  <KubaiIcon name="right" sm tone="faint" />
+                </NextChromeText>
               </View>
             )}
           </Each>
@@ -324,10 +327,12 @@ function DockedTaskDetail(props: {
                 cursor: "pointer",
               }}
             >
-              <KubaiIcon name="back" sm />
-              <NextText variant="caption" tone="ink" weight={weight.medium}>
-                {text("tasks")}
-              </NextText>
+              <NextChromeText>
+                <KubaiIcon name="back" sm />
+                <NextText variant="caption" tone="ink" weight={weight.medium}>
+                  {text("tasks")}
+                </NextText>
+              </NextChromeText>
             </View>
             <If when={summary()}>
               {(sum) => (
@@ -436,10 +441,16 @@ function DockedTaskDetail(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="back" sm />
-                  <NextText variant="caption" tone="ink" weight={weight.medium}>
-                    {text("tasks")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="back" sm />
+                    <NextText
+                      variant="caption"
+                      tone="ink"
+                      weight={weight.medium}
+                    >
+                      {text("tasks")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <NextText variant="caption" tone="faint" mono>
                   {`#${item().number}`}
@@ -540,7 +551,11 @@ function DockedTaskDetail(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="caption">{text("nextEdit")}</NextText>
+                      <NextChromeText>
+                        <NextText variant="caption">
+                          {text("nextEdit")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
 
                     <If
@@ -566,9 +581,11 @@ function DockedTaskDetail(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText variant="caption">
-                          {uiText("sendBack")}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText variant="caption">
+                            {uiText("sendBack")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
 
@@ -590,9 +607,11 @@ function DockedTaskDetail(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText variant="caption">
-                              {uiText("rerun")}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText variant="caption">
+                                {uiText("rerun")}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         )
                       }
@@ -609,9 +628,11 @@ function DockedTaskDetail(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText variant="caption" tone="red">
-                          {text("nextStop")}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText variant="caption" tone="red">
+                            {text("nextStop")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
 
@@ -629,11 +650,13 @@ function DockedTaskDetail(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="caption">
-                        {item().archivedAt
-                          ? text("nextRestore")
-                          : text("nextArchive")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="caption">
+                          {item().archivedAt
+                            ? text("nextRestore")
+                            : text("nextArchive")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
 
                     <View
@@ -653,9 +676,11 @@ function DockedTaskDetail(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="caption">
-                        {text("nextDetails")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="caption">
+                          {text("nextDetails")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
 
                     <View
@@ -673,9 +698,11 @@ function DockedTaskDetail(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="caption" tone="red">
-                        {text("nextDeleteTask")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="caption" tone="red">
+                          {text("nextDeleteTask")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
                 </NextPopover>
@@ -761,15 +788,17 @@ function DockedTaskDetail(props: {
                       onPress={() => fullGoal.set(!fullGoal())}
                       style={{ cursor: "pointer", alignSelf: "flex-start" }}
                     >
-                      <NextText
-                        variant="caption"
-                        tone="blue"
-                        weight={weight.medium}
-                      >
-                        {fullGoal()
-                          ? uiText("collapseFullText")
-                          : uiText("expandFullText")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="caption"
+                          tone="blue"
+                          weight={weight.medium}
+                        >
+                          {fullGoal()
+                            ? uiText("collapseFullText")
+                            : uiText("expandFullText")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </If>
                 </View>
@@ -821,27 +850,29 @@ function DockedTaskDetail(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <KubaiIcon name="gitBranch" sm tone="mutedInk" />
-                            <NextText
-                              variant="caption"
-                              tone="ink"
-                              weight={weight.medium}
-                              mono
-                              tabular
-                              style={{ flexShrink: 0 }}
-                            >
-                              {shortRef()}
-                            </NextText>
-                            <If when={pr().title}>
+                            <NextChromeText>
+                              <KubaiIcon name="gitBranch" sm tone="mutedInk" />
                               <NextText
                                 variant="caption"
-                                tone="muted"
-                                lines={1}
-                                style={{ flex: 1, minWidth: 0 }}
+                                tone="ink"
+                                weight={weight.medium}
+                                mono
+                                tabular
+                                style={{ flexShrink: 0 }}
                               >
-                                {pr().title}
+                                {shortRef()}
                               </NextText>
-                            </If>
+                              <If when={pr().title}>
+                                <NextText
+                                  variant="caption"
+                                  tone="muted"
+                                  lines={1}
+                                  style={{ flex: 1, minWidth: 0 }}
+                                >
+                                  {pr().title}
+                                </NextText>
+                              </If>
+                            </NextChromeText>
                           </View>
                           <If when={canShare()}>
                             <View
@@ -913,14 +944,20 @@ function DockedTaskDetail(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <TaskGlyph status={parent().status} />
-                      <NextText variant="caption" tone="faint" mono>
-                        {`#${parent().number}`}
-                      </NextText>
-                      <NextText variant="caption" lines={1} style={{ flex: 1 }}>
-                        {parent().title}
-                      </NextText>
-                      <KubaiIcon name="right" sm tone="faint" />
+                      <NextChromeText>
+                        <TaskGlyph status={parent().status} />
+                        <NextText variant="caption" tone="faint" mono>
+                          {`#${parent().number}`}
+                        </NextText>
+                        <NextText
+                          variant="caption"
+                          lines={1}
+                          style={{ flex: 1 }}
+                        >
+                          {parent().title}
+                        </NextText>
+                        <KubaiIcon name="right" sm tone="faint" />
+                      </NextChromeText>
                     </View>
                   </View>
                 )}
@@ -953,18 +990,20 @@ function DockedTaskDetail(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <TaskGlyph status={ch().status} />
-                          <NextText variant="caption" tone="faint" mono>
-                            {`#${ch().number}`}
-                          </NextText>
-                          <NextText
-                            variant="caption"
-                            lines={1}
-                            style={{ flex: 1 }}
-                          >
-                            {ch().title}
-                          </NextText>
-                          <KubaiIcon name="right" sm tone="faint" />
+                          <NextChromeText>
+                            <TaskGlyph status={ch().status} />
+                            <NextText variant="caption" tone="faint" mono>
+                              {`#${ch().number}`}
+                            </NextText>
+                            <NextText
+                              variant="caption"
+                              lines={1}
+                              style={{ flex: 1 }}
+                            >
+                              {ch().title}
+                            </NextText>
+                            <KubaiIcon name="right" sm tone="faint" />
+                          </NextChromeText>
                         </View>
                       )}
                     </Each>
@@ -1226,154 +1265,166 @@ function TaskTreeRow(props: {
         cursor: "pointer",
       }}
     >
-      <View style={{ ...row, gap: space[4] }}>
-        <If when={props.entry.parent}>
-          <View
-            testID={`next-task-toggle-${t().id}`}
-            role="button"
-            accessibilityLabel={uiText(
-              props.entry.open ? "subtasksHide" : "subtasksShow",
-              { title: t().title },
-            )}
-            accessibilityState={{ expanded: props.entry.open }}
-            onPress={() => setParentOpen(t().id, !props.entry.open)}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              width: chevronButtonSize,
-              height: chevronButtonSize,
-              borderRadius: radius.sm,
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name={props.entry.open ? "down" : "right"} sm />
-          </View>
-        </If>
-        <TaskGlyph status={t().status} />
-        <NextText
-          variant={isChild() ? "caption" : "small"}
-          weight={isChild() ? weight.regular : weight.medium}
-          lines={1}
-          style={{ flex: 1, minWidth: 0 }}
-        >
-          {t().title}
-        </NextText>
-      </View>
-
-      <View
-        style={{
-          ...row,
-          gap: space[4],
-          minWidth: 0,
-          paddingLeft:
-            rowIndent + (props.entry.parent ? chevronButtonSize + space[4] : 0),
-        }}
-      >
-        <NextText variant="caption" tone="faint" mono style={{ flexShrink: 0 }}>
-          {`#${t().number}`}
-        </NextText>
-        <If when={execId()}>
-          {(aid) => (
-            <WinkfoldAvatar id={aid()} size={rowAvatarSize} shape="circle" />
-          )}
-        </If>
-        <If when={props.timeFirst}>
-          <NextText variant="caption" tone="mutedInk" style={{ flexShrink: 0 }}>
-            {relativeTime(changedAt())}
-          </NextText>
-          <NextText variant="caption" tone="faint" style={{ flexShrink: 0 }}>
-            ·
-          </NextText>
-        </If>
-        <If
-          when={badge()}
-          else={
-            <NextText
-              variant="caption"
-              tone="muted"
-              lines={1}
-              style={{ flexShrink: 1, minWidth: 0 }}
-            >
-              {assigneeName()}
-            </NextText>
-          }
-        >
-          {(b) => (
+      <NextChromeText>
+        <View style={{ ...row, gap: space[4] }}>
+          <If when={props.entry.parent}>
             <View
+              testID={`next-task-toggle-${t().id}`}
+              role="button"
+              accessibilityLabel={uiText(
+                props.entry.open ? "subtasksHide" : "subtasksShow",
+                { title: t().title },
+              )}
+              accessibilityState={{ expanded: props.entry.open }}
+              onPress={() => setParentOpen(t().id, !props.entry.open)}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
               style={{
-                paddingVertical: space[1],
-                paddingHorizontal: space[4],
+                width: chevronButtonSize,
+                height: chevronButtonSize,
                 borderRadius: radius.sm,
-                backgroundColor: b().live ? c().greenFill : c().warningFill,
+                alignItems: "center",
+                justifyContent: "center",
                 flexShrink: 0,
+                cursor: "pointer",
               }}
             >
-              <NextText
-                variant="caption"
-                tone={b().live ? "green" : "warningInk"}
-                weight={weight.medium}
-                mono
-              >
-                {b().label}
-              </NextText>
+              <KubaiIcon name={props.entry.open ? "down" : "right"} sm />
             </View>
-          )}
-        </If>
-        <If when={needingCount() > 0}>
+          </If>
+          <TaskGlyph status={t().status} />
+          <NextText
+            variant={isChild() ? "caption" : "small"}
+            weight={isChild() ? weight.regular : weight.medium}
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {t().title}
+          </NextText>
+        </View>
+
+        <View
+          style={{
+            ...row,
+            gap: space[4],
+            minWidth: 0,
+            paddingLeft:
+              rowIndent +
+              (props.entry.parent ? chevronButtonSize + space[4] : 0),
+          }}
+        >
           <NextText
             variant="caption"
-            tone="warningInk"
+            tone="faint"
+            mono
             style={{ flexShrink: 0 }}
           >
-            {uiText("subtasksNeedYou", { count: needingCount() })}
+            {`#${t().number}`}
           </NextText>
-        </If>
-        <If when={subText()}>
-          {(st) => (
-            <View
-              style={{
-                ...row,
-                gap: space[4],
-                marginLeft: props.timeFirst ? "auto" : 0,
-                flexShrink: 0,
-              }}
+          <If when={execId()}>
+            {(aid) => (
+              <WinkfoldAvatar id={aid()} size={rowAvatarSize} shape="circle" />
+            )}
+          </If>
+          <If when={props.timeFirst}>
+            <NextText
+              variant="caption"
+              tone="mutedInk"
+              style={{ flexShrink: 0 }}
             >
+              {relativeTime(changedAt())}
+            </NextText>
+            <NextText variant="caption" tone="faint" style={{ flexShrink: 0 }}>
+              ·
+            </NextText>
+          </If>
+          <If
+            when={badge()}
+            else={
+              <NextText
+                variant="caption"
+                tone="muted"
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
+                {assigneeName()}
+              </NextText>
+            }
+          >
+            {(b) => (
               <View
                 style={{
-                  width: subtaskTrackWidth,
-                  height: space[4],
-                  borderRadius: radius.pill,
-                  backgroundColor: c().selected,
-                  overflow: "hidden",
+                  paddingVertical: space[1],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  backgroundColor: b().live ? c().greenFill : c().warningFill,
+                  flexShrink: 0,
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone={b().live ? "green" : "warningInk"}
+                  weight={weight.medium}
+                  mono
+                >
+                  {b().label}
+                </NextText>
+              </View>
+            )}
+          </If>
+          <If when={needingCount() > 0}>
+            <NextText
+              variant="caption"
+              tone="warningInk"
+              style={{ flexShrink: 0 }}
+            >
+              {uiText("subtasksNeedYou", { count: needingCount() })}
+            </NextText>
+          </If>
+          <If when={subText()}>
+            {(st) => (
+              <View
+                style={{
+                  ...row,
+                  gap: space[4],
+                  marginLeft: props.timeFirst ? "auto" : 0,
+                  flexShrink: 0,
                 }}
               >
                 <View
                   style={{
-                    width: subFillWidth(),
+                    width: subtaskTrackWidth,
                     height: space[4],
-                    backgroundColor: c().green,
+                    borderRadius: radius.pill,
+                    backgroundColor: c().selected,
+                    overflow: "hidden",
                   }}
-                />
+                >
+                  <View
+                    style={{
+                      width: subFillWidth(),
+                      height: space[4],
+                      backgroundColor: c().green,
+                    }}
+                  />
+                </View>
+                <NextText variant="caption" tone="faint" mono>
+                  {st()}
+                </NextText>
               </View>
-              <NextText variant="caption" tone="faint" mono>
-                {st()}
-              </NextText>
-            </View>
-          )}
-        </If>
-        <If when={!props.timeFirst}>
-          <NextText
-            variant="caption"
-            tone="faint"
-            style={{ marginLeft: subText() ? 0 : "auto", flexShrink: 0 }}
-          >
-            {relativeTime(changedAt())}
-          </NextText>
-        </If>
-      </View>
+            )}
+          </If>
+          <If when={!props.timeFirst}>
+            <NextText
+              variant="caption"
+              tone="faint"
+              style={{ marginLeft: subText() ? 0 : "auto", flexShrink: 0 }}
+            >
+              {relativeTime(changedAt())}
+            </NextText>
+          </If>
+        </View>
+      </NextChromeText>
     </View>
   );
 }
@@ -1464,20 +1515,22 @@ export function NextTasksTab(props: {
                       minWidth: 0,
                     }}
                   >
-                    <View
-                      style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}
-                    >
-                      <KubaiIcon name="sliders" sm tone="blue" />
-                      <NextText
-                        variant="caption"
-                        tone="ink"
-                        weight={weight.medium}
-                        lines={1}
+                    <NextChromeText>
+                      <View
+                        style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}
                       >
-                        {sortLabel(taskPanelSort())}
-                      </NextText>
-                    </View>
-                    <KubaiIcon name="down" sm tone="faint" />
+                        <KubaiIcon name="sliders" sm tone="blue" />
+                        <NextText
+                          variant="caption"
+                          tone="ink"
+                          weight={weight.medium}
+                          lines={1}
+                        >
+                          {sortLabel(taskPanelSort())}
+                        </NextText>
+                      </View>
+                      <KubaiIcon name="down" sm tone="faint" />
+                    </NextChromeText>
                   </View>
                 }
               >
@@ -1510,21 +1563,23 @@ export function NextTasksTab(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText
-                            variant="caption"
-                            tone={active() ? "ink" : "mutedInk"}
-                            weight={weight.medium}
-                          >
-                            {sortLabel(opt())}
-                          </NextText>
-                          <View
-                            style={{
-                              opacity: active() ? 1 : 0,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <KubaiIcon name="check" sm />
-                          </View>
+                          <NextChromeText>
+                            <NextText
+                              variant="caption"
+                              tone={active() ? "ink" : "mutedInk"}
+                              weight={weight.medium}
+                            >
+                              {sortLabel(opt())}
+                            </NextText>
+                            <View
+                              style={{
+                                opacity: active() ? 1 : 0,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <KubaiIcon name="check" sm />
+                            </View>
+                          </NextChromeText>
                         </View>
                       );
                     }}
@@ -1550,14 +1605,16 @@ export function NextTasksTab(props: {
                   flexShrink: 0,
                 }}
               >
-                <KubaiIcon name="plus" sm tone="buttonInk" />
-                <NextText
-                  variant="caption"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {text("nextNew")}
-                </NextText>
+                <NextChromeText>
+                  <KubaiIcon name="plus" sm tone="buttonInk" />
+                  <NextText
+                    variant="caption"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {text("nextNew")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
 
@@ -1705,15 +1762,20 @@ export function NextTasksTab(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <KubaiIcon name={expanded() ? "down" : "right"} sm />
-                          <TaskGlyph status={group()[0]} />
-                          <NextText
-                            variant="caption"
-                            tone="muted"
-                            weight={weight.medium}
-                          >
-                            {uiText(group()[1], { count: items().length })}
-                          </NextText>
+                          <NextChromeText>
+                            <KubaiIcon
+                              name={expanded() ? "down" : "right"}
+                              sm
+                            />
+                            <TaskGlyph status={group()[0]} />
+                            <NextText
+                              variant="caption"
+                              tone="muted"
+                              weight={weight.medium}
+                            >
+                              {uiText(group()[1], { count: items().length })}
+                            </NextText>
+                          </NextChromeText>
                         </View>
 
                         <If when={expanded()}>

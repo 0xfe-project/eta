@@ -10,6 +10,7 @@ import type { SkillReadingPosition } from "./reader";
 import { cleanup, effect, signal, untracked, View } from "nsh";
 import {
   Button,
+  ChromeText,
   colors,
   DetailSkeleton,
   grow,
@@ -334,8 +335,10 @@ export function SkillDetail(props: {
                 cursor: "pointer",
               }}
             >
-              <Icon name={metadata() ? "down" : "right"} size={icon.sm} />
-              <Label variant="small">{uiText("metadata")}</Label>
+              <ChromeText>
+                <Icon name={metadata() ? "down" : "right"} size={icon.sm} />
+                <Label variant="small">{uiText("metadata")}</Label>
+              </ChromeText>
             </View>
             <If when={metadata()}>
               <View style={{ paddingLeft: space[16], gap: space[2] }}>
@@ -551,13 +554,15 @@ export function SkillDetail(props: {
               cursor: "pointer",
             }}
           >
-            <Icon name="folder" size={icon.sm} />
-            <Label variant="small">{uiText("files")}</Label>
-            <If when={!showFiles() && fileName()}>
-              <Label variant="caption" tone="muted">
-                {fileName()}
-              </Label>
-            </If>
+            <ChromeText>
+              <Icon name="folder" size={icon.sm} />
+              <Label variant="small">{uiText("files")}</Label>
+              <If when={!showFiles() && fileName()}>
+                <Label variant="caption" tone="muted">
+                  {fileName()}
+                </Label>
+              </If>
+            </ChromeText>
           </View>
           {fileBox()}
         </View>

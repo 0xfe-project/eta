@@ -27,7 +27,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, NextText } from "../../ui";
 import { NextPluginEnvEditor } from "./env-editor";
 import { NextPluginHeadersEditor } from "./headers-editor";
 
@@ -350,13 +350,15 @@ function ServerRow(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText
-                variant="caption"
-                tone="buttonInk"
-                weight={weight.strong}
-              >
-                {uiText("loginButton")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="caption"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText("loginButton")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
 
@@ -378,9 +380,11 @@ function ServerRow(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="muted" weight={weight.medium}>
-                {uiText("logoutButton")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="muted" weight={weight.medium}>
+                  {uiText("logoutButton")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
 
@@ -409,23 +413,25 @@ function ServerRow(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText
-                variant="caption"
-                tone={
-                  needsDrawerAttention() && !drawerOpen()
-                    ? "warningInk"
-                    : "mutedInk"
-                }
-                weight={weight.medium}
-                mono
-              >
-                {drawerLabel()}
-              </NextText>
-              <KubaiIcon
-                name={drawerOpen() ? "down" : "right"}
-                sm
-                tone="muted"
-              />
+              <NextChromeText>
+                <NextText
+                  variant="caption"
+                  tone={
+                    needsDrawerAttention() && !drawerOpen()
+                      ? "warningInk"
+                      : "mutedInk"
+                  }
+                  weight={weight.medium}
+                  mono
+                >
+                  {drawerLabel()}
+                </NextText>
+                <KubaiIcon
+                  name={drawerOpen() ? "down" : "right"}
+                  sm
+                  tone="muted"
+                />
+              </NextChromeText>
             </View>
           </If>
 
@@ -448,9 +454,11 @@ function ServerRow(props: {
               cursor: "pointer",
             }}
           >
-            <NextText variant="caption" weight={weight.medium}>
-              {test.pending() ? uiText("testing") : isZh() ? "测试" : "Test"}
-            </NextText>
+            <NextChromeText>
+              <NextText variant="caption" weight={weight.medium}>
+                {test.pending() ? uiText("testing") : isZh() ? "测试" : "Test"}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </View>
@@ -494,9 +502,11 @@ function ServerRow(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" weight={weight.medium}>
-                {uiText("cursorLogin")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" weight={weight.medium}>
+                  {uiText("cursorLogin")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
           <If when={cursorId() !== undefined}>
@@ -516,9 +526,11 @@ function ServerRow(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="muted">
-                {uiText("cancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="muted">
+                  {uiText("cancel")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
           <If when={cursorNote()}>
@@ -621,15 +633,19 @@ function ServerRow(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText
-                              variant="caption"
-                              tone={active() ? "ink" : "muted"}
-                              weight={active() ? weight.strong : weight.medium}
-                              mono
-                              tabular
-                            >
-                              {`${tab().label} (${tab().count})`}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText
+                                variant="caption"
+                                tone={active() ? "ink" : "muted"}
+                                weight={
+                                  active() ? weight.strong : weight.medium
+                                }
+                                mono
+                                tabular
+                              >
+                                {`${tab().label} (${tab().count})`}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         );
                       }}
@@ -708,15 +724,17 @@ function ServerRow(props: {
                       onPress={() => showAllItems.update((v) => !v)}
                       style={{ alignSelf: "flex-start", cursor: "pointer" }}
                     >
-                      <NextText variant="caption" tone="blue">
-                        {showAllItems()
-                          ? isZh()
-                            ? "收起"
-                            : "Show fewer"
-                          : isZh()
-                            ? `显示全部 ${activeInspectorTotal()} 项`
-                            : `Show all ${activeInspectorTotal()}`}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="caption" tone="blue">
+                          {showAllItems()
+                            ? isZh()
+                              ? "收起"
+                              : "Show fewer"
+                            : isZh()
+                              ? `显示全部 ${activeInspectorTotal()} 项`
+                              : `Show all ${activeInspectorTotal()}`}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </If>
                 </View>

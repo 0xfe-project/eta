@@ -32,7 +32,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { NextText } from "../../ui";
+import { NextChromeText, NextText } from "../../ui";
 import { SetInput, SetToggle } from "../settings/settings-primitives";
 
 interface Draft {
@@ -463,9 +463,11 @@ export function NextPluginHeadersEditor(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="caption" tone="muted" mono>
-                            {draft().revealed ? "×" : "◉"}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText variant="caption" tone="muted" mono>
+                              {draft().revealed ? "×" : "◉"}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </If>
                     </View>
@@ -525,9 +527,11 @@ export function NextPluginHeadersEditor(props: {
                       cursor: off() ? "default" : "pointer",
                     }}
                   >
-                    <NextText variant="caption" tone="muted">
-                      ×
-                    </NextText>
+                    <NextChromeText>
+                      <NextText variant="caption" tone="muted">
+                        ×
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </View>
 
@@ -641,9 +645,11 @@ export function NextPluginHeadersEditor(props: {
               cursor: off() ? "default" : "pointer",
             }}
           >
-            <NextText variant="caption" weight={weight.medium}>
-              {`+ ${hasAuthorization() ? uiText("headerAddCustom") : uiText("headerAddBearer")}`}
-            </NextText>
+            <NextChromeText>
+              <NextText variant="caption" weight={weight.medium}>
+                {`+ ${hasAuthorization() ? uiText("headerAddCustom") : uiText("headerAddBearer")}`}
+              </NextText>
+            </NextChromeText>
           </View>
           <If when={!hasAuthorization()}>
             <View
@@ -665,9 +671,11 @@ export function NextPluginHeadersEditor(props: {
                 cursor: off() ? "default" : "pointer",
               }}
             >
-              <NextText variant="caption" tone="muted" weight={weight.medium}>
-                {uiText("headerAddCustom")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="muted" weight={weight.medium}>
+                  {uiText("headerAddCustom")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
         </View>
@@ -689,9 +697,11 @@ export function NextPluginHeadersEditor(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="muted">
-                {isZh() ? "放弃" : "Discard"}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="muted">
+                  {isZh() ? "放弃" : "Discard"}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
 
@@ -722,13 +732,19 @@ export function NextPluginHeadersEditor(props: {
                 off() || !dirty() || submit.pending() ? "default" : "pointer",
             }}
           >
-            <NextText variant="caption" tone="buttonInk" weight={weight.strong}>
-              {submit.pending()
-                ? isZh()
-                  ? "保存中…"
-                  : "Saving…"
-                : uiText("headerSave")}
-            </NextText>
+            <NextChromeText>
+              <NextText
+                variant="caption"
+                tone="buttonInk"
+                weight={weight.strong}
+              >
+                {submit.pending()
+                  ? isZh()
+                    ? "保存中…"
+                    : "Saving…"
+                  : uiText("headerSave")}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </View>

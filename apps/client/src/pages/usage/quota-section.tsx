@@ -6,7 +6,14 @@ import type {
 import type { Layout } from "../../components";
 import type { QuotaRowModel } from "../../shared/usage-model";
 import { cleanup, signal, View } from "nsh";
-import { Button, colors, focusRing, Label, row } from "../../components";
+import {
+  Button,
+  ChromeText,
+  colors,
+  focusRing,
+  Label,
+  row,
+} from "../../components";
 import { touchScreen } from "../../components/menu";
 import {
   border,
@@ -170,20 +177,22 @@ export function QuotaSection(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <QuotaCardHeader
-                          title={card().title}
-                          plan={card().plan}
-                        />
-                        <If when={card().machines}>
-                          <Label variant="caption" tone="muted" lines={1}>
-                            {card().machines}
-                          </Label>
-                        </If>
-                        <View style={{ gap: space[8] }}>
-                          <Each of={card().windows} key={(w) => w.key}>
-                            {(window) => <QuotaWindowRow row={window()} />}
-                          </Each>
-                        </View>
+                        <ChromeText>
+                          <QuotaCardHeader
+                            title={card().title}
+                            plan={card().plan}
+                          />
+                          <If when={card().machines}>
+                            <Label variant="caption" tone="muted" lines={1}>
+                              {card().machines}
+                            </Label>
+                          </If>
+                          <View style={{ gap: space[8] }}>
+                            <Each of={card().windows} key={(w) => w.key}>
+                              {(window) => <QuotaWindowRow row={window()} />}
+                            </Each>
+                          </View>
+                        </ChromeText>
                       </View>
                     );
                   }}

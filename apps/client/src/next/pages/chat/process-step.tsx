@@ -12,6 +12,7 @@ import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { layer, radius, space } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   NextMarkdown,
   NextScroll,
   NextSpinner,
@@ -235,10 +236,12 @@ function TextStep(props: {
             : {}),
         }}
       >
-        <KubaiIcon name="down" sm rotateDeg={open() ? 0 : -90} />
-        <NextText variant="caption" tone="faint" mono>
-          {label()}
-        </NextText>
+        <NextChromeText>
+          <KubaiIcon name="down" sm rotateDeg={open() ? 0 : -90} />
+          <NextText variant="caption" tone="faint" mono>
+            {label()}
+          </NextText>
+        </NextChromeText>
       </View>
       <If when={open()}>
         <View

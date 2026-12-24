@@ -50,6 +50,7 @@ import {
   KubaiIcon,
   Modal,
   NextBottomSheet,
+  NextChromeText,
   NextScroll,
   NextStatusBanner,
   NextText,
@@ -396,18 +397,20 @@ export function NextNewConversation(props: {
                           cursor: online() ? "pointer" : "default",
                         }}
                       >
-                        <KubaiIcon
-                          name="monitor"
-                          sm
-                          tone={active() ? "blue" : "muted"}
-                        />
-                        <NextText
-                          variant={isPhone() ? "small" : "caption"}
-                          tone={active() ? "ink" : "muted"}
-                          weight={weight.medium}
-                        >
-                          {machine().name}
-                        </NextText>
+                        <NextChromeText>
+                          <KubaiIcon
+                            name="monitor"
+                            sm
+                            tone={active() ? "blue" : "muted"}
+                          />
+                          <NextText
+                            variant={isPhone() ? "small" : "caption"}
+                            tone={active() ? "ink" : "muted"}
+                            weight={weight.medium}
+                          >
+                            {machine().name}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     );
                   }}
@@ -511,10 +514,12 @@ export function NextNewConversation(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <KubaiIcon name="back" sm tone="muted" />
-                            <NextText variant="caption" tone="mutedInk">
-                              {uiText("newConvUpOneLevel")}
-                            </NextText>
+                            <NextChromeText>
+                              <KubaiIcon name="back" sm tone="muted" />
+                              <NextText variant="caption" tone="mutedInk">
+                                {uiText("newConvUpOneLevel")}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         </If>
                         <If when={canCreateInlineFolder()}>
@@ -540,10 +545,12 @@ export function NextNewConversation(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <KubaiIcon name="folderPlus" sm tone="ink" />
-                            <NextText variant="caption" tone="ink">
-                              {uiText("newConvCreateFolder")}
-                            </NextText>
+                            <NextChromeText>
+                              <KubaiIcon name="folderPlus" sm tone="ink" />
+                              <NextText variant="caption" tone="ink">
+                                {uiText("newConvCreateFolder")}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         </If>
                         <If when={picker.kind() !== "clone-location"}>
@@ -562,13 +569,15 @@ export function NextNewConversation(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText
-                              variant="caption"
-                              tone="buttonInk"
-                              weight={weight.strong}
-                            >
-                              {uiText("useThisDirectory")}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText
+                                variant="caption"
+                                tone="buttonInk"
+                                weight={weight.strong}
+                              >
+                                {uiText("useThisDirectory")}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         </If>
                       </View>
@@ -638,13 +647,15 @@ export function NextNewConversation(props: {
                               : "default",
                         }}
                       >
-                        <NextText
-                          variant="caption"
-                          tone="buttonInk"
-                          weight={weight.strong}
-                        >
-                          {text("nextCreate")}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText
+                            variant="caption"
+                            tone="buttonInk"
+                            weight={weight.strong}
+                          >
+                            {text("nextCreate")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </View>
                   </If>
@@ -715,31 +726,37 @@ export function NextNewConversation(props: {
                                       cursor: "pointer",
                                     }}
                                   >
-                                    <KubaiIcon name="folder" sm tone="muted" />
-                                    <View
-                                      style={{
-                                        flex: 1,
-                                        minWidth: 0,
-                                        gap: space[2],
-                                      }}
-                                    >
-                                      <NextText
-                                        variant={isPhone() ? "body" : "small"}
-                                        tone="ink"
-                                        weight={weight.medium}
-                                        lines={1}
+                                    <NextChromeText>
+                                      <KubaiIcon
+                                        name="folder"
+                                        sm
+                                        tone="muted"
+                                      />
+                                      <View
+                                        style={{
+                                          flex: 1,
+                                          minWidth: 0,
+                                          gap: space[2],
+                                        }}
                                       >
-                                        {project().name}
-                                      </NextText>
-                                      <NextText
-                                        variant="caption"
-                                        tone="faint"
-                                        lines={1}
-                                      >
-                                        {project().display}
-                                      </NextText>
-                                    </View>
-                                    <KubaiIcon name="right" sm tone="muted" />
+                                        <NextText
+                                          variant={isPhone() ? "body" : "small"}
+                                          tone="ink"
+                                          weight={weight.medium}
+                                          lines={1}
+                                        >
+                                          {project().name}
+                                        </NextText>
+                                        <NextText
+                                          variant="caption"
+                                          tone="faint"
+                                          lines={1}
+                                        >
+                                          {project().display}
+                                        </NextText>
+                                      </View>
+                                      <KubaiIcon name="right" sm tone="muted" />
+                                    </NextChromeText>
                                   </View>
                                 )}
                               </Each>
@@ -825,38 +842,40 @@ export function NextNewConversation(props: {
                                       : "pointer",
                                   }}
                                 >
-                                  <KubaiIcon
-                                    name={choiceIconName(entry())}
-                                    sm
-                                    tone="muted"
-                                  />
-                                  <View
-                                    style={{
-                                      flex: 1,
-                                      minWidth: 0,
-                                      gap: space[2],
-                                    }}
-                                  >
-                                    <NextText
-                                      variant={isPhone() ? "body" : "small"}
-                                      tone="ink"
-                                      weight={weight.medium}
-                                      lines={1}
+                                  <NextChromeText>
+                                    <KubaiIcon
+                                      name={choiceIconName(entry())}
+                                      sm
+                                      tone="muted"
+                                    />
+                                    <View
+                                      style={{
+                                        flex: 1,
+                                        minWidth: 0,
+                                        gap: space[2],
+                                      }}
                                     >
-                                      {entry().label}
-                                    </NextText>
-                                    <If when={entry().detail}>
-                                      {(detail) => (
-                                        <NextText
-                                          variant="caption"
-                                          tone="faint"
-                                          lines={1}
-                                        >
-                                          {detail()}
-                                        </NextText>
-                                      )}
-                                    </If>
-                                  </View>
+                                      <NextText
+                                        variant={isPhone() ? "body" : "small"}
+                                        tone="ink"
+                                        weight={weight.medium}
+                                        lines={1}
+                                      >
+                                        {entry().label}
+                                      </NextText>
+                                      <If when={entry().detail}>
+                                        {(detail) => (
+                                          <NextText
+                                            variant="caption"
+                                            tone="faint"
+                                            lines={1}
+                                          >
+                                            {detail()}
+                                          </NextText>
+                                        )}
+                                      </If>
+                                    </View>
+                                  </NextChromeText>
                                 </View>
                                 <If when={entry().project}>
                                   {(badge) => (
@@ -898,13 +917,15 @@ export function NextNewConversation(props: {
                                         cursor: "pointer",
                                       }}
                                     >
-                                      <NextText
-                                        variant="caption"
-                                        tone="ink"
-                                        weight={weight.medium}
-                                      >
-                                        {text("nextOpen")}
-                                      </NextText>
+                                      <NextChromeText>
+                                        <NextText
+                                          variant="caption"
+                                          tone="ink"
+                                          weight={weight.medium}
+                                        >
+                                          {text("nextOpen")}
+                                        </NextText>
+                                      </NextChromeText>
                                     </View>
                                   )}
                                 </If>
@@ -967,18 +988,20 @@ export function NextNewConversation(props: {
                               cursor: entry().disabled ? "default" : "pointer",
                             }}
                           >
-                            <KubaiIcon
-                              name={choiceIconName(entry())}
-                              sm
-                              tone="muted"
-                            />
-                            <NextText
-                              variant={isPhone() ? "small" : "caption"}
-                              tone="ink"
-                              weight={weight.medium}
-                            >
-                              {entry().label}
-                            </NextText>
+                            <NextChromeText>
+                              <KubaiIcon
+                                name={choiceIconName(entry())}
+                                sm
+                                tone="muted"
+                              />
+                              <NextText
+                                variant={isPhone() ? "small" : "caption"}
+                                tone="ink"
+                                weight={weight.medium}
+                              >
+                                {entry().label}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         )}
                       </Each>
@@ -1042,9 +1065,11 @@ export function NextNewConversation(props: {
                         cursor: picker.cancelling() ? "default" : "pointer",
                       }}
                     >
-                      <NextText variant="caption" tone="red">
-                        {uiText("newConvCancelClone")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="caption" tone="red">
+                          {uiText("newConvCancelClone")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
                 </View>
@@ -1164,51 +1189,55 @@ export function NextNewConversation(props: {
                               cursor: disabled() ? "default" : "pointer",
                             }}
                           >
-                            <View
-                              style={{
-                                width: boxSize(),
-                                height: boxSize(),
-                                borderRadius: isPhone() ? radius.md : radius.sm,
-                                borderCurve: "continuous",
-                                borderWidth: 1,
-                                borderColor: active() ? c().blue : c().strong,
-                                backgroundColor: active()
-                                  ? c().blue
-                                  : "transparent",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                flexShrink: 0,
-                              }}
-                            >
-                              <If when={active()}>
-                                <KubaiIcon name="check" sm tone="buttonInk" />
-                              </If>
-                            </View>
-                            <WinkfoldAvatar
-                              id={agent().id}
-                              size={isPhone() ? avatar.md : avatar.sm}
-                            />
-                            <View style={{ flex: 1, minWidth: 0 }}>
-                              <NextText
-                                variant={isPhone() ? "body" : "small"}
-                                tone={active() ? "ink" : "muted"}
-                                weight={weight.medium}
-                                lines={1}
+                            <NextChromeText>
+                              <View
+                                style={{
+                                  width: boxSize(),
+                                  height: boxSize(),
+                                  borderRadius: isPhone()
+                                    ? radius.md
+                                    : radius.sm,
+                                  borderCurve: "continuous",
+                                  borderWidth: 1,
+                                  borderColor: active() ? c().blue : c().strong,
+                                  backgroundColor: active()
+                                    ? c().blue
+                                    : "transparent",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  flexShrink: 0,
+                                }}
                               >
-                                {agent().name}
-                              </NextText>
-                              <If when={machineNote()}>
-                                {(note) => (
-                                  <NextText
-                                    variant="caption"
-                                    tone="faint"
-                                    lines={1}
-                                  >
-                                    {note()}
-                                  </NextText>
-                                )}
-                              </If>
-                            </View>
+                                <If when={active()}>
+                                  <KubaiIcon name="check" sm tone="buttonInk" />
+                                </If>
+                              </View>
+                              <WinkfoldAvatar
+                                id={agent().id}
+                                size={isPhone() ? avatar.md : avatar.sm}
+                              />
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <NextText
+                                  variant={isPhone() ? "body" : "small"}
+                                  tone={active() ? "ink" : "muted"}
+                                  weight={weight.medium}
+                                  lines={1}
+                                >
+                                  {agent().name}
+                                </NextText>
+                                <If when={machineNote()}>
+                                  {(note) => (
+                                    <NextText
+                                      variant="caption"
+                                      tone="faint"
+                                      lines={1}
+                                    >
+                                      {note()}
+                                    </NextText>
+                                  )}
+                                </If>
+                              </View>
+                            </NextChromeText>
                           </View>
                           <If when={active()}>
                             <View
@@ -1243,17 +1272,19 @@ export function NextNewConversation(props: {
                                 cursor: "pointer",
                               }}
                             >
-                              <NextText
-                                variant="caption"
-                                tone={isSteward() ? "blue" : "muted"}
-                                weight={
-                                  isSteward() ? weight.strong : weight.regular
-                                }
-                              >
-                                {isSteward()
-                                  ? uiText("steward2")
-                                  : uiText("makeSteward")}
-                              </NextText>
+                              <NextChromeText>
+                                <NextText
+                                  variant="caption"
+                                  tone={isSteward() ? "blue" : "muted"}
+                                  weight={
+                                    isSteward() ? weight.strong : weight.regular
+                                  }
+                                >
+                                  {isSteward()
+                                    ? uiText("steward2")
+                                    : uiText("makeSteward")}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                           </If>
                         </View>
@@ -1347,14 +1378,16 @@ export function NextNewConversation(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="back" sm tone="muted" />
-                    <NextText
-                      variant="small"
-                      tone="muted"
-                      weight={weight.medium}
-                    >
-                      {text("back")}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="back" sm tone="muted" />
+                      <NextText
+                        variant="small"
+                        tone="muted"
+                        weight={weight.medium}
+                      >
+                        {text("back")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
               </View>
@@ -1375,9 +1408,15 @@ export function NextNewConversation(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" tone="muted" weight={weight.medium}>
-                    {text("nextCancel")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="muted"
+                      weight={weight.medium}
+                    >
+                      {text("nextCancel")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <If when={inStepTwo()}>
                   <View
@@ -1397,13 +1436,15 @@ export function NextNewConversation(props: {
                       cursor: canCreate() ? "pointer" : "default",
                     }}
                   >
-                    <NextText
-                      variant="small"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      {saving() ? text("nextLoading") : text("nextCreate")}
-                    </NextText>
+                    <NextChromeText>
+                      <NextText
+                        variant="small"
+                        tone="buttonInk"
+                        weight={weight.strong}
+                      >
+                        {saving() ? text("nextLoading") : text("nextCreate")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
               </View>
@@ -1454,13 +1495,15 @@ export function NextNewConversation(props: {
                   cursor: canCreate() ? "pointer" : "default",
                 }}
               >
-                <NextText
-                  variant="body"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {saving() ? text("nextLoading") : text("nextCreate")}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="body"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {saving() ? text("nextLoading") : text("nextCreate")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
           ) : undefined
@@ -1505,13 +1548,15 @@ export function NextNewConversation(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText
-                      variant="small"
-                      tone="muted"
-                      weight={weight.medium}
-                    >
-                      {text("nextCancel")}
-                    </NextText>
+                    <NextChromeText>
+                      <NextText
+                        variant="small"
+                        tone="muted"
+                        weight={weight.medium}
+                      >
+                        {text("nextCancel")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 }
               >
@@ -1532,10 +1577,12 @@ export function NextNewConversation(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="back" sm />
-                  <NextText variant="small" weight={weight.medium}>
-                    {text("back")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="back" sm />
+                    <NextText variant="small" weight={weight.medium}>
+                      {text("back")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </If>
 

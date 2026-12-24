@@ -46,7 +46,13 @@ import {
   textStyle,
 } from "../../../shared/theme";
 import { avatar, border, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, NextMarkdown, NextText, WinkfoldAvatar } from "../../ui";
+import {
+  KubaiIcon,
+  NextChromeText,
+  NextMarkdown,
+  NextText,
+  WinkfoldAvatar,
+} from "../../ui";
 
 // design-value: concept v73 user message bubble max-width in task thread is 86%
 const userBubbleMaxWidth = "86%";
@@ -449,9 +455,11 @@ export function NextTaskTimeline(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText variant="caption" tone="muted">
-                  {uiText("executionLog")}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="caption" tone="muted">
+                    {uiText("executionLog")}
+                  </NextText>
+                </NextChromeText>
               </View>
             )}
           </If>
@@ -523,14 +531,16 @@ export function NextTaskTimeline(props: {
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon
-                  name={open() ? "down" : "right"}
-                  sm
-                  tone={open() ? "ink" : "muted"}
-                />
-                <NextText variant="caption" tone={open() ? "ink" : "muted"}>
-                  {label()}
-                </NextText>
+                <NextChromeText>
+                  <KubaiIcon
+                    name={open() ? "down" : "right"}
+                    sm
+                    tone={open() ? "ink" : "muted"}
+                  />
+                  <NextText variant="caption" tone={open() ? "ink" : "muted"}>
+                    {label()}
+                  </NextText>
+                </NextChromeText>
               </View>
               <NextText
                 variant="caption"
@@ -640,11 +650,13 @@ export function NextTaskTimeline(props: {
                 onPress={() => full.set(!full())}
                 style={{ alignSelf: "flex-start", cursor: "pointer" }}
               >
-                <NextText variant="caption" tone="muted">
-                  {full()
-                    ? uiText("collapseFullText")
-                    : uiText("expandFullText")}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="caption" tone="muted">
+                    {full()
+                      ? uiText("collapseFullText")
+                      : uiText("expandFullText")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </If>
           </View>
@@ -690,11 +702,13 @@ export function NextTaskTimeline(props: {
                 onPress={() => full.set(!full())}
                 style={{ alignSelf: "flex-start", cursor: "pointer" }}
               >
-                <NextText variant="caption" tone="muted">
-                  {full()
-                    ? uiText("collapseFullText")
-                    : uiText("expandFullText")}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="caption" tone="muted">
+                    {full()
+                      ? uiText("collapseFullText")
+                      : uiText("expandFullText")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </If>
             <If when={isQuiet()}>

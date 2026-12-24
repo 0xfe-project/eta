@@ -4,7 +4,7 @@ import type { Outgoing } from "./composer-draft";
 import type { Delivery } from "./outbox";
 import { fileSize } from "@eta/client-contracts/composer-draft";
 import { effect, keymap, signal, View } from "nsh";
-import { colors, Label, row } from "../../components";
+import { ChromeText, colors, Label, row } from "../../components";
 import { Chip } from "../../components/eta-editor/chip";
 import { StatusDot } from "../../components/status-dot";
 import { opacity, space } from "../../components/tokens";
@@ -194,9 +194,11 @@ export function HeldMessages(props: {
                   cursor: mine() ? undefined : "pointer",
                 }}
               >
-                <Label variant="small" tone="mutedInk">
-                  {label}
-                </Label>
+                <ChromeText>
+                  <Label variant="small" tone="mutedInk">
+                    {label}
+                  </Label>
+                </ChromeText>
               </View>
             );
             return (

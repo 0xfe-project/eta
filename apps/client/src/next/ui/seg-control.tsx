@@ -6,7 +6,7 @@ import { canHover } from "../../shared/pointer";
 import { createTabSelection, TabParts } from "../../shared/tab-selection";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { control, opacity, radius, space, weight } from "../../shared/tokens";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 export interface SegOption<T extends string | number = string> {
   value: T;
@@ -61,88 +61,90 @@ export function SegControl<T extends string | number = string>(props: {
         ...props.style,
       }}
     >
-      <Each of={props.options} key={(opt) => String(opt.value)}>
-        {(opt, index) => {
-          const active = () => props.value === opt().value;
-          const itemDisabled = () => selection.isDisabled(opt());
-          return (
-            <TabParts.Tab
-              testID=""
-              value={choiceKey(opt().value)}
-              order={index()}
-              label={opt().label}
-              disabled={itemDisabled()}
-              focusable={selection.isTabStop(opt().value)}
-              onPress={() => props.onChange(opt().value)}
-              hitSlop={
-                windowSize().width < NEXT_PHONE_WIDTH
-                  ? (control.touch - control.lg) / 2
-                  : undefined
-              }
-              hoverStyle={
-                !canHover || itemDisabled() || active()
-                  ? undefined
-                  : { backgroundColor: el().cardHover }
-              }
-              activeStyle={
-                itemDisabled() ? undefined : { opacity: opacity.hover }
-              }
-              focusVisibleStyle={focusRing(c(), "inset")}
-              style={{
-                ...row,
-                height:
+      <NextChromeText>
+        <Each of={props.options} key={(opt) => String(opt.value)}>
+          {(opt, index) => {
+            const active = () => props.value === opt().value;
+            const itemDisabled = () => selection.isDisabled(opt());
+            return (
+              <TabParts.Tab
+                testID=""
+                value={choiceKey(opt().value)}
+                order={index()}
+                label={opt().label}
+                disabled={itemDisabled()}
+                focusable={selection.isTabStop(opt().value)}
+                onPress={() => props.onChange(opt().value)}
+                hitSlop={
                   windowSize().width < NEXT_PHONE_WIDTH
-                    ? control.lg
-                    : segItemHeight,
-                paddingHorizontal: segItemPadX,
-                borderRadius: radius.md,
-                gap: space[4],
-                minWidth: 0,
-                flexShrink: 1,
-                ...(active() ? el().cardStyle : el().cardGhostStyle),
-                opacity:
-                  !props.disabled && opt().disabled ? opacity.disabled : 1,
-                cursor: itemDisabled() ? "default" : "pointer",
-              }}
-            >
-              <If when={opt().dotColor}>
-                {(dot) => (
-                  <View
-                    style={{
-                      width: dotSize,
-                      height: dotSize,
-                      borderRadius: radius.none,
-                      backgroundColor: dot(),
-                      flexShrink: 0,
-                    }}
-                  />
-                )}
-              </If>
-              <NextText
-                variant="small"
-                tone={active() ? "ink" : "muted"}
-                weight={weight.medium}
-                lines={1}
-                style={{ flexShrink: 1, minWidth: 0 }}
+                    ? (control.touch - control.lg) / 2
+                    : undefined
+                }
+                hoverStyle={
+                  !canHover || itemDisabled() || active()
+                    ? undefined
+                    : { backgroundColor: el().cardHover }
+                }
+                activeStyle={
+                  itemDisabled() ? undefined : { opacity: opacity.hover }
+                }
+                focusVisibleStyle={focusRing(c(), "inset")}
+                style={{
+                  ...row,
+                  height:
+                    windowSize().width < NEXT_PHONE_WIDTH
+                      ? control.lg
+                      : segItemHeight,
+                  paddingHorizontal: segItemPadX,
+                  borderRadius: radius.md,
+                  gap: space[4],
+                  minWidth: 0,
+                  flexShrink: 1,
+                  ...(active() ? el().cardStyle : el().cardGhostStyle),
+                  opacity:
+                    !props.disabled && opt().disabled ? opacity.disabled : 1,
+                  cursor: itemDisabled() ? "default" : "pointer",
+                }}
               >
-                {opt().label}
-              </NextText>
-              <If when={opt().meta !== undefined}>
+                <If when={opt().dotColor}>
+                  {(dot) => (
+                    <View
+                      style={{
+                        width: dotSize,
+                        height: dotSize,
+                        borderRadius: radius.none,
+                        backgroundColor: dot(),
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
+                </If>
                 <NextText
-                  variant="caption"
-                  tone="faint"
-                  mono
-                  tabular
+                  variant="small"
+                  tone={active() ? "ink" : "muted"}
+                  weight={weight.medium}
                   lines={1}
-                  style={{ flexShrink: 0 }}
+                  style={{ flexShrink: 1, minWidth: 0 }}
                 >
-                  {opt().meta}
+                  {opt().label}
                 </NextText>
-              </If>
-            </TabParts.Tab>
-          );
-        }}
-      </Each>
+                <If when={opt().meta !== undefined}>
+                  <NextText
+                    variant="caption"
+                    tone="faint"
+                    mono
+                    tabular
+                    lines={1}
+                    style={{ flexShrink: 0 }}
+                  >
+                    {opt().meta}
+                  </NextText>
+                </If>
+              </TabParts.Tab>
+            );
+          }}
+        </Each>
+      </NextChromeText>
     </TabParts.Root>
   );
 }

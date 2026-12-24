@@ -20,7 +20,7 @@ import { KubaiIcon } from "./kubai-icon";
 import { NextPopover } from "./popover";
 import { NextScroll } from "./scroll";
 import { NextSpinner } from "./spinner";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 const defaultSelectMinWidth = 148;
 const defaultSelectMaxHeight = 260;
@@ -173,14 +173,16 @@ export function NextSelect<T extends string>(props: {
           testID={props.testID ? `${props.testID}-spinner` : undefined}
         />
       </If>
-      <NextText
-        variant="small"
-        tone={isPlaceholder() ? "muted" : undefined}
-        lines={1}
-        style={{ flex: 1, minWidth: 0 }}
-      >
-        {currentLabel()}
-      </NextText>
+      <NextChromeText>
+        <NextText
+          variant="small"
+          tone={isPlaceholder() ? "muted" : undefined}
+          lines={1}
+          style={{ flex: 1, minWidth: 0 }}
+        >
+          {currentLabel()}
+        </NextText>
+      </NextChromeText>
       <KubaiIcon name="down" sm rotateDeg={!inactive() && open() ? 180 : 0} />
     </SelectParts.Trigger>
   );
@@ -230,77 +232,83 @@ export function NextSelect<T extends string>(props: {
           style={{ maxHeight: listMaxHeight() }}
           contentStyle={{ gap: space[2] }}
         >
-          <Each of={displayedOptions()} key={(item) => item.value}>
-            {(opt, index) => {
-              const selected = () => opt().value === props.value;
-              return (
-                <SelectParts.Option
-                  value={choiceKey(opt().value)}
-                  label={opt().label}
-                  order={index()}
-                  disabled={opt().disabled}
-                  focusable={!opt().disabled}
-                  ref={(node) => optionRefs.set(opt().value, node)}
-                  onFocus={() =>
-                    optionRefs
-                      .get(opt().value)
-                      ?.reveal({ vertical: "nearest", horizontal: "nearest" })
-                  }
-                  captureKeys={["enter", "space"]}
-                  onKeyDown={(event) => {
-                    if (isActivation(event)) choose(opt().value);
-                  }}
-                  onPress={() => choose(opt().value)}
-                  hoverStyle={
-                    !canHover || opt().disabled
-                      ? undefined
-                      : { backgroundColor: el().cardHover }
-                  }
-                  activeStyle={
-                    opt().disabled
-                      ? undefined
-                      : { backgroundColor: el().cardHover }
-                  }
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    justifyContent: "space-between",
-                    gap: space[8],
-                    minHeight: isPhone() ? control.touch : undefined,
-                    paddingVertical: isPhone() ? space[8] : space[4],
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.sm,
-                    backgroundColor: selected()
-                      ? el().cardActive
-                      : "transparent",
-                    opacity: opt().disabled ? opacity.disabled : 1,
-                    cursor: opt().disabled ? "default" : "pointer",
-                  }}
-                >
-                  <View style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}>
-                    <NextText
-                      variant="small"
-                      weight={weight.medium}
-                      lines={1}
-                      style={{ flexShrink: 1, minWidth: 0 }}
+          <NextChromeText>
+            <Each of={displayedOptions()} key={(item) => item.value}>
+              {(opt, index) => {
+                const selected = () => opt().value === props.value;
+                return (
+                  <SelectParts.Option
+                    value={choiceKey(opt().value)}
+                    label={opt().label}
+                    order={index()}
+                    disabled={opt().disabled}
+                    focusable={!opt().disabled}
+                    ref={(node) => optionRefs.set(opt().value, node)}
+                    onFocus={() =>
+                      optionRefs
+                        .get(opt().value)
+                        ?.reveal({ vertical: "nearest", horizontal: "nearest" })
+                    }
+                    captureKeys={["enter", "space"]}
+                    onKeyDown={(event) => {
+                      if (isActivation(event)) choose(opt().value);
+                    }}
+                    onPress={() => choose(opt().value)}
+                    hoverStyle={
+                      !canHover || opt().disabled
+                        ? undefined
+                        : { backgroundColor: el().cardHover }
+                    }
+                    activeStyle={
+                      opt().disabled
+                        ? undefined
+                        : { backgroundColor: el().cardHover }
+                    }
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[8],
+                      minHeight: isPhone() ? control.touch : undefined,
+                      paddingVertical: isPhone() ? space[8] : space[4],
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.sm,
+                      backgroundColor: selected()
+                        ? el().cardActive
+                        : "transparent",
+                      opacity: opt().disabled ? opacity.disabled : 1,
+                      cursor: opt().disabled ? "default" : "pointer",
+                    }}
+                  >
+                    <View
+                      style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}
                     >
-                      {opt().label}
-                    </NextText>
-                    <If when={opt().badge}>
-                      {(badge) => (
-                        <NextText variant="small" tone="muted" lines={1}>
-                          {badge()}
-                        </NextText>
-                      )}
-                    </If>
-                  </View>
-                  <View style={{ opacity: selected() ? 1 : 0, flexShrink: 0 }}>
-                    <KubaiIcon name="check" sm />
-                  </View>
-                </SelectParts.Option>
-              );
-            }}
-          </Each>
+                      <NextText
+                        variant="small"
+                        weight={weight.medium}
+                        lines={1}
+                        style={{ flexShrink: 1, minWidth: 0 }}
+                      >
+                        {opt().label}
+                      </NextText>
+                      <If when={opt().badge}>
+                        {(badge) => (
+                          <NextText variant="small" tone="muted" lines={1}>
+                            {badge()}
+                          </NextText>
+                        )}
+                      </If>
+                    </View>
+                    <View
+                      style={{ opacity: selected() ? 1 : 0, flexShrink: 0 }}
+                    >
+                      <KubaiIcon name="check" sm />
+                    </View>
+                  </SelectParts.Option>
+                );
+              }}
+            </Each>
+          </NextChromeText>
         </NextScroll>
       </NextPopover>
     </SelectParts.Root>

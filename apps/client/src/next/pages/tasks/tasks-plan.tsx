@@ -41,6 +41,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextEmptyState,
   NextScroll,
   NextText,
@@ -146,20 +147,31 @@ function NextAddDependencyModal(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <View
-                        style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
-                      >
-                        <TaskGlyph status={candidate().status} />
-                        <NextText variant="caption" tone="muted" mono>
-                          {`#${candidate().number}`}
-                        </NextText>
-                        <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                          {candidate().title}
-                        </NextText>
-                      </View>
-                      <If when={waits()}>
-                        <KubaiIcon name="check" sm />
-                      </If>
+                      <NextChromeText>
+                        <View
+                          style={{
+                            ...row,
+                            gap: space[8],
+                            flex: 1,
+                            minWidth: 0,
+                          }}
+                        >
+                          <TaskGlyph status={candidate().status} />
+                          <NextText variant="caption" tone="muted" mono>
+                            {`#${candidate().number}`}
+                          </NextText>
+                          <NextText
+                            variant="small"
+                            lines={1}
+                            style={{ flex: 1 }}
+                          >
+                            {candidate().title}
+                          </NextText>
+                        </View>
+                        <If when={waits()}>
+                          <KubaiIcon name="check" sm />
+                        </If>
+                      </NextChromeText>
                     </View>
                   );
                 }}
@@ -270,40 +282,42 @@ function PlanNodeCard(props: {
           cursor: "pointer",
         }}
       >
-        <View
-          style={{ ...row, justifyContent: "space-between", gap: space[4] }}
-        >
-          <View style={{ ...row, gap: space[4], minWidth: 0, flex: 1 }}>
-            <TaskGlyph status={props.node.task.status} />
-            <NextText variant="caption" tone="muted" mono>
-              {`#${props.node.task.number}`}
-            </NextText>
-            <If when={props.node.task.status === "blocked"}>
-              <KubaiIcon name="lock" sm />
+        <NextChromeText>
+          <View
+            style={{ ...row, justifyContent: "space-between", gap: space[4] }}
+          >
+            <View style={{ ...row, gap: space[4], minWidth: 0, flex: 1 }}>
+              <TaskGlyph status={props.node.task.status} />
+              <NextText variant="caption" tone="muted" mono>
+                {`#${props.node.task.number}`}
+              </NextText>
+              <If when={props.node.task.status === "blocked"}>
+                <KubaiIcon name="lock" sm />
+              </If>
+            </View>
+            <If when={execId()}>
+              {(aid) => (
+                <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
+              )}
             </If>
           </View>
-          <If when={execId()}>
-            {(aid) => (
-              <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
+
+          <NextText
+            variant={props.compact ? "caption" : "small"}
+            weight={weight.medium}
+            lines={1}
+          >
+            {props.node.task.title}
+          </NextText>
+
+          <If when={!props.compact && hint()}>
+            {(h) => (
+              <NextText variant="caption" tone="faint" lines={1}>
+                {h()}
+              </NextText>
             )}
           </If>
-        </View>
-
-        <NextText
-          variant={props.compact ? "caption" : "small"}
-          weight={weight.medium}
-          lines={1}
-        >
-          {props.node.task.title}
-        </NextText>
-
-        <If when={!props.compact && hint()}>
-          {(h) => (
-            <NextText variant="caption" tone="faint" lines={1}>
-              {h()}
-            </NextText>
-          )}
-        </If>
+        </NextChromeText>
       </View>
 
       {/* Right-edge connector handle (drag to connect or click to add dependency) */}
@@ -554,14 +568,16 @@ function NextPlanGraphCanvas(props: {
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon name="plus" sm tone="mutedInk" />
-                <NextText
-                  variant="caption"
-                  tone="mutedInk"
-                  weight={weight.medium}
-                >
-                  {uiText("addAStepAtTheEnd")}
-                </NextText>
+                <NextChromeText>
+                  <KubaiIcon name="plus" sm tone="mutedInk" />
+                  <NextText
+                    variant="caption"
+                    tone="mutedInk"
+                    weight={weight.medium}
+                  >
+                    {uiText("addAStepAtTheEnd")}
+                  </NextText>
+                </NextChromeText>
               </View>
             )}
           </If>
@@ -687,13 +703,15 @@ function ParentPlanCard(props: {
             cursor: "pointer",
           }}
         >
-          <TaskGlyph status={props.group.parent.status} />
-          <NextText variant="small" weight={weight.strong} lines={1}>
-            {props.group.parent.title}
-          </NextText>
-          <NextText variant="caption" tone="muted" mono>
-            {subtitle()}
-          </NextText>
+          <NextChromeText>
+            <TaskGlyph status={props.group.parent.status} />
+            <NextText variant="small" weight={weight.strong} lines={1}>
+              {props.group.parent.title}
+            </NextText>
+            <NextText variant="caption" tone="muted" mono>
+              {subtitle()}
+            </NextText>
+          </NextChromeText>
         </View>
 
         <View
@@ -713,10 +731,12 @@ function ParentPlanCard(props: {
             cursor: "pointer",
           }}
         >
-          <KubaiIcon name="plus" sm />
-          <NextText variant="caption" weight={weight.medium}>
-            {uiText("addSubtask")}
-          </NextText>
+          <NextChromeText>
+            <KubaiIcon name="plus" sm />
+            <NextText variant="caption" weight={weight.medium}>
+              {uiText("addSubtask")}
+            </NextText>
+          </NextChromeText>
         </View>
       </View>
 
@@ -806,13 +826,15 @@ function StandaloneChainCard(props: {
             cursor: "pointer",
           }}
         >
-          <TaskGlyph status={props.item.chain.terminal.status} />
-          <NextText variant="small" weight={weight.strong} lines={1}>
-            {props.item.chain.terminal.title}
-          </NextText>
-          <NextText variant="caption" tone="muted" mono>
-            {headerText()}
-          </NextText>
+          <NextChromeText>
+            <TaskGlyph status={props.item.chain.terminal.status} />
+            <NextText variant="small" weight={weight.strong} lines={1}>
+              {props.item.chain.terminal.title}
+            </NextText>
+            <NextText variant="caption" tone="muted" mono>
+              {headerText()}
+            </NextText>
+          </NextChromeText>
         </View>
       </View>
 
@@ -934,18 +956,20 @@ export function NextTasksPlanBoard(props: {
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon
-                  name={completedOpen() ? "down" : "right"}
-                  sm
-                  tone="mutedInk"
-                />
-                <NextText
-                  variant="small"
-                  tone="mutedInk"
-                  weight={weight.medium}
-                >
-                  {uiText("completedPlans", { count: completedCount() })}
-                </NextText>
+                <NextChromeText>
+                  <KubaiIcon
+                    name={completedOpen() ? "down" : "right"}
+                    sm
+                    tone="mutedInk"
+                  />
+                  <NextText
+                    variant="small"
+                    tone="mutedInk"
+                    weight={weight.medium}
+                  >
+                    {uiText("completedPlans", { count: completedCount() })}
+                  </NextText>
+                </NextChromeText>
               </View>
 
               <If when={completedOpen()}>
@@ -1058,10 +1082,12 @@ export function NextTaskPlanSubgraph(props: {
                 cursor: "pointer",
               }}
             >
-              <KubaiIcon name="plus" sm />
-              <NextText variant="caption" weight={weight.medium}>
-                {uiText("addSubtask")}
-              </NextText>
+              <NextChromeText>
+                <KubaiIcon name="plus" sm />
+                <NextText variant="caption" weight={weight.medium}>
+                  {uiText("addSubtask")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
         </View>

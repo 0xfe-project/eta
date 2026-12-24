@@ -42,6 +42,7 @@ import {
 import {
   KubaiIcon,
   NextCardSkeleton,
+  NextChromeText,
   NextEmptyState,
   NextPopover,
   NextScroll,
@@ -186,152 +187,133 @@ function RuleRow(props: {
         cursor: "pointer",
       }}
     >
-      <If
-        when={props.phone}
-        else={
-          <View
-            style={{
-              ...row,
-              minHeight: ruleRowMinHeight,
-              paddingHorizontal: space[16],
-              gap: space[12],
-            }}
-          >
-            {/* Zone 1: Leading 16px trigger glyph */}
-            <KubaiIcon name={triggerGlyphName(props.routine)} tone="muted" />
+      <NextChromeText>
+        <If
+          when={props.phone}
+          else={
+            <View
+              style={{
+                ...row,
+                minHeight: ruleRowMinHeight,
+                paddingHorizontal: space[16],
+                gap: space[12],
+              }}
+            >
+              {/* Zone 1: Leading 16px trigger glyph */}
+              <KubaiIcon name={triggerGlyphName(props.routine)} tone="muted" />
 
-            {/* Zone 2: Title + concise trigger sentence */}
-            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-              <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+              {/* Zone 2: Title + concise trigger sentence */}
+              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+                  <NextText
+                    variant="small"
+                    tone="ink"
+                    weight={weight.strong}
+                    lines={1}
+                  >
+                    {props.routine.name}
+                  </NextText>
+                  <If
+                    when={!props.running && props.routine.enabled && unread()}
+                  >
+                    <UnreadSquareDot tone={failed() ? "red" : "blue"} />
+                  </If>
+                  <NextText variant="caption" tone="faint" lines={1}>
+                    ·
+                  </NextText>
+                  <NextText
+                    variant="small"
+                    tone="muted"
+                    lines={1}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
+                    {routineScheduleSummary(props.routine)}
+                  </NextText>
+                </View>
+              </View>
+
+              {/* Zone 3: Tabular Last · Next (colored only on anomalies) */}
+              <View
+                style={{
+                  ...row,
+                  gap: space[8],
+                  flexShrink: 0,
+                }}
+              >
+                <StatusDot tone={readout().dot} />
                 <NextText
-                  variant="small"
-                  tone="ink"
-                  weight={weight.strong}
+                  variant="caption"
+                  tone={readout().tone}
+                  mono
+                  tabular
                   lines={1}
                 >
-                  {props.routine.name}
-                </NextText>
-                <If when={!props.running && props.routine.enabled && unread()}>
-                  <UnreadSquareDot tone={failed() ? "red" : "blue"} />
-                </If>
-                <NextText variant="caption" tone="faint" lines={1}>
-                  ·
-                </NextText>
-                <NextText
-                  variant="small"
-                  tone="muted"
-                  lines={1}
-                  style={{ flexShrink: 1, minWidth: 0 }}
-                >
-                  {routineScheduleSummary(props.routine)}
+                  {readout().text}
                 </NextText>
               </View>
-            </View>
 
-            {/* Zone 3: Tabular Last · Next (colored only on anomalies) */}
-            <View
-              style={{
-                ...row,
-                gap: space[8],
-                flexShrink: 0,
-              }}
-            >
-              <StatusDot tone={readout().dot} />
-              <NextText
-                variant="caption"
-                tone={readout().tone}
-                mono
-                tabular
-                lines={1}
-              >
-                {readout().text}
-              </NextText>
-            </View>
-
-            {/* Zone 4: Hover/focus-revealed actions (0px reflow) */}
-            <View
-              style={{
-                ...row,
-                gap: space[2],
-                flexShrink: 0,
-                opacity: actionsVisible() ? 1 : 0,
-              }}
-            >
-              <AutoIconButton
-                testID={
-                  props.running
-                    ? `next-auto-stop-${props.routine.id}`
-                    : `next-auto-run-${props.routine.id}`
-                }
-                icon={props.running ? "stop" : "play"}
-                label={
-                  props.running ? uiText("autoStopRun") : uiText("autoRunNow")
-                }
-                onPress={() => {
-                  if (props.running) props.onStop();
-                  else if (!isRunDisabled()) props.onRunNow();
+              {/* Zone 4: Hover/focus-revealed actions (0px reflow) */}
+              <View
+                style={{
+                  ...row,
+                  gap: space[2],
+                  flexShrink: 0,
+                  opacity: actionsVisible() ? 1 : 0,
                 }}
-              />
-              <AutoIconButton
-                testID={`next-auto-settings-${props.routine.id}`}
-                icon="settings"
-                label={uiText("autoRuleSettings")}
-                onPress={props.onOpenConfig}
-              />
-              <NextPopover
-                open={menuOpen()}
-                onOpenChange={(next) => menuOpen.set(next)}
-                onClose={() => menuOpen.set(false)}
-                align="end"
-                trigger={
-                  <AutoIconButton
-                    testID={`next-auto-more-${props.routine.id}`}
-                    icon="more"
-                    label={uiText("autoMoreActions")}
-                    onPress={() => menuOpen.set(!menuOpen())}
-                  />
-                }
               >
-                <View
-                  style={{
-                    minWidth: moreMenuMinWidth,
-                    gap: space[2],
-                    padding: space[4],
+                <AutoIconButton
+                  testID={
+                    props.running
+                      ? `next-auto-stop-${props.routine.id}`
+                      : `next-auto-run-${props.routine.id}`
+                  }
+                  icon={props.running ? "stop" : "play"}
+                  label={
+                    props.running ? uiText("autoStopRun") : uiText("autoRunNow")
+                  }
+                  onPress={() => {
+                    if (props.running) props.onStop();
+                    else if (!isRunDisabled()) props.onRunNow();
                   }}
+                />
+                <AutoIconButton
+                  testID={`next-auto-settings-${props.routine.id}`}
+                  icon="settings"
+                  label={uiText("autoRuleSettings")}
+                  onPress={props.onOpenConfig}
+                />
+                <NextPopover
+                  open={menuOpen()}
+                  onOpenChange={(next) => menuOpen.set(next)}
+                  onClose={() => menuOpen.set(false)}
+                  align="end"
+                  trigger={
+                    <AutoIconButton
+                      testID={`next-auto-more-${props.routine.id}`}
+                      icon="more"
+                      label={uiText("autoMoreActions")}
+                      onPress={() => menuOpen.set(!menuOpen())}
+                    />
+                  }
                 >
                   <View
-                    testID={`next-auto-toggle-${props.routine.id}`}
-                    role="menuitem"
-                    accessibilityLabel={
-                      props.routine.enabled ? uiText("pause") : uiText("resume")
-                    }
-                    onPress={() => {
-                      menuOpen.set(false);
-                      if (props.canUpdate) props.onToggle();
-                    }}
-                    hoverStyle={{ backgroundColor: c().selectedSoft }}
                     style={{
-                      ...row,
-                      height: control.md,
-                      paddingHorizontal: space[8],
-                      borderRadius: radius.md,
-                      opacity: props.canUpdate ? 1 : opacity.disabled,
-                      cursor: props.canUpdate ? "pointer" : "default",
+                      minWidth: moreMenuMinWidth,
+                      gap: space[2],
+                      padding: space[4],
                     }}
                   >
-                    <NextText variant="small" tone="ink">
-                      {props.routine.enabled
-                        ? uiText("pause")
-                        : uiText("resume")}
-                    </NextText>
-                  </View>
-                  <If when={props.routine.trigger?.provider === "webhook"}>
                     <View
+                      testID={`next-auto-toggle-${props.routine.id}`}
                       role="menuitem"
-                      accessibilityLabel={uiText("autoCopyWebhookUrl")}
+                      accessibilityLabel={
+                        props.routine.enabled
+                          ? uiText("pause")
+                          : uiText("resume")
+                      }
                       onPress={() => {
                         menuOpen.set(false);
-                        props.onCopyWebhook();
+                        if (props.canUpdate) props.onToggle();
                       }}
                       hoverStyle={{ backgroundColor: c().selectedSoft }}
                       style={{
@@ -339,145 +321,170 @@ function RuleRow(props: {
                         height: control.md,
                         paddingHorizontal: space[8],
                         borderRadius: radius.md,
-                        cursor: "pointer",
+                        opacity: props.canUpdate ? 1 : opacity.disabled,
+                        cursor: props.canUpdate ? "pointer" : "default",
                       }}
                     >
                       <NextText variant="small" tone="ink">
-                        {uiText("autoCopyWebhookUrl")}
+                        {props.routine.enabled
+                          ? uiText("pause")
+                          : uiText("resume")}
                       </NextText>
                     </View>
-                  </If>
-                  <If when={props.canDelete}>
-                    <View
-                      role="menuitem"
-                      accessibilityLabel={uiText("autoDeleteShort")}
-                      onPress={() => {
-                        menuOpen.set(false);
-                        props.onDelete();
-                      }}
-                      hoverStyle={{ backgroundColor: c().redFill }}
-                      style={{
-                        ...row,
-                        height: control.md,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText variant="small" tone="red">
-                        {uiText("autoDeleteShort")}
-                      </NextText>
-                    </View>
-                  </If>
-                </View>
-              </NextPopover>
+                    <If when={props.routine.trigger?.provider === "webhook"}>
+                      <View
+                        role="menuitem"
+                        accessibilityLabel={uiText("autoCopyWebhookUrl")}
+                        onPress={() => {
+                          menuOpen.set(false);
+                          props.onCopyWebhook();
+                        }}
+                        hoverStyle={{ backgroundColor: c().selectedSoft }}
+                        style={{
+                          ...row,
+                          height: control.md,
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.md,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText variant="small" tone="ink">
+                          {uiText("autoCopyWebhookUrl")}
+                        </NextText>
+                      </View>
+                    </If>
+                    <If when={props.canDelete}>
+                      <View
+                        role="menuitem"
+                        accessibilityLabel={uiText("autoDeleteShort")}
+                        onPress={() => {
+                          menuOpen.set(false);
+                          props.onDelete();
+                        }}
+                        hoverStyle={{ backgroundColor: c().redFill }}
+                        style={{
+                          ...row,
+                          height: control.md,
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.md,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText variant="small" tone="red">
+                          {uiText("autoDeleteShort")}
+                        </NextText>
+                      </View>
+                    </If>
+                  </View>
+                </NextPopover>
+              </View>
             </View>
-          </View>
-        }
-      >
-        {/* Mobile stacked row */}
-        <View
-          style={{
-            paddingVertical: space[12],
-            paddingHorizontal: space[12],
-            gap: space[8],
-          }}
+          }
         >
+          {/* Mobile stacked row */}
           <View
-            style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+            style={{
+              paddingVertical: space[12],
+              paddingHorizontal: space[12],
+              gap: space[8],
+            }}
           >
-            <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
-              <KubaiIcon
-                name={triggerGlyphName(props.routine)}
-                sm
-                tone="muted"
-              />
+            <View
+              style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+            >
+              <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
+                <KubaiIcon
+                  name={triggerGlyphName(props.routine)}
+                  sm
+                  tone="muted"
+                />
+                <NextText
+                  variant="small"
+                  tone="ink"
+                  weight={weight.strong}
+                  lines={1}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {props.routine.name}
+                </NextText>
+                <If when={!props.running && props.routine.enabled && unread()}>
+                  <UnreadSquareDot tone={failed() ? "red" : "blue"} />
+                </If>
+              </View>
+              <View style={{ ...row, gap: space[2], flexShrink: 0 }}>
+                <AutoIconButton
+                  testID={
+                    props.running
+                      ? `next-auto-stop-${props.routine.id}`
+                      : `next-auto-run-${props.routine.id}`
+                  }
+                  icon={props.running ? "stop" : "play"}
+                  label={
+                    props.running ? uiText("autoStopRun") : uiText("autoRunNow")
+                  }
+                  onPress={() => {
+                    if (props.running) props.onStop();
+                    else if (!isRunDisabled()) props.onRunNow();
+                  }}
+                />
+                <AutoIconButton
+                  testID={`next-auto-settings-${props.routine.id}`}
+                  icon="settings"
+                  label={uiText("autoRuleSettings")}
+                  onPress={props.onOpenConfig}
+                />
+              </View>
+            </View>
+            <View
+              style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+            >
               <NextText
-                variant="small"
-                tone="ink"
-                weight={weight.strong}
+                variant="caption"
+                tone="muted"
                 lines={1}
                 style={{ flex: 1, minWidth: 0 }}
               >
-                {props.routine.name}
+                {routineScheduleSummary(props.routine)}
               </NextText>
-              <If when={!props.running && props.routine.enabled && unread()}>
-                <UnreadSquareDot tone={failed() ? "red" : "blue"} />
+              <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                <StatusDot tone={readout().dot} />
+                <NextText variant="caption" tone={readout().tone} mono tabular>
+                  {readout().text}
+                </NextText>
+              </View>
+            </View>
+          </View>
+        </If>
+
+        {/* Anomaly-only second line */}
+        <If when={dutyNotice()}>
+          {(notice) => (
+            <View
+              testID={`next-auto-notice-${props.routine.id}`}
+              style={{
+                gap: space[2],
+                paddingHorizontal: props.phone ? space[12] : space[40],
+                paddingBottom: space[8],
+              }}
+            >
+              <If when={notice().fallback}>
+                {(reason) => (
+                  <NextText variant="caption" tone="warningInk" lines={2}>
+                    {uiText("triggerFallbackNotice", { reason: reason() })}
+                  </NextText>
+                )}
+              </If>
+              <If when={notice().error}>
+                {(err) => (
+                  <NextText variant="caption" tone="red" lines={2}>
+                    {err()}
+                  </NextText>
+                )}
               </If>
             </View>
-            <View style={{ ...row, gap: space[2], flexShrink: 0 }}>
-              <AutoIconButton
-                testID={
-                  props.running
-                    ? `next-auto-stop-${props.routine.id}`
-                    : `next-auto-run-${props.routine.id}`
-                }
-                icon={props.running ? "stop" : "play"}
-                label={
-                  props.running ? uiText("autoStopRun") : uiText("autoRunNow")
-                }
-                onPress={() => {
-                  if (props.running) props.onStop();
-                  else if (!isRunDisabled()) props.onRunNow();
-                }}
-              />
-              <AutoIconButton
-                testID={`next-auto-settings-${props.routine.id}`}
-                icon="settings"
-                label={uiText("autoRuleSettings")}
-                onPress={props.onOpenConfig}
-              />
-            </View>
-          </View>
-          <View
-            style={{ ...row, justifyContent: "space-between", gap: space[8] }}
-          >
-            <NextText
-              variant="caption"
-              tone="muted"
-              lines={1}
-              style={{ flex: 1, minWidth: 0 }}
-            >
-              {routineScheduleSummary(props.routine)}
-            </NextText>
-            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-              <StatusDot tone={readout().dot} />
-              <NextText variant="caption" tone={readout().tone} mono tabular>
-                {readout().text}
-              </NextText>
-            </View>
-          </View>
-        </View>
-      </If>
-
-      {/* Anomaly-only second line */}
-      <If when={dutyNotice()}>
-        {(notice) => (
-          <View
-            testID={`next-auto-notice-${props.routine.id}`}
-            style={{
-              gap: space[2],
-              paddingHorizontal: props.phone ? space[12] : space[40],
-              paddingBottom: space[8],
-            }}
-          >
-            <If when={notice().fallback}>
-              {(reason) => (
-                <NextText variant="caption" tone="warningInk" lines={2}>
-                  {uiText("triggerFallbackNotice", { reason: reason() })}
-                </NextText>
-              )}
-            </If>
-            <If when={notice().error}>
-              {(err) => (
-                <NextText variant="caption" tone="red" lines={2}>
-                  {err()}
-                </NextText>
-              )}
-            </If>
-          </View>
-        )}
-      </If>
+          )}
+        </If>
+      </NextChromeText>
     </View>
   );
 }
@@ -825,12 +832,16 @@ export function AutomationsPage(props: {
               flexShrink: 0,
             }}
           >
-            <KubaiIcon name="back" sm tone="muted" />
-            <If when={!compactDocHeader() || leavingDocMode()?.kind !== "rule"}>
-              <NextText variant="small" tone="muted" weight={weight.medium}>
-                {uiText("autoTitle")}
-              </NextText>
-            </If>
+            <NextChromeText>
+              <KubaiIcon name="back" sm tone="muted" />
+              <If
+                when={!compactDocHeader() || leavingDocMode()?.kind !== "rule"}
+              >
+                <NextText variant="small" tone="muted" weight={weight.medium}>
+                  {uiText("autoTitle")}
+                </NextText>
+              </If>
+            </NextChromeText>
           </View>
           <If when={!compactDocHeader()}>
             <NextText variant="caption" tone="faint">
@@ -1400,21 +1411,23 @@ export function AutomationsPage(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <KubaiIcon
-                          name={pausedOpen() ? "down" : "right"}
-                          sm
-                          tone="muted"
-                        />
-                        <NextText
-                          variant="caption"
-                          tone="muted"
-                          weight={weight.strong}
-                        >
-                          {uiText("autoPaused")}
-                        </NextText>
-                        <NextText variant="caption" tone="faint" mono tabular>
-                          {partitioned().paused.length}
-                        </NextText>
+                        <NextChromeText>
+                          <KubaiIcon
+                            name={pausedOpen() ? "down" : "right"}
+                            sm
+                            tone="muted"
+                          />
+                          <NextText
+                            variant="caption"
+                            tone="muted"
+                            weight={weight.strong}
+                          >
+                            {uiText("autoPaused")}
+                          </NextText>
+                          <NextText variant="caption" tone="faint" mono tabular>
+                            {partitioned().paused.length}
+                          </NextText>
+                        </NextChromeText>
                       </View>
 
                       <If when={pausedOpen()}>

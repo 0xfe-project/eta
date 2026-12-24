@@ -15,6 +15,7 @@ import {
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import {
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   Field,
@@ -781,12 +782,14 @@ export function ProviderDetail(props: {
                 hoverStyle={{ backgroundColor: c().selected }}
                 style={{ ...preference, gap: space[8], cursor: "pointer" }}
               >
-                <Icon
-                  name={advanced() ? "down" : "right"}
-                  size={icon.sm}
-                  tone="mutedInk"
-                />
-                <Label>{uiText("sourceAdvanced")}</Label>
+                <ChromeText>
+                  <Icon
+                    name={advanced() ? "down" : "right"}
+                    size={icon.sm}
+                    tone="mutedInk"
+                  />
+                  <Label>{uiText("sourceAdvanced")}</Label>
+                </ChromeText>
               </View>
               <If when={advanced()}>
                 <If

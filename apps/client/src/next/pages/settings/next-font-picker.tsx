@@ -9,7 +9,7 @@ import {
 } from "../../../shared/system-fonts";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { control, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, NextPopover, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, NextPopover, NextText } from "../../ui";
 import { SetInput } from "./settings-primitives";
 
 const fontTriggerWidth = 180;
@@ -169,17 +169,21 @@ export function NextFontPicker(props: NextFontPickerProps) {
           cursor: "pointer",
         }}
       >
-        <NextText
-          variant="small"
-          weight={weight.medium}
-          lines={1}
-          style={{ flex: 1, minWidth: 0 }}
-        >
-          {optionProps.label}
-        </NextText>
-        <View style={{ opacity: optionProps.selected ? 1 : 0, flexShrink: 0 }}>
-          <KubaiIcon name="check" sm />
-        </View>
+        <NextChromeText>
+          <NextText
+            variant="small"
+            weight={weight.medium}
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {optionProps.label}
+          </NextText>
+          <View
+            style={{ opacity: optionProps.selected ? 1 : 0, flexShrink: 0 }}
+          >
+            <KubaiIcon name="check" sm />
+          </View>
+        </NextChromeText>
       </View>
     );
   }
@@ -230,18 +234,20 @@ export function NextFontPicker(props: NextFontPickerProps) {
                 cursor: "pointer",
               }}
             >
-              <NextText
-                variant="small"
-                tone={props.value && !listing() ? undefined : "muted"}
-                mono={mono() && Boolean(props.value) && !listing()}
-                lines={1}
-                style={{ flex: 1, minWidth: 0 }}
-              >
-                {listing()
-                  ? text("listingFonts")
-                  : props.value || placeholder()}
-              </NextText>
-              <KubaiIcon name="down" sm rotateDeg={open() ? 180 : 0} />
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone={props.value && !listing() ? undefined : "muted"}
+                  mono={mono() && Boolean(props.value) && !listing()}
+                  lines={1}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {listing()
+                    ? text("listingFonts")
+                    : props.value || placeholder()}
+                </NextText>
+                <KubaiIcon name="down" sm rotateDeg={open() ? 180 : 0} />
+              </NextChromeText>
             </View>
           }
         >

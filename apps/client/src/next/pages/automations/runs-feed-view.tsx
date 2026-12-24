@@ -14,7 +14,7 @@ import {
 } from "../../../shared/routines/spine";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, control, radius, space, weight } from "../../../shared/tokens";
-import { NextEmptyState, NextSelect, NextText } from "../../ui";
+import { NextChromeText, NextEmptyState, NextSelect, NextText } from "../../ui";
 import { StatusDot } from "./automations-controls";
 
 export type RunsStatusFilter = "all" | "failed" | "running" | "skipped";
@@ -157,14 +157,16 @@ export function RunsFeedView(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone={active() ? "ink" : "muted"}
-                    weight={active() ? weight.strong : weight.medium}
-                    lines={1}
-                  >
-                    {opt().label()}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      tone={active() ? "ink" : "muted"}
+                      weight={active() ? weight.strong : weight.medium}
+                      lines={1}
+                    >
+                      {opt().label()}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               );
             }}
@@ -273,17 +275,98 @@ export function RunsFeedView(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <If
-                            when={props.phone}
-                            else={
-                              <>
-                                <StatusDot tone={runDotToneOf(run())} />
+                          <NextChromeText>
+                            <If
+                              when={props.phone}
+                              else={
+                                <>
+                                  <StatusDot tone={runDotToneOf(run())} />
+                                  <View
+                                    style={{
+                                      width: routineNameColWidth,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <NextText
+                                      variant="small"
+                                      tone="ink"
+                                      weight={weight.strong}
+                                      lines={1}
+                                    >
+                                      {routine().name}
+                                    </NextText>
+                                  </View>
+                                  <NextText
+                                    variant="small"
+                                    tone={
+                                      failed()
+                                        ? "red"
+                                        : running()
+                                          ? "blue"
+                                          : "muted"
+                                    }
+                                    lines={1}
+                                    style={{ flex: 1, minWidth: 0 }}
+                                  >
+                                    {runHeadline(run())}
+                                  </NextText>
+                                  <View
+                                    style={{
+                                      width: sourceColWidth,
+                                      flexShrink: 0,
+                                      alignItems: "flex-end",
+                                    }}
+                                  >
+                                    <NextText
+                                      variant="caption"
+                                      tone="faint"
+                                      mono
+                                      lines={1}
+                                    >
+                                      {runSourceLabel(routine(), run())}
+                                    </NextText>
+                                  </View>
+                                  <View
+                                    style={{
+                                      width: timeColWidth,
+                                      flexShrink: 0,
+                                      alignItems: "flex-end",
+                                    }}
+                                  >
+                                    <NextText
+                                      variant="caption"
+                                      tone={failed() ? "red" : "faint"}
+                                      mono
+                                      tabular
+                                      lines={1}
+                                    >
+                                      {[
+                                        formatRunDuration(run()),
+                                        formatRunStamp(run().startedAt),
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · ")}
+                                    </NextText>
+                                  </View>
+                                </>
+                              }
+                            >
+                              <View
+                                style={{
+                                  ...row,
+                                  justifyContent: "space-between",
+                                  gap: space[8],
+                                }}
+                              >
                                 <View
                                   style={{
-                                    width: routineNameColWidth,
-                                    flexShrink: 0,
+                                    ...row,
+                                    gap: space[8],
+                                    flex: 1,
+                                    minWidth: 0,
                                   }}
                                 >
+                                  <StatusDot tone={runDotToneOf(run())} />
                                   <NextText
                                     variant="small"
                                     tone="ink"
@@ -294,111 +377,36 @@ export function RunsFeedView(props: {
                                   </NextText>
                                 </View>
                                 <NextText
-                                  variant="small"
-                                  tone={
-                                    failed()
-                                      ? "red"
-                                      : running()
-                                        ? "blue"
-                                        : "muted"
-                                  }
-                                  lines={1}
-                                  style={{ flex: 1, minWidth: 0 }}
-                                >
-                                  {runHeadline(run())}
-                                </NextText>
-                                <View
-                                  style={{
-                                    width: sourceColWidth,
-                                    flexShrink: 0,
-                                    alignItems: "flex-end",
-                                  }}
-                                >
-                                  <NextText
-                                    variant="caption"
-                                    tone="faint"
-                                    mono
-                                    lines={1}
-                                  >
-                                    {runSourceLabel(routine(), run())}
-                                  </NextText>
-                                </View>
-                                <View
-                                  style={{
-                                    width: timeColWidth,
-                                    flexShrink: 0,
-                                    alignItems: "flex-end",
-                                  }}
-                                >
-                                  <NextText
-                                    variant="caption"
-                                    tone={failed() ? "red" : "faint"}
-                                    mono
-                                    tabular
-                                    lines={1}
-                                  >
-                                    {[
-                                      formatRunDuration(run()),
-                                      formatRunStamp(run().startedAt),
-                                    ]
-                                      .filter(Boolean)
-                                      .join(" · ")}
-                                  </NextText>
-                                </View>
-                              </>
-                            }
-                          >
-                            <View
-                              style={{
-                                ...row,
-                                justifyContent: "space-between",
-                                gap: space[8],
-                              }}
-                            >
-                              <View
-                                style={{
-                                  ...row,
-                                  gap: space[8],
-                                  flex: 1,
-                                  minWidth: 0,
-                                }}
-                              >
-                                <StatusDot tone={runDotToneOf(run())} />
-                                <NextText
-                                  variant="small"
-                                  tone="ink"
-                                  weight={weight.strong}
+                                  variant="caption"
+                                  tone="faint"
+                                  mono
+                                  tabular
                                   lines={1}
                                 >
-                                  {routine().name}
+                                  {formatRunStamp(run().startedAt)}
                                 </NextText>
                               </View>
                               <NextText
                                 variant="caption"
-                                tone="faint"
-                                mono
-                                tabular
+                                tone={
+                                  failed()
+                                    ? "red"
+                                    : running()
+                                      ? "blue"
+                                      : "muted"
+                                }
                                 lines={1}
                               >
-                                {formatRunStamp(run().startedAt)}
+                                {[
+                                  runHeadline(run()),
+                                  runSourceLabel(routine(), run()),
+                                  formatRunDuration(run()),
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
                               </NextText>
-                            </View>
-                            <NextText
-                              variant="caption"
-                              tone={
-                                failed() ? "red" : running() ? "blue" : "muted"
-                              }
-                              lines={1}
-                            >
-                              {[
-                                runHeadline(run()),
-                                runSourceLabel(routine(), run()),
-                                formatRunDuration(run()),
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </NextText>
-                          </If>
+                            </If>
+                          </NextChromeText>
                         </View>
                       );
                     }}

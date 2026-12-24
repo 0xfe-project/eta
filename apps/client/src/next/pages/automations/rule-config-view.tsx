@@ -82,6 +82,7 @@ import {
 import {
   CaptainBloomAvatar,
   KubaiIcon,
+  NextChromeText,
   NextSelect,
   NextSpinner,
   NextStatusBanner,
@@ -1190,13 +1191,15 @@ export function RuleConfigView(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText
-                            variant="caption"
-                            tone={active() ? "buttonInk" : "muted"}
-                            weight={active() ? weight.strong : weight.regular}
-                          >
-                            {label()}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText
+                              variant="caption"
+                              tone={active() ? "buttonInk" : "muted"}
+                              weight={active() ? weight.strong : weight.regular}
+                            >
+                              {label()}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       );
                     }}
@@ -1652,17 +1655,19 @@ export function RuleConfigView(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText
-                  variant="caption"
-                  tone={instructionMode() === opt.key ? "ink" : "muted"}
-                  weight={
-                    instructionMode() === opt.key
-                      ? weight.strong
-                      : weight.regular
-                  }
-                >
-                  {opt.label}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="caption"
+                    tone={instructionMode() === opt.key ? "ink" : "muted"}
+                    weight={
+                      instructionMode() === opt.key
+                        ? weight.strong
+                        : weight.regular
+                    }
+                  >
+                    {opt.label}
+                  </NextText>
+                </NextChromeText>
               </View>
             ))}
           </View>
@@ -1770,13 +1775,15 @@ export function RuleConfigView(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText
-                            variant="caption"
-                            tone={active() ? "buttonInk" : "muted"}
-                            mono
-                          >
-                            {perm()}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText
+                              variant="caption"
+                              tone={active() ? "buttonInk" : "muted"}
+                              mono
+                            >
+                              {perm()}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       );
                     }}

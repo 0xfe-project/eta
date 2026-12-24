@@ -7,7 +7,7 @@ import type { Layout } from "../../components";
 import type { EstimatedUsageCosts } from "../../shared/usage-model";
 import type { PaletteColorKey, TrendBucket } from "./format";
 import { signal, View } from "nsh";
-import { colors, focusRing, Label, row } from "../../components";
+import { ChromeText, colors, focusRing, Label, row } from "../../components";
 import { control, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { axisTicks } from "../../shared/usage-format";
@@ -634,41 +634,43 @@ export function TrendCard(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <If when={level() === 2 || level() === 3}>
-                          <View
-                            accessibilityElementsHidden
-                            style={{
-                              position: "absolute",
-                              top: 0,
-                              right: 0,
-                              bottom: 0,
-                              left: 0,
-                              backgroundColor: c().blue,
-                              opacity:
-                                level() === 2
-                                  ? opacity.disabled
-                                  : opacity.muted,
-                              pointerEvents: "none",
-                            }}
-                          />
-                        </If>
-                        <Label
-                          variant="caption"
-                          tone={textTone()}
-                          mono
-                          lines={1}
-                        >
-                          {cell().label}
-                        </Label>
-                        <Label
-                          variant="caption"
-                          tone={textTone()}
-                          weight={weight.strong}
-                          mono
-                          lines={1}
-                        >
-                          {display()}
-                        </Label>
+                        <ChromeText>
+                          <If when={level() === 2 || level() === 3}>
+                            <View
+                              accessibilityElementsHidden
+                              style={{
+                                position: "absolute",
+                                top: 0,
+                                right: 0,
+                                bottom: 0,
+                                left: 0,
+                                backgroundColor: c().blue,
+                                opacity:
+                                  level() === 2
+                                    ? opacity.disabled
+                                    : opacity.muted,
+                                pointerEvents: "none",
+                              }}
+                            />
+                          </If>
+                          <Label
+                            variant="caption"
+                            tone={textTone()}
+                            mono
+                            lines={1}
+                          >
+                            {cell().label}
+                          </Label>
+                          <Label
+                            variant="caption"
+                            tone={textTone()}
+                            weight={weight.strong}
+                            mono
+                            lines={1}
+                          >
+                            {display()}
+                          </Label>
+                        </ChromeText>
                       </View>
                     );
                   }}

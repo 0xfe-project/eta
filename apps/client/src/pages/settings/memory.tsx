@@ -6,6 +6,7 @@ import {
   ActionItem,
   ActionMenu,
   Button,
+  ChromeText,
   colors,
   Field,
   grow,
@@ -381,17 +382,23 @@ export function MemorySettings(props: { phone?: boolean }) {
                                     : c().canvas,
                               }}
                             >
-                              <View
-                                style={{ flex: 1, minWidth: 0, gap: space[2] }}
-                              >
-                                <Label>
-                                  {item().title} ({item().slug}) ·{" "}
-                                  {item().count}
-                                </Label>
-                                <Label variant="small" tone="muted">
-                                  {item().summary}
-                                </Label>
-                              </View>
+                              <ChromeText>
+                                <View
+                                  style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    gap: space[2],
+                                  }}
+                                >
+                                  <Label>
+                                    {item().title} ({item().slug}) ·{" "}
+                                    {item().count}
+                                  </Label>
+                                  <Label variant="small" tone="muted">
+                                    {item().summary}
+                                  </Label>
+                                </View>
+                              </ChromeText>
                             </View>
                             <If when={expandedTopic() === item().slug}>
                               <If
@@ -467,7 +474,9 @@ export function MemorySettings(props: { phone?: boolean }) {
                                     : c().canvas,
                               }}
                             >
-                              <Label>{month()}</Label>
+                              <ChromeText>
+                                <Label>{month()}</Label>
+                              </ChromeText>
                             </View>
                             <If when={expandedMonth() === month()}>
                               <If

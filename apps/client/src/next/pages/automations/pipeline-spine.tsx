@@ -14,7 +14,7 @@ import {
   row,
 } from "../../../shared/theme";
 import { border, opacity, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, NextText } from "../../ui";
 import { NextProcessModal } from "../chat/process-modal";
 import { AutoButton } from "./automations-controls";
 
@@ -195,41 +195,45 @@ export function PipelineSpine(props: {
                           cursor: step().expandable ? "pointer" : "default",
                         }}
                       >
-                        <NextText
-                          variant="small"
-                          tone="ink"
-                          weight={weight.medium}
-                          lines={1}
-                          style={{ flex: 1, minWidth: 0 }}
-                        >
-                          {step().title}
-                        </NextText>
-                        <View
-                          style={{
-                            ...row,
-                            gap: space[4],
-                            flexShrink: 0,
-                            opacity:
-                              step().status === "skipped" ? opacity.muted : 1,
-                          }}
-                        >
+                        <NextChromeText>
                           <NextText
-                            variant="caption"
-                            tone={step().status === "failed" ? "red" : "muted"}
-                            mono
-                            tabular
+                            variant="small"
+                            tone="ink"
+                            weight={weight.medium}
                             lines={1}
+                            style={{ flex: 1, minWidth: 0 }}
                           >
-                            {step().durationLabel}
+                            {step().title}
                           </NextText>
-                          <If when={step().expandable}>
-                            <KubaiIcon
-                              name={open() ? "down" : "right"}
-                              size={spineChevronSize}
-                              tone="muted"
-                            />
-                          </If>
-                        </View>
+                          <View
+                            style={{
+                              ...row,
+                              gap: space[4],
+                              flexShrink: 0,
+                              opacity:
+                                step().status === "skipped" ? opacity.muted : 1,
+                            }}
+                          >
+                            <NextText
+                              variant="caption"
+                              tone={
+                                step().status === "failed" ? "red" : "muted"
+                              }
+                              mono
+                              tabular
+                              lines={1}
+                            >
+                              {step().durationLabel}
+                            </NextText>
+                            <If when={step().expandable}>
+                              <KubaiIcon
+                                name={open() ? "down" : "right"}
+                                size={spineChevronSize}
+                                tone="muted"
+                              />
+                            </If>
+                          </View>
+                        </NextChromeText>
                       </View>
 
                       <If when={open()}>

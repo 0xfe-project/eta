@@ -16,7 +16,7 @@ import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { border, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
 import { NextPopover } from "./popover";
-import { NEXT_STRONG_WEIGHT, NextText } from "./text";
+import { NEXT_STRONG_WEIGHT, NextChromeText, NextText } from "./text";
 
 const PR_CHIP_HEIGHT = 20;
 const HOVER_OPEN_DELAY_MS = 180;
@@ -321,6 +321,7 @@ function PrChipView(props: {
           tone="muted"
           weight={weight.medium}
           lines={1}
+          selectable={false}
           style={{ flexShrink: 1, minWidth: 0 }}
         >
           {shortRepo()}
@@ -333,6 +334,7 @@ function PrChipView(props: {
         mono
         tabular
         lines={1}
+        selectable={false}
         style={
           props.number > 0 ? { flexShrink: 0 } : { flexShrink: 1, minWidth: 0 }
         }
@@ -358,7 +360,7 @@ function PrChipView(props: {
       placement="bottom"
       align="start"
       offset={space[4]}
-      trigger={trigger}
+      trigger={<NextChromeText>{trigger}</NextChromeText>}
       popupStyle={{
         width: HOVER_CARD_WIDTH,
         padding: space[12],
@@ -417,6 +419,7 @@ function PrChipView(props: {
                   tone={badge.tone}
                   weight={weight.medium}
                   lines={1}
+                  selectable={false}
                 >
                   {badge.label}
                 </NextText>

@@ -3,6 +3,7 @@ import type { Layout } from "../../../components";
 import { View } from "nsh";
 import {
   Button,
+  ChromeText,
   colors,
   grow,
   Icon,
@@ -88,12 +89,14 @@ export function SkillFileTree(props: {
                   cursor: item().kind === "blocked" ? "default" : "pointer",
                 }}
               >
-                <If when={item().kind === "directory"}>
-                  <Icon name="folder" size={icon.sm} />
-                </If>
-                <Label variant="small" lines={1}>
-                  {item().path}
-                </Label>
+                <ChromeText>
+                  <If when={item().kind === "directory"}>
+                    <Icon name="folder" size={icon.sm} />
+                  </If>
+                  <Label variant="small" lines={1}>
+                    {item().path}
+                  </Label>
+                </ChromeText>
               </View>
             );
           }}

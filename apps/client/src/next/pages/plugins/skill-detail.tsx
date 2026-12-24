@@ -48,6 +48,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextDetailSkeleton,
   NextEmptyState,
   NextPopover,
@@ -153,17 +154,19 @@ function ToolbarChip(props: {
         flexShrink: 0,
       }}
     >
-      <If when={props.iconName}>
-        {(name) => <KubaiIcon name={name()} sm tone="muted" />}
-      </If>
-      <NextText
-        variant="caption"
-        tone={props.active ? "ink" : "mutedInk"}
-        weight={weight.medium}
-        mono={props.mono}
-      >
-        {props.label}
-      </NextText>
+      <NextChromeText>
+        <If when={props.iconName}>
+          {(name) => <KubaiIcon name={name()} sm tone="muted" />}
+        </If>
+        <NextText
+          variant="caption"
+          tone={props.active ? "ink" : "mutedInk"}
+          weight={weight.medium}
+          mono={props.mono}
+        >
+          {props.label}
+        </NextText>
+      </NextChromeText>
     </View>
   );
 }
@@ -750,22 +753,24 @@ export function NextSkillDetail(props: {
                   flexShrink: 0,
                 }}
               >
-                <KubaiIcon
-                  name={pathCopy.flag() ? "check" : "copy"}
-                  sm
-                  tone="muted"
-                />
-                <If when={!treeOpen()}>
-                  <NextText
-                    variant="caption"
-                    tone="mutedInk"
-                    weight={weight.medium}
-                  >
-                    {pathCopy.flag()
-                      ? uiText("skillCopied")
-                      : uiText("skillCopyPath")}
-                  </NextText>
-                </If>
+                <NextChromeText>
+                  <KubaiIcon
+                    name={pathCopy.flag() ? "check" : "copy"}
+                    sm
+                    tone="muted"
+                  />
+                  <If when={!treeOpen()}>
+                    <NextText
+                      variant="caption"
+                      tone="mutedInk"
+                      weight={weight.medium}
+                    >
+                      {pathCopy.flag()
+                        ? uiText("skillCopied")
+                        : uiText("skillCopyPath")}
+                    </NextText>
+                  </If>
+                </NextChromeText>
               </View>
             </If>
             <NextPopover
@@ -818,10 +823,12 @@ export function NextSkillDetail(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="copy" sm tone="muted" />
-                    <NextText variant="small">
-                      {uiText("skillCopyMarkdown")}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="copy" sm tone="muted" />
+                      <NextText variant="small">
+                        {uiText("skillCopyMarkdown")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
                 <View
@@ -843,10 +850,12 @@ export function NextSkillDetail(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="refresh" sm tone="muted" />
-                  <NextText variant="small">
-                    {uiText("skillReloadReader")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="refresh" sm tone="muted" />
+                    <NextText variant="small">
+                      {uiText("skillReloadReader")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <If when={isWritable()}>
                   <View
@@ -866,10 +875,12 @@ export function NextSkillDetail(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="archive" sm tone="muted" />
-                    <NextText variant="small" style={{ color: c().red }}>
-                      {uiText("skillDelete")}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="archive" sm tone="muted" />
+                      <NextText variant="small" style={{ color: c().red }}>
+                        {uiText("skillDelete")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
               </View>
@@ -1052,14 +1063,16 @@ export function NextSkillDetail(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <KubaiIcon
-                          name={metadataOpen() ? "down" : "right"}
-                          sm
-                          tone="muted"
-                        />
-                        <NextText variant="caption" mono tone="faint">
-                          {uiText("skillYamlRaw")}
-                        </NextText>
+                        <NextChromeText>
+                          <KubaiIcon
+                            name={metadataOpen() ? "down" : "right"}
+                            sm
+                            tone="muted"
+                          />
+                          <NextText variant="caption" mono tone="faint">
+                            {uiText("skillYamlRaw")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                       <If when={metadataOpen()}>
                         <View
@@ -1115,13 +1128,15 @@ export function NextSkillDetail(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="small"
-                        tone="muted"
-                        weight={weight.medium}
-                      >
-                        {uiText("skillCancel")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="small"
+                          tone="muted"
+                          weight={weight.medium}
+                        >
+                          {uiText("skillCancel")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                     <View
                       testID="next-skills-save-btn"
@@ -1141,15 +1156,17 @@ export function NextSkillDetail(props: {
                         cursor: save.pending() ? "default" : "pointer",
                       }}
                     >
-                      <NextText
-                        variant="small"
-                        weight={weight.strong}
-                        style={{ color: c().buttonInk }}
-                      >
-                        {save.pending()
-                          ? uiText("skillSaving")
-                          : uiText("skillSave")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="small"
+                          weight={weight.strong}
+                          style={{ color: c().buttonInk }}
+                        >
+                          {save.pending()
+                            ? uiText("skillSaving")
+                            : uiText("skillSave")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
                 </View>
@@ -1243,14 +1260,16 @@ export function NextSkillDetail(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <KubaiIcon
-                        name={editYamlOpen() ? "down" : "right"}
-                        sm
-                        tone="muted"
-                      />
-                      <NextText variant="caption" mono tone="faint">
-                        {uiText("skillYamlRaw")}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon
+                          name={editYamlOpen() ? "down" : "right"}
+                          sm
+                          tone="muted"
+                        />
+                        <NextText variant="caption" mono tone="faint">
+                          {uiText("skillYamlRaw")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                     <If when={editYamlOpen()}>
                       <View
@@ -1411,9 +1430,15 @@ export function NextSkillDetail(props: {
                     cursor: removal.pending() ? "default" : "pointer",
                   }}
                 >
-                  <NextText variant="small" tone="muted" weight={weight.medium}>
-                    {uiText("skillCancel")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="muted"
+                      weight={weight.medium}
+                    >
+                      {uiText("skillCancel")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <View
                   testID="next-skills-delete-confirm"
@@ -1433,13 +1458,15 @@ export function NextSkillDetail(props: {
                     cursor: removal.pending() ? "default" : "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    weight={weight.strong}
-                    style={{ color: c().canvas }}
-                  >
-                    {uiText("skillDeleteConfirm")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      weight={weight.strong}
+                      style={{ color: c().canvas }}
+                    >
+                      {uiText("skillDeleteConfirm")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             }
@@ -1637,13 +1664,15 @@ export function NextPluginSkillDetail(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    style={{ color: c().blue }}
-                    weight={weight.medium}
-                  >
-                    {`Plugin · ${props.pluginName}`}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      style={{ color: c().blue }}
+                      weight={weight.medium}
+                    >
+                      {`Plugin · ${props.pluginName}`}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <NextText variant="caption" tone="faint">
                   {uiText("skillReadOnly")}

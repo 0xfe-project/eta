@@ -1,7 +1,15 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { TaskDetailState } from "./task-detail-state";
 import { View } from "nsh";
-import { Button, colors, Icon, inCompact, Label, row } from "../../components";
+import {
+  Button,
+  ChromeText,
+  colors,
+  Icon,
+  inCompact,
+  Label,
+  row,
+} from "../../components";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { StatusOptions, TaskMenu } from "./menu";
@@ -57,50 +65,52 @@ export function StatusSelect(props: {
   const Trigger = (trigger: { pressable?: boolean }) => {
     const pressable = trigger.pressable;
     return (
-      <View
-        role={pressable ? "button" : undefined}
-        accessibilityLabel={uiText("changeStatus")}
-        accessibilityValue={{ text: statusName(props.item.status) }}
-        accessibilityState={{ busy: busy() }}
-        disabled={busy()}
-        activeStyle={
-          pressable && !busy() ? { opacity: opacity.hover } : undefined
-        }
-        onPress={pressable ? open : undefined}
-        style={{
-          ...row,
-          height: plain() || dense() ? control.sm : control.md,
-          minWidth: plain() ? undefined : selectWidth,
-          maxWidth: "100%",
-          paddingHorizontal: space[8],
-          gap: space[4],
-          borderWidth: 1,
-          borderColor: tint() ? c()[tones[props.item.status]] : c().strong,
-          backgroundColor: tint() ? c()[tint()!] : c().canvas,
-          cursor: busy() ? "default" : "pointer",
-        }}
-      >
-        <If when={!plain()}>
-          <TaskGlyph
-            status={props.item.status}
-            size={dense() ? icon.sm : icon.md}
-          />
-        </If>
-        <Label
-          variant={plain() ? "caption" : "small"}
-          weight={plain() ? weight.strong : weight.regular}
-          tone={ink()}
-          lines={1}
-          style={plain() ? undefined : { flex: 1, minWidth: 0 }}
+      <ChromeText>
+        <View
+          role={pressable ? "button" : undefined}
+          accessibilityLabel={uiText("changeStatus")}
+          accessibilityValue={{ text: statusName(props.item.status) }}
+          accessibilityState={{ busy: busy() }}
+          disabled={busy()}
+          activeStyle={
+            pressable && !busy() ? { opacity: opacity.hover } : undefined
+          }
+          onPress={pressable ? open : undefined}
+          style={{
+            ...row,
+            height: plain() || dense() ? control.sm : control.md,
+            minWidth: plain() ? undefined : selectWidth,
+            maxWidth: "100%",
+            paddingHorizontal: space[8],
+            gap: space[4],
+            borderWidth: 1,
+            borderColor: tint() ? c()[tones[props.item.status]] : c().strong,
+            backgroundColor: tint() ? c()[tint()!] : c().canvas,
+            cursor: busy() ? "default" : "pointer",
+          }}
         >
-          {statusName(props.item.status)}
-        </Label>
-        <Icon
-          name="down"
-          size={plain() ? icon.sm : dense() ? icon.sm : icon.md}
-          tone={ink()}
-        />
-      </View>
+          <If when={!plain()}>
+            <TaskGlyph
+              status={props.item.status}
+              size={dense() ? icon.sm : icon.md}
+            />
+          </If>
+          <Label
+            variant={plain() ? "caption" : "small"}
+            weight={plain() ? weight.strong : weight.regular}
+            tone={ink()}
+            lines={1}
+            style={plain() ? undefined : { flex: 1, minWidth: 0 }}
+          >
+            {statusName(props.item.status)}
+          </Label>
+          <Icon
+            name="down"
+            size={plain() ? icon.sm : dense() ? icon.sm : icon.md}
+            tone={ink()}
+          />
+        </View>
+      </ChromeText>
     );
   };
   return (

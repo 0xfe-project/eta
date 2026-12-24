@@ -10,6 +10,7 @@ import type { Reading } from "./feed";
 import { signal, View } from "nsh";
 import {
   Button,
+  ChromeText,
   colors,
   focusRing,
   grow,
@@ -598,36 +599,38 @@ function SpanRow(props: {
         borderColor: c().border,
       }}
     >
-      <View style={{ ...row, gap: space[12] }}>
-        {name()}
-        <If when={!props.phone}>{track({ flex: 1, minWidth: 0 })}</If>
-        {time()}
-      </View>
-      <If when={props.phone}>{track({ alignSelf: "stretch" })}</If>
-      <If when={props.open}>
-        <View style={{ gap: space[2], paddingTop: space[4] }}>
-          <Label
-            variant="caption"
-            tone="muted"
-            mono
-            style={{ userSelect: "text" }}
-          >
-            {`${uiText("diagnosticsStartedAt")} ${stamp(span().startedAt)}`}
-          </Label>
-          <Each of={Object.entries(span().attributes)}>
-            {(entry) => (
-              <Label
-                variant="caption"
-                tone="muted"
-                mono
-                style={{ userSelect: "text" }}
-              >
-                {`${entry()[0]}: ${String(entry()[1])}`}
-              </Label>
-            )}
-          </Each>
+      <ChromeText>
+        <View style={{ ...row, gap: space[12] }}>
+          {name()}
+          <If when={!props.phone}>{track({ flex: 1, minWidth: 0 })}</If>
+          {time()}
         </View>
-      </If>
+        <If when={props.phone}>{track({ alignSelf: "stretch" })}</If>
+        <If when={props.open}>
+          <View style={{ gap: space[2], paddingTop: space[4] }}>
+            <Label
+              variant="caption"
+              tone="muted"
+              mono
+              style={{ userSelect: "text" }}
+            >
+              {`${uiText("diagnosticsStartedAt")} ${stamp(span().startedAt)}`}
+            </Label>
+            <Each of={Object.entries(span().attributes)}>
+              {(entry) => (
+                <Label
+                  variant="caption"
+                  tone="muted"
+                  mono
+                  style={{ userSelect: "text" }}
+                >
+                  {`${entry()[0]}: ${String(entry()[1])}`}
+                </Label>
+              )}
+            </Each>
+          </View>
+        </If>
+      </ChromeText>
     </View>
   );
 }

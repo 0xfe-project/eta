@@ -5,8 +5,10 @@ import { reduceMotion, signal } from "nsh";
 import { Popover as BasePopover } from "nsh/base";
 import { menuMotion } from "../../shared/motion";
 import { createPopoverLayer } from "../../shared/popover-layer";
+import { TextSelectable } from "../../shared/text-selectable";
 import { colors, nextElevation } from "../../shared/theme";
 import { border, radius, space } from "../../shared/tokens";
+import { NextChromeText } from "./text";
 
 export type NextPopoverPositionEvent = Parameters<
   NonNullable<PopoverProps["onPosition"]>
@@ -75,9 +77,11 @@ export function NextPopover(props: {
       }}
       popupStartingStyle={rise().starting}
       popupEndingStyle={rise().ending}
-      trigger={props.trigger}
+      trigger={<NextChromeText>{props.trigger}</NextChromeText>}
     >
-      {props.children}
+      <TextSelectable.Provider value={undefined}>
+        {props.children}
+      </TextSelectable.Provider>
     </BasePopover>
   );
 }

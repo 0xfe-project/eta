@@ -34,7 +34,7 @@ import {
   heatIntensityLevel,
   trendMetricValue,
 } from "../../../shared/usage-model";
-import { NextText, SegControl } from "../../ui";
+import { NextChromeText, NextText, SegControl } from "../../ui";
 
 // design-value: concept v73 .trend-bars height is 148px, .t-bar max-width is 44px
 const trendPlotHeight = 148;
@@ -412,78 +412,82 @@ export function DailyTrendCard(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <View
-                        style={{
-                          minHeight: space[16],
-                          justifyContent: "center",
-                        }}
-                      >
-                        <If when={showValue()}>
-                          <NextText
-                            variant="caption"
-                            tone="muted"
-                            mono
-                            tabular
-                            lines={1}
-                          >
-                            {formatVal(val())}
-                          </NextText>
-                        </If>
-                      </View>
-                      <View
-                        style={{
-                          flex: 1,
-                          width: "100%",
-                          justifyContent: "flex-end",
-                          alignItems: "center",
-                        }}
-                      >
+                      <NextChromeText>
                         <View
                           style={{
-                            width: "100%",
-                            maxWidth: barMaxWidth,
-                            borderTopLeftRadius: radius.md,
-                            borderTopRightRadius: radius.md,
-                            borderBottomLeftRadius: radius.sm,
-                            borderBottomRightRadius: radius.sm,
-                            overflow: "hidden",
-                            opacity:
-                              isActive() || !activeBucket() ? 1 : opacity.muted,
+                            minHeight: space[16],
+                            justifyContent: "center",
                           }}
                         >
-                          <Each of={bars()} key={(seg) => seg.key}>
-                            {(seg) => (
-                              <View
-                                style={{
-                                  width: "100%",
-                                  height: seg().height,
-                                  backgroundColor: c()[seg().colorKey],
-                                }}
-                              />
-                            )}
-                          </Each>
+                          <If when={showValue()}>
+                            <NextText
+                              variant="caption"
+                              tone="muted"
+                              mono
+                              tabular
+                              lines={1}
+                            >
+                              {formatVal(val())}
+                            </NextText>
+                          </If>
                         </View>
-                      </View>
-                      <View
-                        style={{
-                          minHeight: space[16],
-                          justifyContent: "center",
-                        }}
-                      >
-                        <If
-                          when={shouldShowDayLabel(index(), buckets().length)}
+                        <View
+                          style={{
+                            flex: 1,
+                            width: "100%",
+                            justifyContent: "flex-end",
+                            alignItems: "center",
+                          }}
                         >
-                          <NextText
-                            variant="caption"
-                            tone="faint"
-                            mono
-                            tabular
-                            lines={1}
+                          <View
+                            style={{
+                              width: "100%",
+                              maxWidth: barMaxWidth,
+                              borderTopLeftRadius: radius.md,
+                              borderTopRightRadius: radius.md,
+                              borderBottomLeftRadius: radius.sm,
+                              borderBottomRightRadius: radius.sm,
+                              overflow: "hidden",
+                              opacity:
+                                isActive() || !activeBucket()
+                                  ? 1
+                                  : opacity.muted,
+                            }}
                           >
-                            {bucket().label}
-                          </NextText>
-                        </If>
-                      </View>
+                            <Each of={bars()} key={(seg) => seg.key}>
+                              {(seg) => (
+                                <View
+                                  style={{
+                                    width: "100%",
+                                    height: seg().height,
+                                    backgroundColor: c()[seg().colorKey],
+                                  }}
+                                />
+                              )}
+                            </Each>
+                          </View>
+                        </View>
+                        <View
+                          style={{
+                            minHeight: space[16],
+                            justifyContent: "center",
+                          }}
+                        >
+                          <If
+                            when={shouldShowDayLabel(index(), buckets().length)}
+                          >
+                            <NextText
+                              variant="caption"
+                              tone="faint"
+                              mono
+                              tabular
+                              lines={1}
+                            >
+                              {bucket().label}
+                            </NextText>
+                          </If>
+                        </View>
+                      </NextChromeText>
                     </View>
                   );
                 }}
@@ -556,43 +560,45 @@ export function DailyTrendCard(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <If when={level() === 2 || level() === 3}>
-                            <View
-                              accessibilityElementsHidden
-                              style={{
-                                position: "absolute",
-                                top: 0,
-                                right: 0,
-                                bottom: 0,
-                                left: 0,
-                                backgroundColor: c().blue,
-                                opacity:
-                                  level() === 2
-                                    ? opacity.disabled
-                                    : opacity.muted,
-                                pointerEvents: "none",
-                              }}
-                            />
-                          </If>
-                          <NextText
-                            variant="caption"
-                            tone={textTone()}
-                            mono
-                            tabular
-                            lines={1}
-                          >
-                            {cell().label}
-                          </NextText>
-                          <NextText
-                            variant="caption"
-                            tone={textTone()}
-                            weight={weight.strong}
-                            mono
-                            tabular
-                            lines={1}
-                          >
-                            {formatVal(v())}
-                          </NextText>
+                          <NextChromeText>
+                            <If when={level() === 2 || level() === 3}>
+                              <View
+                                accessibilityElementsHidden
+                                style={{
+                                  position: "absolute",
+                                  top: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  left: 0,
+                                  backgroundColor: c().blue,
+                                  opacity:
+                                    level() === 2
+                                      ? opacity.disabled
+                                      : opacity.muted,
+                                  pointerEvents: "none",
+                                }}
+                              />
+                            </If>
+                            <NextText
+                              variant="caption"
+                              tone={textTone()}
+                              mono
+                              tabular
+                              lines={1}
+                            >
+                              {cell().label}
+                            </NextText>
+                            <NextText
+                              variant="caption"
+                              tone={textTone()}
+                              weight={weight.strong}
+                              mono
+                              tabular
+                              lines={1}
+                            >
+                              {formatVal(v())}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       );
                     }}

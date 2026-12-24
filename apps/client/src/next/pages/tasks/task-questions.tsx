@@ -28,7 +28,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextMarkdown, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, NextMarkdown, NextText } from "../../ui";
 
 const replyFontSize = 12;
 
@@ -137,16 +137,18 @@ function TaskQuestionCard(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    weight={weight.medium}
-                    style={{ flex: 1 }}
-                  >
-                    {opt()}
-                  </NextText>
-                  <View style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}>
-                    <KubaiIcon name="check" sm />
-                  </View>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      weight={weight.medium}
+                      style={{ flex: 1 }}
+                    >
+                      {opt()}
+                    </NextText>
+                    <View style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}>
+                      <KubaiIcon name="check" sm />
+                    </View>
+                  </NextChromeText>
                 </View>
               );
             }}
@@ -208,9 +210,11 @@ function TaskQuestionCard(props: {
             cursor: busy() ? "default" : "pointer",
           }}
         >
-          <NextText variant="caption" tone="mutedInk">
-            {uiText("skip")}
-          </NextText>
+          <NextChromeText>
+            <NextText variant="caption" tone="mutedInk">
+              {uiText("skip")}
+            </NextText>
+          </NextChromeText>
         </View>
         <View
           testID={`next-task-question-submit-${props.item.id}`}
@@ -231,13 +235,15 @@ function TaskQuestionCard(props: {
             cursor: canSubmit() ? "pointer" : "default",
           }}
         >
-          <NextText
-            variant="caption"
-            tone={canSubmit() ? "buttonInk" : "muted"}
-            weight={weight.strong}
-          >
-            {text("nextSend")}
-          </NextText>
+          <NextChromeText>
+            <NextText
+              variant="caption"
+              tone={canSubmit() ? "buttonInk" : "muted"}
+              weight={weight.strong}
+            >
+              {text("nextSend")}
+            </NextText>
+          </NextChromeText>
         </View>
       </View>
     </View>

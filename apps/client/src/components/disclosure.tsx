@@ -8,7 +8,7 @@ import { reduceMotion, View } from "nsh";
 import { createParts } from "nsh-ui-sdk";
 import { disclosure } from "nsh-ui-sdk/primitives";
 import { canHover } from "../shared/pointer";
-import { Icon, Label } from "../ui/text";
+import { ChromeText, Icon, Label } from "../ui/text";
 import { colors, focusRing, row } from "./theme";
 import { border, icon, opacity, space, weight } from "./tokens";
 
@@ -80,7 +80,7 @@ export function Disclosure(props: DisclosureProps) {
         }}
       >
         {(state) => (
-          <>
+          <ChromeText>
             <View
               style={{
                 ...row,
@@ -113,7 +113,7 @@ export function Disclosure(props: DisclosureProps) {
             >
               <Icon name="right" size={icon.sm} tone="muted" />
             </View>
-          </>
+          </ChromeText>
         )}
       </DisclosureParts.Trigger>
 

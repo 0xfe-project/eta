@@ -10,7 +10,7 @@ import { colors, densityDefaults, row } from "../components/theme";
 import { control, icon, opacity, space, weight } from "../components/tokens";
 import { useText } from "../i18n";
 import { createPressable } from "./pressable";
-import { Icon, Label } from "./text";
+import { ChromeText, Icon, Label } from "./text";
 import { hint } from "./tooltip";
 
 export { hint } from "./tooltip";
@@ -166,19 +166,21 @@ export function Button(props: {
         </If>
       </If>
       <If when={!props.iconOnly}>
-        <Label
-          variant={props.labelVariant ?? "small"}
-          weight={
-            props.labelWeight ??
-            (props.selected ? weight.strong : weight.regular)
-          }
-          tone={textTone()}
-          style={{
-            opacity: waiting() && props.icon === undefined ? 0 : 1,
-          }}
-        >
-          {props.label}
-        </Label>
+        <ChromeText>
+          <Label
+            variant={props.labelVariant ?? "small"}
+            weight={
+              props.labelWeight ??
+              (props.selected ? weight.strong : weight.regular)
+            }
+            tone={textTone()}
+            style={{
+              opacity: waiting() && props.icon === undefined ? 0 : 1,
+            }}
+          >
+            {props.label}
+          </Label>
+        </ChromeText>
       </If>
       <If when={waiting() && props.icon === undefined}>
         {/* No icon to take the place of: the spinner sits over the label, which keeps its
@@ -198,13 +200,15 @@ export function Button(props: {
         </View>
       </If>
       <If when={props.shortcut}>
-        <Label
-          variant="caption"
-          tone={textTone()}
-          style={{ opacity: opacity.disabled, marginLeft: space[4] }}
-        >
-          {props.shortcut}
-        </Label>
+        <ChromeText>
+          <Label
+            variant="caption"
+            tone={textTone()}
+            style={{ opacity: opacity.disabled, marginLeft: space[4] }}
+          >
+            {props.shortcut}
+          </Label>
+        </ChromeText>
       </If>
       <If when={props.end !== undefined}>
         <Icon

@@ -36,6 +36,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextPopover,
   NextScroll,
   NextText,
@@ -263,9 +264,11 @@ export function CreateTaskModal(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="mutedInk">
+                  {text("nextCancel")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID="next-create-submit"
@@ -284,9 +287,15 @@ export function CreateTaskModal(props: {
                 cursor: canSubmit() ? "pointer" : "default",
               }}
             >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {text("nextCreate")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {text("nextCreate")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </>
@@ -383,23 +392,25 @@ export function CreateTaskModal(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <View
-                      style={{ ...row, gap: space[8], minWidth: 0, flex: 1 }}
-                    >
-                      <If when={executorId()}>
-                        {(aid) => (
-                          <WinkfoldAvatar
-                            id={aid()}
-                            size={avatar.sm}
-                            shape="circle"
-                          />
-                        )}
-                      </If>
-                      <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                        {executorName()}
-                      </NextText>
-                    </View>
-                    <KubaiIcon name="down" sm tone="faint" />
+                    <NextChromeText>
+                      <View
+                        style={{ ...row, gap: space[8], minWidth: 0, flex: 1 }}
+                      >
+                        <If when={executorId()}>
+                          {(aid) => (
+                            <WinkfoldAvatar
+                              id={aid()}
+                              size={avatar.sm}
+                              shape="circle"
+                            />
+                          )}
+                        </If>
+                        <NextText variant="small" lines={1} style={{ flex: 1 }}>
+                          {executorName()}
+                        </NextText>
+                      </View>
+                      <KubaiIcon name="down" sm tone="faint" />
+                    </NextChromeText>
                   </View>
                 }
               >
@@ -432,24 +443,26 @@ export function CreateTaskModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <View style={{ ...row, gap: space[8] }}>
-                            <WinkfoldAvatar
-                              id={ag().id}
-                              size={avatar.sm}
-                              shape="circle"
-                            />
-                            <NextText variant="small" weight={weight.medium}>
-                              {ag().name}
-                            </NextText>
-                          </View>
-                          <View
-                            style={{
-                              opacity: active() ? 1 : 0,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <KubaiIcon name="check" sm />
-                          </View>
+                          <NextChromeText>
+                            <View style={{ ...row, gap: space[8] }}>
+                              <WinkfoldAvatar
+                                id={ag().id}
+                                size={avatar.sm}
+                                shape="circle"
+                              />
+                              <NextText variant="small" weight={weight.medium}>
+                                {ag().name}
+                              </NextText>
+                            </View>
+                            <View
+                              style={{
+                                opacity: active() ? 1 : 0,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <KubaiIcon name="check" sm />
+                            </View>
+                          </NextChromeText>
                         </View>
                       );
                     }}
@@ -490,11 +503,13 @@ export function CreateTaskModal(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                      {groups().find((g) => g.id === conversationId())?.name ??
-                        text("nextNone")}
-                    </NextText>
-                    <KubaiIcon name="down" sm tone="faint" />
+                    <NextChromeText>
+                      <NextText variant="small" lines={1} style={{ flex: 1 }}>
+                        {groups().find((g) => g.id === conversationId())
+                          ?.name ?? text("nextNone")}
+                      </NextText>
+                      <KubaiIcon name="down" sm tone="faint" />
+                    </NextChromeText>
                   </View>
                 }
               >
@@ -523,17 +538,19 @@ export function CreateTaskModal(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText variant="small" tone="muted">
-                      {text("nextNone")}
-                    </NextText>
-                    <View
-                      style={{
-                        opacity: !conversationId() ? 1 : 0,
-                        flexShrink: 0,
-                      }}
-                    >
-                      <KubaiIcon name="check" sm />
-                    </View>
+                    <NextChromeText>
+                      <NextText variant="small" tone="muted">
+                        {text("nextNone")}
+                      </NextText>
+                      <View
+                        style={{
+                          opacity: !conversationId() ? 1 : 0,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <KubaiIcon name="check" sm />
+                      </View>
+                    </NextChromeText>
                   </View>
                   <Each of={groups()} key={(g) => g.id}>
                     {(grp) => {
@@ -558,17 +575,19 @@ export function CreateTaskModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="small" weight={weight.medium}>
-                            {grp().name}
-                          </NextText>
-                          <View
-                            style={{
-                              opacity: active() ? 1 : 0,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <KubaiIcon name="check" sm />
-                          </View>
+                          <NextChromeText>
+                            <NextText variant="small" weight={weight.medium}>
+                              {grp().name}
+                            </NextText>
+                            <View
+                              style={{
+                                opacity: active() ? 1 : 0,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <KubaiIcon name="check" sm />
+                            </View>
+                          </NextChromeText>
                         </View>
                       );
                     }}
@@ -683,12 +702,14 @@ export function CreateTaskModal(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                      {selectedParent()
-                        ? `#${selectedParent()!.number} ${selectedParent()!.title}`
-                        : text("nextNone")}
-                    </NextText>
-                    <KubaiIcon name="down" sm tone="faint" />
+                    <NextChromeText>
+                      <NextText variant="small" lines={1} style={{ flex: 1 }}>
+                        {selectedParent()
+                          ? `#${selectedParent()!.number} ${selectedParent()!.title}`
+                          : text("nextNone")}
+                      </NextText>
+                      <KubaiIcon name="down" sm tone="faint" />
+                    </NextChromeText>
                   </View>
                 }
               >
@@ -717,14 +738,16 @@ export function CreateTaskModal(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText variant="small" tone="muted">
-                      {text("nextNone")}
-                    </NextText>
-                    <View
-                      style={{ opacity: !parentId() ? 1 : 0, flexShrink: 0 }}
-                    >
-                      <KubaiIcon name="check" sm />
-                    </View>
+                    <NextChromeText>
+                      <NextText variant="small" tone="muted">
+                        {text("nextNone")}
+                      </NextText>
+                      <View
+                        style={{ opacity: !parentId() ? 1 : 0, flexShrink: 0 }}
+                      >
+                        <KubaiIcon name="check" sm />
+                      </View>
+                    </NextChromeText>
                   </View>
                   <Each of={allActiveTasks()} key={(t) => t.id}>
                     {(t) => {
@@ -750,34 +773,36 @@ export function CreateTaskModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <View
-                            style={{
-                              ...row,
-                              gap: space[8],
-                              flex: 1,
-                              minWidth: 0,
-                            }}
-                          >
-                            <TaskGlyph status={t().status} />
-                            <NextText variant="caption" tone="muted" mono>
-                              {`#${t().number}`}
-                            </NextText>
-                            <NextText
-                              variant="small"
-                              lines={1}
-                              style={{ flex: 1 }}
+                          <NextChromeText>
+                            <View
+                              style={{
+                                ...row,
+                                gap: space[8],
+                                flex: 1,
+                                minWidth: 0,
+                              }}
                             >
-                              {t().title}
-                            </NextText>
-                          </View>
-                          <View
-                            style={{
-                              opacity: active() ? 1 : 0,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <KubaiIcon name="check" sm />
-                          </View>
+                              <TaskGlyph status={t().status} />
+                              <NextText variant="caption" tone="muted" mono>
+                                {`#${t().number}`}
+                              </NextText>
+                              <NextText
+                                variant="small"
+                                lines={1}
+                                style={{ flex: 1 }}
+                              >
+                                {t().title}
+                              </NextText>
+                            </View>
+                            <View
+                              style={{
+                                opacity: active() ? 1 : 0,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <KubaiIcon name="check" sm />
+                            </View>
+                          </NextChromeText>
                         </View>
                       );
                     }}
@@ -818,12 +843,14 @@ export function CreateTaskModal(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                      {dependsOn().length > 0
-                        ? `${dependsOn().length} selected`
-                        : text("nextNone")}
-                    </NextText>
-                    <KubaiIcon name="down" sm tone="faint" />
+                    <NextChromeText>
+                      <NextText variant="small" lines={1} style={{ flex: 1 }}>
+                        {dependsOn().length > 0
+                          ? `${dependsOn().length} selected`
+                          : text("nextNone")}
+                      </NextText>
+                      <KubaiIcon name="down" sm tone="faint" />
+                    </NextChromeText>
                   </View>
                 }
               >
@@ -857,34 +884,36 @@ export function CreateTaskModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <View
-                            style={{
-                              ...row,
-                              gap: space[8],
-                              flex: 1,
-                              minWidth: 0,
-                            }}
-                          >
-                            <TaskGlyph status={t().status} />
-                            <NextText variant="caption" tone="muted" mono>
-                              {`#${t().number}`}
-                            </NextText>
-                            <NextText
-                              variant="small"
-                              lines={1}
-                              style={{ flex: 1 }}
+                          <NextChromeText>
+                            <View
+                              style={{
+                                ...row,
+                                gap: space[8],
+                                flex: 1,
+                                minWidth: 0,
+                              }}
                             >
-                              {t().title}
-                            </NextText>
-                          </View>
-                          <View
-                            style={{
-                              opacity: checked() ? 1 : 0,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <KubaiIcon name="check" sm />
-                          </View>
+                              <TaskGlyph status={t().status} />
+                              <NextText variant="caption" tone="muted" mono>
+                                {`#${t().number}`}
+                              </NextText>
+                              <NextText
+                                variant="small"
+                                lines={1}
+                                style={{ flex: 1 }}
+                              >
+                                {t().title}
+                              </NextText>
+                            </View>
+                            <View
+                              style={{
+                                opacity: checked() ? 1 : 0,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <KubaiIcon name="check" sm />
+                            </View>
+                          </NextChromeText>
                         </View>
                       );
                     }}

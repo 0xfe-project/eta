@@ -18,7 +18,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, nextHintTooltip, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, nextHintTooltip, NextText } from "../../ui";
 
 // design-value: calm 6px status indicator dot matching Next status strip spec
 const statusDotSize = 6;
@@ -154,41 +154,43 @@ export function NextExternalWaitCard(props: {
             cursor: "pointer",
           }}
         >
-          <View
-            accessibilityElementsHidden
-            style={{
-              width: statusDotSize,
-              height: statusDotSize,
-              borderRadius: radius.pill,
-              backgroundColor: visual().dotColor,
-              flexShrink: 0,
-            }}
-          />
-          <NextText
-            variant="caption"
-            tone="ink"
-            lines={1}
-            style={{ flexShrink: 1, minWidth: 0 }}
-          >
-            <Text
+          <NextChromeText>
+            <View
+              accessibilityElementsHidden
               style={{
-                color: c()[visual().leadTone],
-                fontWeight: weight.strong,
+                width: statusDotSize,
+                height: statusDotSize,
+                borderRadius: radius.pill,
+                backgroundColor: visual().dotColor,
+                flexShrink: 0,
               }}
-            >
-              {text("nextExternalWait")}
-            </Text>
-            <Text style={{ color: c().faint }}>{" · "}</Text>
-            {headline()}
-          </NextText>
-          <View style={{ flexShrink: 0 }}>
-            <KubaiIcon
-              name="down"
-              size={icon.sm}
-              tone="muted"
-              rotateDeg={expanded() ? 0 : -90}
             />
-          </View>
+            <NextText
+              variant="caption"
+              tone="ink"
+              lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            >
+              <Text
+                style={{
+                  color: c()[visual().leadTone],
+                  fontWeight: weight.strong,
+                }}
+              >
+                {text("nextExternalWait")}
+              </Text>
+              <Text style={{ color: c().faint }}>{" · "}</Text>
+              {headline()}
+            </NextText>
+            <View style={{ flexShrink: 0 }}>
+              <KubaiIcon
+                name="down"
+                size={icon.sm}
+                tone="muted"
+                rotateDeg={expanded() ? 0 : -90}
+              />
+            </View>
+          </NextChromeText>
         </View>
 
         <View
@@ -229,16 +231,18 @@ export function NextExternalWaitCard(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText
-                  variant="caption"
-                  tone="blue"
-                  weight={weight.medium}
-                  mono
-                  tabular
-                  lines={1}
-                >
-                  {`${shownLinkLabel()} ↗`}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="caption"
+                    tone="blue"
+                    weight={weight.medium}
+                    mono
+                    tabular
+                    lines={1}
+                  >
+                    {`${shownLinkLabel()} ↗`}
+                  </NextText>
+                </NextChromeText>
               </View>
             )}
           </If>
@@ -275,9 +279,11 @@ export function NextExternalWaitCard(props: {
                 cursor: props.cancelling ? "default" : "pointer",
               }}
             >
-              <NextText variant="caption" tone="red" weight={weight.medium}>
-                {text(props.compact ? "nextCancel" : "nextCancelWait")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="red" weight={weight.medium}>
+                  {text(props.compact ? "nextCancel" : "nextCancelWait")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
         </View>

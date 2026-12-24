@@ -68,7 +68,12 @@ export function NextReconnectingBanner(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="ink" weight={weight.medium}>
+              <NextText
+                variant="caption"
+                tone="ink"
+                weight={weight.medium}
+                selectable={false}
+              >
                 {uiText("retry")}
               </NextText>
             </View>
@@ -90,7 +95,12 @@ export function NextReconnectingBanner(props: {
             cursor: "pointer",
           }}
         >
-          <NextText variant="caption" tone="ink" weight={weight.medium}>
+          <NextText
+            variant="caption"
+            tone="ink"
+            weight={weight.medium}
+            selectable={false}
+          >
             {uiText("changeHost")}
           </NextText>
         </View>

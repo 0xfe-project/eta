@@ -50,6 +50,7 @@ import {
 } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   NextEmptyState,
   NextListSkeleton,
   NextPopover,
@@ -739,13 +740,15 @@ export function NextSkillsScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone={active() ? "ink" : "muted"}
-                    weight={weight.medium}
-                  >
-                    {pill().label()}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      tone={active() ? "ink" : "muted"}
+                      weight={weight.medium}
+                    >
+                      {pill().label()}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               );
             }}
@@ -780,15 +783,17 @@ export function NextSkillsScene(props: {
               overflow: "hidden",
             }}
           >
-            <NextText
-              variant="caption"
-              tone="faint"
-              mono
-              lines={1}
-              style={{ fontFamily: nextMonoFont }}
-            >
-              {pathCopied() ? uiText("skillCopied") : activeRootCaption()}
-            </NextText>
+            <NextChromeText>
+              <NextText
+                variant="caption"
+                tone="faint"
+                mono
+                lines={1}
+                style={{ fontFamily: nextMonoFont }}
+              >
+                {pathCopied() ? uiText("skillCopied") : activeRootCaption()}
+              </NextText>
+            </NextChromeText>
           </View>
         </If>
 
@@ -822,15 +827,17 @@ export function NextSkillsScene(props: {
                 overflow: "hidden",
               }}
             >
-              <NextText
-                variant="caption"
-                tone="muted"
-                lines={1}
-                style={{ flexShrink: 1, minWidth: 0 }}
-              >
-                {targetChipLabel()}
-              </NextText>
-              <KubaiIcon name="down" sm tone="muted" />
+              <NextChromeText>
+                <NextText
+                  variant="caption"
+                  tone="muted"
+                  lines={1}
+                  style={{ flexShrink: 1, minWidth: 0 }}
+                >
+                  {targetChipLabel()}
+                </NextText>
+                <KubaiIcon name="down" sm tone="muted" />
+              </NextChromeText>
             </View>
           }
         >
@@ -867,14 +874,16 @@ export function NextSkillsScene(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText variant="small" lines={1}>
-                          {dev().kind === "primary"
-                            ? `${dev().name} · ${uiText("skillPrimaryDevice")}`
-                            : dev().name}
-                        </NextText>
-                        <If when={active()}>
-                          <KubaiIcon name="check" sm tone="ink" />
-                        </If>
+                        <NextChromeText>
+                          <NextText variant="small" lines={1}>
+                            {dev().kind === "primary"
+                              ? `${dev().name} · ${uiText("skillPrimaryDevice")}`
+                              : dev().name}
+                          </NextText>
+                          <If when={active()}>
+                            <KubaiIcon name="check" sm tone="ink" />
+                          </If>
+                        </NextChromeText>
                       </View>
                     );
                   }}
@@ -919,12 +928,14 @@ export function NextSkillsScene(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText variant="small" lines={1}>
-                          {proj().name}
-                        </NextText>
-                        <If when={active()}>
-                          <KubaiIcon name="check" sm tone="ink" />
-                        </If>
+                        <NextChromeText>
+                          <NextText variant="small" lines={1}>
+                            {proj().name}
+                          </NextText>
+                          <If when={active()}>
+                            <KubaiIcon name="check" sm tone="ink" />
+                          </If>
+                        </NextChromeText>
                       </View>
                     );
                   }}
@@ -1064,57 +1075,60 @@ export function NextSkillsScene(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <View
-                      style={{
-                        ...row,
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: space[8],
-                      }}
-                    >
+                    <NextChromeText>
                       <View
                         style={{
                           ...row,
                           alignItems: "center",
-                          gap: space[4],
-                          minWidth: 0,
-                          flex: 1,
+                          justifyContent: "space-between",
+                          gap: space[8],
                         }}
                       >
-                        <NextText
-                          variant="small"
-                          weight={weight.strong}
-                          lines={1}
+                        <View
+                          style={{
+                            ...row,
+                            alignItems: "center",
+                            gap: space[4],
+                            minWidth: 0,
+                            flex: 1,
+                          }}
                         >
-                          {item().name}
+                          <NextText
+                            variant="small"
+                            weight={weight.strong}
+                            lines={1}
+                          >
+                            {item().name}
+                          </NextText>
+                          <If when={hasDiag()}>
+                            <View
+                              style={{
+                                width: dotSize,
+                                height: dotSize,
+                                borderRadius: radius.sm,
+                                backgroundColor: c().warning,
+                                flexShrink: 0,
+                              }}
+                            />
+                          </If>
+                        </View>
+                        <NextText variant="caption" tone="faint" lines={1}>
+                          {item().shadowedBy
+                            ? uiText("skillReplacedBy", {
+                                scope: item().shadowedBy!,
+                              })
+                            : originText()}
                         </NextText>
-                        <If when={hasDiag()}>
-                          <View
-                            style={{
-                              width: dotSize,
-                              height: dotSize,
-                              borderRadius: radius.sm,
-                              backgroundColor: c().warning,
-                              flexShrink: 0,
-                            }}
-                          />
-                        </If>
                       </View>
-                      <NextText variant="caption" tone="faint" lines={1}>
-                        {item().shadowedBy
-                          ? uiText("skillReplacedBy", {
-                              scope: item().shadowedBy!,
-                            })
-                          : originText()}
+                      <NextText
+                        variant="caption"
+                        tone={item().description ? "muted" : "faint"}
+                        lines={2}
+                      >
+                        {item().description ||
+                          uiText("skillMissingDescription")}
                       </NextText>
-                    </View>
-                    <NextText
-                      variant="caption"
-                      tone={item().description ? "muted" : "faint"}
-                      lines={2}
-                    >
-                      {item().description || uiText("skillMissingDescription")}
-                    </NextText>
+                    </NextChromeText>
                   </View>
                 );
               }}

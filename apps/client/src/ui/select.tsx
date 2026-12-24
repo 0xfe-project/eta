@@ -32,7 +32,7 @@ import { uiText, useText } from "../i18n";
 import { useHost } from "../services/host";
 import { listAvailableEtaModels } from "../shared/captain-model";
 import { Button } from "./button";
-import { Icon, Label } from "./text";
+import { ChromeText, Icon, Label } from "./text";
 
 /** The menu of a select on a desktop, unless its caller says. */
 const menuWidth = 220;
@@ -159,18 +159,21 @@ export function LayoutSelect(
           }
           trigger={
             // NSH's Select names its trigger; the trigger here says the same.
-            <View
-              accessibilityLabel={props.accessibilityLabel}
-              accessibilityValue={{
-                text: items().find((item) => item.value === props.value)?.title,
-              }}
-              focusVisibleStyle={focusRing(c())}
-              onKeyDown={(event) => {
-                typeahead.onKeyDown(event);
-              }}
-            >
-              {props.trigger}
-            </View>
+            <ChromeText>
+              <View
+                accessibilityLabel={props.accessibilityLabel}
+                accessibilityValue={{
+                  text: items().find((item) => item.value === props.value)
+                    ?.title,
+                }}
+                focusVisibleStyle={focusRing(c())}
+                onKeyDown={(event) => {
+                  typeahead.onKeyDown(event);
+                }}
+              >
+                {props.trigger}
+              </View>
+            </ChromeText>
           }
         >
           <Each of={items()} key={(item) => item.value}>
@@ -200,36 +203,38 @@ export function LayoutSelect(
                   }}
                   onSelect={() => choose(item().value)}
                 >
-                  <If
-                    when={props.renderItem}
-                    else={
-                      <>
-                        <Label
-                          variant="small"
-                          tone={item().disabled ? "muted" : undefined}
-                          lines={1}
-                          style={{ flex: 1, minWidth: 0 }}
-                        >
-                          {item().title}
-                        </Label>
-                        <View style={{ width: space[12], flexShrink: 0 }}>
-                          <If when={chosen()}>
-                            <Icon name="check" size={icon.sm} />
-                          </If>
-                        </View>
-                      </>
-                    }
-                  >
-                    {(render) =>
-                      render()({
-                        value: item().value,
-                        title: item().title,
-                        disabled: !!item().disabled,
-                        index: items().indexOf(item()),
-                        group: item().group,
-                      })
-                    }
-                  </If>
+                  <ChromeText>
+                    <If
+                      when={props.renderItem}
+                      else={
+                        <>
+                          <Label
+                            variant="small"
+                            tone={item().disabled ? "muted" : undefined}
+                            lines={1}
+                            style={{ flex: 1, minWidth: 0 }}
+                          >
+                            {item().title}
+                          </Label>
+                          <View style={{ width: space[12], flexShrink: 0 }}>
+                            <If when={chosen()}>
+                              <Icon name="check" size={icon.sm} />
+                            </If>
+                          </View>
+                        </>
+                      }
+                    >
+                      {(render) =>
+                        render()({
+                          value: item().value,
+                          title: item().title,
+                          disabled: !!item().disabled,
+                          index: items().indexOf(item()),
+                          group: item().group,
+                        })
+                      }
+                    </If>
+                  </ChromeText>
                 </MenuRow>
               );
             }}
@@ -411,70 +416,78 @@ export function ModelSelect(props: {
         </View>
       }
       renderItem={(item) => (
-        <View
-          testID={`model-item-${item.index}`}
-          hoverStyle={
-            canHover && !item.disabled
-              ? { backgroundColor: c().selected }
-              : undefined
-          }
-          style={{
-            ...row,
-            flex: 1,
-            height: phone()
-              ? sheetRowHeight
-              : touchScreen
-                ? touchRow
-                : control.md,
-            gap: phone() ? space[12] : space[8],
-            paddingHorizontal: phone() ? space[16] : space[12],
-            ...(phone() ? { borderTopWidth: 1, borderColor: c().border } : {}),
-            backgroundColor:
-              item.value === props.value ? c().selected : "transparent",
-          }}
-        >
-          <Label
-            variant="small"
-            lines={1}
-            tone={item.disabled ? "faint" : "ink"}
-            style={{ flex: 1 }}
+        <ChromeText>
+          <View
+            testID={`model-item-${item.index}`}
+            hoverStyle={
+              canHover && !item.disabled
+                ? { backgroundColor: c().selected }
+                : undefined
+            }
+            style={{
+              ...row,
+              flex: 1,
+              height: phone()
+                ? sheetRowHeight
+                : touchScreen
+                  ? touchRow
+                  : control.md,
+              gap: phone() ? space[12] : space[8],
+              paddingHorizontal: phone() ? space[16] : space[12],
+              ...(phone()
+                ? { borderTopWidth: 1, borderColor: c().border }
+                : {}),
+              backgroundColor:
+                item.value === props.value ? c().selected : "transparent",
+            }}
           >
-            {item.title}
-          </Label>
-          <View style={{ width: space[12], height: space[12], flexShrink: 0 }}>
-            <If when={item.value === props.value}>
-              <Icon name="check" size={icon.sm} />
-            </If>
+            <Label
+              variant="small"
+              lines={1}
+              tone={item.disabled ? "faint" : "ink"}
+              style={{ flex: 1 }}
+            >
+              {item.title}
+            </Label>
+            <View
+              style={{ width: space[12], height: space[12], flexShrink: 0 }}
+            >
+              <If when={item.value === props.value}>
+                <Icon name="check" size={icon.sm} />
+              </If>
+            </View>
           </View>
-        </View>
+        </ChromeText>
       )}
       trigger={
-        <View
-          ref={(view) => {
-            trigger = view;
-          }}
-          onLayout={rememberTrigger}
-          hoverStyle={
-            canHover ? selectTriggerStyles(c()).hoverStyle : undefined
-          }
-          focusVisibleStyle={focusRing(c())}
-          style={{
-            ...row,
-            gap: space[8],
-            paddingHorizontal: space[8],
-            borderWidth: 1,
-            ...selectTriggerStyles(c()).style,
-            cursor: "pointer",
-            ...props.triggerStyle,
-          }}
-        >
-          <Label variant="small" lines={1} style={{ flex: 1 }}>
-            {items().find((item) => item.value === props.value)?.title ??
-              props.placeholder ??
-              uiText("selectModel")}
-          </Label>
-          <Icon name="down" size={icon.sm} tone="muted" />
-        </View>
+        <ChromeText>
+          <View
+            ref={(view) => {
+              trigger = view;
+            }}
+            onLayout={rememberTrigger}
+            hoverStyle={
+              canHover ? selectTriggerStyles(c()).hoverStyle : undefined
+            }
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              gap: space[8],
+              paddingHorizontal: space[8],
+              borderWidth: 1,
+              ...selectTriggerStyles(c()).style,
+              cursor: "pointer",
+              ...props.triggerStyle,
+            }}
+          >
+            <Label variant="small" lines={1} style={{ flex: 1 }}>
+              {items().find((item) => item.value === props.value)?.title ??
+                props.placeholder ??
+                uiText("selectModel")}
+            </Label>
+            <Icon name="down" size={icon.sm} tone="muted" />
+          </View>
+        </ChromeText>
       }
       onChange={({ value }) => props.onChange(value ?? "")}
     />

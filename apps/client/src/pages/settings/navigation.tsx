@@ -5,6 +5,7 @@ import type { SettingsSection, useSettingsOverview } from "./overview";
 import { signal, View } from "nsh";
 import {
   Caption,
+  ChromeText,
   colors,
   grow,
   Icon,
@@ -160,10 +161,12 @@ export function SettingsNavigation(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <Label lines={1}>{match().row.title[lang()]}</Label>
-                    <Label variant="small" tone="muted" lines={2}>
-                      {`${text(sectionOf(match().row.sectionId)[2])} · ${match().row.description[lang()]}`}
-                    </Label>
+                    <ChromeText>
+                      <Label lines={1}>{match().row.title[lang()]}</Label>
+                      <Label variant="small" tone="muted" lines={2}>
+                        {`${text(sectionOf(match().row.sectionId)[2])} · ${match().row.description[lang()]}`}
+                      </Label>
+                    </ChromeText>
                   </View>
                 )}
               </Each>
@@ -229,59 +232,61 @@ export function SettingsNavigation(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <Icon
-                          name={item()[1]}
-                          tone={!props.phone && current() ? "ink" : "muted"}
-                        />
-                        <Label
-                          lines={1}
-                          tone={props.phone || current() ? "ink" : "mutedInk"}
-                          style={{ flexShrink: props.phone ? 0 : 1 }}
-                        >
-                          {text(item()[2])}
-                        </Label>
-                        <If when={!props.phone}>
-                          <View style={{ flex: 1, minWidth: space[8] }} />
-                          <If when={badge()}>
-                            {(value) => (
+                        <ChromeText>
+                          <Icon
+                            name={item()[1]}
+                            tone={!props.phone && current() ? "ink" : "muted"}
+                          />
+                          <Label
+                            lines={1}
+                            tone={props.phone || current() ? "ink" : "mutedInk"}
+                            style={{ flexShrink: props.phone ? 0 : 1 }}
+                          >
+                            {text(item()[2])}
+                          </Label>
+                          <If when={!props.phone}>
+                            <View style={{ flex: 1, minWidth: space[8] }} />
+                            <If when={badge()}>
+                              {(value) => (
+                                <Label
+                                  variant="small"
+                                  tone={summaryTone(item()[0])}
+                                  mono
+                                  tabular
+                                  lines={1}
+                                >
+                                  {value()}
+                                </Label>
+                              )}
+                            </If>
+                          </If>
+                          <If when={props.phone}>
+                            <View style={{ flex: 1, minWidth: space[8] }} />
+                            <View
+                              style={{
+                                ...row,
+                                gap: space[4],
+                                flexShrink: 1,
+                                minWidth: 0,
+                              }}
+                            >
+                              <If when={props.summary(item()[0]).tone}>
+                                <StatusDot
+                                  color={c()[props.summary(item()[0]).tone!]}
+                                />
+                              </If>
                               <Label
                                 variant="small"
                                 tone={summaryTone(item()[0])}
-                                mono
-                                tabular
                                 lines={1}
+                                style={{ flexShrink: 1, minWidth: 0 }}
                               >
-                                {value()}
+                                {props.summary(item()[0]).text}
                               </Label>
-                            )}
+                            </View>
+                            <Icon name="right" tone="muted" size={icon.md} />
                           </If>
-                        </If>
-                        <If when={props.phone}>
-                          <View style={{ flex: 1, minWidth: space[8] }} />
-                          <View
-                            style={{
-                              ...row,
-                              gap: space[4],
-                              flexShrink: 1,
-                              minWidth: 0,
-                            }}
-                          >
-                            <If when={props.summary(item()[0]).tone}>
-                              <StatusDot
-                                color={c()[props.summary(item()[0]).tone!]}
-                              />
-                            </If>
-                            <Label
-                              variant="small"
-                              tone={summaryTone(item()[0])}
-                              lines={1}
-                              style={{ flexShrink: 1, minWidth: 0 }}
-                            >
-                              {props.summary(item()[0]).text}
-                            </Label>
-                          </View>
-                          <Icon name="right" tone="muted" size={icon.md} />
-                        </If>
+                        </ChromeText>
                       </View>
                     );
                   }}

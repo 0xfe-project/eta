@@ -39,6 +39,7 @@ import {
 } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   NextSelect,
   NextSpinner,
   NextStatusBanner,
@@ -597,60 +598,62 @@ export function SetButton(props: {
         ...props.style,
       }}
     >
-      <If when={props.icon !== undefined}>
-        <If
-          when={props.busy}
-          else={
-            <KubaiIcon
-              name={props.icon!}
-              sm
-              tone={
-                tone() === "primary"
-                  ? "buttonInk"
-                  : tone() === "danger"
-                    ? "red"
-                    : undefined
-              }
+      <NextChromeText>
+        <If when={props.icon !== undefined}>
+          <If
+            when={props.busy}
+            else={
+              <KubaiIcon
+                name={props.icon!}
+                sm
+                tone={
+                  tone() === "primary"
+                    ? "buttonInk"
+                    : tone() === "danger"
+                      ? "red"
+                      : undefined
+                }
+              />
+            }
+          >
+            <NextSpinner
+              size={icon.sm}
+              tone={textTone()}
+              testID={props.testID ? `${props.testID}-spinner` : undefined}
             />
+          </If>
+        </If>
+        <NextText
+          variant="small"
+          tone={textTone()}
+          weight={tone() === "primary" ? weight.strong : weight.medium}
+          lines={1}
+          style={
+            props.busy && props.icon === undefined ? { opacity: 0 } : undefined
           }
         >
-          <NextSpinner
-            size={icon.sm}
-            tone={textTone()}
-            testID={props.testID ? `${props.testID}-spinner` : undefined}
-          />
+          {props.label}
+        </NextText>
+        <If when={props.busy && props.icon === undefined}>
+          <View
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              right: 0,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <NextSpinner
+              size={icon.sm}
+              tone={textTone()}
+              testID={props.testID ? `${props.testID}-spinner` : undefined}
+            />
+          </View>
         </If>
-      </If>
-      <NextText
-        variant="small"
-        tone={textTone()}
-        weight={tone() === "primary" ? weight.strong : weight.medium}
-        lines={1}
-        style={
-          props.busy && props.icon === undefined ? { opacity: 0 } : undefined
-        }
-      >
-        {props.label}
-      </NextText>
-      <If when={props.busy && props.icon === undefined}>
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            left: 0,
-            right: 0,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <NextSpinner
-            size={icon.sm}
-            tone={textTone()}
-            testID={props.testID ? `${props.testID}-spinner` : undefined}
-          />
-        </View>
-      </If>
+      </NextChromeText>
     </View>
   );
 }

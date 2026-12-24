@@ -7,7 +7,14 @@ import type {
 import type { TextStyle } from "nsh";
 import type { Layout } from "../../components";
 import { signal, View } from "nsh";
-import { Caption, colors, Icon, Label, row } from "../../components";
+import {
+  Caption,
+  ChromeText,
+  colors,
+  Icon,
+  Label,
+  row,
+} from "../../components";
 import { dotSize } from "../../components/status-dot";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, icon, space, weight } from "../../components/tokens";
@@ -180,17 +187,19 @@ function WideUsage(props: {
           onPress={() => props.onOpen(!props.open)}
           style={{ ...row, gap: space[8], cursor: "pointer" }}
         >
-          <Icon
-            name={props.open ? "down" : "right"}
-            size={icon.sm}
-            tone="muted"
-          />
-          <Label
-            variant={props.tablet ? "body" : "subtitle"}
-            weight={weight.strong}
-          >
-            {uiText("usageTitle")}
-          </Label>
+          <ChromeText>
+            <Icon
+              name={props.open ? "down" : "right"}
+              size={icon.sm}
+              tone="muted"
+            />
+            <Label
+              variant={props.tablet ? "body" : "subtitle"}
+              weight={weight.strong}
+            >
+              {uiText("usageTitle")}
+            </Label>
+          </ChromeText>
         </View>
         <If
           when={props.parent}
@@ -445,23 +454,26 @@ function RunsTable(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <Icon name="right" size={icon.sm} tone="muted" />
-                  <Label variant="small" tone="muted" lines={1}>
-                    {[
-                      `#${numberOf(line().run.taskId) ?? ""}`,
-                      runsText(runs().length),
-                      sum()
-                        ? uiText("usageTok", { count: tokens(sum()!.total) })
-                        : uiText("usageNoData"),
-                      ...(runs().some((run) => !run.tokens) && sum()
-                        ? [
-                            uiText("usageWithoutData", {
-                              count: runs().filter((run) => !run.tokens).length,
-                            }),
-                          ]
-                        : []),
-                    ].join(" · ")}
-                  </Label>
+                  <ChromeText>
+                    <Icon name="right" size={icon.sm} tone="muted" />
+                    <Label variant="small" tone="muted" lines={1}>
+                      {[
+                        `#${numberOf(line().run.taskId) ?? ""}`,
+                        runsText(runs().length),
+                        sum()
+                          ? uiText("usageTok", { count: tokens(sum()!.total) })
+                          : uiText("usageNoData"),
+                        ...(runs().some((run) => !run.tokens) && sum()
+                          ? [
+                              uiText("usageWithoutData", {
+                                count: runs().filter((run) => !run.tokens)
+                                  .length,
+                              }),
+                            ]
+                          : []),
+                      ].join(" · ")}
+                    </Label>
+                  </ChromeText>
                 </View>
               );
             }}
@@ -783,9 +795,11 @@ function PhoneUsage(props: {
                 onPress={() => exact.set(!exact())}
                 style={{ cursor: "pointer" }}
               >
-                <Label variant="subtitle" weight={weight.strong}>
-                  {uiText("usageTok", { count: tokens(sum().total) })}
-                </Label>
+                <ChromeText>
+                  <Label variant="subtitle" weight={weight.strong}>
+                    {uiText("usageTok", { count: tokens(sum().total) })}
+                  </Label>
+                </ChromeText>
               </View>
               <View style={{ flex: 1 }} />
               <If
@@ -875,18 +889,20 @@ function PhoneUsage(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <Label variant="small" tone="muted" style={{ flex: 1 }}>
-                      {uiText("usageMoreModels", { count: rest().length })}
-                    </Label>
-                    <Label variant="small">
-                      {tokens(
-                        rest().reduce(
-                          (acc, model) => acc + (model.tokens?.total ?? 0),
-                          0,
-                        ),
-                      )}
-                    </Label>
-                    <Icon name="right" size={icon.sm} tone="muted" />
+                    <ChromeText>
+                      <Label variant="small" tone="muted" style={{ flex: 1 }}>
+                        {uiText("usageMoreModels", { count: rest().length })}
+                      </Label>
+                      <Label variant="small">
+                        {tokens(
+                          rest().reduce(
+                            (acc, model) => acc + (model.tokens?.total ?? 0),
+                            0,
+                          ),
+                        )}
+                      </Label>
+                      <Icon name="right" size={icon.sm} tone="muted" />
+                    </ChromeText>
                   </View>
                 </If>
               </View>

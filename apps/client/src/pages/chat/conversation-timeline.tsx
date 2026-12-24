@@ -20,6 +20,7 @@ import {
 import { onWindows } from "../../app/platform";
 import {
   Button,
+  ChromeText,
   colors,
   focusRing,
   grow,
@@ -473,12 +474,14 @@ export function ConversationTimeline(props: {
                     cursor: props.paging ? "default" : "pointer",
                   }}
                 >
-                  <If when={pagingShown()}>
-                    <Spinner size={icon.sm} tone="muted" />
-                  </If>
-                  <Label variant="small" tone="muted">
-                    {uiText("loadEarlierMessages")}
-                  </Label>
+                  <ChromeText>
+                    <If when={pagingShown()}>
+                      <Spinner size={icon.sm} tone="muted" />
+                    </If>
+                    <Label variant="small" tone="muted">
+                      {uiText("loadEarlierMessages")}
+                    </Label>
+                  </ChromeText>
                 </View>
               </View>
             </If>
@@ -502,12 +505,14 @@ export function ConversationTimeline(props: {
                     cursor: props.paging ? "default" : "pointer",
                   }}
                 >
-                  <If when={pagingShown()}>
-                    <Spinner size={icon.sm} tone="muted" />
-                  </If>
-                  <Label variant="small" tone="muted">
-                    {uiText("loadLaterMessages")}
-                  </Label>
+                  <ChromeText>
+                    <If when={pagingShown()}>
+                      <Spinner size={icon.sm} tone="muted" />
+                    </If>
+                    <Label variant="small" tone="muted">
+                      {uiText("loadLaterMessages")}
+                    </Label>
+                  </ChromeText>
                 </View>
               </View>
             </If>

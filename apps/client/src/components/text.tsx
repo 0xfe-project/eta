@@ -34,7 +34,7 @@ import {
 } from "./theme";
 import { icon, weight } from "./tokens";
 
-export { Caption, Icon, Label, RowChevron } from "../ui/text";
+export { Caption, ChromeText, Icon, Label, RowChevron } from "../ui/text";
 
 /** Code block action handlers for Legacy UI `TextView`s: built-in Copy plus Share when available. */
 export function useLegacyCodeBlockActions(options?: {

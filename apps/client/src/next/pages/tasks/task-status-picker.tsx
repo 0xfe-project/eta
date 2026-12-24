@@ -10,7 +10,13 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextPopover, NextText, TaskGlyph } from "../../ui";
+import {
+  KubaiIcon,
+  NextChromeText,
+  NextPopover,
+  NextText,
+  TaskGlyph,
+} from "../../ui";
 
 const minPopoverWidth = 176;
 
@@ -111,13 +117,15 @@ export function NextTaskStatusPicker(props: NextTaskStatusPickerProps) {
             focusVisibleStyle={focusRing(c())}
             style={triggerStyle()}
           >
-            <If when={variant() !== "inline"}>
-              <TaskGlyph status={props.status} />
-            </If>
-            <NextText variant="caption" weight={weight.medium}>
-              {taskStatusLabel(props.status)}
-            </NextText>
-            <KubaiIcon name="down" sm tone="faint" />
+            <NextChromeText>
+              <If when={variant() !== "inline"}>
+                <TaskGlyph status={props.status} />
+              </If>
+              <NextText variant="caption" weight={weight.medium}>
+                {taskStatusLabel(props.status)}
+              </NextText>
+              <KubaiIcon name="down" sm tone="faint" />
+            </NextChromeText>
           </View>
         }
       >
@@ -158,27 +166,29 @@ export function NextTaskStatusPicker(props: NextTaskStatusPickerProps) {
                       cursor: "pointer",
                     }}
                   >
-                    <View
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        gap: space[8],
-                      }}
-                    >
-                      <View style={{ ...row, gap: space[8] }}>
-                        <TaskGlyph status={st()} />
-                        <NextText
-                          variant="small"
-                          tone={active() ? "ink" : "mutedInk"}
-                          weight={active() ? weight.strong : weight.regular}
-                        >
-                          {taskStatusLabel(st())}
-                        </NextText>
+                    <NextChromeText>
+                      <View
+                        style={{
+                          ...row,
+                          justifyContent: "space-between",
+                          gap: space[8],
+                        }}
+                      >
+                        <View style={{ ...row, gap: space[8] }}>
+                          <TaskGlyph status={st()} />
+                          <NextText
+                            variant="small"
+                            tone={active() ? "ink" : "mutedInk"}
+                            weight={active() ? weight.strong : weight.regular}
+                          >
+                            {taskStatusLabel(st())}
+                          </NextText>
+                        </View>
+                        <If when={active()}>
+                          <KubaiIcon name="check" sm />
+                        </If>
                       </View>
-                      <If when={active()}>
-                        <KubaiIcon name="check" sm />
-                      </If>
-                    </View>
+                    </NextChromeText>
                   </View>
                 </>
               );

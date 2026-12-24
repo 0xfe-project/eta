@@ -5,7 +5,7 @@ import { pickerTarget } from "../components/element-picker";
 import { colors, row } from "../components/theme";
 import { icon, space, weight } from "../components/tokens";
 import { createPressable } from "./pressable";
-import { Icon, Label } from "./text";
+import { ChromeText, Icon, Label } from "./text";
 
 /**
  * Interactive or removable square tag/chip built on `createPressable` (keyboard focus ring,
@@ -101,36 +101,38 @@ export function Chip(props: {
           </View>
         }
       >
-        <View
-          role="button"
-          accessibilityLabel={props.accessibilityLabel ?? props.label}
-          accessibilityState={press.accessibilityState()}
-          onMouseEnter={press.onMouseEnter}
-          onMouseLeave={press.onMouseLeave}
-          onPress={press.press}
-          activeStyle={press.activeStyle()}
-          focusVisibleStyle={press.focusVisibleStyle()}
-          style={{
-            ...row,
-            gap: space[4],
-            flexShrink: 1,
-            minWidth: 0,
-            cursor: "pointer",
-          }}
-        >
-          <If when={props.icon !== undefined}>
-            <Icon name={props.icon!} size={icon.sm} tone={textTone()} />
-          </If>
-          <Label
-            variant="small"
-            weight={weight.regular}
-            tone={textTone()}
-            lines={1}
-            style={{ flexShrink: 1, minWidth: 0 }}
+        <ChromeText>
+          <View
+            role="button"
+            accessibilityLabel={props.accessibilityLabel ?? props.label}
+            accessibilityState={press.accessibilityState()}
+            onMouseEnter={press.onMouseEnter}
+            onMouseLeave={press.onMouseLeave}
+            onPress={press.press}
+            activeStyle={press.activeStyle()}
+            focusVisibleStyle={press.focusVisibleStyle()}
+            style={{
+              ...row,
+              gap: space[4],
+              flexShrink: 1,
+              minWidth: 0,
+              cursor: "pointer",
+            }}
           >
-            {props.label}
-          </Label>
-        </View>
+            <If when={props.icon !== undefined}>
+              <Icon name={props.icon!} size={icon.sm} tone={textTone()} />
+            </If>
+            <Label
+              variant="small"
+              weight={weight.regular}
+              tone={textTone()}
+              lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            >
+              {props.label}
+            </Label>
+          </View>
+        </ChromeText>
       </If>
       <If when={props.onRemove}>
         <View

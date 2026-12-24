@@ -17,6 +17,7 @@ import {
   ActionItem,
   ActionMenu,
   Button,
+  ChromeText,
   colors,
   DetailSkeleton,
   focusRing,
@@ -420,10 +421,12 @@ export function Routines(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <Icon name="folder" size={icon.sm} tone="muted" />
-                  <Label variant="small" tone="muted" lines={1}>
-                    Captain
-                  </Label>
+                  <ChromeText>
+                    <Icon name="folder" size={icon.sm} tone="muted" />
+                    <Label variant="small" tone="muted" lines={1}>
+                      Captain
+                    </Label>
+                  </ChromeText>
                 </View>
                 <View style={{ flexShrink: 0 }}>
                   <Button
@@ -486,12 +489,14 @@ export function Routines(props: {
               cursor: "pointer",
             }}
           >
-            <MonoKubaiIcon name="back" size={icon.sm} tone="mutedInk" />
-            <If when={!(compactDocHeader() && inDetail())}>
-              <Label variant="small" tone="mutedInk">
-                {uiText("routines2")}
-              </Label>
-            </If>
+            <ChromeText>
+              <MonoKubaiIcon name="back" size={icon.sm} tone="mutedInk" />
+              <If when={!(compactDocHeader() && inDetail())}>
+                <Label variant="small" tone="mutedInk">
+                  {uiText("routines2")}
+                </Label>
+              </If>
+            </ChromeText>
           </View>
           <If when={!compactDocHeader()}>
             <Label variant="small" tone="faint">
@@ -564,10 +569,12 @@ export function Routines(props: {
                       cursor: canRun() ? "pointer" : "default",
                     }}
                   >
-                    <MonoKubaiIcon name="play" size={icon.sm} tone="ink" />
-                    <Label variant="caption" tone="ink">
-                      {uiText("autoRunNow")}
-                    </Label>
+                    <ChromeText>
+                      <MonoKubaiIcon name="play" size={icon.sm} tone="ink" />
+                      <Label variant="caption" tone="ink">
+                        {uiText("autoRunNow")}
+                      </Label>
+                    </ChromeText>
                   </View>
                 }
               >
@@ -591,10 +598,12 @@ export function Routines(props: {
                     cursor: cancelRun.pending() ? "default" : "pointer",
                   }}
                 >
-                  <MonoKubaiIcon name="stop" size={icon.sm} tone="ink" />
-                  <Label variant="caption" tone="ink">
-                    {uiText("autoStopRun")}
-                  </Label>
+                  <ChromeText>
+                    <MonoKubaiIcon name="stop" size={icon.sm} tone="ink" />
+                    <Label variant="caption" tone="ink">
+                      {uiText("autoStopRun")}
+                    </Label>
+                  </ChromeText>
                 </View>
               </If>
 
@@ -635,13 +644,15 @@ export function Routines(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <Label
-                        variant="small"
-                        tone={active() ? "buttonInk" : "muted"}
-                        weight={active() ? weight.strong : weight.regular}
-                      >
-                        {tab.label}
-                      </Label>
+                      <ChromeText>
+                        <Label
+                          variant="small"
+                          tone={active() ? "buttonInk" : "muted"}
+                          weight={active() ? weight.strong : weight.regular}
+                        >
+                          {tab.label}
+                        </Label>
+                      </ChromeText>
                     </View>
                   );
                 })}
@@ -835,52 +846,54 @@ export function Routines(props: {
                                   cursor: "pointer",
                                 }}
                               >
-                                <RoutineStatusDot
-                                  tone={runDotToneOf(entry().run)}
-                                />
-                                <If when={!phone()}>
+                                <ChromeText>
+                                  <RoutineStatusDot
+                                    tone={runDotToneOf(entry().run)}
+                                  />
+                                  <If when={!phone()}>
+                                    <Label
+                                      variant="small"
+                                      weight={weight.strong}
+                                      lines={1}
+                                      style={{
+                                        width: feedRoutineNameWidth,
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {entry().routine.name}
+                                    </Label>
+                                  </If>
                                   <Label
                                     variant="small"
-                                    weight={weight.strong}
+                                    tone={
+                                      entry().run.status === "failed"
+                                        ? "red"
+                                        : entry().run.status === "running"
+                                          ? "blue"
+                                          : "muted"
+                                    }
                                     lines={1}
-                                    style={{
-                                      width: feedRoutineNameWidth,
-                                      flexShrink: 0,
-                                    }}
+                                    style={{ flex: 1, minWidth: 0 }}
                                   >
-                                    {entry().routine.name}
+                                    {phone()
+                                      ? `${entry().routine.name} · ${runHeadline(entry().run)}`
+                                      : runHeadline(entry().run)}
                                   </Label>
-                                </If>
-                                <Label
-                                  variant="small"
-                                  tone={
-                                    entry().run.status === "failed"
-                                      ? "red"
-                                      : entry().run.status === "running"
-                                        ? "blue"
-                                        : "muted"
-                                  }
-                                  lines={1}
-                                  style={{ flex: 1, minWidth: 0 }}
-                                >
-                                  {phone()
-                                    ? `${entry().routine.name} · ${runHeadline(entry().run)}`
-                                    : runHeadline(entry().run)}
-                                </Label>
-                                <Label
-                                  variant="caption"
-                                  tone="muted"
-                                  mono
-                                  tabular
-                                  lines={1}
-                                >
-                                  {[
-                                    dur(),
-                                    formatRunStamp(entry().run.startedAt),
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </Label>
+                                  <Label
+                                    variant="caption"
+                                    tone="muted"
+                                    mono
+                                    tabular
+                                    lines={1}
+                                  >
+                                    {[
+                                      dur(),
+                                      formatRunStamp(entry().run.startedAt),
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                  </Label>
+                                </ChromeText>
                               </View>
                             );
                           }}

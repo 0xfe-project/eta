@@ -6,7 +6,15 @@ import type {
   TaskRefView,
 } from "@eta/client-contracts";
 import { View } from "nsh";
-import { Button, Caption, colors, Icon, Label, row } from "../../components";
+import {
+  Button,
+  Caption,
+  ChromeText,
+  colors,
+  Icon,
+  Label,
+  row,
+} from "../../components";
 import { canHover } from "../../components/menu";
 import {
   border,
@@ -68,20 +76,22 @@ export function TaskLink(link: {
         cursor: "pointer",
       }}
     >
-      <View style={{ width: space[20], alignItems: "center" }}>
-        <TaskGlyph status={link.item.status} size={icon.md} />
-      </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Label variant="small" lines={1}>
-          {`#${link.item.number} ${link.item.title}`}
-        </Label>
-        <If when={link.suffix}>
-          <Label variant="caption" lines={1} tone={link.tone ?? "muted"}>
-            {link.suffix}
+      <ChromeText>
+        <View style={{ width: space[20], alignItems: "center" }}>
+          <TaskGlyph status={link.item.status} size={icon.md} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <Label variant="small" lines={1}>
+            {`#${link.item.number} ${link.item.title}`}
           </Label>
-        </If>
-      </View>
-      <Icon name="right" size={icon.md} tone="muted" />
+          <If when={link.suffix}>
+            <Label variant="caption" lines={1} tone={link.tone ?? "muted"}>
+              {link.suffix}
+            </Label>
+          </If>
+        </View>
+        <Icon name="right" size={icon.md} tone="muted" />
+      </ChromeText>
     </View>
   );
 }
@@ -230,9 +240,11 @@ export function Prerequisites(props: {
                     onPress={() => openLink(edge())}
                     style={{ cursor: "pointer", alignSelf: "flex-start" }}
                   >
-                    <Label variant="small" tone="blue">
-                      {linkLabel(edge())}
-                    </Label>
+                    <ChromeText>
+                      <Label variant="small" tone="blue">
+                        {linkLabel(edge())}
+                      </Label>
+                    </ChromeText>
                   </View>
                 )}
               </Each>
@@ -328,13 +340,15 @@ function StuckAction(props: {
         flexShrink: 0,
       }}
     >
-      <Label
-        variant="caption"
-        weight={props.tablet && props.bare ? weight.regular : weight.strong}
-        tone={props.tablet && props.bare ? "mutedInk" : "ink"}
-      >
-        {props.label}
-      </Label>
+      <ChromeText>
+        <Label
+          variant="caption"
+          weight={props.tablet && props.bare ? weight.regular : weight.strong}
+          tone={props.tablet && props.bare ? "mutedInk" : "ink"}
+        >
+          {props.label}
+        </Label>
+      </ChromeText>
     </View>
   );
 }
@@ -368,12 +382,14 @@ function StripCard(props: {
             cursor: "pointer",
           }}
         >
-          <Label variant="caption" weight={weight.strong} style={{ flex: 1 }}>
-            {props.task.title}
-          </Label>
-          <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
-            {props.state}
-          </Label>
+          <ChromeText>
+            <Label variant="caption" weight={weight.strong} style={{ flex: 1 }}>
+              {props.task.title}
+            </Label>
+            <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
+              {props.state}
+            </Label>
+          </ChromeText>
         </View>
       }
     >
@@ -394,17 +410,19 @@ function StripCard(props: {
           cursor: "pointer",
         }}
       >
-        <View
-          style={{ ...row, alignItems: "flex-start", gap: space[4], flex: 1 }}
-        >
-          <TaskGlyph status={props.task.status} size={icon.sm} />
-          <Label variant="caption" weight={weight.strong} style={{ flex: 1 }}>
-            {props.task.title}
+        <ChromeText>
+          <View
+            style={{ ...row, alignItems: "flex-start", gap: space[4], flex: 1 }}
+          >
+            <TaskGlyph status={props.task.status} size={icon.sm} />
+            <Label variant="caption" weight={weight.strong} style={{ flex: 1 }}>
+              {props.task.title}
+            </Label>
+          </View>
+          <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
+            {props.state}
           </Label>
-        </View>
-        <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
-          {props.state}
-        </Label>
+        </ChromeText>
       </View>
     </If>
   );
@@ -749,34 +767,36 @@ export function Subtasks(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <TaskGlyph status={child().status} size={icon.sm} />
-                  <Label
-                    variant="caption"
-                    tone="muted"
-                    style={{ width: space[24] }}
-                  >
-                    {`#${child().number}`}
-                  </Label>
-                  <Label variant="small" lines={1} style={{ flex: 1 }}>
-                    {child().title}
-                  </Label>
-                  <Label
-                    variant="caption"
-                    lines={1}
-                    tone={
-                      child().status === "in_review"
-                        ? "warning"
-                        : child().status === "in_progress"
-                          ? "blue"
-                          : props.tablet ||
-                              (board(child().taskId) &&
-                                isWaiting(board(child().taskId)!))
-                            ? "mutedInk"
-                            : "muted"
-                    }
-                  >
-                    {hint(child())}
-                  </Label>
+                  <ChromeText>
+                    <TaskGlyph status={child().status} size={icon.sm} />
+                    <Label
+                      variant="caption"
+                      tone="muted"
+                      style={{ width: space[24] }}
+                    >
+                      {`#${child().number}`}
+                    </Label>
+                    <Label variant="small" lines={1} style={{ flex: 1 }}>
+                      {child().title}
+                    </Label>
+                    <Label
+                      variant="caption"
+                      lines={1}
+                      tone={
+                        child().status === "in_review"
+                          ? "warning"
+                          : child().status === "in_progress"
+                            ? "blue"
+                            : props.tablet ||
+                                (board(child().taskId) &&
+                                  isWaiting(board(child().taskId)!))
+                              ? "mutedInk"
+                              : "muted"
+                      }
+                    >
+                      {hint(child())}
+                    </Label>
+                  </ChromeText>
                 </View>
               )}
             </Each>

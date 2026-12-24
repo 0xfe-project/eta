@@ -9,6 +9,7 @@ import { llmApi } from "../../../api/domains/llm";
 import { useSubmit } from "../../../api/use-submit";
 import {
   Button,
+  ChromeText,
   colors,
   grow,
   Label,
@@ -137,31 +138,33 @@ export function SubscriptionDetail(props: {
                   cursor: "pointer",
                 }}
               >
-                <Label
-                  weight={
-                    tab() === item()
-                      ? props.phone
-                        ? weight.strong
+                <ChromeText>
+                  <Label
+                    weight={
+                      tab() === item()
+                        ? props.phone
+                          ? weight.strong
+                          : weight.regular
                         : weight.regular
-                      : weight.regular
-                  }
-                  tone={
-                    tab() === item()
-                      ? "ink"
-                      : props.phone
-                        ? "mutedInk"
-                        : "muted"
-                  }
-                >
-                  {item() === "models"
-                    ? uiText("models2")
-                    : uiText("sourceConnectionTab")}
-                </Label>
-                <If when={item() === "models" && !props.phone}>
-                  <Label variant="small" tone="muted">
-                    {models().length}
+                    }
+                    tone={
+                      tab() === item()
+                        ? "ink"
+                        : props.phone
+                          ? "mutedInk"
+                          : "muted"
+                    }
+                  >
+                    {item() === "models"
+                      ? uiText("models2")
+                      : uiText("sourceConnectionTab")}
                   </Label>
-                </If>
+                  <If when={item() === "models" && !props.phone}>
+                    <Label variant="small" tone="muted">
+                      {models().length}
+                    </Label>
+                  </If>
+                </ChromeText>
               </View>
             )}
           </Each>

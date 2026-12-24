@@ -5,6 +5,7 @@ import { fullOutputOf } from "@eta/client-contracts/tool-shape";
 import { computed, signal, View } from "nsh";
 import {
   Caption,
+  ChromeText,
   colors,
   focusRing,
   Label,
@@ -143,31 +144,33 @@ export function TranscriptLine(props: {
               backgroundColor: props.selected ? c().selected : c().canvas,
             }}
           >
-            <Label variant="small" mono lines={1}>
-              {title().name}
-            </Label>
-            <Label
-              variant="small"
-              tone="muted"
-              mono
-              lines={1}
-              style={{ flex: 1, minWidth: 0 }}
-            >
-              {title().detail ? `· ${title().detail}` : ""}
-            </Label>
-            <Caption
-              mono
-              text={
-                entry().status === "running"
-                  ? uiText("running")
-                  : entry().status === "failed"
-                    ? uiText("failed")
-                    : uiText("done")
-              }
-              style={{
-                color: entry().status === "failed" ? c().red : c().muted,
-              }}
-            />
+            <ChromeText>
+              <Label variant="small" mono lines={1}>
+                {title().name}
+              </Label>
+              <Label
+                variant="small"
+                tone="muted"
+                mono
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {title().detail ? `· ${title().detail}` : ""}
+              </Label>
+              <Caption
+                mono
+                text={
+                  entry().status === "running"
+                    ? uiText("running")
+                    : entry().status === "failed"
+                      ? uiText("failed")
+                      : uiText("done")
+                }
+                style={{
+                  color: entry().status === "failed" ? c().red : c().muted,
+                }}
+              />
+            </ChromeText>
           </View>
           <If when={props.opened}>
             <View

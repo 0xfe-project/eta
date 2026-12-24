@@ -7,7 +7,7 @@ import {
   toHostAddress,
   useSavedHosts,
 } from "../app/saved-hosts";
-import { colors, Icon, Label, row } from "../components";
+import { ChromeText, colors, Icon, Label, row } from "../components";
 import { canHover, MenuFrame, MenuRow } from "../components/menu";
 import { StatusDot } from "../components/status-dot";
 import { control, icon, space, weight } from "../components/tokens";
@@ -116,42 +116,44 @@ export function HostSwitcher(props: {
               style={rowStyle}
               onSelect={() => choose(item())}
             >
-              <View
-                style={{
-                  width: icon.md,
-                  height: space[20],
-                  flexShrink: 0,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Icon
-                  name={item().local ? "monitor" : "globe"}
-                  size={icon.md}
-                  tone={current() ? "ink" : "muted"}
-                />
-              </View>
-              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                <Label weight={weight.regular} lines={1}>
-                  {hostDisplayName(item())}
-                </Label>
-                <Label variant="small" tone="muted" lines={1}>
-                  {item().origin}
-                </Label>
-              </View>
-              <If when={current()}>
+              <ChromeText>
                 <View
                   style={{
-                    ...row,
+                    width: icon.md,
                     height: space[20],
-                    gap: space[4],
                     flexShrink: 0,
+                    alignItems: "center",
+                    justifyContent: "center",
                   }}
                 >
-                  <StatusDot color={connected() ? c().green : c().warning} />
-                  <Icon name="check" size={icon.md} />
+                  <Icon
+                    name={item().local ? "monitor" : "globe"}
+                    size={icon.md}
+                    tone={current() ? "ink" : "muted"}
+                  />
                 </View>
-              </If>
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <Label weight={weight.regular} lines={1}>
+                    {hostDisplayName(item())}
+                  </Label>
+                  <Label variant="small" tone="muted" lines={1}>
+                    {item().origin}
+                  </Label>
+                </View>
+                <If when={current()}>
+                  <View
+                    style={{
+                      ...row,
+                      height: space[20],
+                      gap: space[4],
+                      flexShrink: 0,
+                    }}
+                  >
+                    <StatusDot color={connected() ? c().green : c().warning} />
+                    <Icon name="check" size={icon.md} />
+                  </View>
+                </If>
+              </ChromeText>
             </MenuRow>
           );
         }}

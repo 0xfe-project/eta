@@ -37,7 +37,7 @@ export { NextSpinner } from "./spinner";
 export type { NextStatusBannerTone } from "./status-banner";
 export { NextStatusBanner } from "./status-banner";
 export { TaskGlyph } from "./task-glyph";
-export { NextText } from "./text";
+export { NextChromeText, NextText } from "./text";
 export { TonalCard } from "./tonal-card";
 export { nextHintTooltip, nextLinesTooltip } from "./tooltip";
 export {

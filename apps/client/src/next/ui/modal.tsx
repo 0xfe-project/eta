@@ -24,6 +24,7 @@ import {
   overlaySafeInsets,
   screenInsets,
 } from "../../shared/safe-area";
+import { TextSelectable } from "../../shared/text-selectable";
 import {
   colors,
   fill,
@@ -43,7 +44,7 @@ import {
 import { KubaiIcon } from "./kubai-icon";
 import { NextNotificationHost } from "./notifications";
 import { NextScroll } from "./scroll";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 const defaultModalWidth = 560;
 // design-value: phone/tablet/desktop modal vertical breathing room tiers
@@ -241,112 +242,138 @@ export function Modal(props: {
               }}
               onPress={props.dismissible === false ? undefined : close}
             />
-            <View
-              testID={props.testID}
-              role="dialog"
-              accessibilityLabel={props.title}
-              style={{
-                width: props.width ?? defaultModalWidth,
-                ...el().popoverStyle,
-                borderRadius: radius.lg,
-                borderCurve: "continuous",
-                overflow: "hidden",
-                ...props.panelStyle,
-                maxWidth: "100%",
-                maxHeight: maxPanelHeight(),
-                ...presence.panel(),
-                pointerEvents: leaving() ? "none" : "auto",
-              }}
-            >
-              <If when={!props.hideHeader}>
-                <View
-                  style={{
-                    ...row,
-                    justifyContent: "space-between",
-                    gap: space[12],
-                    paddingTop: space[16],
-                    paddingHorizontal: space[20],
-                    paddingBottom: space[12],
-                    flexShrink: 0,
-                  }}
-                >
-                  <View
-                    style={{ ...row, flex: 1, minWidth: 0, gap: space[12] }}
-                  >
-                    {props.headerLeading}
-                    <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                      <NextText variant="body" weight={weight.strong} lines={1}>
-                        {props.title}
-                      </NextText>
-                      <If when={props.subtitle}>
-                        {(sub) => (
-                          <NextText
-                            variant={props.subtitleMono ? "caption" : "small"}
-                            tone="muted"
-                            mono={props.subtitleMono}
-                            lines={1}
-                          >
-                            {sub()}
-                          </NextText>
-                        )}
-                      </If>
-                    </View>
-                  </View>
-                  <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-                    <If when={!isPhone()}>{props.headerTabs}</If>
-                    {props.headerActions}
-                    <If when={props.dismissible !== false}>
-                      <View
-                        role="button"
-                        accessibilityLabel="Close"
-                        onPress={close}
-                        hitSlop={
-                          isPhone()
-                            ? (control.touch - control.lg) / 2
-                            : undefined
-                        }
-                        hoverStyle={
-                          canHover
-                            ? { backgroundColor: el().cardHover }
-                            : undefined
-                        }
-                        activeStyle={{
-                          backgroundColor: el().cardHover,
-                          opacity: opacity.hover,
-                        }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          width: isPhone() ? control.lg : control.sm,
-                          height: isPhone() ? control.lg : control.sm,
-                          borderRadius: radius.md,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <KubaiIcon name="close" sm />
-                      </View>
-                    </If>
-                  </View>
-                </View>
-                <If when={isPhone() ? props.headerTabs : undefined}>
+            <TextSelectable.Provider value={undefined}>
+              <View
+                testID={props.testID}
+                role="dialog"
+                accessibilityLabel={props.title}
+                style={{
+                  width: props.width ?? defaultModalWidth,
+                  ...el().popoverStyle,
+                  borderRadius: radius.lg,
+                  borderCurve: "continuous",
+                  overflow: "hidden",
+                  ...props.panelStyle,
+                  maxWidth: "100%",
+                  maxHeight: maxPanelHeight(),
+                  ...presence.panel(),
+                  pointerEvents: leaving() ? "none" : "auto",
+                }}
+              >
+                <If when={!props.hideHeader}>
                   <View
                     style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[12],
+                      paddingTop: space[16],
                       paddingHorizontal: space[20],
                       paddingBottom: space[12],
                       flexShrink: 0,
                     }}
                   >
-                    {props.headerTabs}
+                    <View
+                      style={{ ...row, flex: 1, minWidth: 0, gap: space[12] }}
+                    >
+                      <NextChromeText>{props.headerLeading}</NextChromeText>
+                      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                        <NextText
+                          variant="body"
+                          weight={weight.strong}
+                          lines={1}
+                        >
+                          {props.title}
+                        </NextText>
+                        <If when={props.subtitle}>
+                          {(sub) => (
+                            <NextText
+                              variant={props.subtitleMono ? "caption" : "small"}
+                              tone="muted"
+                              mono={props.subtitleMono}
+                              lines={1}
+                            >
+                              {sub()}
+                            </NextText>
+                          )}
+                        </If>
+                      </View>
+                    </View>
+                    <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                      <NextChromeText>
+                        <If when={!isPhone()}>{props.headerTabs}</If>
+                        {props.headerActions}
+                      </NextChromeText>
+                      <If when={props.dismissible !== false}>
+                        <View
+                          role="button"
+                          accessibilityLabel="Close"
+                          onPress={close}
+                          hitSlop={
+                            isPhone()
+                              ? (control.touch - control.lg) / 2
+                              : undefined
+                          }
+                          hoverStyle={
+                            canHover
+                              ? { backgroundColor: el().cardHover }
+                              : undefined
+                          }
+                          activeStyle={{
+                            backgroundColor: el().cardHover,
+                            opacity: opacity.hover,
+                          }}
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            width: isPhone() ? control.lg : control.sm,
+                            height: isPhone() ? control.lg : control.sm,
+                            borderRadius: radius.md,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <KubaiIcon name="close" sm />
+                        </View>
+                      </If>
+                    </View>
                   </View>
+                  <NextChromeText>
+                    <If when={isPhone() ? props.headerTabs : undefined}>
+                      <View
+                        style={{
+                          paddingHorizontal: space[20],
+                          paddingBottom: space[12],
+                          flexShrink: 0,
+                        }}
+                      >
+                        {props.headerTabs}
+                      </View>
+                    </If>
+                  </NextChromeText>
                 </If>
-              </If>
-              <If
-                when={props.scroll !== false}
-                else={
-                  <View
+                <If
+                  when={props.scroll !== false}
+                  else={
+                    <View
+                      style={{
+                        flex: 1,
+                        minHeight: 0,
+                        ...(props.flush
+                          ? {}
+                          : {
+                              paddingHorizontal: space[20],
+                              paddingBottom: space[16],
+                            }),
+                      }}
+                    >
+                      {props.children}
+                    </View>
+                  }
+                >
+                  <NextScroll
                     style={{
-                      flex: 1,
+                      flexGrow: props.panelStyle?.height ? 1 : 0,
+                      flexShrink: 1,
                       minHeight: 0,
                       ...(props.flush
                         ? {}
@@ -355,46 +382,32 @@ export function Modal(props: {
                             paddingBottom: space[16],
                           }),
                     }}
+                    scrollbar={false}
                   >
                     {props.children}
-                  </View>
-                }
-              >
-                <NextScroll
-                  style={{
-                    flexGrow: props.panelStyle?.height ? 1 : 0,
-                    flexShrink: 1,
-                    minHeight: 0,
-                    ...(props.flush
-                      ? {}
-                      : {
-                          paddingHorizontal: space[20],
-                          paddingBottom: space[16],
-                        }),
-                  }}
-                  scrollbar={false}
-                >
-                  {props.children}
-                </NextScroll>
-              </If>
-              <If when={props.footer}>
-                <View
-                  style={{
-                    ...row,
-                    justifyContent: "space-between",
-                    gap: space[8],
-                    paddingVertical: space[12],
-                    paddingHorizontal: space[20],
-                    backgroundColor: el().recessed,
-                    borderTopWidth: el().isDark ? border.hair : 0,
-                    borderColor: el().surfaceBorder,
-                    flexShrink: 0,
-                  }}
-                >
-                  {props.footer}
-                </View>
-              </If>
-            </View>
+                  </NextScroll>
+                </If>
+                <NextChromeText>
+                  <If when={props.footer}>
+                    <View
+                      style={{
+                        ...row,
+                        justifyContent: "space-between",
+                        gap: space[8],
+                        paddingVertical: space[12],
+                        paddingHorizontal: space[20],
+                        backgroundColor: el().recessed,
+                        borderTopWidth: el().isDark ? border.hair : 0,
+                        borderColor: el().surfaceBorder,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {props.footer}
+                    </View>
+                  </If>
+                </NextChromeText>
+              </View>
+            </TextSelectable.Provider>
           </View>
         </NotificationDepth.Provider>
       </Overlay>
@@ -574,105 +587,124 @@ export function NextPhonePage(props: {
 
   return (
     <NextFullscreenOverlay dismissible onDismiss={props.onClose}>
-      <View
-        testID={props.testID}
-        role="dialog"
-        accessibilityLabel={props.title}
-        style={{
-          ...fill,
-          backgroundColor: bg(),
-          paddingTop: insets().top,
-          paddingBottom: insets().bottom,
-          paddingLeft: insets().left,
-          paddingRight: insets().right,
-        }}
-      >
+      <TextSelectable.Provider value={undefined}>
         <View
-          testID={props.headerTestID}
+          testID={props.testID}
+          role="dialog"
+          accessibilityLabel={props.title}
           style={{
-            ...row,
-            minHeight: control.touch,
-            paddingHorizontal: space[8],
-            paddingVertical: space[4],
-            gap: space[8],
+            ...fill,
             backgroundColor: bg(),
-            borderBottomWidth: border.hair,
-            borderColor: hairline(),
-            flexShrink: 0,
+            paddingTop: insets().top,
+            paddingBottom: insets().bottom,
+            paddingLeft: insets().left,
+            paddingRight: insets().right,
           }}
         >
           <View
-            testID={props.closeTestID}
-            role="button"
-            accessibilityLabel={uiText("back")}
-            onPress={props.onClose}
-            hitSlop={(control.touch - control.lg) / 2}
-            hoverStyle={
-              canHover ? { backgroundColor: el().cardHover } : undefined
-            }
-            activeStyle={{
-              backgroundColor: el().cardHover,
-              opacity: opacity.hover,
-            }}
-            focusVisibleStyle={focusRing(c())}
+            testID={props.headerTestID}
             style={{
-              width: control.lg,
-              height: control.lg,
-              borderRadius: radius.md,
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-              flexShrink: 0,
-            }}
-          >
-            <KubaiIcon name="back" sm />
-          </View>
-
-          <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
-            {props.headerLeading}
-            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-              <NextText variant="body" weight={weight.strong} lines={1}>
-                {props.title}
-              </NextText>
-              <If when={props.subtitle}>
-                {(sub) => (
-                  <NextText
-                    variant="caption"
-                    tone="muted"
-                    mono={props.subtitleMono}
-                    lines={1}
-                  >
-                    {sub()}
-                  </NextText>
-                )}
-              </If>
-            </View>
-          </View>
-
-          <If when={props.headerActions}>
-            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-              {props.headerActions}
-            </View>
-          </If>
-        </View>
-
-        <If when={props.subHeader}>
-          <View
-            style={{
+              ...row,
+              minHeight: control.touch,
+              paddingHorizontal: space[8],
+              paddingVertical: space[4],
+              gap: space[8],
               backgroundColor: bg(),
               borderBottomWidth: border.hair,
               borderColor: hairline(),
               flexShrink: 0,
             }}
           >
-            {props.subHeader}
-          </View>
-        </If>
-
-        <If
-          when={props.scroll !== false}
-          else={
             <View
+              testID={props.closeTestID}
+              role="button"
+              accessibilityLabel={uiText("back")}
+              onPress={props.onClose}
+              hitSlop={(control.touch - control.lg) / 2}
+              hoverStyle={
+                canHover ? { backgroundColor: el().cardHover } : undefined
+              }
+              activeStyle={{
+                backgroundColor: el().cardHover,
+                opacity: opacity.hover,
+              }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                width: control.lg,
+                height: control.lg,
+                borderRadius: radius.md,
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                flexShrink: 0,
+              }}
+            >
+              <KubaiIcon name="back" sm />
+            </View>
+
+            <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
+              <NextChromeText>{props.headerLeading}</NextChromeText>
+              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                <NextText variant="body" weight={weight.strong} lines={1}>
+                  {props.title}
+                </NextText>
+                <If when={props.subtitle}>
+                  {(sub) => (
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      mono={props.subtitleMono}
+                      lines={1}
+                    >
+                      {sub()}
+                    </NextText>
+                  )}
+                </If>
+              </View>
+            </View>
+
+            <NextChromeText>
+              <If when={props.headerActions}>
+                <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                  {props.headerActions}
+                </View>
+              </If>
+            </NextChromeText>
+          </View>
+
+          <If when={props.subHeader}>
+            <View
+              style={{
+                backgroundColor: bg(),
+                borderBottomWidth: border.hair,
+                borderColor: hairline(),
+                flexShrink: 0,
+              }}
+            >
+              {props.subHeader}
+            </View>
+          </If>
+
+          <If
+            when={props.scroll !== false}
+            else={
+              <View
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  ...(props.flush
+                    ? {}
+                    : {
+                        paddingHorizontal: space[16],
+                        paddingVertical: space[12],
+                      }),
+                }}
+              >
+                {props.children}
+              </View>
+            }
+          >
+            <NextScroll
               style={{
                 flex: 1,
                 minHeight: 0,
@@ -683,28 +715,13 @@ export function NextPhonePage(props: {
                       paddingVertical: space[12],
                     }),
               }}
+              scrollbar={false}
             >
               {props.children}
-            </View>
-          }
-        >
-          <NextScroll
-            style={{
-              flex: 1,
-              minHeight: 0,
-              ...(props.flush
-                ? {}
-                : {
-                    paddingHorizontal: space[16],
-                    paddingVertical: space[12],
-                  }),
-            }}
-            scrollbar={false}
-          >
-            {props.children}
-          </NextScroll>
-        </If>
-      </View>
+            </NextScroll>
+          </If>
+        </View>
+      </TextSelectable.Provider>
     </NextFullscreenOverlay>
   );
 }

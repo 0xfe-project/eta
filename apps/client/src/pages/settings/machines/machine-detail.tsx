@@ -8,6 +8,7 @@ import { machinesApi } from "../../../api/domains/machines";
 import { useSubmit } from "../../../api/use-submit";
 import {
   Button,
+  ChromeText,
   colors,
   Field,
   grow,
@@ -213,8 +214,12 @@ export function MachineDetail(props: {
                   onPress={editLimit}
                   style={{ ...rowStyle(), cursor: "pointer" }}
                 >
-                  <Label style={{ flex: 1 }}>{uiText("taskRunsAtOnce")}</Label>
-                  <Label variant="small">{runsAtOnce()}</Label>
+                  <ChromeText>
+                    <Label style={{ flex: 1 }}>
+                      {uiText("taskRunsAtOnce")}
+                    </Label>
+                    <Label variant="small">{runsAtOnce()}</Label>
+                  </ChromeText>
                 </View>
               </If>
               <If

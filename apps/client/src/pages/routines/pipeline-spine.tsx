@@ -1,6 +1,13 @@
 import type { PipelineSpineVM, SpineStepVM } from "../../shared/routines/spine";
 import { signal, View } from "nsh";
-import { colors, focusRing, Label, row, sizes } from "../../components";
+import {
+  ChromeText,
+  colors,
+  focusRing,
+  Label,
+  row,
+  sizes,
+} from "../../components";
 import { border, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
@@ -181,39 +188,43 @@ export function PipelineSpine(props: {
                           cursor: step().expandable ? "pointer" : "default",
                         }}
                       >
-                        <Label
-                          variant="small"
-                          tone="ink"
-                          weight={open() ? weight.strong : weight.regular}
-                          lines={1}
-                          style={{ flex: 1, minWidth: 0 }}
-                        >
-                          {step().title}
-                        </Label>
-                        <View
-                          style={{
-                            ...row,
-                            gap: space[4],
-                            flexShrink: 0,
-                          }}
-                        >
+                        <ChromeText>
                           <Label
-                            variant="caption"
-                            tone={step().status === "failed" ? "red" : "muted"}
-                            mono
-                            tabular
+                            variant="small"
+                            tone="ink"
+                            weight={open() ? weight.strong : weight.regular}
                             lines={1}
+                            style={{ flex: 1, minWidth: 0 }}
                           >
-                            {step().durationLabel}
+                            {step().title}
                           </Label>
-                          <If when={step().expandable}>
-                            <MonoKubaiIcon
-                              name={open() ? "down" : "right"}
-                              size={spineChevronSize}
-                              tone="muted"
-                            />
-                          </If>
-                        </View>
+                          <View
+                            style={{
+                              ...row,
+                              gap: space[4],
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Label
+                              variant="caption"
+                              tone={
+                                step().status === "failed" ? "red" : "muted"
+                              }
+                              mono
+                              tabular
+                              lines={1}
+                            >
+                              {step().durationLabel}
+                            </Label>
+                            <If when={step().expandable}>
+                              <MonoKubaiIcon
+                                name={open() ? "down" : "right"}
+                                size={spineChevronSize}
+                                tone="muted"
+                              />
+                            </If>
+                          </View>
+                        </ChromeText>
                       </View>
 
                       <If when={open()}>
@@ -314,16 +325,18 @@ export function PipelineSpine(props: {
                                   cursor: "pointer",
                                 }}
                               >
-                                <MonoKubaiIcon
-                                  name="external"
-                                  size={icon.sm}
-                                  tone="ink"
-                                />
-                                <Label variant="caption" tone="ink">
-                                  {step().status === "running"
-                                    ? uiText("autoInspectLiveSession")
-                                    : uiText("autoInspectSession")}
-                                </Label>
+                                <ChromeText>
+                                  <MonoKubaiIcon
+                                    name="external"
+                                    size={icon.sm}
+                                    tone="ink"
+                                  />
+                                  <Label variant="caption" tone="ink">
+                                    {step().status === "running"
+                                      ? uiText("autoInspectLiveSession")
+                                      : uiText("autoInspectSession")}
+                                  </Label>
+                                </ChromeText>
                               </View>
                             </View>
                           </If>

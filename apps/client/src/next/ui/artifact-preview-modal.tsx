@@ -68,7 +68,7 @@ import { NextPopover } from "./popover";
 import { NextSelect } from "./select";
 import { NextDetailSkeleton } from "./skeleton";
 import { NextStatusBanner } from "./status-banner";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 const toolbarHeight = control.touch;
 const shareBannerHeight = 36;
@@ -113,20 +113,22 @@ function PhoneMenuItem(props: {
         cursor: props.disabled ? "default" : "pointer",
       }}
     >
-      <KubaiIcon
-        name={props.icon}
-        sm
-        tone={props.iconTone ?? (props.active ? "green" : undefined)}
-      />
-      <NextText
-        variant="small"
-        tone={props.active ? "green" : "ink"}
-        weight={weight.medium}
-        lines={1}
-        style={{ flex: 1, minWidth: 0 }}
-      >
-        {props.label}
-      </NextText>
+      <NextChromeText>
+        <KubaiIcon
+          name={props.icon}
+          sm
+          tone={props.iconTone ?? (props.active ? "green" : undefined)}
+        />
+        <NextText
+          variant="small"
+          tone={props.active ? "green" : "ink"}
+          weight={weight.medium}
+          lines={1}
+          style={{ flex: 1, minWidth: 0 }}
+        >
+          {props.label}
+        </NextText>
+      </NextChromeText>
     </View>
   );
 }
@@ -185,18 +187,20 @@ function ToolbarButton(props: {
         cursor: props.disabled ? "default" : "pointer",
       }}
     >
-      <KubaiIcon
-        name={props.icon}
-        sm
-        tone={props.iconTone ?? (props.active ? "green" : undefined)}
-      />
-      <NextText
-        variant="small"
-        tone={props.active ? "green" : grouped() ? "mutedInk" : "ink"}
-        weight={weight.medium}
-      >
-        {props.label}
-      </NextText>
+      <NextChromeText>
+        <KubaiIcon
+          name={props.icon}
+          sm
+          tone={props.iconTone ?? (props.active ? "green" : undefined)}
+        />
+        <NextText
+          variant="small"
+          tone={props.active ? "green" : grouped() ? "mutedInk" : "ink"}
+          weight={weight.medium}
+        >
+          {props.label}
+        </NextText>
+      </NextChromeText>
     </View>
   );
 }
@@ -764,7 +768,11 @@ export function ArtifactPreviewModal(props: {
                 }}
               >
                 <KubaiIcon name="share" sm />
-                <NextText variant="caption" weight={weight.medium}>
+                <NextText
+                  variant="caption"
+                  weight={weight.medium}
+                  selectable={false}
+                >
                   {uiText("share")}
                 </NextText>
               </View>
@@ -806,7 +814,11 @@ export function ArtifactPreviewModal(props: {
                 sm
                 tone={copied() ? "green" : undefined}
               />
-              <NextText variant="caption" weight={weight.medium}>
+              <NextText
+                variant="caption"
+                weight={weight.medium}
+                selectable={false}
+              >
                 {copied() ? uiText("copied") : uiText("copyPublicLink")}
               </NextText>
             </View>
@@ -981,9 +993,11 @@ export function ArtifactPreviewModal(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <NextText variant="small" tone="mutedInk">
-                    {uiText("cancel")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="small" tone="mutedInk">
+                      {uiText("cancel")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <View
                   testID="next-artifact-share-confirm-btn"
@@ -1003,13 +1017,15 @@ export function ArtifactPreviewModal(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {uiText("sharePublicly")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {uiText("sharePublicly")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </>

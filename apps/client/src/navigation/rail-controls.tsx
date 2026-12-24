@@ -1,7 +1,7 @@
 import type { JSX, Point, ViewRef, ViewStyle } from "nsh";
 import type { IconName } from "../components/icons";
 import { View } from "nsh";
-import { colors, focusRing, Icon, Label } from "../components";
+import { ChromeText, colors, focusRing, Icon, Label } from "../components";
 import { dotSize } from "../components/status-dot";
 import { control, icon, opacity, space } from "../components/tokens";
 
@@ -51,40 +51,42 @@ export function RailButton(props: {
         ...props.style,
       }}
     >
-      <View
-        style={{
-          width: props.iconSize ?? icon.md,
-          height: props.iconSize ?? icon.md,
-          position: "relative",
-        }}
-      >
-        <Icon
-          name={props.icon}
-          size={props.iconSize ?? icon.md}
-          testID={props.iconTestID}
-        />
-        <If when={(props.count ?? 0) > 0}>
-          <View
-            style={{
-              position: "absolute",
-              right: -5,
-              top: -2,
-              height: badgeHeight,
-              minWidth: badgeHeight,
-              paddingHorizontal: space[2],
-              alignItems: "center",
-              justifyContent: "center",
-              borderWidth: 1,
-              borderColor: c().border,
-              backgroundColor: c().surface,
-            }}
-          >
-            <Label variant="caption" lines={1}>
-              {(props.count ?? 0) > 99 ? "99+" : props.count}
-            </Label>
-          </View>
-        </If>
-      </View>
+      <ChromeText>
+        <View
+          style={{
+            width: props.iconSize ?? icon.md,
+            height: props.iconSize ?? icon.md,
+            position: "relative",
+          }}
+        >
+          <Icon
+            name={props.icon}
+            size={props.iconSize ?? icon.md}
+            testID={props.iconTestID}
+          />
+          <If when={(props.count ?? 0) > 0}>
+            <View
+              style={{
+                position: "absolute",
+                right: -5,
+                top: -2,
+                height: badgeHeight,
+                minWidth: badgeHeight,
+                paddingHorizontal: space[2],
+                alignItems: "center",
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: c().border,
+                backgroundColor: c().surface,
+              }}
+            >
+              <Label variant="caption" lines={1}>
+                {(props.count ?? 0) > 99 ? "99+" : props.count}
+              </Label>
+            </View>
+          </If>
+        </View>
+      </ChromeText>
     </View>
   );
 }
@@ -125,26 +127,28 @@ export function RailEntry(props: {
         cursor: "pointer",
       }}
     >
-      {props.children}
-      <Label
-        variant="caption"
-        lines={1}
-        style={{ maxWidth: labelWidth, textAlign: "center" }}
-      >
-        {props.label}
-      </Label>
-      <If when={props.active}>
-        <View
-          style={{
-            position: "absolute",
-            top: 2,
-            left: 2,
-            width: dotSize,
-            height: dotSize,
-            backgroundColor: c().green,
-          }}
-        />
-      </If>
+      <ChromeText>
+        {props.children}
+        <Label
+          variant="caption"
+          lines={1}
+          style={{ maxWidth: labelWidth, textAlign: "center" }}
+        >
+          {props.label}
+        </Label>
+        <If when={props.active}>
+          <View
+            style={{
+              position: "absolute",
+              top: 2,
+              left: 2,
+              width: dotSize,
+              height: dotSize,
+              backgroundColor: c().green,
+            }}
+          />
+        </If>
+      </ChromeText>
     </View>
   );
 }

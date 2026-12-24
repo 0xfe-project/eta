@@ -1,6 +1,13 @@
 import type { StoredTask, TaskStatus } from "@eta/client-contracts";
 import { View } from "nsh";
-import { Button, colors, focusRing, Label, row } from "../../components";
+import {
+  Button,
+  ChromeText,
+  colors,
+  focusRing,
+  Label,
+  row,
+} from "../../components";
 import { icon, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
@@ -45,9 +52,11 @@ export function MemberStepsToggle(props: {
         cursor: "pointer",
       }}
     >
-      <Label variant="caption" tone={props.open ? "ink" : "muted"} mono>
-        {uiText("stepCount", { completed: count(), total: steps().length })}
-      </Label>
+      <ChromeText>
+        <Label variant="caption" tone={props.open ? "ink" : "muted"} mono>
+          {uiText("stepCount", { completed: count(), total: steps().length })}
+        </Label>
+      </ChromeText>
     </View>
   );
 }

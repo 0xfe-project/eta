@@ -85,7 +85,12 @@ import {
   NextPictureLightbox,
 } from "./markdown-pictures";
 import { NextPrChip } from "./pr-chip";
-import { NEXT_STRONG_WEIGHT, NEXT_TITLE_WEIGHT, NextText } from "./text";
+import {
+  NEXT_STRONG_WEIGHT,
+  NEXT_TITLE_WEIGHT,
+  NextChromeText,
+  NextText,
+} from "./text";
 
 function sameStand(a: Stand, b: Stand): boolean {
   if (a === b) return true;
@@ -382,7 +387,11 @@ export function useNextCodeBlockActions(
       : [{ id: "copy", label: uiText("copyCode") }];
   const renderAction = (action: TextViewCodeAction) => {
     if (action.id !== "share") {
-      return <NextText variant="caption">{action.label ?? action.id}</NextText>;
+      return (
+        <NextText variant="caption" selectable={false}>
+          {action.label ?? action.id}
+        </NextText>
+      );
     }
     let nodeRef: ViewRef | undefined;
     return (
@@ -761,6 +770,7 @@ export function NextMarkdown(props: {
             tone="blue"
             weight={weight.medium}
             lines={1}
+            selectable={clickable ? false : undefined}
             style={{ flexShrink: 1, minWidth: 0 }}
           >
             {`@${label}`}
@@ -851,25 +861,27 @@ export function NextMarkdown(props: {
           }}
         >
           <KubaiIcon name="file" sm />
-          <NextText
-            variant="caption"
-            tone="ink"
-            mono
-            lines={1}
-            style={{ flexShrink: 1, minWidth: 0 }}
-          >
-            {file.name}
-          </NextText>
-          <If when={saving() || file.size > 0}>
+          <NextChromeText>
             <NextText
               variant="caption"
-              tone="muted"
+              tone="ink"
+              mono
               lines={1}
-              style={{ flexShrink: 0 }}
+              style={{ flexShrink: 1, minWidth: 0 }}
             >
-              {saving() ? uiText("saving") : fileSize(file.size)}
+              {file.name}
             </NextText>
-          </If>
+            <If when={saving() || file.size > 0}>
+              <NextText
+                variant="caption"
+                tone="muted"
+                lines={1}
+                style={{ flexShrink: 0 }}
+              >
+                {saving() ? uiText("saving") : fileSize(file.size)}
+              </NextText>
+            </If>
+          </NextChromeText>
         </View>
       );
     }
@@ -904,31 +916,33 @@ export function NextMarkdown(props: {
           }}
         >
           <KubaiIcon name="file" sm tone="muted" />
-          <NextText
-            variant="caption"
-            tone="muted"
-            lines={1}
-            style={{ flexShrink: 0 }}
-          >
-            {uiText("pastedKind")}
-          </NextText>
-          <NextText
-            variant="caption"
-            tone="faint"
-            lines={1}
-            style={{ flexShrink: 0 }}
-          >
-            ·
-          </NextText>
-          <NextText
-            variant="caption"
-            tone="ink"
-            weight={weight.strong}
-            lines={1}
-            style={{ flexShrink: 1, minWidth: 0 }}
-          >
-            {uiText("pastedLines", { count })}
-          </NextText>
+          <NextChromeText>
+            <NextText
+              variant="caption"
+              tone="muted"
+              lines={1}
+              style={{ flexShrink: 0 }}
+            >
+              {uiText("pastedKind")}
+            </NextText>
+            <NextText
+              variant="caption"
+              tone="faint"
+              lines={1}
+              style={{ flexShrink: 0 }}
+            >
+              ·
+            </NextText>
+            <NextText
+              variant="caption"
+              tone="ink"
+              weight={weight.strong}
+              lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            >
+              {uiText("pastedLines", { count })}
+            </NextText>
+          </NextChromeText>
         </View>
       );
     }

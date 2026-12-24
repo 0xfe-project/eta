@@ -2,6 +2,7 @@ import type { BoardTaskStatus } from "@eta/client-contracts";
 import { View } from "nsh";
 import {
   Caption,
+  ChromeText,
   colors,
   focusRing,
   Icon,
@@ -77,53 +78,60 @@ export function PendingRow(props: {
         cursor: "pointer",
       }}
     >
-      <View style={{ width: control.md, alignItems: "center", flexShrink: 0 }}>
-        <If when={props.agent}>
-          <AgentFace id={props.agent} size={avatar.md} />
-        </If>
-        <If when={props.task}>
-          <TaskGlyph status={props.task!} size={icon.md} />
-        </If>
-        <If when={props.routines}>
-          <Icon name="routines" size={icon.lg} />
-        </If>
-      </View>
-      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-        <Label weight={props.strong ? weight.strong : weight.regular} lines={1}>
-          {props.title}
-        </Label>
-        <Label variant="caption" tone="muted" lines={1}>
-          {props.detail}
-        </Label>
-      </View>
-      <If when={props.attention}>
-        <StatusDot color={props.routines ? c().red : c().blue} />
-      </If>
-      <If when={props.when}>
-        <Label
-          variant="caption"
-          tone="muted"
-          lines={1}
-          style={{ textAlign: "right", flexShrink: 0 }}
-        >
-          {relativeTime(props.when!)}
-        </Label>
-      </If>
-      <If when={props.chevron !== false}>
-        <RowChevron />
-      </If>
-      <If when={props.selected}>
+      <ChromeText>
         <View
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: border.thick,
-            backgroundColor: c().ink,
-          }}
-        />
-      </If>
+          style={{ width: control.md, alignItems: "center", flexShrink: 0 }}
+        >
+          <If when={props.agent}>
+            <AgentFace id={props.agent} size={avatar.md} />
+          </If>
+          <If when={props.task}>
+            <TaskGlyph status={props.task!} size={icon.md} />
+          </If>
+          <If when={props.routines}>
+            <Icon name="routines" size={icon.lg} />
+          </If>
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <Label
+            weight={props.strong ? weight.strong : weight.regular}
+            lines={1}
+          >
+            {props.title}
+          </Label>
+          <Label variant="caption" tone="muted" lines={1}>
+            {props.detail}
+          </Label>
+        </View>
+        <If when={props.attention}>
+          <StatusDot color={props.routines ? c().red : c().blue} />
+        </If>
+        <If when={props.when}>
+          <Label
+            variant="caption"
+            tone="muted"
+            lines={1}
+            style={{ textAlign: "right", flexShrink: 0 }}
+          >
+            {relativeTime(props.when!)}
+          </Label>
+        </If>
+        <If when={props.chevron !== false}>
+          <RowChevron />
+        </If>
+        <If when={props.selected}>
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: border.thick,
+              backgroundColor: c().ink,
+            }}
+          />
+        </If>
+      </ChromeText>
     </View>
   );
 }

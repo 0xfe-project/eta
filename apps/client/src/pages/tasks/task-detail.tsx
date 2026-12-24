@@ -5,6 +5,7 @@ import { tasksApi } from "../../api/domains/tasks";
 import { useSubmit } from "../../api/use-submit";
 import {
   Button,
+  ChromeText,
   colors,
   grow,
   Header,
@@ -226,7 +227,9 @@ export function TaskDetail(props: {
                         borderColor: c().border,
                       }}
                     >
-                      <Label style={{ flex: 1 }}>{action().label}</Label>
+                      <ChromeText>
+                        <Label style={{ flex: 1 }}>{action().label}</Label>
+                      </ChromeText>
                     </View>
                   )}
                 </Each>

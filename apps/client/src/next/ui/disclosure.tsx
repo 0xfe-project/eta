@@ -11,7 +11,7 @@ import { canHover } from "../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { icon, opacity, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 const DisclosureParts = createParts(disclosure);
 
@@ -85,7 +85,7 @@ export function NextDisclosure(props: NextDisclosureProps) {
         }}
       >
         {(state) => (
-          <>
+          <NextChromeText>
             <View
               style={{
                 ...row,
@@ -109,7 +109,7 @@ export function NextDisclosure(props: NextDisclosureProps) {
               tone="muted"
               rotateDeg={state().open ? 0 : -90}
             />
-          </>
+          </NextChromeText>
         )}
       </DisclosureParts.Trigger>
 

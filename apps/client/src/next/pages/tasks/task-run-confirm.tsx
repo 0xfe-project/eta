@@ -9,7 +9,7 @@ import {
 } from "../../../shared/task-run-confirm";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, control, radius, space, weight } from "../../../shared/tokens";
-import { Modal, NextText } from "../../ui";
+import { Modal, NextChromeText, NextText } from "../../ui";
 
 const confirmModalWidth = 440;
 const radioOuterSize = space[16];
@@ -154,9 +154,11 @@ export function NextTaskRunConfirm() {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" tone="ink" weight={weight.medium}>
-                    {uiText("cancel")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="small" tone="ink" weight={weight.medium}>
+                      {uiText("cancel")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <View
                   testID={req().submitTestID ?? "next-task-run-confirm-submit"}
@@ -176,13 +178,15 @@ export function NextTaskRunConfirm() {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {submitLabel()}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {submitLabel()}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             }
@@ -259,53 +263,55 @@ export function NextTaskRunConfirm() {
                                   cursor: "pointer",
                                 }}
                               >
-                                <View
-                                  style={{
-                                    width: radioOuterSize,
-                                    height: radioOuterSize,
-                                    borderRadius: radius.pill,
-                                    borderWidth: border.hair,
-                                    borderStyle: "solid",
-                                    borderColor: selected()
-                                      ? c().ink
-                                      : c().mutedInk,
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    marginTop: space[2],
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  <If when={selected()}>
-                                    <View
-                                      style={{
-                                        width: radioInnerSize,
-                                        height: radioInnerSize,
-                                        borderRadius: radius.pill,
-                                        backgroundColor: c().ink,
-                                      }}
-                                    />
-                                  </If>
-                                </View>
-                                <View style={{ flex: 1, gap: space[2] }}>
-                                  <NextText
-                                    variant="small"
-                                    tone="ink"
-                                    weight={weight.strong}
+                                <NextChromeText>
+                                  <View
+                                    style={{
+                                      width: radioOuterSize,
+                                      height: radioOuterSize,
+                                      borderRadius: radius.pill,
+                                      borderWidth: border.hair,
+                                      borderStyle: "solid",
+                                      borderColor: selected()
+                                        ? c().ink
+                                        : c().mutedInk,
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      marginTop: space[2],
+                                      flexShrink: 0,
+                                    }}
                                   >
-                                    {optionTitle(
-                                      opt().key,
-                                      m().executorName,
-                                      opt().continuesRun,
-                                    )}
-                                  </NextText>
-                                  <NextText variant="caption" tone="muted">
-                                    {optionDetail(
-                                      opt().key,
-                                      m().executorName,
-                                      opt().continuesRun,
-                                    )}
-                                  </NextText>
-                                </View>
+                                    <If when={selected()}>
+                                      <View
+                                        style={{
+                                          width: radioInnerSize,
+                                          height: radioInnerSize,
+                                          borderRadius: radius.pill,
+                                          backgroundColor: c().ink,
+                                        }}
+                                      />
+                                    </If>
+                                  </View>
+                                  <View style={{ flex: 1, gap: space[2] }}>
+                                    <NextText
+                                      variant="small"
+                                      tone="ink"
+                                      weight={weight.strong}
+                                    >
+                                      {optionTitle(
+                                        opt().key,
+                                        m().executorName,
+                                        opt().continuesRun,
+                                      )}
+                                    </NextText>
+                                    <NextText variant="caption" tone="muted">
+                                      {optionDetail(
+                                        opt().key,
+                                        m().executorName,
+                                        opt().continuesRun,
+                                      )}
+                                    </NextText>
+                                  </View>
+                                </NextChromeText>
                               </View>
                             );
                           }}

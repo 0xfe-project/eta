@@ -45,6 +45,7 @@ import {
 } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   nextLinesTooltip,
   NextScroll,
   NextText,
@@ -184,54 +185,28 @@ function BoardCard(props: {
           : "pointer",
       }}
     >
-      {/* Top row: #number + assignee avatar */}
-      <View style={{ ...row, justifyContent: "space-between", gap: space[8] }}>
-        <NextText variant="caption" tone="muted" mono>
-          {`#${props.task.number}`}
-        </NextText>
-        <If when={execId()}>
-          {(aid) => (
-            <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
-          )}
-        </If>
-      </View>
-
-      {/* Title (2 lines max) */}
-      <NextText variant="small" weight={weight.medium} lines={2}>
-        {props.task.title}
-      </NextText>
-
-      {/* Run state beside the status: background work, or a run parked on an external wait */}
-      <If when={props.task.pending}>
-        <View style={{ ...row, gap: space[4], minWidth: 0 }}>
-          <View
-            accessibilityElementsHidden
-            style={{
-              width: space[4],
-              height: space[4],
-              borderWidth: 1,
-              borderColor: c().blue,
-              flexShrink: 0,
-            }}
-          />
-          <NextText
-            variant="caption"
-            tone="blue"
-            lines={1}
-            style={{ flexShrink: 1 }}
-          >
-            {uiText("taskRunBackground", {
-              name: props.task.assigneeAgentId
-                ? (host.agent(props.task.assigneeAgentId)?.name ??
-                  props.task.assigneeAgentId)
-                : uiText("agent"),
-              count: props.task.pending?.background ?? 0,
-            })}
+      <NextChromeText>
+        {/* Top row: #number + assignee avatar */}
+        <View
+          style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+        >
+          <NextText variant="caption" tone="muted" mono>
+            {`#${props.task.number}`}
           </NextText>
+          <If when={execId()}>
+            {(aid) => (
+              <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
+            )}
+          </If>
         </View>
-      </If>
-      <If when={extWait()}>
-        {(watch) => (
+
+        {/* Title (2 lines max) */}
+        <NextText variant="small" weight={weight.medium} lines={2}>
+          {props.task.title}
+        </NextText>
+
+        {/* Run state beside the status: background work, or a run parked on an external wait */}
+        <If when={props.task.pending}>
           <View style={{ ...row, gap: space[4], minWidth: 0 }}>
             <View
               accessibilityElementsHidden
@@ -249,77 +224,125 @@ function BoardCard(props: {
               lines={1}
               style={{ flexShrink: 1 }}
             >
-              {externalWaitText(watch())}
+              {uiText("taskRunBackground", {
+                name: props.task.assigneeAgentId
+                  ? (host.agent(props.task.assigneeAgentId)?.name ??
+                    props.task.assigneeAgentId)
+                  : uiText("agent"),
+                count: props.task.pending?.background ?? 0,
+              })}
             </NextText>
           </View>
-        )}
-      </If>
-
-      {/* Blocked: a card that needs a decision, with what stopped it */}
-      <If when={props.task.status === "blocked"}>
-        <View
-          style={{
-            alignSelf: "flex-start",
-            maxWidth: "100%",
-            paddingVertical: space[1],
-            paddingHorizontal: space[8],
-            borderRadius: radius.md,
-            backgroundColor: c().redFill,
-          }}
-        >
-          <NextText
-            variant="caption"
-            tone="red"
-            weight={weight.medium}
-            lines={2}
-          >
-            {blockedReason()
-              ? uiText("taskBlockedReason", { title: blockedReason()!.title })
-              : uiText("taskNeedsDecision")}
-          </NextText>
-        </View>
-      </If>
-
-      {/* Optional Run tag (an external wait stands in for a live run) */}
-      <If when={props.showProps.run && !extWait() ? run() : null}>
-        {(tag) => (
-          <View style={{ ...row }}>
-            <View
-              style={{
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                backgroundColor:
-                  tag().tone === "live"
-                    ? c().greenFill
-                    : tag().tone === "wait"
-                      ? c().warningFill
-                      : c().redFill,
-              }}
-            >
+        </If>
+        <If when={extWait()}>
+          {(watch) => (
+            <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+              <View
+                accessibilityElementsHidden
+                style={{
+                  width: space[4],
+                  height: space[4],
+                  borderWidth: 1,
+                  borderColor: c().blue,
+                  flexShrink: 0,
+                }}
+              />
               <NextText
                 variant="caption"
-                tone={
-                  tag().tone === "live"
-                    ? "green"
-                    : tag().tone === "wait"
-                      ? "warningInk"
-                      : "red"
-                }
-                weight={weight.medium}
+                tone="blue"
+                lines={1}
+                style={{ flexShrink: 1 }}
               >
-                {tag().label}
+                {externalWaitText(watch())}
               </NextText>
             </View>
-          </View>
-        )}
-      </If>
+          )}
+        </If>
 
-      {/* Footer: subtasks / waiting / usage on left, time on right */}
-      <View style={{ ...row, justifyContent: "space-between", gap: space[8] }}>
-        <View style={{ ...row, gap: space[4], flexShrink: 1, minWidth: 0 }}>
-          <If when={subLabel()}>
-            {(sub) => (
+        {/* Blocked: a card that needs a decision, with what stopped it */}
+        <If when={props.task.status === "blocked"}>
+          <View
+            style={{
+              alignSelf: "flex-start",
+              maxWidth: "100%",
+              paddingVertical: space[1],
+              paddingHorizontal: space[8],
+              borderRadius: radius.md,
+              backgroundColor: c().redFill,
+            }}
+          >
+            <NextText
+              variant="caption"
+              tone="red"
+              weight={weight.medium}
+              lines={2}
+            >
+              {blockedReason()
+                ? uiText("taskBlockedReason", { title: blockedReason()!.title })
+                : uiText("taskNeedsDecision")}
+            </NextText>
+          </View>
+        </If>
+
+        {/* Optional Run tag (an external wait stands in for a live run) */}
+        <If when={props.showProps.run && !extWait() ? run() : null}>
+          {(tag) => (
+            <View style={{ ...row }}>
+              <View
+                style={{
+                  paddingVertical: space[2],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  backgroundColor:
+                    tag().tone === "live"
+                      ? c().greenFill
+                      : tag().tone === "wait"
+                        ? c().warningFill
+                        : c().redFill,
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone={
+                    tag().tone === "live"
+                      ? "green"
+                      : tag().tone === "wait"
+                        ? "warningInk"
+                        : "red"
+                  }
+                  weight={weight.medium}
+                >
+                  {tag().label}
+                </NextText>
+              </View>
+            </View>
+          )}
+        </If>
+
+        {/* Footer: subtasks / waiting / usage on left, time on right */}
+        <View
+          style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+        >
+          <View style={{ ...row, gap: space[4], flexShrink: 1, minWidth: 0 }}>
+            <If when={subLabel()}>
+              {(sub) => (
+                <View
+                  style={{
+                    paddingVertical: space[1],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    backgroundColor: el().isDark
+                      ? el().cardActive
+                      : el().recessed,
+                  }}
+                >
+                  <NextText variant="caption" tone="muted" mono>
+                    {sub()}
+                  </NextText>
+                </View>
+              )}
+            </If>
+            <If when={!subLabel() && wait()}>
               <View
                 style={{
                   paddingVertical: space[1],
@@ -331,108 +354,94 @@ function BoardCard(props: {
                 }}
               >
                 <NextText variant="caption" tone="muted" mono>
-                  {sub()}
+                  {wait()!}
                 </NextText>
               </View>
-            )}
+            </If>
+            <If
+              when={
+                !subLabel() && !wait() && props.showProps.usage && usage()
+                  ? usage()
+                  : null
+              }
+            >
+              {(shown) => (
+                <View
+                  tooltip={nextLinesTooltip(
+                    taskUsageHintLines(taskUsageBrief(props.task)?.brief),
+                  )}
+                >
+                  <NextText variant="caption" tone="faint" mono>
+                    {shown()}
+                  </NextText>
+                </View>
+              )}
+            </If>
+          </View>
+
+          <If when={props.showProps.time}>
+            <NextText
+              variant="caption"
+              tone="faint"
+              mono
+              lines={1}
+              style={{ flexShrink: 0 }}
+            >
+              {taskCompactTime(props.task)}
+            </NextText>
           </If>
-          <If when={!subLabel() && wait()}>
+        </View>
+
+        {/* A parent's progress: one segment per subtask, in its status colour */}
+        <If when={props.task.subtasks?.total && children().length}>
+          <View style={{ ...row, gap: space[2], height: space[4] }}>
+            <Each of={children()} key={(child) => child.id}>
+              {(child) => (
+                <View
+                  style={{
+                    flex: 1,
+                    height: space[4],
+                    backgroundColor: boardProgressColor(child().status, c()),
+                  }}
+                />
+              )}
+            </Each>
+          </View>
+        </If>
+
+        <If
+          when={
+            props.task.status === "blocked" &&
+            stuckEdges().length > 0 &&
+            !props.task.archivedAt
+          }
+        >
+          <View style={{ gap: space[4] }}>
             <View
+              testID={`next-board-start-now-${props.task.id}`}
+              role="button"
+              accessibilityLabel={uiText("stopWaitingStartNow")}
+              onPress={() => {
+                suppressPress = true;
+                void startNow();
+              }}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
               style={{
-                paddingVertical: space[1],
+                alignSelf: "flex-start",
+                paddingVertical: space[2],
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
-                backgroundColor: el().isDark ? el().cardActive : el().recessed,
+                backgroundColor: c().redFill,
+                cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="muted" mono>
-                {wait()!}
+              <NextText variant="caption" weight={weight.medium}>
+                {uiText("stopWaitingStartNow")}
               </NextText>
             </View>
-          </If>
-          <If
-            when={
-              !subLabel() && !wait() && props.showProps.usage && usage()
-                ? usage()
-                : null
-            }
-          >
-            {(shown) => (
-              <View
-                tooltip={nextLinesTooltip(
-                  taskUsageHintLines(taskUsageBrief(props.task)?.brief),
-                )}
-              >
-                <NextText variant="caption" tone="faint" mono>
-                  {shown()}
-                </NextText>
-              </View>
-            )}
-          </If>
-        </View>
-
-        <If when={props.showProps.time}>
-          <NextText
-            variant="caption"
-            tone="faint"
-            mono
-            lines={1}
-            style={{ flexShrink: 0 }}
-          >
-            {taskCompactTime(props.task)}
-          </NextText>
-        </If>
-      </View>
-
-      {/* A parent's progress: one segment per subtask, in its status colour */}
-      <If when={props.task.subtasks?.total && children().length}>
-        <View style={{ ...row, gap: space[2], height: space[4] }}>
-          <Each of={children()} key={(child) => child.id}>
-            {(child) => (
-              <View
-                style={{
-                  flex: 1,
-                  height: space[4],
-                  backgroundColor: boardProgressColor(child().status, c()),
-                }}
-              />
-            )}
-          </Each>
-        </View>
-      </If>
-
-      <If
-        when={
-          props.task.status === "blocked" &&
-          stuckEdges().length > 0 &&
-          !props.task.archivedAt
-        }
-      >
-        <View style={{ gap: space[4] }}>
-          <View
-            testID={`next-board-start-now-${props.task.id}`}
-            role="button"
-            accessibilityLabel={uiText("stopWaitingStartNow")}
-            onPress={() => {
-              suppressPress = true;
-              void startNow();
-            }}
-            hoverStyle={{ backgroundColor: c().selectedSoft }}
-            style={{
-              alignSelf: "flex-start",
-              paddingVertical: space[2],
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              backgroundColor: c().redFill,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="caption" weight={weight.medium}>
-              {uiText("stopWaitingStartNow")}
-            </NextText>
           </View>
-        </View>
-      </If>
+        </If>
+      </NextChromeText>
     </View>
   );
 }

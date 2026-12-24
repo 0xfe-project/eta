@@ -13,7 +13,7 @@ import {
   weight,
 } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 const pressTransitionMs = 120;
 const pressScale = 0.96;
@@ -100,7 +100,7 @@ function AccessoryButton(props: AccessoryButtonProps) {
           justifyContent: "center",
         }}
       >
-        {props.children}
+        <NextChromeText>{props.children}</NextChromeText>
       </View>
     </View>
   );

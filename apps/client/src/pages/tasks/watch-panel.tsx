@@ -5,7 +5,15 @@ import type {
 import type { ViewStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
 import { reduceMotion, signal, View } from "nsh";
-import { Button, colors, focusRing, Icon, Label, row } from "../../components";
+import {
+  Button,
+  ChromeText,
+  colors,
+  focusRing,
+  Icon,
+  Label,
+  row,
+} from "../../components";
 import { dotSize, StatusDot } from "../../components/status-dot";
 import { border, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
@@ -118,65 +126,67 @@ export function TaskWatchPanel(props: {
                   cursor: "pointer",
                 }}
               >
-                <If
-                  when={isActive()}
-                  else={
-                    <StatusDot
-                      color={
-                        current().status === "failed"
-                          ? c().red
-                          : current().status === "timed_out"
-                            ? c().warning
-                            : current().status === "woken"
-                              ? c().green
-                              : c().muted
-                      }
+                <ChromeText>
+                  <If
+                    when={isActive()}
+                    else={
+                      <StatusDot
+                        color={
+                          current().status === "failed"
+                            ? c().red
+                            : current().status === "timed_out"
+                              ? c().warning
+                              : current().status === "woken"
+                                ? c().green
+                                : c().muted
+                        }
+                      />
+                    }
+                  >
+                    <View
+                      accessibilityElementsHidden
+                      style={{
+                        width: dotSize,
+                        height: dotSize,
+                        borderWidth: border.hair,
+                        borderColor: c().blue,
+                        flexShrink: 0,
+                      }}
                     />
-                  }
-                >
+                  </If>
+                  <Label
+                    variant={props.docked ? "caption" : "small"}
+                    weight={weight.strong}
+                    tone={isActive() ? "blue" : "ink"}
+                    lines={1}
+                    style={{ flexShrink: 1 }}
+                  >
+                    {labelText()}
+                  </Label>
+                  <If when={badge()}>
+                    {(b) => (
+                      <Label variant="caption" tone={b().tone}>
+                        {b().label}
+                      </Label>
+                    )}
+                  </If>
                   <View
-                    accessibilityElementsHidden
                     style={{
-                      width: dotSize,
-                      height: dotSize,
-                      borderWidth: border.hair,
-                      borderColor: c().blue,
                       flexShrink: 0,
+                      transform: [{ rotate: expanded() ? "90deg" : "0deg" }],
+                      ...(reduceMotion()
+                        ? {}
+                        : {
+                            transitionProperty: "transform",
+                            transitionDuration: 140,
+                            transitionTimingFunction:
+                              "cubic-bezier(0.23, 1, 0.32, 1)",
+                          }),
                     }}
-                  />
-                </If>
-                <Label
-                  variant={props.docked ? "caption" : "small"}
-                  weight={weight.strong}
-                  tone={isActive() ? "blue" : "ink"}
-                  lines={1}
-                  style={{ flexShrink: 1 }}
-                >
-                  {labelText()}
-                </Label>
-                <If when={badge()}>
-                  {(b) => (
-                    <Label variant="caption" tone={b().tone}>
-                      {b().label}
-                    </Label>
-                  )}
-                </If>
-                <View
-                  style={{
-                    flexShrink: 0,
-                    transform: [{ rotate: expanded() ? "90deg" : "0deg" }],
-                    ...(reduceMotion()
-                      ? {}
-                      : {
-                          transitionProperty: "transform",
-                          transitionDuration: 140,
-                          transitionTimingFunction:
-                            "cubic-bezier(0.23, 1, 0.32, 1)",
-                        }),
-                  }}
-                >
-                  <Icon name="right" size={icon.sm} tone="muted" />
-                </View>
+                  >
+                    <Icon name="right" size={icon.sm} tone="muted" />
+                  </View>
+                </ChromeText>
               </View>
 
               <View

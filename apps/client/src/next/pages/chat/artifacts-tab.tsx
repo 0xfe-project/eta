@@ -43,6 +43,7 @@ import {
 } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   NextEmptyState,
   NextListSkeleton,
   NextPopover,
@@ -91,13 +92,15 @@ function PageButton(props: {
         cursor: props.disabled ? "default" : "pointer",
       }}
     >
-      <NextText
-        variant="caption"
-        tone={props.selected ? "ink" : "mutedInk"}
-        tabular
-      >
-        {props.label}
-      </NextText>
+      <NextChromeText>
+        <NextText
+          variant="caption"
+          tone={props.selected ? "ink" : "mutedInk"}
+          tabular
+        >
+          {props.label}
+        </NextText>
+      </NextChromeText>
     </View>
   );
 }
@@ -359,13 +362,15 @@ export function NextArtifactsTab(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText
-                  variant="caption"
-                  tone={filters().withTask ? "blue" : "mutedInk"}
-                  weight={weight.medium}
-                >
-                  {filters().withTask ? text("nextOn") : text("nextOff")}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="caption"
+                    tone={filters().withTask ? "blue" : "mutedInk"}
+                    weight={weight.medium}
+                  >
+                    {filters().withTask ? text("nextOn") : text("nextOff")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
 
@@ -392,13 +397,15 @@ export function NextArtifactsTab(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone={filters().publisher === null ? "ink" : "mutedInk"}
-                    weight={weight.medium}
-                  >
-                    {text("nextAll")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      tone={filters().publisher === null ? "ink" : "mutedInk"}
+                      weight={weight.medium}
+                    >
+                      {text("nextAll")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <Each of={publishers().publishers} key={(p) => p.id}>
@@ -423,14 +430,16 @@ export function NextArtifactsTab(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText
-                          variant="caption"
-                          tone={active() ? "ink" : "mutedInk"}
-                          weight={weight.medium}
-                          lines={1}
-                        >
-                          {publisherName(pub().id)}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText
+                            variant="caption"
+                            tone={active() ? "ink" : "mutedInk"}
+                            weight={weight.medium}
+                            lines={1}
+                          >
+                            {publisherName(pub().id)}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     );
                   }}
@@ -468,9 +477,11 @@ export function NextArtifactsTab(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="blue" weight={weight.medium}>
-                {text("nextReset")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="blue" weight={weight.medium}>
+                  {text("nextReset")}
+                </NextText>
+              </NextChromeText>
             </View>
           }
         />
@@ -581,70 +592,72 @@ export function NextArtifactsTab(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <View style={{ ...row, gap: space[8] }}>
-                        <KubaiIcon name="artifact" sm />
-                        <NextText
-                          variant="small"
-                          weight={weight.medium}
-                          lines={1}
-                          style={{ flex: 1, minWidth: 0 }}
-                        >
-                          {art().title}
-                        </NextText>
-                        <If when={latestVer() !== undefined}>
-                          <View
-                            testID={`next-artifact-version-${art().id}`}
-                            style={{
-                              paddingHorizontal: space[4],
-                              paddingVertical: space[1],
-                              borderRadius: radius.sm,
-                              backgroundColor: c().blueFill,
-                              flexShrink: 0,
-                            }}
+                      <NextChromeText>
+                        <View style={{ ...row, gap: space[8] }}>
+                          <KubaiIcon name="artifact" sm />
+                          <NextText
+                            variant="small"
+                            weight={weight.medium}
+                            lines={1}
+                            style={{ flex: 1, minWidth: 0 }}
                           >
-                            <NextText
-                              variant="caption"
-                              tone="blue"
-                              mono
-                              weight={weight.strong}
+                            {art().title}
+                          </NextText>
+                          <If when={latestVer() !== undefined}>
+                            <View
+                              testID={`next-artifact-version-${art().id}`}
+                              style={{
+                                paddingHorizontal: space[4],
+                                paddingVertical: space[1],
+                                borderRadius: radius.sm,
+                                backgroundColor: c().blueFill,
+                                flexShrink: 0,
+                              }}
                             >
-                              {`v${latestVer()}`}
-                            </NextText>
-                          </View>
-                        </If>
-                      </View>
+                              <NextText
+                                variant="caption"
+                                tone="blue"
+                                mono
+                                weight={weight.strong}
+                              >
+                                {`v${latestVer()}`}
+                              </NextText>
+                            </View>
+                          </If>
+                        </View>
 
-                      <View
-                        testID={`next-artifact-meta-${art().id}`}
-                        style={{
-                          ...row,
-                          gap: space[4],
-                          paddingLeft: rowIndent,
-                        }}
-                      >
-                        <NextText
-                          variant="caption"
-                          tone="muted"
-                          lines={1}
-                          style={{ flexShrink: 1, minWidth: 0 }}
+                        <View
+                          testID={`next-artifact-meta-${art().id}`}
+                          style={{
+                            ...row,
+                            gap: space[4],
+                            paddingLeft: rowIndent,
+                          }}
                         >
-                          {pub()
-                            ? `${pub()} · ${relativeTime(art().updatedAt)}`
-                            : relativeTime(art().updatedAt)}
-                        </NextText>
-                        <If when={tNum() && art().taskId}>
-                          <View
-                            testID={`next-artifact-task-${art().id}`}
-                            role="button"
-                            onPress={() => props.onOpenTask(art().taskId!)}
-                            style={{ cursor: "pointer", flexShrink: 0 }}
+                          <NextText
+                            variant="caption"
+                            tone="muted"
+                            lines={1}
+                            style={{ flexShrink: 1, minWidth: 0 }}
                           >
-                            <NextText variant="caption" tone="blue" mono>
-                              {tNum()}
-                            </NextText>
-                          </View>
-                        </If>
-                      </View>
+                            {pub()
+                              ? `${pub()} · ${relativeTime(art().updatedAt)}`
+                              : relativeTime(art().updatedAt)}
+                          </NextText>
+                          <If when={tNum() && art().taskId}>
+                            <View
+                              testID={`next-artifact-task-${art().id}`}
+                              role="button"
+                              onPress={() => props.onOpenTask(art().taskId!)}
+                              style={{ cursor: "pointer", flexShrink: 0 }}
+                            >
+                              <NextText variant="caption" tone="blue" mono>
+                                {tNum()}
+                              </NextText>
+                            </View>
+                          </If>
+                        </View>
+                      </NextChromeText>
                     </View>
                   );
                 })()}

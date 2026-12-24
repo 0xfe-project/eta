@@ -144,6 +144,7 @@ function OverlayButton(props: {
         variant="small"
         tone={primary() ? "buttonInk" : "ink"}
         weight={primary() ? weight.strong : weight.medium}
+        selectable={false}
       >
         {props.label}
       </NextText>

@@ -41,6 +41,7 @@ import { useMarketCatalog } from "../../../shared/use-market-catalog";
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextPopover,
   NextScroll,
   NextText,
@@ -250,9 +251,11 @@ export function PluginsPage(props: {
             cursor: "pointer",
           }}
         >
-          <NextText variant={fullWidth ? "small" : "caption"} tone="muted">
-            ×
-          </NextText>
+          <NextChromeText>
+            <NextText variant={fullWidth ? "small" : "caption"} tone="muted">
+              ×
+            </NextText>
+          </NextChromeText>
         </View>
       </If>
     </View>
@@ -314,10 +317,12 @@ export function PluginsPage(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="back" sm />
-                    <NextText variant="caption" weight={weight.medium}>
-                      {uiText("backToNewAgent")}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="back" sm />
+                      <NextText variant="caption" weight={weight.medium}>
+                        {uiText("backToNewAgent")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
                 <NextText
@@ -410,10 +415,12 @@ export function PluginsPage(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <KubaiIcon name="refresh" sm tone="muted" />
-                      <NextText variant="small">
-                        {isZh() ? "刷新目录" : "Refresh catalog"}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon name="refresh" sm tone="muted" />
+                        <NextText variant="small">
+                          {isZh() ? "刷新目录" : "Refresh catalog"}
+                        </NextText>
+                      </NextChromeText>
                     </View>
 
                     <If when={diagnostics().skipped.length > 0}>
@@ -442,15 +449,17 @@ export function PluginsPage(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <View style={{ ...row, gap: space[8] }}>
-                          <KubaiIcon name="sliders" sm tone="muted" />
-                          <NextText variant="small">
-                            {isZh() ? "已跳过项" : "Skipped entries"}
+                        <NextChromeText>
+                          <View style={{ ...row, gap: space[8] }}>
+                            <KubaiIcon name="sliders" sm tone="muted" />
+                            <NextText variant="small">
+                              {isZh() ? "已跳过项" : "Skipped entries"}
+                            </NextText>
+                          </View>
+                          <NextText variant="caption" tone="faint" mono tabular>
+                            {String(diagnostics().skipped.length)}
                           </NextText>
-                        </View>
-                        <NextText variant="caption" tone="faint" mono tabular>
-                          {String(diagnostics().skipped.length)}
-                        </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
 
@@ -475,10 +484,12 @@ export function PluginsPage(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <KubaiIcon name="archive" sm tone="muted" />
-                        <NextText variant="small">
-                          {uiText("marketClearCache")}
-                        </NextText>
+                        <NextChromeText>
+                          <KubaiIcon name="archive" sm tone="muted" />
+                          <NextText variant="small">
+                            {uiText("marketClearCache")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
 
@@ -510,10 +521,12 @@ export function PluginsPage(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <KubaiIcon name="settings" sm tone="muted" />
-                      <NextText variant="small">
-                        {isZh() ? "来源设置" : "Source settings"}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon name="settings" sm tone="muted" />
+                        <NextText variant="small">
+                          {isZh() ? "来源设置" : "Source settings"}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
                 </NextPopover>
@@ -617,9 +630,11 @@ export function PluginsPage(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText variant="small" weight={weight.medium}>
-                  {uiText("close")}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="small" weight={weight.medium}>
+                    {uiText("close")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
           }

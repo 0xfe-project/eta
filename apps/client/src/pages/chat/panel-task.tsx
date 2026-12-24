@@ -12,6 +12,7 @@ import {
   ActionItem,
   ActionMenu,
   Button,
+  ChromeText,
   colors,
   DetailSkeleton,
   grow,
@@ -286,11 +287,13 @@ export function PanelTask(props: {
                         onPress={() => fullGoal.set(!fullGoal())}
                         style={{ cursor: "pointer" }}
                       >
-                        <Label variant="caption" tone="muted">
-                          {fullGoal()
-                            ? uiText("collapseFullText")
-                            : uiText("expandFullText")}
-                        </Label>
+                        <ChromeText>
+                          <Label variant="caption" tone="muted">
+                            {fullGoal()
+                              ? uiText("collapseFullText")
+                              : uiText("expandFullText")}
+                          </Label>
+                        </ChromeText>
                       </View>
                     </If>
                   </View>
@@ -365,9 +368,11 @@ export function PanelTask(props: {
                     onPress={() => log.set(line().run)}
                     style={{ cursor: "pointer" }}
                   >
-                    <Label variant="caption" tone="muted">
-                      {uiText("executionLog")}
-                    </Label>
+                    <ChromeText>
+                      <Label variant="caption" tone="muted">
+                        {uiText("executionLog")}
+                      </Label>
+                    </ChromeText>
                   </View>
                   <Button
                     label={uiText("stop")}
@@ -449,22 +454,24 @@ function Edges(props: {
               cursor: "pointer",
             }}
           >
-            <TaskGlyph status={edge().status} size={icon.sm} />
-            <Label
-              variant="small"
-              weight={weight.strong}
-              lines={1}
-              style={{ flex: 1 }}
-            >
-              {edge().title}
-            </Label>
-            <Label variant="caption" tone="muted">
-              {props.before
-                ? edge().state === "resolved"
-                  ? uiText("dependencyDelivered")
-                  : statusName(edge().status)
-                : uiText("dependencyWaitsForThis")}
-            </Label>
+            <ChromeText>
+              <TaskGlyph status={edge().status} size={icon.sm} />
+              <Label
+                variant="small"
+                weight={weight.strong}
+                lines={1}
+                style={{ flex: 1 }}
+              >
+                {edge().title}
+              </Label>
+              <Label variant="caption" tone="muted">
+                {props.before
+                  ? edge().state === "resolved"
+                    ? uiText("dependencyDelivered")
+                    : statusName(edge().status)
+                  : uiText("dependencyWaitsForThis")}
+              </Label>
+            </ChromeText>
           </View>
         )}
       </Each>

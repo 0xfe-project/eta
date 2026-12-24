@@ -25,6 +25,7 @@ import {
 import { avatar, border, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   NextEmptyState,
   nextLinesTooltip,
   NextListSkeleton,
@@ -188,29 +189,31 @@ export function NextTasksList(props: {
                         minWidth: 0,
                       }}
                     >
-                      <KubaiIcon
-                        name={folded() ? "right" : "down"}
-                        sm
-                        tone="faint"
-                      />
-                      <TaskGlyph status={grp().glyph} />
-                      <NextText
-                        variant="small"
-                        tone="mutedInk"
-                        weight={weight.strong}
-                        lines={1}
-                        style={{ flexShrink: 1, minWidth: 0 }}
-                      >
-                        {grp().label}
-                      </NextText>
-                      <NextText
-                        variant="caption"
-                        tone="faint"
-                        mono
-                        style={{ flexShrink: 0 }}
-                      >
-                        {String(grp().items.length)}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon
+                          name={folded() ? "right" : "down"}
+                          sm
+                          tone="faint"
+                        />
+                        <TaskGlyph status={grp().glyph} />
+                        <NextText
+                          variant="small"
+                          tone="mutedInk"
+                          weight={weight.strong}
+                          lines={1}
+                          style={{ flexShrink: 1, minWidth: 0 }}
+                        >
+                          {grp().label}
+                        </NextText>
+                        <NextText
+                          variant="caption"
+                          tone="faint"
+                          mono
+                          style={{ flexShrink: 0 }}
+                        >
+                          {String(grp().items.length)}
+                        </NextText>
+                      </NextChromeText>
                     </View>
 
                     <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
@@ -301,129 +304,49 @@ export function NextTasksList(props: {
                                 cursor: "pointer",
                               }}
                             >
-                              <NextText
-                                variant="caption"
-                                tone="muted"
-                                mono
-                                lines={1}
-                                style={{ minWidth: idColWidth, flexShrink: 0 }}
-                              >
-                                {`#${t().number}`}
-                              </NextText>
+                              <NextChromeText>
+                                <NextText
+                                  variant="caption"
+                                  tone="muted"
+                                  mono
+                                  lines={1}
+                                  style={{
+                                    minWidth: idColWidth,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {`#${t().number}`}
+                                </NextText>
 
-                              <TaskGlyph status={t().status} />
+                                <TaskGlyph status={t().status} />
 
-                              <NextText
-                                variant="small"
-                                weight={weight.medium}
-                                lines={1}
-                                style={{ flex: 1, minWidth: 0 }}
-                              >
-                                {t().title}
-                              </NextText>
+                                <NextText
+                                  variant="small"
+                                  weight={weight.medium}
+                                  lines={1}
+                                  style={{ flex: 1, minWidth: 0 }}
+                                >
+                                  {t().title}
+                                </NextText>
 
-                              {/* A subtask in its parent's group: its step, as the plan says it */}
-                              <If when={inParentGroup() && step()}>
-                                {(current) => (
-                                  <View
-                                    style={{
-                                      paddingVertical: space[1],
-                                      paddingHorizontal: space[8],
-                                      borderRadius: radius.md,
-                                      ...nextElevation(c()).surfaceStyle,
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    <NextText
-                                      variant="caption"
-                                      tone="mutedInk"
-                                      mono
-                                    >
-                                      {uiText("step", { value1: current() })}
-                                    </NextText>
-                                  </View>
-                                )}
-                              </If>
-
-                              <View
-                                style={{
-                                  ...row,
-                                  gap: space[8],
-                                  flexShrink: 0,
-                                  ...(isPhone()
-                                    ? {
-                                        width: "100%",
-                                        paddingLeft: idColWidth + space[8],
-                                      }
-                                    : {}),
-                                }}
-                              >
-                                <If when={props.showProps.run ? run() : null}>
-                                  {(tag) => (
-                                    <RunTagBadge
-                                      label={tag().label}
-                                      tone={tag().tone}
-                                    />
-                                  )}
-                                </If>
-
-                                <If when={subLabel()}>
-                                  {(sub) => (
+                                {/* A subtask in its parent's group: its step, as the plan says it */}
+                                <If when={inParentGroup() && step()}>
+                                  {(current) => (
                                     <View
                                       style={{
                                         paddingVertical: space[1],
                                         paddingHorizontal: space[8],
                                         borderRadius: radius.md,
                                         ...nextElevation(c()).surfaceStyle,
+                                        flexShrink: 0,
                                       }}
                                     >
                                       <NextText
                                         variant="caption"
-                                        tone="muted"
+                                        tone="mutedInk"
                                         mono
                                       >
-                                        {sub()}
-                                      </NextText>
-                                    </View>
-                                  )}
-                                </If>
-
-                                <If when={wait()}>
-                                  {(w) => (
-                                    <View
-                                      style={{
-                                        paddingVertical: space[1],
-                                        paddingHorizontal: space[8],
-                                        borderRadius: radius.md,
-                                        ...nextElevation(c()).surfaceStyle,
-                                      }}
-                                    >
-                                      <NextText
-                                        variant="caption"
-                                        tone="muted"
-                                        mono
-                                      >
-                                        {w()}
-                                      </NextText>
-                                    </View>
-                                  )}
-                                </If>
-
-                                <If when={props.showProps.usage && usage()}>
-                                  {(shown) => (
-                                    <View
-                                      tooltip={nextLinesTooltip(
-                                        taskUsageHintLines(
-                                          taskUsageBrief(t())?.brief,
-                                        ),
-                                      )}
-                                    >
-                                      <NextText
-                                        variant="caption"
-                                        tone="faint"
-                                        mono
-                                      >
-                                        {shown()}
+                                        {uiText("step", { value1: current() })}
                                       </NextText>
                                     </View>
                                   )}
@@ -432,54 +355,139 @@ export function NextTasksList(props: {
                                 <View
                                   style={{
                                     ...row,
-                                    gap: space[4],
+                                    gap: space[8],
+                                    flexShrink: 0,
                                     ...(isPhone()
-                                      ? { flex: 1 }
-                                      : {
-                                          width: ownerColWidth,
-                                          flexShrink: 0,
-                                        }),
-                                    minWidth: 0,
-                                    overflow: "hidden",
+                                      ? {
+                                          width: "100%",
+                                          paddingLeft: idColWidth + space[8],
+                                        }
+                                      : {}),
                                   }}
                                 >
-                                  <If when={execId()}>
-                                    {(aid) => (
-                                      <WinkfoldAvatar
-                                        id={aid()}
-                                        size={avatar.sm}
-                                        shape="circle"
+                                  <If when={props.showProps.run ? run() : null}>
+                                    {(tag) => (
+                                      <RunTagBadge
+                                        label={tag().label}
+                                        tone={tag().tone}
                                       />
                                     )}
                                   </If>
-                                  <NextText
-                                    variant="caption"
-                                    tone="muted"
-                                    lines={1}
-                                    style={{ flex: 1, minWidth: 0 }}
-                                  >
-                                    {ownerName()}
-                                  </NextText>
-                                </View>
 
-                                <If when={props.showProps.time}>
-                                  <NextText
-                                    variant="caption"
-                                    tone="faint"
-                                    mono
-                                    lines={1}
+                                  <If when={subLabel()}>
+                                    {(sub) => (
+                                      <View
+                                        style={{
+                                          paddingVertical: space[1],
+                                          paddingHorizontal: space[8],
+                                          borderRadius: radius.md,
+                                          ...nextElevation(c()).surfaceStyle,
+                                        }}
+                                      >
+                                        <NextText
+                                          variant="caption"
+                                          tone="muted"
+                                          mono
+                                        >
+                                          {sub()}
+                                        </NextText>
+                                      </View>
+                                    )}
+                                  </If>
+
+                                  <If when={wait()}>
+                                    {(w) => (
+                                      <View
+                                        style={{
+                                          paddingVertical: space[1],
+                                          paddingHorizontal: space[8],
+                                          borderRadius: radius.md,
+                                          ...nextElevation(c()).surfaceStyle,
+                                        }}
+                                      >
+                                        <NextText
+                                          variant="caption"
+                                          tone="muted"
+                                          mono
+                                        >
+                                          {w()}
+                                        </NextText>
+                                      </View>
+                                    )}
+                                  </If>
+
+                                  <If when={props.showProps.usage && usage()}>
+                                    {(shown) => (
+                                      <View
+                                        tooltip={nextLinesTooltip(
+                                          taskUsageHintLines(
+                                            taskUsageBrief(t())?.brief,
+                                          ),
+                                        )}
+                                      >
+                                        <NextText
+                                          variant="caption"
+                                          tone="faint"
+                                          mono
+                                        >
+                                          {shown()}
+                                        </NextText>
+                                      </View>
+                                    )}
+                                  </If>
+
+                                  <View
                                     style={{
-                                      minWidth: isPhone()
-                                        ? phoneTimeColWidth
-                                        : timeColWidth,
-                                      textAlign: "right",
-                                      flexShrink: 0,
+                                      ...row,
+                                      gap: space[4],
+                                      ...(isPhone()
+                                        ? { flex: 1 }
+                                        : {
+                                            width: ownerColWidth,
+                                            flexShrink: 0,
+                                          }),
+                                      minWidth: 0,
+                                      overflow: "hidden",
                                     }}
                                   >
-                                    {taskCompactTime(t())}
-                                  </NextText>
-                                </If>
-                              </View>
+                                    <If when={execId()}>
+                                      {(aid) => (
+                                        <WinkfoldAvatar
+                                          id={aid()}
+                                          size={avatar.sm}
+                                          shape="circle"
+                                        />
+                                      )}
+                                    </If>
+                                    <NextText
+                                      variant="caption"
+                                      tone="muted"
+                                      lines={1}
+                                      style={{ flex: 1, minWidth: 0 }}
+                                    >
+                                      {ownerName()}
+                                    </NextText>
+                                  </View>
+
+                                  <If when={props.showProps.time}>
+                                    <NextText
+                                      variant="caption"
+                                      tone="faint"
+                                      mono
+                                      lines={1}
+                                      style={{
+                                        minWidth: isPhone()
+                                          ? phoneTimeColWidth
+                                          : timeColWidth,
+                                        textAlign: "right",
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {taskCompactTime(t())}
+                                    </NextText>
+                                  </If>
+                                </View>
+                              </NextChromeText>
                             </View>
                           );
                         }}

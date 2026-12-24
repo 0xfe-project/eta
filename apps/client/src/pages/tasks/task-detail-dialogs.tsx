@@ -6,6 +6,7 @@ import { tasksApi } from "../../api/domains/tasks";
 import { useSubmit } from "../../api/use-submit";
 import {
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   Field,
@@ -164,29 +165,31 @@ export function TaskDetailDialogs(props: {
                         entry() === task()?.status ? c().selected : undefined,
                     }}
                   >
-                    <View
-                      style={{ ...row, width: space[12], height: space[16] }}
-                    >
-                      <TaskGlyph status={entry()} size={icon.sm} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Label variant="small">{statusName(entry())}</Label>
-                      <Label variant="caption" tone="muted">
-                        {statusHint(entry(), task()?.dependents?.length ?? 0)}
-                      </Label>
-                    </View>
-                    <View
-                      style={{
-                        ...row,
-                        justifyContent: "center",
-                        width: checkColumnWidth,
-                        height: space[16],
-                      }}
-                    >
-                      <If when={entry() === task()?.status}>
-                        <Icon name="check" size={icon.sm} />
-                      </If>
-                    </View>
+                    <ChromeText>
+                      <View
+                        style={{ ...row, width: space[12], height: space[16] }}
+                      >
+                        <TaskGlyph status={entry()} size={icon.sm} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Label variant="small">{statusName(entry())}</Label>
+                        <Label variant="caption" tone="muted">
+                          {statusHint(entry(), task()?.dependents?.length ?? 0)}
+                        </Label>
+                      </View>
+                      <View
+                        style={{
+                          ...row,
+                          justifyContent: "center",
+                          width: checkColumnWidth,
+                          height: space[16],
+                        }}
+                      >
+                        <If when={entry() === task()?.status}>
+                          <Icon name="check" size={icon.sm} />
+                        </If>
+                      </View>
+                    </ChromeText>
                   </View>
                 </>
               )}
@@ -499,8 +502,10 @@ function TaskContextPanel(props: {
               backgroundColor: c().canvas,
             }}
           >
-            <Icon name="context" size={icon.sm} />
-            <Label variant="small">{uiText("taskContext")}</Label>
+            <ChromeText>
+              <Icon name="context" size={icon.sm} />
+              <Label variant="small">{uiText("taskContext")}</Label>
+            </ChromeText>
           </View>
         </View>
         <CloseButton onPress={props.onClose} />

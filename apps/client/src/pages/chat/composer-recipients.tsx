@@ -2,7 +2,7 @@ import type { MemberView } from "@eta/client-contracts";
 import { Scroll, signal, View } from "nsh";
 import { conversationsApi } from "../../api/domains/conversations";
 import { useSubmit } from "../../api/use-submit";
-import { Button, colors, Icon, Label, row } from "../../components";
+import { Button, ChromeText, colors, Icon, Label, row } from "../../components";
 import { AgentFace } from "../../components/agent-face";
 import { shownWhile } from "../../components/pending";
 import { Spinner } from "../../components/spinner";
@@ -141,24 +141,26 @@ export function ComposerRecipients(props: {
                 cursor: "pointer",
               }}
             >
-              <View
-                style={{
-                  ...row,
-                  justifyContent: "center",
-                  width: icon.md,
-                  height: icon.md,
-                  borderWidth: 1,
-                  borderColor: c().strong,
-                  backgroundColor: c().canvas,
-                }}
-              >
-                <If when={everyone()}>
-                  <Icon name="check" size={icon.sm} />
-                </If>
-              </View>
-              <Label variant="small" tone="mutedInk">
-                {uiText("everyone")}
-              </Label>
+              <ChromeText>
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "center",
+                    width: icon.md,
+                    height: icon.md,
+                    borderWidth: 1,
+                    borderColor: c().strong,
+                    backgroundColor: c().canvas,
+                  }}
+                >
+                  <If when={everyone()}>
+                    <Icon name="check" size={icon.sm} />
+                  </If>
+                </View>
+                <Label variant="small" tone="mutedInk">
+                  {uiText("everyone")}
+                </Label>
+              </ChromeText>
             </View>
             <Each
               of={collapsed() ? props.members.slice(0, 3) : props.members}
@@ -203,26 +205,28 @@ export function ComposerRecipients(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <AgentFace id={id()} size={avatar.sm} />
-                      <Label
-                        variant="small"
-                        lines={1}
-                        tone={selected() ? "ink" : "mutedInk"}
-                        weight={weight.regular}
-                        style={{ maxWidth: chipMaxWidth }}
-                      >
-                        {running()
-                          ? uiText("memberWriting", { name: name() })
-                          : name()}
-                      </Label>
-                      <If when={running()}>
-                        <StatusDot color={c().blue} />
-                      </If>
-                      <If when={!props.phone && id() === props.steward}>
-                        <Label variant="caption" tone="muted">
-                          {uiText("steward")}
+                      <ChromeText>
+                        <AgentFace id={id()} size={avatar.sm} />
+                        <Label
+                          variant="small"
+                          lines={1}
+                          tone={selected() ? "ink" : "mutedInk"}
+                          weight={weight.regular}
+                          style={{ maxWidth: chipMaxWidth }}
+                        >
+                          {running()
+                            ? uiText("memberWriting", { name: name() })
+                            : name()}
                         </Label>
-                      </If>
+                        <If when={running()}>
+                          <StatusDot color={c().blue} />
+                        </If>
+                        <If when={!props.phone && id() === props.steward}>
+                          <Label variant="caption" tone="muted">
+                            {uiText("steward")}
+                          </Label>
+                        </If>
+                      </ChromeText>
                     </View>
                     <If when={running()}>
                       <Each

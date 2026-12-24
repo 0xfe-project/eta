@@ -2,6 +2,7 @@ import type { AgentEditorProps } from "./form";
 import { signal, View } from "nsh";
 import {
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   grow,
@@ -232,9 +233,11 @@ export function AgentEditor(props: AgentEditorProps) {
                           cursor: "pointer",
                         }}
                       >
-                        <Label tone={tab() === entry() ? "ink" : "mutedInk"}>
-                          {tabLabel(entry())}
-                        </Label>
+                        <ChromeText>
+                          <Label tone={tab() === entry() ? "ink" : "mutedInk"}>
+                            {tabLabel(entry())}
+                          </Label>
+                        </ChromeText>
                       </View>
                     }
                   >
@@ -254,13 +257,15 @@ export function AgentEditor(props: AgentEditorProps) {
                         cursor: "pointer",
                       }}
                     >
-                      <Label
-                        variant="small"
-                        weight={weight.regular}
-                        tone={tab() === entry() ? "ink" : "mutedInk"}
-                      >
-                        {tabLabel(entry())}
-                      </Label>
+                      <ChromeText>
+                        <Label
+                          variant="small"
+                          weight={weight.regular}
+                          tone={tab() === entry() ? "ink" : "mutedInk"}
+                        >
+                          {tabLabel(entry())}
+                        </Label>
+                      </ChromeText>
                     </View>
                   </If>
                 )}

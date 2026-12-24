@@ -43,7 +43,13 @@ import {
   buildNextLeaderboardRows,
   formatEstimatedCost,
 } from "../../../shared/usage-model";
-import { KubaiIcon, NextText, SegControl, WinkfoldAvatar } from "../../ui";
+import {
+  KubaiIcon,
+  NextChromeText,
+  NextText,
+  SegControl,
+  WinkfoldAvatar,
+} from "../../ui";
 
 // design-value: concept v73 breakdown table columns aligned on 4px grid
 const searchWidth = 188;
@@ -254,9 +260,11 @@ export function UsageLeaderboards(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText variant="caption" weight={weight.medium}>
-                  {uiText("clearFilters")}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="caption" weight={weight.medium}>
+                    {uiText("clearFilters")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </If>
           </View>
@@ -679,14 +687,16 @@ function SortHeader(props: {
         cursor: "pointer",
       }}
     >
-      <NextText
-        variant="caption"
-        tone={props.active ? "ink" : "muted"}
-        weight={weight.strong}
-        lines={1}
-      >
-        {props.label}
-      </NextText>
+      <NextChromeText>
+        <NextText
+          variant="caption"
+          tone={props.active ? "ink" : "muted"}
+          weight={weight.strong}
+          lines={1}
+        >
+          {props.label}
+        </NextText>
+      </NextChromeText>
     </View>
   );
 }

@@ -16,7 +16,7 @@ import {
 } from "../../../shared/plugins-logic";
 import { colors, nextElevation, row } from "../../../shared/theme";
 import { border, radius, space, weight } from "../../../shared/tokens";
-import { NextText } from "../../ui";
+import { NextChromeText, NextText } from "../../ui";
 import { NextPluginEnvEditor } from "../plugins/env-editor";
 import {
   SetButton,
@@ -243,9 +243,11 @@ export function NextAgentPluginSetup(props: {
                                   : c().border,
                               }}
                             >
-                              <NextText variant="caption">
-                                {option().label}
-                              </NextText>
+                              <NextChromeText>
+                                <NextText variant="caption">
+                                  {option().label}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                           );
                         }}

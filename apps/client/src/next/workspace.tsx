@@ -88,7 +88,12 @@ import { NextTaskRunConfirm } from "./pages/tasks/task-run-confirm";
 import { NextTasksPage } from "./pages/tasks/tasks-page";
 import { NextTemplateGallery } from "./pages/templates/template-gallery";
 import { UsagePage } from "./pages/usage";
-import { ArtifactPreviewModal, KubaiIcon, NextText } from "./ui";
+import {
+  ArtifactPreviewModal,
+  KubaiIcon,
+  NextChromeText,
+  NextText,
+} from "./ui";
 import { PushStack } from "./ui/push-stack";
 
 export interface NextWorkspaceProps {
@@ -801,10 +806,12 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             cursor: "pointer",
           }}
         >
-          <KubaiIcon name="back" sm />
-          <NextText variant="small" weight={weight.medium}>
-            {text("more")}
-          </NextText>
+          <NextChromeText>
+            <KubaiIcon name="back" sm />
+            <NextText variant="small" weight={weight.medium}>
+              {text("more")}
+            </NextText>
+          </NextChromeText>
         </View>
       </View>
       <View style={{ ...grow, minHeight: 0 }}>

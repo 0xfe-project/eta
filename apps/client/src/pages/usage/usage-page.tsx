@@ -3,6 +3,7 @@ import { USAGE_WINDOWS } from "@eta/client-contracts";
 import { View } from "nsh";
 import {
   Button,
+  ChromeText,
   colors,
   DetailSkeleton,
   focusRing,
@@ -172,10 +173,12 @@ export function UsagePage(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <Label variant="small" lines={1}>
-                        {selectedProviderTitle()}
-                      </Label>
-                      <Icon name="down" size={icon.sm} tone="muted" />
+                      <ChromeText>
+                        <Label variant="small" lines={1}>
+                          {selectedProviderTitle()}
+                        </Label>
+                        <Icon name="down" size={icon.sm} tone="muted" />
+                      </ChromeText>
                     </View>
                   }
                 />

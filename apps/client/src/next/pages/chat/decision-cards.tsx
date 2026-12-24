@@ -73,6 +73,7 @@ import {
   CaptainBloomAvatar,
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextMarkdown,
   NextScroll,
   NextStatusBanner,
@@ -400,10 +401,12 @@ export function NextProposalCard(props: {
               cursor: busy() ? "default" : "pointer",
             }}
           >
-            <KubaiIcon name="check" sm tone="buttonInk" />
-            <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-              {text("nextApprove")}
-            </NextText>
+            <NextChromeText>
+              <KubaiIcon name="check" sm tone="buttonInk" />
+              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
+                {text("nextApprove")}
+              </NextText>
+            </NextChromeText>
           </View>
           <View
             testID={`next-proposal-reject-${props.operation.id}`}
@@ -425,9 +428,11 @@ export function NextProposalCard(props: {
               cursor: busy() ? "default" : "pointer",
             }}
           >
-            <NextText variant="small" tone="red" weight={weight.medium}>
-              {text("nextReject")}
-            </NextText>
+            <NextChromeText>
+              <NextText variant="small" tone="red" weight={weight.medium}>
+                {text("nextReject")}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </If>
@@ -673,21 +678,23 @@ export function NextQuestionCard(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="small"
-                        weight={weight.medium}
-                        style={{ flex: 1 }}
-                      >
-                        {opt()}
-                      </NextText>
-                      <View
-                        style={{
-                          opacity: active() ? 1 : 0,
-                          flexShrink: 0,
-                        }}
-                      >
-                        <KubaiIcon name="check" sm />
-                      </View>
+                      <NextChromeText>
+                        <NextText
+                          variant="small"
+                          weight={weight.medium}
+                          style={{ flex: 1 }}
+                        >
+                          {opt()}
+                        </NextText>
+                        <View
+                          style={{
+                            opacity: active() ? 1 : 0,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <KubaiIcon name="check" sm />
+                        </View>
+                      </NextChromeText>
                     </View>
                   );
                 }}
@@ -764,9 +771,15 @@ export function NextQuestionCard(props: {
                 cursor: busy() ? "default" : "pointer",
               }}
             >
-              <NextText variant="small" tone="mutedInk" weight={weight.medium}>
-                {uiText("skip")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="mutedInk"
+                  weight={weight.medium}
+                >
+                  {uiText("skip")}
+                </NextText>
+              </NextChromeText>
             </View>
 
             <View
@@ -792,18 +805,20 @@ export function NextQuestionCard(props: {
                 cursor: canSubmit() ? "pointer" : "default",
               }}
             >
-              <KubaiIcon
-                name="check"
-                sm
-                tone={canSubmit() ? "buttonInk" : "muted"}
-              />
-              <NextText
-                variant="small"
-                tone={canSubmit() ? "buttonInk" : "muted"}
-                weight={weight.strong}
-              >
-                {text("nextSubmitAnswer")}
-              </NextText>
+              <NextChromeText>
+                <KubaiIcon
+                  name="check"
+                  sm
+                  tone={canSubmit() ? "buttonInk" : "muted"}
+                />
+                <NextText
+                  variant="small"
+                  tone={canSubmit() ? "buttonInk" : "muted"}
+                  weight={weight.strong}
+                >
+                  {text("nextSubmitAnswer")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </View>
@@ -963,12 +978,14 @@ export function NextTaskDraftModal(props: {
           flexShrink: 0,
         }}
       >
-        <If when={busy() === "discard"}>
-          <NextSpinner tone="red" testID="next-draft-modal-discard-spinner" />
-        </If>
-        <NextText variant="small" tone="red" weight={weight.medium}>
-          {text("nextDiscard")}
-        </NextText>
+        <NextChromeText>
+          <If when={busy() === "discard"}>
+            <NextSpinner tone="red" testID="next-draft-modal-discard-spinner" />
+          </If>
+          <NextText variant="small" tone="red" weight={weight.medium}>
+            {text("nextDiscard")}
+          </NextText>
+        </NextChromeText>
       </View>
     </If>
   );
@@ -990,9 +1007,11 @@ export function NextTaskDraftModal(props: {
           cursor: "pointer",
         }}
       >
-        <NextText variant="small" tone="mutedInk">
-          {text("nextCancel")}
-        </NextText>
+        <NextChromeText>
+          <NextText variant="small" tone="mutedInk">
+            {text("nextCancel")}
+          </NextText>
+        </NextChromeText>
       </View>
       <If when={isDecidable()}>
         <View
@@ -1020,28 +1039,30 @@ export function NextTaskDraftModal(props: {
             cursor: canConfirm() ? "pointer" : "default",
           }}
         >
-          <If
-            when={busy() === "confirm"}
-            else={
-              <KubaiIcon
-                name="check"
-                sm
-                tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
+          <NextChromeText>
+            <If
+              when={busy() === "confirm"}
+              else={
+                <KubaiIcon
+                  name="check"
+                  sm
+                  tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
+                />
+              }
+            >
+              <NextSpinner
+                tone="buttonInk"
+                testID="next-draft-modal-confirm-spinner"
               />
-            }
-          >
-            <NextSpinner
-              tone="buttonInk"
-              testID="next-draft-modal-confirm-spinner"
-            />
-          </If>
-          <NextText
-            variant="small"
-            tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
-            weight={weight.strong}
-          >
-            {text("nextConfirm")}
-          </NextText>
+            </If>
+            <NextText
+              variant="small"
+              tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
+              weight={weight.strong}
+            >
+              {text("nextConfirm")}
+            </NextText>
+          </NextChromeText>
         </View>
       </If>
     </View>
@@ -1502,13 +1523,15 @@ export function NextPendingJumpBar(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone="mutedInk"
-                    weight={weight.medium}
-                  >
-                    {text("nextBackToLatest")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      tone="mutedInk"
+                      weight={weight.medium}
+                    >
+                      {text("nextBackToLatest")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </View>
@@ -1646,13 +1669,15 @@ export function NextPendingJumpBar(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="caption"
-                        tone="mutedInk"
-                        weight={weight.medium}
-                      >
-                        {text("nextBackToLatest")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="caption"
+                          tone="mutedInk"
+                          weight={weight.medium}
+                        >
+                          {text("nextBackToLatest")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </If>
 
@@ -1680,13 +1705,15 @@ export function NextPendingJumpBar(props: {
                       cursor: props.busy ? "default" : "pointer",
                     }}
                   >
-                    <NextText
-                      variant="caption"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      {text("nextJumpToResolve")}
-                    </NextText>
+                    <NextChromeText>
+                      <NextText
+                        variant="caption"
+                        tone="buttonInk"
+                        weight={weight.strong}
+                      >
+                        {text("nextJumpToResolve")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </View>
               </View>
@@ -1900,10 +1927,12 @@ export function NextRoutineDraftCard(props: {
               cursor: isBusy() ? "default" : "pointer",
             }}
           >
-            <KubaiIcon name="pencil" sm />
-            <NextText variant="small" tone="ink" weight={weight.medium}>
-              {uiText("edit")}
-            </NextText>
+            <NextChromeText>
+              <KubaiIcon name="pencil" sm />
+              <NextText variant="small" tone="ink" weight={weight.medium}>
+                {uiText("edit")}
+              </NextText>
+            </NextChromeText>
           </View>
 
           <View
@@ -1928,15 +1957,17 @@ export function NextRoutineDraftCard(props: {
               cursor: isBusy() ? "default" : "pointer",
             }}
           >
-            <If when={busy() === "discard"}>
-              <NextSpinner
-                tone="red"
-                testID="next-routine-draft-discard-spinner"
-              />
-            </If>
-            <NextText variant="small" tone="red" weight={weight.medium}>
-              {uiText("discard")}
-            </NextText>
+            <NextChromeText>
+              <If when={busy() === "discard"}>
+                <NextSpinner
+                  tone="red"
+                  testID="next-routine-draft-discard-spinner"
+                />
+              </If>
+              <NextText variant="small" tone="red" weight={weight.medium}>
+                {uiText("discard")}
+              </NextText>
+            </NextChromeText>
           </View>
 
           <View
@@ -1963,18 +1994,20 @@ export function NextRoutineDraftCard(props: {
               cursor: isBusy() ? "default" : "pointer",
             }}
           >
-            <If
-              when={busy() === "confirm"}
-              else={<KubaiIcon name="check" sm tone="buttonInk" />}
-            >
-              <NextSpinner
-                tone="buttonInk"
-                testID="next-routine-draft-confirm-spinner"
-              />
-            </If>
-            <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-              {uiText("autoDraftConfirmSave")}
-            </NextText>
+            <NextChromeText>
+              <If
+                when={busy() === "confirm"}
+                else={<KubaiIcon name="check" sm tone="buttonInk" />}
+              >
+                <NextSpinner
+                  tone="buttonInk"
+                  testID="next-routine-draft-confirm-spinner"
+                />
+              </If>
+              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
+                {uiText("autoDraftConfirmSave")}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </If>

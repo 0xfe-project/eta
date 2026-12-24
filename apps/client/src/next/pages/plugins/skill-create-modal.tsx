@@ -23,7 +23,13 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { Modal, NextStatusBanner, NextText, SegControl } from "../../ui";
+import {
+  Modal,
+  NextChromeText,
+  NextStatusBanner,
+  NextText,
+  SegControl,
+} from "../../ui";
 import {
   buildSkillMarkdown,
   isValidSkillSlug,
@@ -153,9 +159,11 @@ export function SkillCreateModal(props: {
               opacity: create.pending() ? opacity.disabled : 1,
             }}
           >
-            <NextText variant="small" tone="muted" weight={weight.medium}>
-              {uiText("skillCancel")}
-            </NextText>
+            <NextChromeText>
+              <NextText variant="small" tone="muted" weight={weight.medium}>
+                {uiText("skillCancel")}
+              </NextText>
+            </NextChromeText>
           </View>
           <View
             testID="next-skill-create-submit"
@@ -176,13 +184,15 @@ export function SkillCreateModal(props: {
               cursor: valid() && !create.pending() ? "pointer" : "default",
             }}
           >
-            <NextText
-              variant="small"
-              weight={weight.strong}
-              style={{ color: c().buttonInk }}
-            >
-              {uiText("skillNewCreate")}
-            </NextText>
+            <NextChromeText>
+              <NextText
+                variant="small"
+                weight={weight.strong}
+                style={{ color: c().buttonInk }}
+              >
+                {uiText("skillNewCreate")}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       }

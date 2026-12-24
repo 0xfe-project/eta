@@ -97,6 +97,7 @@ import {
   ArtifactPreviewModal,
   KubaiIcon,
   NextBottomSheet,
+  NextChromeText,
   NextSpinner,
   NextText,
 } from "../../ui";
@@ -891,14 +892,16 @@ export function NextChatPage(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <KubaiIcon name="plus" sm tone="buttonInk" />
-                          <NextText
-                            variant="small"
-                            tone="buttonInk"
-                            weight={weight.strong}
-                          >
-                            {text("newConversation")}
-                          </NextText>
+                          <NextChromeText>
+                            <KubaiIcon name="plus" sm tone="buttonInk" />
+                            <NextText
+                              variant="small"
+                              tone="buttonInk"
+                              weight={weight.strong}
+                            >
+                              {text("newConversation")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </If>
                     </>
@@ -956,14 +959,16 @@ export function NextChatPage(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <KubaiIcon name="refresh" sm tone="buttonInk" />
-                        <NextText
-                          variant="small"
-                          tone="buttonInk"
-                          weight={weight.strong}
-                        >
-                          {uiText("retry")}
-                        </NextText>
+                        <NextChromeText>
+                          <KubaiIcon name="refresh" sm tone="buttonInk" />
+                          <NextText
+                            variant="small"
+                            tone="buttonInk"
+                            weight={weight.strong}
+                          >
+                            {uiText("retry")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
                   </If>
@@ -1069,9 +1074,11 @@ export function NextChatPage(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" style={{ flex: 1 }}>
-                    {uiText("insertEnded")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="small" style={{ flex: 1 }}>
+                      {uiText("insertEnded")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </If>
@@ -1181,14 +1188,16 @@ export function NextChatPage(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <KubaiIcon name="plus" sm tone="buttonInk" />
-                      <NextText
-                        variant="small"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {text("nextNewTask")}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon name="plus" sm tone="buttonInk" />
+                        <NextText
+                          variant="small"
+                          tone="buttonInk"
+                          weight={weight.strong}
+                        >
+                          {text("nextNewTask")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
                 ) : !dockedTaskId() &&
@@ -1222,14 +1231,16 @@ export function NextChatPage(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <KubaiIcon name="plus" sm tone="buttonInk" />
-                      <NextText
-                        variant="small"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {uiText("inviteAgents")}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon name="plus" sm tone="buttonInk" />
+                        <NextText
+                          variant="small"
+                          tone="buttonInk"
+                          weight={weight.strong}
+                        >
+                          {uiText("inviteAgents")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
                 ) : undefined

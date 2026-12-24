@@ -82,7 +82,7 @@ import { Modal, NextFullscreenOverlay } from "./modal";
 import { NextScroll } from "./scroll";
 import { SegControl } from "./seg-control";
 import { NextDetailSkeleton } from "./skeleton";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 const fallbackWidth = 240;
 const fallbackHeight = 160;
@@ -360,7 +360,13 @@ function NextLightboxOverlay(props: {
             }}
           >
             <KubaiIcon name={actual() ? "zoomOut" : "zoomIn"} sm />
-            <NextText variant="caption" tone="ink" mono tabular>
+            <NextText
+              variant="caption"
+              tone="ink"
+              mono
+              tabular
+              selectable={false}
+            >
               {actual() ? "100%" : "Fit"}
             </NextText>
           </View>
@@ -388,7 +394,12 @@ function NextLightboxOverlay(props: {
               }}
             >
               <KubaiIcon name="back" sm />
-              <NextText variant="caption" tone="ink" weight={weight.medium}>
+              <NextText
+                variant="caption"
+                tone="ink"
+                weight={weight.medium}
+                selectable={false}
+              >
                 {uiText("previous")}
               </NextText>
             </View>
@@ -416,7 +427,12 @@ function NextLightboxOverlay(props: {
                 cursor: props.index() === count() - 1 ? "default" : "pointer",
               }}
             >
-              <NextText variant="caption" tone="ink" weight={weight.medium}>
+              <NextText
+                variant="caption"
+                tone="ink"
+                weight={weight.medium}
+                selectable={false}
+              >
                 {uiText("next")}
               </NextText>
               <KubaiIcon name="right" sm />
@@ -624,6 +640,7 @@ function NextDirectoryEntries(props: {
                 <NextText
                   variant="small"
                   lines={1}
+                  selectable={false}
                   style={{
                     flex: 1,
                     opacity: entry().hidden ? opacity.muted : 1,
@@ -1080,10 +1097,12 @@ export function NextFilePreviewModal(props: {
                 cursor: "pointer",
               }}
             >
-              <KubaiIcon name="chat" sm />
-              <NextText variant="caption" weight={weight.medium}>
-                {uiText("filesMention")}
-              </NextText>
+              <NextChromeText>
+                <KubaiIcon name="chat" sm />
+                <NextText variant="caption" weight={weight.medium}>
+                  {uiText("filesMention")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
         </View>

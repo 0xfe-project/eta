@@ -8,7 +8,7 @@ import {
   runToastAction,
 } from "../shared/toast-store";
 import { StatusDot } from "./status-dot";
-import { Label } from "./text";
+import { ChromeText, Label } from "./text";
 import { colors, focusRing, row, textFaces } from "./theme";
 import { shadow, space, weight } from "./tokens";
 
@@ -100,9 +100,11 @@ export function ToastStack(props: { phone: () => boolean }) {
                         cursor: "pointer",
                       }}
                     >
-                      <Label variant="small" weight={weight.strong}>
-                        {action().label}
-                      </Label>
+                      <ChromeText>
+                        <Label variant="small" weight={weight.strong}>
+                          {action().label}
+                        </Label>
+                      </ChromeText>
                     </View>
                   )}
                 </If>

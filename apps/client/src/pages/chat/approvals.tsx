@@ -13,6 +13,7 @@ import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   Caption,
+  ChromeText,
   colors,
   Field,
   focusRing,
@@ -101,13 +102,18 @@ export function MetaLink(props: { label: string; onPress: () => void }) {
       onPress={props.onPress}
       style={{ cursor: "pointer", flexShrink: 0 }}
     >
-      <Label
-        variant="caption"
-        tone="mutedInk"
-        style={{ textDecorationLine: "underline", textDecorationThickness: 1 }}
-      >
-        {props.label}
-      </Label>
+      <ChromeText>
+        <Label
+          variant="caption"
+          tone="mutedInk"
+          style={{
+            textDecorationLine: "underline",
+            textDecorationThickness: 1,
+          }}
+        >
+          {props.label}
+        </Label>
+      </ChromeText>
     </View>
   );
 }
@@ -335,9 +341,11 @@ function SheetQuestion(props: {
                 onPress={() => props.onTask?.()}
                 style={{ cursor: "pointer" }}
               >
-                <Label variant="small" tone="muted">
-                  {uiText("pendingOpenTask")}
-                </Label>
+                <ChromeText>
+                  <Label variant="small" tone="muted">
+                    {uiText("pendingOpenTask")}
+                  </Label>
+                </ChromeText>
               </View>
             </If>
             <If when={props.onConversation}>
@@ -347,9 +355,11 @@ function SheetQuestion(props: {
                 onPress={() => props.onConversation?.()}
                 style={{ cursor: "pointer" }}
               >
-                <Label variant="small" tone="muted">
-                  {uiText("openConversation")}
-                </Label>
+                <ChromeText>
+                  <Label variant="small" tone="muted">
+                    {uiText("openConversation")}
+                  </Label>
+                </ChromeText>
               </View>
             </If>
             <If when={props.onSource}>
@@ -359,9 +369,11 @@ function SheetQuestion(props: {
                 onPress={() => props.onSource?.()}
                 style={{ cursor: "pointer" }}
               >
-                <Label variant="small" tone="muted">
-                  {uiText("jumpToSource")}
-                </Label>
+                <ChromeText>
+                  <Label variant="small" tone="muted">
+                    {uiText("jumpToSource")}
+                  </Label>
+                </ChromeText>
               </View>
             </If>
           </View>
@@ -479,9 +491,11 @@ function SheetProposal(props: {
                 onPress={() => props.onConversation?.()}
                 style={{ cursor: "pointer" }}
               >
-                <Label variant="small" tone="muted">
-                  {uiText("proposalSeeConversation")}
-                </Label>
+                <ChromeText>
+                  <Label variant="small" tone="muted">
+                    {uiText("proposalSeeConversation")}
+                  </Label>
+                </ChromeText>
               </View>
             </If>
           </If>
@@ -757,34 +771,36 @@ function Choice(props: {
         cursor: props.disabled ? "default" : "pointer",
       }}
     >
-      <Label
-        tracking="caps"
-        variant="caption"
-        tone={tone()}
-        style={{
-          textTransform: "uppercase",
-          opacity: waiting() ? 0 : 1,
-          flexShrink: 1,
-          minWidth: 0,
-        }}
-      >
-        {props.label}
-      </Label>
-      <If when={waiting()}>
-        <View
+      <ChromeText>
+        <Label
+          tracking="caps"
+          variant="caption"
+          tone={tone()}
           style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            left: 0,
-            right: 0,
-            alignItems: "center",
-            justifyContent: "center",
+            textTransform: "uppercase",
+            opacity: waiting() ? 0 : 1,
+            flexShrink: 1,
+            minWidth: 0,
           }}
         >
-          <Spinner size={icon.sm} tone={tone()} />
-        </View>
-      </If>
+          {props.label}
+        </Label>
+        <If when={waiting()}>
+          <View
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              right: 0,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Spinner size={icon.sm} tone={tone()} />
+          </View>
+        </If>
+      </ChromeText>
     </View>
   );
 }
@@ -1009,18 +1025,20 @@ export function PendingStrip(props: {
         cursor: "pointer",
       }}
     >
-      <StatusDot color={c().warning} />
-      <Label variant="small" lines={1} style={{ flex: 1 }}>
-        {text()}
-      </Label>
-      <If when={props.more > 0}>
-        <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
-          {uiText("moreQuestions", { count: props.more })}
+      <ChromeText>
+        <StatusDot color={c().warning} />
+        <Label variant="small" lines={1} style={{ flex: 1 }}>
+          {text()}
         </Label>
-      </If>
-      <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
-        {uiText("jumpToQuestion")}
-      </Label>
+        <If when={props.more > 0}>
+          <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
+            {uiText("moreQuestions", { count: props.more })}
+          </Label>
+        </If>
+        <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
+          {uiText("jumpToQuestion")}
+        </Label>
+      </ChromeText>
     </View>
   );
 }
@@ -1081,39 +1099,41 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
           cursor: "pointer",
         }}
       >
-        <Icon
-          name={expanded() ? "down" : "right"}
-          size={icon.sm}
-          tone="muted"
-        />
-        <Label
-          tracking="caps"
-          variant="caption"
-          tone="muted"
-          style={{ textTransform: "uppercase" }}
-        >
-          {proposalKindName(op().kind)}
-        </Label>
-        <Label
-          variant="small"
-          weight={weight.strong}
-          lines={1}
-          style={{ flex: 1, minWidth: 0 }}
-        >
-          {title()}
-        </Label>
-        <View
-          style={{
-            paddingHorizontal: space[4],
-            borderWidth: 1,
-            borderColor: pending() ? c().strong : "transparent",
-            flexShrink: 0,
-          }}
-        >
-          <Label variant="caption" tone={badge()[1]}>
-            {`■ ${uiText(badge()[0])}`}
+        <ChromeText>
+          <Icon
+            name={expanded() ? "down" : "right"}
+            size={icon.sm}
+            tone="muted"
+          />
+          <Label
+            tracking="caps"
+            variant="caption"
+            tone="muted"
+            style={{ textTransform: "uppercase" }}
+          >
+            {proposalKindName(op().kind)}
           </Label>
-        </View>
+          <Label
+            variant="small"
+            weight={weight.strong}
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {title()}
+          </Label>
+          <View
+            style={{
+              paddingHorizontal: space[4],
+              borderWidth: 1,
+              borderColor: pending() ? c().strong : "transparent",
+              flexShrink: 0,
+            }}
+          >
+            <Label variant="caption" tone={badge()[1]}>
+              {`■ ${uiText(badge()[0])}`}
+            </Label>
+          </View>
+        </ChromeText>
       </View>
       <If when={expanded() && hasBody()}>
         <View
@@ -1173,9 +1193,11 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
                   cursor: "pointer",
                 }}
               >
-                <Label variant="caption" tone="muted">
-                  {uiText("reject")}
-                </Label>
+                <ChromeText>
+                  <Label variant="caption" tone="muted">
+                    {uiText("reject")}
+                  </Label>
+                </ChromeText>
               </View>
             </View>
           </If>

@@ -32,7 +32,7 @@ import {
 import { border, control, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
 import { NextCardSkeleton } from "./skeleton";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 function toneColors(tone: CardTone, c: ReturnType<ReturnType<typeof colors>>) {
   switch (tone) {
@@ -225,14 +225,16 @@ function createNextSkin(): MarkdownBlocksSkin {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone={selected() ? "ink" : "muted"}
-                    weight={selected() ? weight.strong : weight.medium}
-                    lines={1}
-                  >
-                    {panel().label}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone={selected() ? "ink" : "muted"}
+                      weight={selected() ? weight.strong : weight.medium}
+                      lines={1}
+                    >
+                      {panel().label}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               );
             }}

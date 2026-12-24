@@ -19,6 +19,7 @@ import {
 } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   NextSelect,
   NextSpinner,
   NextStatusBanner,
@@ -110,14 +111,16 @@ export function NextCaptainModelControls() {
                 flexShrink: 0,
               }}
             >
-              <KubaiIcon name="pencil" sm />
-              <NextText
-                variant="caption"
-                tone="mutedInk"
-                weight={weight.medium}
-              >
-                {text("nextEdit")}
-              </NextText>
+              <NextChromeText>
+                <KubaiIcon name="pencil" sm />
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  weight={weight.medium}
+                >
+                  {text("nextEdit")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         }
@@ -208,14 +211,16 @@ export function NextCaptainModelControls() {
                 flexShrink: 0,
               }}
             >
-              <NextText
-                variant="small"
-                tone="mutedInk"
-                weight={weight.medium}
-                lines={1}
-              >
-                {text("nextCancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="mutedInk"
+                  weight={weight.medium}
+                  lines={1}
+                >
+                  {text("nextCancel")}
+                </NextText>
+              </NextChromeText>
             </View>
 
             <View
@@ -249,17 +254,19 @@ export function NextCaptainModelControls() {
                 flexShrink: 0,
               }}
             >
-              <If when={ctrl.saving()}>
-                <NextSpinner size={icon.sm} tone="buttonInk" />
-              </If>
-              <NextText
-                variant="small"
-                tone="buttonInk"
-                weight={weight.strong}
-                lines={1}
-              >
-                {uiText("saveModel")}
-              </NextText>
+              <NextChromeText>
+                <If when={ctrl.saving()}>
+                  <NextSpinner size={icon.sm} tone="buttonInk" />
+                </If>
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                  lines={1}
+                >
+                  {uiText("saveModel")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </View>

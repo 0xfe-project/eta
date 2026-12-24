@@ -9,7 +9,7 @@ import {
 } from "../../../shared/captain-review";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, NextText, TonalCard } from "../../ui";
+import { KubaiIcon, NextChromeText, NextText, TonalCard } from "../../ui";
 
 const toneDotSize = space[8];
 
@@ -149,15 +149,17 @@ function NextReviewObservation(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon name={expanded() ? "down" : "right"} sm tone="faint" />
-            <NextText
-              variant="caption"
-              tracking="caps"
-              tone="faint"
-              style={{ textTransform: "uppercase" }}
-            >
-              {uiText("reviewRawDetails")}
-            </NextText>
+            <NextChromeText>
+              <KubaiIcon name={expanded() ? "down" : "right"} sm tone="faint" />
+              <NextText
+                variant="caption"
+                tracking="caps"
+                tone="faint"
+                style={{ textTransform: "uppercase" }}
+              >
+                {uiText("reviewRawDetails")}
+              </NextText>
+            </NextChromeText>
           </View>
           <If when={expanded()}>
             <View

@@ -10,6 +10,7 @@ import type { RailRunItemVM } from "../../shared/routines/spine";
 import { signal, View, windowSize } from "nsh";
 import {
   Button,
+  ChromeText,
   colors,
   Field,
   focusRing,
@@ -618,30 +619,32 @@ export function RoutineDetail(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <View
-                      style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
-                    >
-                      <RoutineStatusDot tone={entry().dotTone} />
+                    <ChromeText>
+                      <View
+                        style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
+                      >
+                        <RoutineStatusDot tone={entry().dotTone} />
+                        <Label
+                          variant="small"
+                          tone="ink"
+                          weight={isSelected() ? weight.strong : weight.regular}
+                          mono
+                          tabular
+                          lines={1}
+                        >
+                          {onPicked ? entry().pickerLabel : entry().timeLabel}
+                        </Label>
+                      </View>
                       <Label
-                        variant="small"
-                        tone="ink"
-                        weight={isSelected() ? weight.strong : weight.regular}
+                        variant="caption"
+                        tone="muted"
                         mono
                         tabular
                         lines={1}
                       >
-                        {onPicked ? entry().pickerLabel : entry().timeLabel}
+                        {entry().durationLabel}
                       </Label>
-                    </View>
-                    <Label
-                      variant="caption"
-                      tone="muted"
-                      mono
-                      tabular
-                      lines={1}
-                    >
-                      {entry().durationLabel}
-                    </Label>
+                    </ChromeText>
                   </View>
                 );
               }}
@@ -694,18 +697,20 @@ export function RoutineDetail(props: {
             cursor: "pointer",
           }}
         >
-          <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-            <RoutineStatusDot tone={activeRunItem()?.dotTone ?? "strong"} />
-            <Label variant="small" tone="ink" mono tabular lines={1}>
-              {activeRunItem()?.pickerLabel ?? "—"}
-            </Label>
-          </View>
-          <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-            <Label variant="caption" tone="muted" mono tabular lines={1}>
-              {activeRunItem()?.durationLabel ?? "—"}
-            </Label>
-            <MonoKubaiIcon name="down" size={smallChevronSize} tone="muted" />
-          </View>
+          <ChromeText>
+            <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+              <RoutineStatusDot tone={activeRunItem()?.dotTone ?? "strong"} />
+              <Label variant="small" tone="ink" mono tabular lines={1}>
+                {activeRunItem()?.pickerLabel ?? "—"}
+              </Label>
+            </View>
+            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+              <Label variant="caption" tone="muted" mono tabular lines={1}>
+                {activeRunItem()?.durationLabel ?? "—"}
+              </Label>
+              <MonoKubaiIcon name="down" size={smallChevronSize} tone="muted" />
+            </View>
+          </ChromeText>
         </View>
       </If>
 
@@ -775,14 +780,20 @@ export function RoutineDetail(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <MonoKubaiIcon
-                      name={briefExpanded() ? "down" : "right"}
-                      size={smallChevronSize}
-                      tone="muted"
-                    />
-                    <Label variant="small" tone="muted" weight={weight.strong}>
-                      {uiText("briefV", { value1: brief().version })}
-                    </Label>
+                    <ChromeText>
+                      <MonoKubaiIcon
+                        name={briefExpanded() ? "down" : "right"}
+                        size={smallChevronSize}
+                        tone="muted"
+                      />
+                      <Label
+                        variant="small"
+                        tone="muted"
+                        weight={weight.strong}
+                      >
+                        {uiText("briefV", { value1: brief().version })}
+                      </Label>
+                    </ChromeText>
                   </View>
 
                   <If when={briefExpanded()}>

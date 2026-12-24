@@ -15,6 +15,7 @@ import {
   ActionItem,
   ActionMenu,
   Button,
+  ChromeText,
   colors,
   grow,
   Header,
@@ -179,29 +180,31 @@ function MachineRow(props: {
             cursor: "pointer",
           }}
         >
-          <View
-            style={{
-              width: props.phone ? control.md : space[24],
-              height: props.phone ? control.md : space[24],
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon name="monitor" size={icon.md} tone="muted" />
-          </View>
-          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-            <Label
-              weight={weight.regular}
-              tone={props.item.status === "offline" ? "muted" : "ink"}
+          <ChromeText>
+            <View
+              style={{
+                width: props.phone ? control.md : space[24],
+                height: props.phone ? control.md : space[24],
+                alignItems: "center",
+                justifyContent: "center",
+              }}
             >
-              {props.item.name}
-            </Label>
-            <If when={props.phone}>{status()}</If>
-            <Label variant="small" tone="muted">
-              {metadata()}
-            </Label>
-          </View>
-          <If when={!props.phone}>{status()}</If>
+              <Icon name="monitor" size={icon.md} tone="muted" />
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+              <Label
+                weight={weight.regular}
+                tone={props.item.status === "offline" ? "muted" : "ink"}
+              >
+                {props.item.name}
+              </Label>
+              <If when={props.phone}>{status()}</If>
+              <Label variant="small" tone="muted">
+                {metadata()}
+              </Label>
+            </View>
+            <If when={!props.phone}>{status()}</If>
+          </ChromeText>
         </View>
         <View style={{ position: "absolute", top: 8, right: 16 }}>
           <If
@@ -327,9 +330,11 @@ function MachineRow(props: {
                     borderColor: c().border,
                   }}
                 >
-                  <Label tone={action().disabled ? "muted" : "ink"}>
-                    {action().label}
-                  </Label>
+                  <ChromeText>
+                    <Label tone={action().disabled ? "muted" : "ink"}>
+                      {action().label}
+                    </Label>
+                  </ChromeText>
                 </View>
               )}
             </Each>

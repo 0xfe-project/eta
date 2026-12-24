@@ -1,6 +1,6 @@
 import type { TaskStepStatus, TaskStepView } from "@eta/client-contracts";
 import { signal, View } from "nsh";
-import { grow, Label, row, SmoothScroll } from "../../components";
+import { ChromeText, grow, Label, row, SmoothScroll } from "../../components";
 import { icon, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
@@ -76,9 +76,11 @@ export function TaskStepsBlock(props: { taskId: string }) {
                         cursor: "pointer",
                       }}
                     >
-                      <Label variant="caption" tone="muted" mono>
-                        {toggleLabel()}
-                      </Label>
+                      <ChromeText>
+                        <Label variant="caption" tone="muted" mono>
+                          {toggleLabel()}
+                        </Label>
+                      </ChromeText>
                     </View>
                     <If when={expanded()}>
                       <Label

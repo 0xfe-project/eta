@@ -1,7 +1,15 @@
 import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import { Image, View } from "nsh";
-import { Caption, colors, focusRing, Icon, Label, row } from "../../components";
+import {
+  Caption,
+  ChromeText,
+  colors,
+  focusRing,
+  Icon,
+  Label,
+  row,
+} from "../../components";
 import { icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { statusName } from "../../shared/task-status";
@@ -304,39 +312,41 @@ export function TaskSummary(props: {
           cursor: "pointer",
         }}
       >
-        <Icon
-          name={props.open ? "down" : "right"}
-          size={icon.sm}
-          tone={props.open ? "muted" : "faint"}
-        />
-        <TaskGlyph status={props.task.status} size={icon.sm} />
-        <Caption text={kind()} style={{ color: c().faint, flexShrink: 0 }} />
-        <View
-          role="link"
-          accessibilityLabel={openTask()}
-          onPress={() => props.onPress()}
-          focusVisibleStyle={focusRing(c())}
-          style={{
-            ...row,
-            gap: space[8],
-            flex: 1,
-            minWidth: openMinWidth,
-            cursor: "pointer",
-          }}
-        >
-          <Label variant="small" tone="muted">
-            {`#${props.task.number}`}
-          </Label>
-          <Label
-            variant="small"
-            weight={weight.regular}
-            lines={1}
-            style={{ flex: 1, minWidth: 0 }}
+        <ChromeText>
+          <Icon
+            name={props.open ? "down" : "right"}
+            size={icon.sm}
+            tone={props.open ? "muted" : "faint"}
+          />
+          <TaskGlyph status={props.task.status} size={icon.sm} />
+          <Caption text={kind()} style={{ color: c().faint, flexShrink: 0 }} />
+          <View
+            role="link"
+            accessibilityLabel={openTask()}
+            onPress={() => props.onPress()}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              gap: space[8],
+              flex: 1,
+              minWidth: openMinWidth,
+              cursor: "pointer",
+            }}
           >
-            {props.task.title}
-          </Label>
-        </View>
-        <TaskCardStatus task={props.task} />
+            <Label variant="small" tone="muted">
+              {`#${props.task.number}`}
+            </Label>
+            <Label
+              variant="small"
+              weight={weight.regular}
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {props.task.title}
+            </Label>
+          </View>
+          <TaskCardStatus task={props.task} />
+        </ChromeText>
       </View>
       <If when={props.open}>
         <View

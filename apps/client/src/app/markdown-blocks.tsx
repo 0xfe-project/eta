@@ -41,6 +41,7 @@ import {
 import { NEXT_PHONE_WIDTH } from "../shared/next-responsive";
 import { mixHex } from "../shared/palettes";
 import { canHover } from "../shared/pointer";
+import { TextSelectable } from "../shared/text-selectable";
 import { colors, focusRing, row, textFaces, textStyle } from "../shared/theme";
 import { showToast } from "../shared/toast-store";
 import {
@@ -463,57 +464,59 @@ function SharedPlotBlock(props: {
               </If>
             </View>
             <If when={legendItems().length > 1 || isPie}>
-              <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-                <Each of={legendItems()} key={(item) => item.key}>
-                  {(item) => (
-                    <View
-                      testID={`${skin.testPrefix}-plot-series-${item().key}`}
-                      role="button"
-                      accessibilityLabel={item().label}
-                      accessibilityState={{ selected: item().active }}
-                      onPress={() => toggleKey(item().key)}
-                      hoverStyle={
-                        canHover
-                          ? { backgroundColor: skin.chipHoverBg() }
-                          : undefined
-                      }
-                      focusVisibleStyle={focusRing(c(), "inset")}
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        height: control.sm,
-                        paddingHorizontal: space[8],
-                        borderRadius: skin.chipRadius,
-                        ...(item().active
-                          ? skin.chipActiveStyle()
-                          : skin.chipIdleStyle()),
-                        opacity: item().active ? 1 : opacity.disabled,
-                        cursor: "pointer",
-                      }}
-                    >
+              <TextSelectable.Provider value={false}>
+                <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
+                  <Each of={legendItems()} key={(item) => item.key}>
+                    {(item) => (
                       <View
-                        style={{
-                          width: swatchSize,
-                          height: swatchSize,
-                          borderRadius: skin.swatchRadius,
-                          backgroundColor: item().color,
-                        }}
-                      />
-                      <TextEl
-                        variant="caption"
-                        tone="ink"
-                        weight={
-                          skin.testPrefix === "legacy"
-                            ? weight.regular
-                            : weight.medium
+                        testID={`${skin.testPrefix}-plot-series-${item().key}`}
+                        role="button"
+                        accessibilityLabel={item().label}
+                        accessibilityState={{ selected: item().active }}
+                        onPress={() => toggleKey(item().key)}
+                        hoverStyle={
+                          canHover
+                            ? { backgroundColor: skin.chipHoverBg() }
+                            : undefined
                         }
+                        focusVisibleStyle={focusRing(c(), "inset")}
+                        style={{
+                          ...row,
+                          gap: space[4],
+                          height: control.sm,
+                          paddingHorizontal: space[8],
+                          borderRadius: skin.chipRadius,
+                          ...(item().active
+                            ? skin.chipActiveStyle()
+                            : skin.chipIdleStyle()),
+                          opacity: item().active ? 1 : opacity.disabled,
+                          cursor: "pointer",
+                        }}
                       >
-                        {item().label}
-                      </TextEl>
-                    </View>
-                  )}
-                </Each>
-              </View>
+                        <View
+                          style={{
+                            width: swatchSize,
+                            height: swatchSize,
+                            borderRadius: skin.swatchRadius,
+                            backgroundColor: item().color,
+                          }}
+                        />
+                        <TextEl
+                          variant="caption"
+                          tone="ink"
+                          weight={
+                            skin.testPrefix === "legacy"
+                              ? weight.regular
+                              : weight.medium
+                          }
+                        >
+                          {item().label}
+                        </TextEl>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </TextSelectable.Provider>
             </If>
           </View>
         </If>
@@ -881,21 +884,51 @@ function SharedDiffBlock(props: {
                   </TextEl>
                 </View>
               </View>
-              <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-                <If when={!skin.isPhone() && !collapsed()}>
+              <TextSelectable.Provider value={false}>
+                <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                  <If when={!skin.isPhone() && !collapsed()}>
+                    <View
+                      testID={`${skin.testPrefix}-diff-layout-toggle`}
+                      role="button"
+                      accessibilityLabel={
+                        layout() === "split"
+                          ? uiText("diffUnified")
+                          : uiText("diffSplit")
+                      }
+                      onPress={() =>
+                        layout.update((prev) =>
+                          prev === "split" ? "unified" : "split",
+                        )
+                      }
+                      hoverStyle={
+                        canHover ? { backgroundColor: c().selected } : undefined
+                      }
+                      focusVisibleStyle={focusRing(c(), "inset")}
+                      style={{
+                        ...row,
+                        height: control.sm,
+                        paddingHorizontal: space[8],
+                        borderRadius: skin.buttonRadius,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <TextEl variant="caption" tone="muted">
+                        {layout() === "split"
+                          ? uiText("diffUnified")
+                          : uiText("diffSplit")}
+                      </TextEl>
+                    </View>
+                  </If>
                   <View
-                    testID={`${skin.testPrefix}-diff-layout-toggle`}
+                    testID={`${skin.testPrefix}-diff-collapse-toggle`}
                     role="button"
                     accessibilityLabel={
-                      layout() === "split"
-                        ? uiText("diffUnified")
-                        : uiText("diffSplit")
+                      collapsed()
+                        ? uiText("diffExpand")
+                        : uiText("diffCollapse")
                     }
-                    onPress={() =>
-                      layout.update((prev) =>
-                        prev === "split" ? "unified" : "split",
-                      )
-                    }
+                    accessibilityState={{ expanded: !collapsed() }}
+                    onPress={() => collapsed.update((v) => !v)}
                     hoverStyle={
                       canHover ? { backgroundColor: c().selected } : undefined
                     }
@@ -909,65 +942,39 @@ function SharedDiffBlock(props: {
                     }}
                   >
                     <TextEl variant="caption" tone="muted">
-                      {layout() === "split"
-                        ? uiText("diffUnified")
-                        : uiText("diffSplit")}
+                      {collapsed()
+                        ? uiText("diffExpand")
+                        : uiText("diffCollapse")}
                     </TextEl>
                   </View>
-                </If>
-                <View
-                  testID={`${skin.testPrefix}-diff-collapse-toggle`}
-                  role="button"
-                  accessibilityLabel={
-                    collapsed() ? uiText("diffExpand") : uiText("diffCollapse")
-                  }
-                  accessibilityState={{ expanded: !collapsed() }}
-                  onPress={() => collapsed.update((v) => !v)}
-                  hoverStyle={
-                    canHover ? { backgroundColor: c().selected } : undefined
-                  }
-                  focusVisibleStyle={focusRing(c(), "inset")}
-                  style={{
-                    ...row,
-                    height: control.sm,
-                    paddingHorizontal: space[8],
-                    borderRadius: skin.buttonRadius,
-                    cursor: "pointer",
-                  }}
-                >
-                  <TextEl variant="caption" tone="muted">
-                    {collapsed()
-                      ? uiText("diffExpand")
-                      : uiText("diffCollapse")}
-                  </TextEl>
+                  <View
+                    testID={`${skin.testPrefix}-diff-copy-btn`}
+                    role="button"
+                    accessibilityLabel={uiText("copyDiff")}
+                    onPress={() => handleCopy(spec().raw)}
+                    hoverStyle={
+                      canHover ? { backgroundColor: c().selected } : undefined
+                    }
+                    focusVisibleStyle={focusRing(c(), "inset")}
+                    style={{
+                      ...row,
+                      gap: space[4],
+                      height: control.sm,
+                      paddingHorizontal: space[8],
+                      borderRadius: skin.buttonRadius,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <IconEl
+                      name={copied() ? "check" : "copy"}
+                      tone={copied() ? "green" : "muted"}
+                    />
+                    <TextEl variant="caption" tone="muted">
+                      {copied() ? uiText("copied") : uiText("copyAction")}
+                    </TextEl>
+                  </View>
                 </View>
-                <View
-                  testID={`${skin.testPrefix}-diff-copy-btn`}
-                  role="button"
-                  accessibilityLabel={uiText("copyDiff")}
-                  onPress={() => handleCopy(spec().raw)}
-                  hoverStyle={
-                    canHover ? { backgroundColor: c().selected } : undefined
-                  }
-                  focusVisibleStyle={focusRing(c(), "inset")}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    height: control.sm,
-                    paddingHorizontal: space[8],
-                    borderRadius: skin.buttonRadius,
-                    cursor: "pointer",
-                  }}
-                >
-                  <IconEl
-                    name={copied() ? "check" : "copy"}
-                    tone={copied() ? "green" : "muted"}
-                  />
-                  <TextEl variant="caption" tone="muted">
-                    {copied() ? uiText("copied") : uiText("copyAction")}
-                  </TextEl>
-                </View>
-              </View>
+              </TextSelectable.Provider>
             </View>
             <If when={!collapsed()}>
               <View testID={`${skin.testPrefix}-diff-body`}>
@@ -984,71 +991,78 @@ function SharedDiffBlock(props: {
                     return (
                       <View>
                         <If when={spec().files.length > 1}>
-                          <View
-                            role="button"
-                            accessibilityLabel={
-                              file().path ?? uiText("diffKind")
-                            }
-                            accessibilityState={{
-                              expanded: !isFileCollapsed(),
-                            }}
-                            onPress={() => toggleFile(idx())}
-                            hoverStyle={
-                              canHover
-                                ? { backgroundColor: c().selectedSoft }
-                                : undefined
-                            }
-                            focusVisibleStyle={focusRing(c(), "inset")}
-                            style={{
-                              ...row,
-                              justifyContent: "space-between",
-                              gap: space[8],
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[12],
-                              borderTopWidth: idx() === 0 ? 0 : border.hair,
-                              borderBottomWidth: border.hair,
-                              borderColor: c().border,
-                              backgroundColor: c().surface,
-                              cursor: "pointer",
-                            }}
-                          >
+                          <TextSelectable.Provider value={false}>
                             <View
+                              role="button"
+                              accessibilityLabel={
+                                file().path ?? uiText("diffKind")
+                              }
+                              accessibilityState={{
+                                expanded: !isFileCollapsed(),
+                              }}
+                              onPress={() => toggleFile(idx())}
+                              hoverStyle={
+                                canHover
+                                  ? { backgroundColor: c().selectedSoft }
+                                  : undefined
+                              }
+                              focusVisibleStyle={focusRing(c(), "inset")}
                               style={{
                                 ...row,
-                                gap: space[4],
-                                flex: 1,
-                                minWidth: 0,
+                                justifyContent: "space-between",
+                                gap: space[8],
+                                paddingVertical: space[4],
+                                paddingHorizontal: space[12],
+                                borderTopWidth: idx() === 0 ? 0 : border.hair,
+                                borderBottomWidth: border.hair,
+                                borderColor: c().border,
+                                backgroundColor: c().surface,
+                                cursor: "pointer",
                               }}
                             >
-                              <TextEl variant="caption" tone="muted" mono>
-                                {isFileCollapsed() ? "▸" : "▾"}
-                              </TextEl>
-                              <TextEl
-                                variant="caption"
-                                tone="ink"
-                                mono
-                                lines={1}
-                                style={{ flexShrink: 1, minWidth: 0 }}
+                              <View
+                                style={{
+                                  ...row,
+                                  gap: space[4],
+                                  flex: 1,
+                                  minWidth: 0,
+                                }}
                               >
-                                {file().path ?? uiText("diffKind")}
-                              </TextEl>
-                            </View>
-                            <View
-                              style={{ ...row, gap: space[4], flexShrink: 0 }}
-                            >
-                              <TextEl
-                                variant="caption"
-                                tone="green"
-                                mono
-                                tabular
+                                <TextEl variant="caption" tone="muted" mono>
+                                  {isFileCollapsed() ? "▸" : "▾"}
+                                </TextEl>
+                                <TextEl
+                                  variant="caption"
+                                  tone="ink"
+                                  mono
+                                  lines={1}
+                                  style={{ flexShrink: 1, minWidth: 0 }}
+                                >
+                                  {file().path ?? uiText("diffKind")}
+                                </TextEl>
+                              </View>
+                              <View
+                                style={{ ...row, gap: space[4], flexShrink: 0 }}
                               >
-                                {`+${file().added}`}
-                              </TextEl>
-                              <TextEl variant="caption" tone="red" mono tabular>
-                                {`−${file().deleted}`}
-                              </TextEl>
+                                <TextEl
+                                  variant="caption"
+                                  tone="green"
+                                  mono
+                                  tabular
+                                >
+                                  {`+${file().added}`}
+                                </TextEl>
+                                <TextEl
+                                  variant="caption"
+                                  tone="red"
+                                  mono
+                                  tabular
+                                >
+                                  {`−${file().deleted}`}
+                                </TextEl>
+                              </View>
                             </View>
-                          </View>
+                          </TextSelectable.Provider>
                         </If>
                         <If when={!isFileCollapsed()}>
                           <If
@@ -1233,35 +1247,37 @@ function SharedCardsBlock(props: {
           </If>
         </View>
         <If when={item.prompt && props.onDraft}>
-          <View
-            testID={`${skin.testPrefix}-card-prompt-btn`}
-            role="button"
-            accessibilityLabel={item.prompt}
-            onPress={() => props.onDraft?.(item.prompt!)}
-            hoverStyle={
-              canHover
-                ? { backgroundColor: skin.promptButtonHoverBg() }
-                : undefined
-            }
-            focusVisibleStyle={focusRing(c(), "inset")}
-            style={{
-              ...row,
-              alignSelf: "flex-start",
-              gap: space[4],
-              marginTop: space[4],
-              cursor: "pointer",
-              ...skin.promptButtonStyle(),
-            }}
-          >
-            <TextEl
-              variant="caption"
-              tone={skin.promptButtonTone}
-              weight={skin.cardLabelUppercase ? undefined : weight.medium}
+          <TextSelectable.Provider value={false}>
+            <View
+              testID={`${skin.testPrefix}-card-prompt-btn`}
+              role="button"
+              accessibilityLabel={item.prompt}
+              onPress={() => props.onDraft?.(item.prompt!)}
+              hoverStyle={
+                canHover
+                  ? { backgroundColor: skin.promptButtonHoverBg() }
+                  : undefined
+              }
+              focusVisibleStyle={focusRing(c(), "inset")}
+              style={{
+                ...row,
+                alignSelf: "flex-start",
+                gap: space[4],
+                marginTop: space[4],
+                cursor: "pointer",
+                ...skin.promptButtonStyle(),
+              }}
             >
-              {uiText("cardDraftPrompt")}
-            </TextEl>
-            <IconEl name="right" tone={skin.promptIconTone} />
-          </View>
+              <TextEl
+                variant="caption"
+                tone={skin.promptButtonTone}
+                weight={skin.cardLabelUppercase ? undefined : weight.medium}
+              >
+                {uiText("cardDraftPrompt")}
+              </TextEl>
+              <IconEl name="right" tone={skin.promptIconTone} />
+            </View>
+          </TextSelectable.Provider>
         </If>
       </View>
     );

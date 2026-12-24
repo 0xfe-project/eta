@@ -34,6 +34,7 @@ import { space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextEmptyState,
   NextListSkeleton,
   NextText,
@@ -690,27 +691,33 @@ export function McpServersSection() {
                       cursor: "pointer",
                     }}
                   >
-                    <View
-                      style={{
-                        ...row,
-                        gap: space[8],
-                        alignItems: "center",
-                        minWidth: 0,
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        weight={weight.strong}
-                        tone="mutedInk"
-                        lines={1}
+                    <NextChromeText>
+                      <View
+                        style={{
+                          ...row,
+                          gap: space[8],
+                          alignItems: "center",
+                          minWidth: 0,
+                        }}
                       >
-                        {group().agentName}
-                      </NextText>
-                      <NextText variant="caption" tone="faint" mono tabular>
-                        {group().servers.length}
-                      </NextText>
-                    </View>
-                    <KubaiIcon name="down" sm rotateDeg={openNow() ? 180 : 0} />
+                        <NextText
+                          variant="caption"
+                          weight={weight.strong}
+                          tone="mutedInk"
+                          lines={1}
+                        >
+                          {group().agentName}
+                        </NextText>
+                        <NextText variant="caption" tone="faint" mono tabular>
+                          {group().servers.length}
+                        </NextText>
+                      </View>
+                      <KubaiIcon
+                        name="down"
+                        sm
+                        rotateDeg={openNow() ? 180 : 0}
+                      />
+                    </NextChromeText>
                   </View>
                   <If when={openNow()}>
                     <Each of={group().servers} key={(s) => mcpServerKey(s)}>

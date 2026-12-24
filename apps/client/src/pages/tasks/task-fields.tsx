@@ -13,6 +13,7 @@ import {
 } from "../../app/task-comment-input";
 import {
   Button,
+  ChromeText,
   colors,
   focusRing,
   grow,
@@ -542,14 +543,16 @@ export function TaskRail(detail: {
                     onPress={() => detail.onTask(edge().taskId)}
                     style={{ ...row, gap: space[4], cursor: "pointer" }}
                   >
-                    <TaskGlyph status={edge().status} size={icon.sm} />
-                    <Label
-                      variant="caption"
-                      weight={weight.strong}
-                      style={{ flex: 1 }}
-                    >
-                      {`#${edge().number} ${edge().title}`}
-                    </Label>
+                    <ChromeText>
+                      <TaskGlyph status={edge().status} size={icon.sm} />
+                      <Label
+                        variant="caption"
+                        weight={weight.strong}
+                        style={{ flex: 1 }}
+                      >
+                        {`#${edge().number} ${edge().title}`}
+                      </Label>
+                    </ChromeText>
                   </View>
                   <View
                     style={{ ...row, gap: space[8], paddingLeft: space[16] }}
@@ -607,9 +610,11 @@ export function TaskRail(detail: {
               }}
               style={{ paddingLeft: space[16], cursor: "pointer" }}
             >
-              <Label variant="caption" tone="muted">
-                {uiText("editPrerequisites")}
-              </Label>
+              <ChromeText>
+                <Label variant="caption" tone="muted">
+                  {uiText("editPrerequisites")}
+                </Label>
+              </ChromeText>
             </View>
           </View>
         </RailRow>
@@ -632,17 +637,19 @@ export function TaskRail(detail: {
                   onPress={() => detail.onTask(edge().taskId)}
                   style={{ gap: space[2], cursor: "pointer" }}
                 >
-                  <View style={{ ...row, gap: space[4] }}>
-                    <TaskGlyph status={edge().status} size={icon.sm} />
-                    <Label variant="caption" weight={weight.strong}>
-                      {`#${edge().number} ${edge().title}`}
+                  <ChromeText>
+                    <View style={{ ...row, gap: space[4] }}>
+                      <TaskGlyph status={edge().status} size={icon.sm} />
+                      <Label variant="caption" weight={weight.strong}>
+                        {`#${edge().number} ${edge().title}`}
+                      </Label>
+                    </View>
+                    <Label variant="caption" tone="muted">
+                      {edge().status === "todo"
+                        ? uiText("taskWaitingState")
+                        : statusName(edge().status)}
                     </Label>
-                  </View>
-                  <Label variant="caption" tone="muted">
-                    {edge().status === "todo"
-                      ? uiText("taskWaitingState")
-                      : statusName(edge().status)}
-                  </Label>
+                  </ChromeText>
                 </View>
               )}
             </Each>

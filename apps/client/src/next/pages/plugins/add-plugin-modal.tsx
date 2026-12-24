@@ -26,7 +26,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { Modal, NextStatusBanner, NextText } from "../../ui";
+import { Modal, NextChromeText, NextStatusBanner, NextText } from "../../ui";
 import { PluginTrustPreviewBody } from "./market-preview-modal";
 
 // design-value: prototype v2 unified Resolve -> Inspect -> Install dialog is 480px wide
@@ -232,9 +232,11 @@ export function AddPluginModal(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText variant="small" tone="muted" weight={weight.medium}>
-                  {isZh() ? "← 修改地址" : "← Back"}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="small" tone="muted" weight={weight.medium}>
+                    {isZh() ? "← 修改地址" : "← Back"}
+                  </NextText>
+                </NextChromeText>
               </View>
             </If>
           </View>
@@ -258,9 +260,11 @@ export function AddPluginModal(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="small" weight={weight.medium}>
-                {installedName() ? uiText("close") : uiText("cancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" weight={weight.medium}>
+                  {installedName() ? uiText("close") : uiText("cancel")}
+                </NextText>
+              </NextChromeText>
             </View>
 
             <If when={installedName()}>
@@ -285,13 +289,15 @@ export function AddPluginModal(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {isZh() ? "立即配置 →" : "Configure now →"}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {isZh() ? "立即配置 →" : "Configure now →"}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               )}
             </If>
@@ -316,19 +322,21 @@ export function AddPluginModal(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText
-                  variant="small"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {changing.pending()
-                    ? isZh()
-                      ? "正在解析…"
-                      : "Resolving…"
-                    : isZh()
-                      ? "检查提交 →"
-                      : "Inspect commit →"}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {changing.pending()
+                      ? isZh()
+                        ? "正在解析…"
+                        : "Resolving…"
+                      : isZh()
+                        ? "检查提交 →"
+                        : "Inspect commit →"}
+                  </NextText>
+                </NextChromeText>
               </View>
             </If>
 
@@ -351,15 +359,17 @@ export function AddPluginModal(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText
-                  variant="small"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {shortSha()
-                    ? `${uiText("marketInstall")} @ ${shortSha()}`
-                    : uiText("addPluginSubmit")}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {shortSha()
+                      ? `${uiText("marketInstall")} @ ${shortSha()}`
+                      : uiText("addPluginSubmit")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </If>
           </View>

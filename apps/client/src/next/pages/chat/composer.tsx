@@ -25,6 +25,7 @@ import {
 import {
   createComposerAccessoryId,
   KubaiIcon,
+  NextChromeText,
   NextComposerAccessory,
   NextText,
   WinkfoldAvatar,
@@ -194,15 +195,19 @@ function NextComposerBody(
                   cursor: "pointer",
                 }}
               >
-                <NextText
-                  variant="caption"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {uiText(
-                    props.blocked === "archived" ? "unarchive" : "inviteAgents",
-                  )}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="caption"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {uiText(
+                      props.blocked === "archived"
+                        ? "unarchive"
+                        : "inviteAgents",
+                    )}
+                  </NextText>
+                </NextChromeText>
               </View>
             </If>
           </View>
@@ -272,18 +277,20 @@ function NextComposerBody(
                 cursor: "pointer",
               }}
             >
-              <KubaiIcon
-                name={everyoneActive() ? "check" : "plus"}
-                sm
-                tone={everyoneActive() ? "blue" : undefined}
-              />
-              <NextText
-                variant="caption"
-                tone={everyoneActive() ? "ink" : "muted"}
-                weight={weight.medium}
-              >
-                {text("everyone")}
-              </NextText>
+              <NextChromeText>
+                <KubaiIcon
+                  name={everyoneActive() ? "check" : "plus"}
+                  sm
+                  tone={everyoneActive() ? "blue" : undefined}
+                />
+                <NextText
+                  variant="caption"
+                  tone={everyoneActive() ? "ink" : "muted"}
+                  weight={weight.medium}
+                >
+                  {text("everyone")}
+                </NextText>
+              </NextChromeText>
             </View>
 
             <Each of={regularMembers()} key={(m) => m.agentId}>
@@ -322,29 +329,31 @@ function NextComposerBody(
                       cursor: "pointer",
                     }}
                   >
-                    <WinkfoldAvatar
-                      id={member().agentId}
-                      size={recipientAvatarSize}
-                      shape="circle"
-                    />
-                    <NextText
-                      variant="caption"
-                      tone={active() ? "ink" : "muted"}
-                      weight={weight.medium}
-                      lines={1}
-                      style={{ flexShrink: 1, minWidth: 0 }}
-                    >
-                      {name()}
-                    </NextText>
-                    <If when={isSteward()}>
+                    <NextChromeText>
+                      <WinkfoldAvatar
+                        id={member().agentId}
+                        size={recipientAvatarSize}
+                        shape="circle"
+                      />
                       <NextText
                         variant="caption"
-                        tone="faint"
-                        style={{ flexShrink: 0 }}
+                        tone={active() ? "ink" : "muted"}
+                        weight={weight.medium}
+                        lines={1}
+                        style={{ flexShrink: 1, minWidth: 0 }}
                       >
-                        {uiText("steward")}
+                        {name()}
                       </NextText>
-                    </If>
+                      <If when={isSteward()}>
+                        <NextText
+                          variant="caption"
+                          tone="faint"
+                          style={{ flexShrink: 0 }}
+                        >
+                          {uiText("steward")}
+                        </NextText>
+                      </If>
+                    </NextChromeText>
                   </View>
                 );
               }}
@@ -482,13 +491,15 @@ function NextComposerBody(
                   cursor: input.sendable() ? "pointer" : "default",
                 }}
               >
-                <NextText
-                  variant="caption"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {text("nextSend")}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="caption"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {text("nextSend")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
           </View>

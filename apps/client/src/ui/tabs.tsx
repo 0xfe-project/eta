@@ -6,7 +6,7 @@ import { colors, focusRing, row } from "../components/theme";
 import { border, opacity, space, weight } from "../components/tokens";
 import { choiceKey } from "../shared/choice-key";
 import { createTabSelection, TabParts } from "../shared/tab-selection";
-import { Label } from "./text";
+import { ChromeText, Label } from "./text";
 
 interface TabOption<T extends string = string> {
   value: T;
@@ -73,77 +73,79 @@ export function Tabs<T extends string>(props: {
             }
       }
     >
-      <Each of={props.options} key={(option) => option.value}>
-        {(option, index) => {
-          const active = () => props.value === option().value;
-          return (
-            <TabParts.Tab
-              testID=""
-              value={choiceKey(option().value)}
-              order={index()}
-              label={option().label}
-              disabled={selection.isDisabled(option())}
-              focusable={selection.isTabStop(option().value)}
-              onPress={() => props.onChange(option().value)}
-              hoverStyle={
-                canHover && sidebar() && !option().disabled
-                  ? { backgroundColor: c().selected }
-                  : undefined
-              }
-              activeStyle={
-                option().disabled ? undefined : { opacity: opacity.hover }
-              }
-              focusVisibleStyle={focusRing(c(), "inset")}
-              style={
-                sidebar()
-                  ? {
-                      ...row,
-                      height: space[32],
-                      paddingHorizontal: space[12],
-                      backgroundColor: active() ? c().selected : c().canvas,
-                      cursor: option().disabled ? "default" : "pointer",
-                    }
-                  : {
-                      ...row,
-                      gap: space[4],
-                      minWidth: 0,
-                      ...(props.stretch === "byLabel"
-                        ? { flexGrow: 1, justifyContent: "center" }
-                        : props.stretch
-                          ? { flex: 1, justifyContent: "center" }
-                          : {}),
-                      borderBottomWidth: border.thick,
-                      borderColor: active() ? c().ink : "transparent",
-                      cursor: option().disabled ? "default" : "pointer",
-                    }
-              }
-            >
-              <Label
-                variant={
-                  props.labelVariant ?? (props.stretch ? "small" : undefined)
+      <ChromeText>
+        <Each of={props.options} key={(option) => option.value}>
+          {(option, index) => {
+            const active = () => props.value === option().value;
+            return (
+              <TabParts.Tab
+                testID=""
+                value={choiceKey(option().value)}
+                order={index()}
+                label={option().label}
+                disabled={selection.isDisabled(option())}
+                focusable={selection.isTabStop(option().value)}
+                onPress={() => props.onChange(option().value)}
+                hoverStyle={
+                  canHover && sidebar() && !option().disabled
+                    ? { backgroundColor: c().selected }
+                    : undefined
                 }
-                weight={weight.regular}
-                tone={
-                  active()
-                    ? "ink"
-                    : sidebar() || props.stretch
-                      ? "mutedInk"
-                      : "muted"
+                activeStyle={
+                  option().disabled ? undefined : { opacity: opacity.hover }
                 }
-                lines={1}
-                style={{ flexShrink: 1, minWidth: 0 }}
+                focusVisibleStyle={focusRing(c(), "inset")}
+                style={
+                  sidebar()
+                    ? {
+                        ...row,
+                        height: space[32],
+                        paddingHorizontal: space[12],
+                        backgroundColor: active() ? c().selected : c().canvas,
+                        cursor: option().disabled ? "default" : "pointer",
+                      }
+                    : {
+                        ...row,
+                        gap: space[4],
+                        minWidth: 0,
+                        ...(props.stretch === "byLabel"
+                          ? { flexGrow: 1, justifyContent: "center" }
+                          : props.stretch
+                            ? { flex: 1, justifyContent: "center" }
+                            : {}),
+                        borderBottomWidth: border.thick,
+                        borderColor: active() ? c().ink : "transparent",
+                        cursor: option().disabled ? "default" : "pointer",
+                      }
+                }
               >
-                {option().label}
-              </Label>
-              <If when={option().count !== undefined}>
-                <Label variant="small" tone="muted" style={{ flexShrink: 0 }}>
-                  {option().count}
+                <Label
+                  variant={
+                    props.labelVariant ?? (props.stretch ? "small" : undefined)
+                  }
+                  weight={weight.regular}
+                  tone={
+                    active()
+                      ? "ink"
+                      : sidebar() || props.stretch
+                        ? "mutedInk"
+                        : "muted"
+                  }
+                  lines={1}
+                  style={{ flexShrink: 1, minWidth: 0 }}
+                >
+                  {option().label}
                 </Label>
-              </If>
-            </TabParts.Tab>
-          );
-        }}
-      </Each>
+                <If when={option().count !== undefined}>
+                  <Label variant="small" tone="muted" style={{ flexShrink: 0 }}>
+                    {option().count}
+                  </Label>
+                </If>
+              </TabParts.Tab>
+            );
+          }}
+        </Each>
+      </ChromeText>
     </TabParts.Root>
   );
 }
@@ -186,49 +188,53 @@ export function Segmented<T extends string>(props: {
         flexShrink: 0,
       }}
     >
-      <Each of={props.options} key={(option) => option.value}>
-        {(option, index) => {
-          const active = () => props.value === option().value;
-          return (
-            <TabParts.Tab
-              testID=""
-              value={choiceKey(option().value)}
-              order={index()}
-              label={option().label}
-              disabled={selection.isDisabled(option())}
-              focusable={selection.isTabStop(option().value)}
-              onPress={() => props.onChange(option().value)}
-              hoverStyle={
-                !canHover || active() || option().disabled
-                  ? undefined
-                  : { backgroundColor: c().selected }
-              }
-              activeStyle={
-                option().disabled ? undefined : { opacity: opacity.hover }
-              }
-              focusVisibleStyle={focusRing(c(), "inset")}
-              style={{
-                ...row,
-                paddingHorizontal: props.paddingHorizontal ?? space[8],
-                backgroundColor: active()
-                  ? props.subtle
-                    ? c().canvas
-                    : c().button
-                  : undefined,
-                cursor: option().disabled ? "default" : "pointer",
-              }}
-            >
-              <Label
-                variant={props.labelVariant ?? "small"}
-                weight={weight.regular}
-                tone={active() ? (props.subtle ? "ink" : "buttonInk") : "muted"}
+      <ChromeText>
+        <Each of={props.options} key={(option) => option.value}>
+          {(option, index) => {
+            const active = () => props.value === option().value;
+            return (
+              <TabParts.Tab
+                testID=""
+                value={choiceKey(option().value)}
+                order={index()}
+                label={option().label}
+                disabled={selection.isDisabled(option())}
+                focusable={selection.isTabStop(option().value)}
+                onPress={() => props.onChange(option().value)}
+                hoverStyle={
+                  !canHover || active() || option().disabled
+                    ? undefined
+                    : { backgroundColor: c().selected }
+                }
+                activeStyle={
+                  option().disabled ? undefined : { opacity: opacity.hover }
+                }
+                focusVisibleStyle={focusRing(c(), "inset")}
+                style={{
+                  ...row,
+                  paddingHorizontal: props.paddingHorizontal ?? space[8],
+                  backgroundColor: active()
+                    ? props.subtle
+                      ? c().canvas
+                      : c().button
+                    : undefined,
+                  cursor: option().disabled ? "default" : "pointer",
+                }}
               >
-                {option().label}
-              </Label>
-            </TabParts.Tab>
-          );
-        }}
-      </Each>
+                <Label
+                  variant={props.labelVariant ?? "small"}
+                  weight={weight.regular}
+                  tone={
+                    active() ? (props.subtle ? "ink" : "buttonInk") : "muted"
+                  }
+                >
+                  {option().label}
+                </Label>
+              </TabParts.Tab>
+            );
+          }}
+        </Each>
+      </ChromeText>
     </TabParts.Root>
   );
 }

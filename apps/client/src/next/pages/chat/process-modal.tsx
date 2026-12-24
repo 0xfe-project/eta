@@ -45,6 +45,7 @@ import { border, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextDetailSkeleton,
   NextMarkdown,
   nextModalEdges,
@@ -358,10 +359,12 @@ export function NextTranscriptBlocks(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name={opened() ? "down" : "right"} sm />
-                  <NextText variant="caption" tone="muted" mono>
-                    {uiText("runThinking")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name={opened() ? "down" : "right"} sm />
+                    <NextText variant="caption" tone="muted" mono>
+                      {uiText("runThinking")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <If when={opened()}>
                   <View

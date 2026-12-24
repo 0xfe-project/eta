@@ -25,7 +25,7 @@ import {
   textStyle,
 } from "../../../shared/theme";
 import { border, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, NextScroll, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, NextScroll, NextText } from "../../ui";
 import { SetPill } from "./settings-primitives";
 
 // design-value: concept v73 .set-nav width is 236px
@@ -120,10 +120,12 @@ export function SettingsNav(props: {
           cursor: "pointer",
         }}
       >
-        <KubaiIcon name="back" sm />
-        <NextText variant="small" tone="mutedInk" weight={weight.medium}>
-          {text("settings")}
-        </NextText>
+        <NextChromeText>
+          <KubaiIcon name="back" sm />
+          <NextText variant="small" tone="mutedInk" weight={weight.medium}>
+            {text("settings")}
+          </NextText>
+        </NextChromeText>
       </View>
 
       {/* Live search box */}
@@ -229,28 +231,30 @@ export function SettingsNav(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <View
-                        style={{
-                          ...row,
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: space[4],
-                        }}
-                      >
-                        <NextText
-                          variant="small"
-                          tone="ink"
-                          weight={weight.medium}
-                          lines={1}
-                          style={{ flex: 1, minWidth: 0 }}
+                      <NextChromeText>
+                        <View
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: space[4],
+                          }}
                         >
-                          {rowMeta().title[lang()]}
+                          <NextText
+                            variant="small"
+                            tone="ink"
+                            weight={weight.medium}
+                            lines={1}
+                            style={{ flex: 1, minWidth: 0 }}
+                          >
+                            {rowMeta().title[lang()]}
+                          </NextText>
+                          <SetPill label={text(sectionMeta().message)} />
+                        </View>
+                        <NextText variant="caption" tone="muted" lines={2}>
+                          {rowMeta().description[lang()]}
                         </NextText>
-                        <SetPill label={text(sectionMeta().message)} />
-                      </View>
-                      <NextText variant="caption" tone="muted" lines={2}>
-                        {rowMeta().description[lang()]}
-                      </NextText>
+                      </NextChromeText>
                     </View>
                   );
                 }}
@@ -325,42 +329,44 @@ export function SettingsNav(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <View
-                          style={{
-                            ...row,
-                            gap: space[8],
-                            flex: 1,
-                            minWidth: 0,
-                          }}
-                        >
-                          <KubaiIcon name={item().icon} sm />
-                          <NextText
-                            variant="small"
-                            tone={isActive() ? "ink" : "mutedInk"}
-                            weight={weight.medium}
-                            lines={1}
+                        <NextChromeText>
+                          <View
+                            style={{
+                              ...row,
+                              gap: space[8],
+                              flex: 1,
+                              minWidth: 0,
+                            }}
                           >
-                            {text(item().message)}
-                          </NextText>
-                        </View>
-                        <If when={badge()?.text}>
-                          {(badgeText) => (
+                            <KubaiIcon name={item().icon} sm />
                             <NextText
-                              variant="caption"
-                              tone={
-                                badge()?.tone === "red"
-                                  ? "red"
-                                  : badge()?.tone === "warning"
-                                    ? "warning"
-                                    : "faint"
-                              }
-                              mono
-                              tabular
+                              variant="small"
+                              tone={isActive() ? "ink" : "mutedInk"}
+                              weight={weight.medium}
+                              lines={1}
                             >
-                              {badgeText()}
+                              {text(item().message)}
                             </NextText>
-                          )}
-                        </If>
+                          </View>
+                          <If when={badge()?.text}>
+                            {(badgeText) => (
+                              <NextText
+                                variant="caption"
+                                tone={
+                                  badge()?.tone === "red"
+                                    ? "red"
+                                    : badge()?.tone === "warning"
+                                      ? "warning"
+                                      : "faint"
+                                }
+                                mono
+                                tabular
+                              >
+                                {badgeText()}
+                              </NextText>
+                            )}
+                          </If>
+                        </NextChromeText>
                       </View>
                     );
                   }}

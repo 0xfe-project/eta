@@ -6,6 +6,7 @@ import { useSubmit } from "../../api/use-submit";
 import {
   Button,
   Caption,
+  ChromeText,
   colors,
   dialogWidth,
   grow,
@@ -262,18 +263,20 @@ export function Plugins(props: {
                   cursor: "pointer",
                 }}
               >
-                <Label
-                  variant="small"
-                  tone={
-                    tab() === item()
-                      ? "buttonInk"
-                      : hoveredTab() === item()
-                        ? "ink"
-                        : "muted"
-                  }
-                >
-                  {label(item())}
-                </Label>
+                <ChromeText>
+                  <Label
+                    variant="small"
+                    tone={
+                      tab() === item()
+                        ? "buttonInk"
+                        : hoveredTab() === item()
+                          ? "ink"
+                          : "muted"
+                    }
+                  >
+                    {label(item())}
+                  </Label>
+                </ChromeText>
               </View>
             )}
           </Each>
@@ -664,75 +667,77 @@ function PluginCard(props: {
         onPress={props.onServers}
         style={{ gap: space[8] }}
       >
-        <View style={{ ...row, alignItems: "flex-start", gap: space[12] }}>
-          <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
-            <View style={{ ...row, gap: space[8] }}>
-              <PluginLogo name={props.item.name} installed />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <PluginName name={props.item.name} />
+        <ChromeText>
+          <View style={{ ...row, alignItems: "flex-start", gap: space[12] }}>
+            <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
+              <View style={{ ...row, gap: space[8] }}>
+                <PluginLogo name={props.item.name} installed />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <PluginName name={props.item.name} />
+                </View>
+                <If when={cardLogin(props.item)}>
+                  {(state) => (
+                    <View
+                      testID={`card-login:${props.item.name}`}
+                      style={{
+                        flexShrink: 0,
+                        opacity: props.item.enabled ? 1 : opacity.muted,
+                        paddingHorizontal: space[8],
+                        paddingVertical: 1,
+                        backgroundColor: c()[authStyle(state()).fill],
+                      }}
+                    >
+                      <Label variant="caption" tone={authStyle(state()).tone}>
+                        {uiText(authStyle(state()).text)}
+                      </Label>
+                    </View>
+                  )}
+                </If>
               </View>
-              <If when={cardLogin(props.item)}>
-                {(state) => (
-                  <View
-                    testID={`card-login:${props.item.name}`}
-                    style={{
-                      flexShrink: 0,
-                      opacity: props.item.enabled ? 1 : opacity.muted,
-                      paddingHorizontal: space[8],
-                      paddingVertical: 1,
-                      backgroundColor: c()[authStyle(state()).fill],
-                    }}
-                  >
-                    <Label variant="caption" tone={authStyle(state()).tone}>
-                      {uiText(authStyle(state()).text)}
+              {/* Version, then where the plugin comes from, which takes what is left and is cut to one line. */}
+              <View style={{ ...row, height: control.sm, gap: space[8] }}>
+                <If when={props.item.version}>
+                  <Label variant="small" tone="muted" style={{ flexShrink: 0 }}>
+                    {props.item.version ?? ""}
+                  </Label>
+                </If>
+                <If
+                  when={git()}
+                  else={
+                    <Label
+                      variant="small"
+                      tone="muted"
+                      lines={1}
+                      style={{ flex: 1, minWidth: 0 }}
+                    >
+                      {uiText("localDirectory")}
                     </Label>
-                  </View>
-                )}
-              </If>
-            </View>
-            {/* Version, then where the plugin comes from, which takes what is left and is cut to one line. */}
-            <View style={{ ...row, height: control.sm, gap: space[8] }}>
-              <If when={props.item.version}>
-                <Label variant="small" tone="muted" style={{ flexShrink: 0 }}>
-                  {props.item.version ?? ""}
-                </Label>
-              </If>
-              <If
-                when={git()}
-                else={
-                  <Label
-                    variant="small"
-                    tone="muted"
-                    lines={1}
-                    style={{ flex: 1, minWidth: 0 }}
-                  >
-                    {uiText("localDirectory")}
-                  </Label>
-                }
-              >
-                {(source) => (
-                  <Label
-                    variant="small"
-                    tone="muted"
-                    lines={1}
-                    style={{ flex: 1, minWidth: 0 }}
-                  >
-                    {`${source().repo} @ ${source().sha.slice(0, 12)}`}
-                  </Label>
-                )}
-              </If>
-              <Status item={props.item} hideOff />
+                  }
+                >
+                  {(source) => (
+                    <Label
+                      variant="small"
+                      tone="muted"
+                      lines={1}
+                      style={{ flex: 1, minWidth: 0 }}
+                    >
+                      {`${source().repo} @ ${source().sha.slice(0, 12)}`}
+                    </Label>
+                  )}
+                </If>
+                <Status item={props.item} hideOff />
+              </View>
             </View>
           </View>
-        </View>
-        <Label
-          variant="small"
-          tone="muted"
-          lines={2}
-          style={{ height: descriptionHeight }}
-        >
-          {props.item.description}
-        </Label>
+          <Label
+            variant="small"
+            tone="muted"
+            lines={2}
+            style={{ height: descriptionHeight }}
+          >
+            {props.item.description}
+          </Label>
+        </ChromeText>
       </View>
       <View style={{ gap: space[4] }}>
         <View style={{ ...row, height: control.md, gap: space[4] }}>
@@ -988,27 +993,29 @@ function PluginRows(props: {
                 backgroundColor: c().canvas,
               }}
             >
-              <PluginGlyph size={avatar.lg} />
-              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                <PluginName name={item().name} />
-                <Label variant="caption" tone="muted" lines={1}>
-                  {[
-                    item().version,
-                    uiText("skillsMcpServers", {
-                      length: item().skills.length,
-                      value2: item().servers.length,
-                    }),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Label>
-              </View>
-              <If when={item().state === "needs_config"}>
-                <Status item={item()} />
-              </If>
-              <View style={{ width: space[16], alignItems: "center" }}>
-                <Icon name="right" size={icon.md} />
-              </View>
+              <ChromeText>
+                <PluginGlyph size={avatar.lg} />
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <PluginName name={item().name} />
+                  <Label variant="caption" tone="muted" lines={1}>
+                    {[
+                      item().version,
+                      uiText("skillsMcpServers", {
+                        length: item().skills.length,
+                        value2: item().servers.length,
+                      }),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Label>
+                </View>
+                <If when={item().state === "needs_config"}>
+                  <Status item={item()} />
+                </If>
+                <View style={{ width: space[16], alignItems: "center" }}>
+                  <Icon name="right" size={icon.md} />
+                </View>
+              </ChromeText>
             </View>
           )}
         </Each>

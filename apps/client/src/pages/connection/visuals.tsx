@@ -1,6 +1,6 @@
 import { Image, View } from "nsh";
 import photo from "../../../assets/onboard.jpg";
-import { colors, fill, Label } from "../../components";
+import { ChromeText, colors, fill, Label } from "../../components";
 import { opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 
@@ -66,10 +66,12 @@ export function LocationOption(props: {
         opacity: props.disabled ? opacity.disabled : 1,
       }}
     >
-      <Label>{props.title}</Label>
-      <Label variant="small" tone="muted">
-        {props.description}
-      </Label>
+      <ChromeText>
+        <Label>{props.title}</Label>
+        <Label variant="small" tone="muted">
+          {props.description}
+        </Label>
+      </ChromeText>
     </View>
   );
 }

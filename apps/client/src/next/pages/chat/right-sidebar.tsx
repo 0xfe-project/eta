@@ -68,7 +68,13 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, nextHintTooltip, NextScroll, NextText } from "../../ui";
+import {
+  KubaiIcon,
+  NextChromeText,
+  nextHintTooltip,
+  NextScroll,
+  NextText,
+} from "../../ui";
 import { NextArtifactsTab } from "./artifacts-tab";
 import { NextCaptainAvatarControls } from "./captain-avatar-controls";
 import { NextCaptainModelControls } from "./captain-model-controls";
@@ -331,12 +337,14 @@ function DraggableRightTab(props: {
         cursor: "pointer",
       }}
     >
-      <KubaiIcon name={props.icon} sm hovered={hovered()} />
-      <If when={props.active}>
-        <NextText variant="small" tone="ink" weight={weight.strong} lines={1}>
-          {props.label}
-        </NextText>
-      </If>
+      <NextChromeText>
+        <KubaiIcon name={props.icon} sm hovered={hovered()} />
+        <If when={props.active}>
+          <NextText variant="small" tone="ink" weight={weight.strong} lines={1}>
+            {props.label}
+          </NextText>
+        </If>
+      </NextChromeText>
     </View>
   );
 }
@@ -930,12 +938,14 @@ export function NextRightSidebar(props: {
                     cursor: menu().disabled ? "default" : "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone={menu().disabled ? "muted" : "ink"}
-                  >
-                    {text("nextResetDefaultOrder")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone={menu().disabled ? "muted" : "ink"}
+                    >
+                      {text("nextResetDefaultOrder")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </Overlay>

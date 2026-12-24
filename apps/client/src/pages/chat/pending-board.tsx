@@ -21,6 +21,7 @@ import { createSubmitLock, useSubmit } from "../../api/use-submit";
 import {
   Button,
   Caption,
+  ChromeText,
   colors,
   Field,
   grow,
@@ -1231,20 +1232,22 @@ export function PendingBoard(props: {
                   hoverStyle={{ backgroundColor: c().selected }}
                   style={{ ...row, gap: space[8], cursor: "pointer" }}
                 >
-                  <Label variant="caption" tone="muted">
-                    {routineTime(item().startedAt)}
-                  </Label>
-                  <Label
-                    variant="small"
-                    tone={item().status === "failed" ? "red" : "ink"}
-                    lines={1}
-                    style={{ flex: 1 }}
-                  >
-                    {item().title ??
-                      (item().status === "failed"
-                        ? uiText("pendingRunFailed")
-                        : uiText("noReport"))}
-                  </Label>
+                  <ChromeText>
+                    <Label variant="caption" tone="muted">
+                      {routineTime(item().startedAt)}
+                    </Label>
+                    <Label
+                      variant="small"
+                      tone={item().status === "failed" ? "red" : "ink"}
+                      lines={1}
+                      style={{ flex: 1 }}
+                    >
+                      {item().title ??
+                        (item().status === "failed"
+                          ? uiText("pendingRunFailed")
+                          : uiText("noReport"))}
+                    </Label>
+                  </ChromeText>
                 </View>
               )}
             </Each>

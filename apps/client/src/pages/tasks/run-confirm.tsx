@@ -17,7 +17,7 @@ import type {
 import type { Layout } from "../../components";
 import type { useHost } from "../../services/host";
 import { signal, View } from "nsh";
-import { colors, grow, Label, row } from "../../components";
+import { ChromeText, colors, grow, Label, row } from "../../components";
 import { CheckControl } from "../../components/check-control";
 import { icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
@@ -298,14 +298,16 @@ function OptionRow(props: {
         cursor: "pointer",
       }}
     >
-      <View style={{ ...grow, gap: space[2] }}>
-        <Label weight={weight.strong} variant="small">
-          {props.option.label}
-        </Label>
-        <Label variant="caption" tone="muted">
-          {props.option.detail}
-        </Label>
-      </View>
+      <ChromeText>
+        <View style={{ ...grow, gap: space[2] }}>
+          <Label weight={weight.strong} variant="small">
+            {props.option.label}
+          </Label>
+          <Label variant="caption" tone="muted">
+            {props.option.detail}
+          </Label>
+        </View>
+      </ChromeText>
     </CheckControl>
   );
 }

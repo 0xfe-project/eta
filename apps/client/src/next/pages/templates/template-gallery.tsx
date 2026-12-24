@@ -91,6 +91,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextMarkdown,
   NextScroll,
   NextSelect,
@@ -672,9 +673,11 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                   cursor: busy() ? "default" : "pointer",
                 }}
               >
-                <NextText variant="small" tone="mutedInk">
-                  {uiText("cancel")}
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="small" tone="mutedInk">
+                    {uiText("cancel")}
+                  </NextText>
+                </NextChromeText>
               </View>
               <View
                 testID="next-template-import-btn"
@@ -697,16 +700,18 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                   cursor: canImport() ? "pointer" : "default",
                 }}
               >
-                <If when={busy()}>
-                  <NextSpinner size={icon.sm} tone="buttonInk" />
-                </If>
-                <NextText
-                  variant="small"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {localizedText("Import", "导入")}
-                </NextText>
+                <NextChromeText>
+                  <If when={busy()}>
+                    <NextSpinner size={icon.sm} tone="buttonInk" />
+                  </If>
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {localizedText("Import", "导入")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
           </View>
@@ -760,13 +765,15 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                   cursor: "pointer",
                 }}
               >
-                <NextText
-                  variant="caption"
-                  tone={category() === undefined ? "ink" : "mutedInk"}
-                  weight={weight.medium}
-                >
-                  {localizedText("All", "全部")}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="caption"
+                    tone={category() === undefined ? "ink" : "mutedInk"}
+                    weight={weight.medium}
+                  >
+                    {localizedText("All", "全部")}
+                  </NextText>
+                </NextChromeText>
               </View>
               <Each of={categories()} key={(cat) => cat}>
                 {(cat) => {
@@ -788,13 +795,15 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="caption"
-                        tone={selected() ? "ink" : "mutedInk"}
-                        weight={weight.medium}
-                      >
-                        {categoryName(cat())}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="caption"
+                          tone={selected() ? "ink" : "mutedInk"}
+                          weight={weight.medium}
+                        >
+                          {categoryName(cat())}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   );
                 }}
@@ -821,10 +830,12 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon name="file" sm />
-                <NextText variant="caption" weight={weight.medium} lines={1}>
-                  {localizedText("Import file", "导入文件")}
-                </NextText>
+                <NextChromeText>
+                  <KubaiIcon name="file" sm />
+                  <NextText variant="caption" weight={weight.medium} lines={1}>
+                    {localizedText("Import file", "导入文件")}
+                  </NextText>
+                </NextChromeText>
               </View>
               <View
                 testID="next-template-paste-btn"
@@ -848,10 +859,12 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon name="copy" sm />
-                <NextText variant="caption" weight={weight.medium} lines={1}>
-                  {localizedText("Paste", "粘贴")}
-                </NextText>
+                <NextChromeText>
+                  <KubaiIcon name="copy" sm />
+                  <NextText variant="caption" weight={weight.medium} lines={1}>
+                    {localizedText("Paste", "粘贴")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
 
@@ -908,22 +921,26 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                           cursor: "pointer",
                         }}
                       >
-                        <WinkfoldAvatar
-                          seed={avatarSeedFor(entry().template.id)}
-                          size={avatar.sm}
-                        />
-                        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                          <NextText
-                            variant="small"
-                            weight={selected() ? weight.strong : weight.medium}
-                            lines={1}
-                          >
-                            {entry().template.name}
-                          </NextText>
-                          <NextText variant="caption" tone="muted" lines={1}>
-                            {categoryName(entry().template.category)}
-                          </NextText>
-                        </View>
+                        <NextChromeText>
+                          <WinkfoldAvatar
+                            seed={avatarSeedFor(entry().template.id)}
+                            size={avatar.sm}
+                          />
+                          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                            <NextText
+                              variant="small"
+                              weight={
+                                selected() ? weight.strong : weight.medium
+                              }
+                              lines={1}
+                            >
+                              {entry().template.name}
+                            </NextText>
+                            <NextText variant="caption" tone="muted" lines={1}>
+                              {categoryName(entry().template.category)}
+                            </NextText>
+                          </View>
+                        </NextChromeText>
                       </View>
                     );
                   }}
@@ -1109,9 +1126,11 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                                 cursor: "pointer",
                               }}
                             >
-                              <NextText variant="caption" tone="mutedInk">
-                                {localizedText("Reset", "重置")}
-                              </NextText>
+                              <NextChromeText>
+                                <NextText variant="caption" tone="mutedInk">
+                                  {localizedText("Reset", "重置")}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                           </If>
                           <View
@@ -1134,11 +1153,16 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText variant="caption" weight={weight.medium}>
-                              {editingInstructions()
-                                ? localizedText("Preview", "预览")
-                                : localizedText("Edit", "编辑")}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText
+                                variant="caption"
+                                weight={weight.medium}
+                              >
+                                {editingInstructions()
+                                  ? localizedText("Preview", "预览")
+                                  : localizedText("Edit", "编辑")}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         </View>
                       </View>
@@ -1441,10 +1465,12 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                                   cursor: "pointer",
                                 }}
                               >
-                                <KubaiIcon name="refresh" sm />
-                                <NextText variant="caption" tone="mutedInk">
-                                  {uiText("retry")}
-                                </NextText>
+                                <NextChromeText>
+                                  <KubaiIcon name="refresh" sm />
+                                  <NextText variant="caption" tone="mutedInk">
+                                    {uiText("retry")}
+                                  </NextText>
+                                </NextChromeText>
                               </View>
                             </If>
                           </If>
@@ -1477,13 +1503,15 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                                 cursor: "pointer",
                               }}
                             >
-                              <NextText
-                                variant="caption"
-                                tone="buttonInk"
-                                weight={weight.strong}
-                              >
-                                {localizedText("Model services", "模型服务")}
-                              </NextText>
+                              <NextChromeText>
+                                <NextText
+                                  variant="caption"
+                                  tone="buttonInk"
+                                  weight={weight.strong}
+                                >
+                                  {localizedText("Model services", "模型服务")}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                           }
                         />
@@ -1553,9 +1581,11 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="caption" tone="blue">
-                            {localizedText("Browse the market", "浏览市场")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText variant="caption" tone="blue">
+                              {localizedText("Browse the market", "浏览市场")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </View>
 
@@ -1620,25 +1650,29 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                                       : "pointer",
                                   }}
                                 >
-                                  <View
-                                    style={{
-                                      opacity: checked() ? 1 : opacity.muted,
-                                    }}
-                                  >
-                                    <KubaiIcon
-                                      name={checked() ? "check" : "plugins"}
-                                      sm
-                                    />
-                                  </View>
-                                  <NextText
-                                    variant="small"
-                                    weight={
-                                      checked() ? weight.strong : weight.medium
-                                    }
-                                    lines={1}
-                                  >
-                                    {plugin().name}
-                                  </NextText>
+                                  <NextChromeText>
+                                    <View
+                                      style={{
+                                        opacity: checked() ? 1 : opacity.muted,
+                                      }}
+                                    >
+                                      <KubaiIcon
+                                        name={checked() ? "check" : "plugins"}
+                                        sm
+                                      />
+                                    </View>
+                                    <NextText
+                                      variant="small"
+                                      weight={
+                                        checked()
+                                          ? weight.strong
+                                          : weight.medium
+                                      }
+                                      lines={1}
+                                    >
+                                      {plugin().name}
+                                    </NextText>
+                                  </NextChromeText>
                                 </View>
                                 <If when={needsConfig()}>
                                   <View
@@ -1661,13 +1695,15 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                                       cursor: "pointer",
                                     }}
                                   >
-                                    <NextText
-                                      variant="caption"
-                                      tone="blue"
-                                      weight={weight.medium}
-                                    >
-                                      {localizedText("Configure", "配置")}
-                                    </NextText>
+                                    <NextChromeText>
+                                      <NextText
+                                        variant="caption"
+                                        tone="blue"
+                                        weight={weight.medium}
+                                      >
+                                        {localizedText("Configure", "配置")}
+                                      </NextText>
+                                    </NextChromeText>
                                   </View>
                                 </If>
                               </View>
@@ -1709,9 +1745,11 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" tone="mutedInk">
-                    {uiText("cancel")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="small" tone="mutedInk">
+                      {uiText("cancel")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <View
                   testID="next-template-paste-submit"
@@ -1732,13 +1770,15 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {localizedText("Parse & load", "解析并加载")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {localizedText("Parse & load", "解析并加载")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </>

@@ -1,6 +1,13 @@
 import type { MessageView, RoutineSummary } from "@eta/client-contracts";
 import { View } from "nsh";
-import { colors, focusRing, Icon, Label, row } from "../../components";
+import {
+  ChromeText,
+  colors,
+  focusRing,
+  Icon,
+  Label,
+  row,
+} from "../../components";
 import { border, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
@@ -106,32 +113,38 @@ export function SystemNotice(props: {
               cursor: "pointer",
             }}
           >
-            <MonoKubaiIcon name="workflow" size={icon.sm} tone="ink" />
-            <Label
-              variant="caption"
-              tone="ink"
-              weight={weight.strong}
-              lines={1}
-              style={{ flexShrink: 0 }}
-            >
-              {r().routineName}
-            </Label>
-            <Label
-              variant="caption"
-              tone="muted"
-              lines={1}
-              style={{ flexShrink: 1, minWidth: 0 }}
-            >
-              {r().title ?? uiText("autoReportUntitled")}
-            </Label>
-            <If when={r().durationLabel}>
-              {(dur) => (
-                <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
-                  {dur()}
-                </Label>
-              )}
-            </If>
-            <Icon name="right" size={icon.sm} tone="muted" />
+            <ChromeText>
+              <MonoKubaiIcon name="workflow" size={icon.sm} tone="ink" />
+              <Label
+                variant="caption"
+                tone="ink"
+                weight={weight.strong}
+                lines={1}
+                style={{ flexShrink: 0 }}
+              >
+                {r().routineName}
+              </Label>
+              <Label
+                variant="caption"
+                tone="muted"
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
+                {r().title ?? uiText("autoReportUntitled")}
+              </Label>
+              <If when={r().durationLabel}>
+                {(dur) => (
+                  <Label
+                    variant="caption"
+                    tone="muted"
+                    style={{ flexShrink: 0 }}
+                  >
+                    {dur()}
+                  </Label>
+                )}
+              </If>
+              <Icon name="right" size={icon.sm} tone="muted" />
+            </ChromeText>
           </View>
           {rule()}
         </View>
