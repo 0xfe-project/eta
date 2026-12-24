@@ -204,28 +204,35 @@ const posix: Installer = {
     ),
 };
 
-const compiled = new Map<string, Buffer>();
-function compile(says: string, mark?: string): Buffer {
-  const key = JSON.stringify([says, mark]);
-  const marking = mark ? `System.IO.File.AppendAllText(@"${mark}","ran");` : "";
-  const known = compiled.get(key);
-  if (known) return known;
-  const source = join(scratch, `p${compiled.size}.cs`);
-  const out = join(scratch, `p${compiled.size}.exe`);
-  writeFileSync(
-    source,
-    `class P{static void Main(string[] a){${marking}if(a.Length>0&&a[0]=="wait")System.Threading.Thread.Sleep(20000);System.Console.WriteLine("${says}");}}`,
-  );
-  execFileSync(
-    join(
-      process.env.WINDIR ?? "C:/Windows",
-      "Microsoft.NET/Framework64/v4.0.30319/csc.exe",
-    ),
-    ["-nologo", `-out:${out}`, source],
-  );
-  const built = readFileSync(out);
-  compiled.set(key, built);
-  return built;
+const LINES = "\n--says--\n";
+let speaker: Buffer | undefined;
+/** One program that says what is written after its last LINES: compiling each one takes seconds. */
+function compile(says: string, mark = ""): Buffer {
+  if (!speaker) {
+    const source = join(scratch, "speaker.cs");
+    const out = join(scratch, "speaker.exe");
+    writeFileSync(
+      source,
+      `using System; using System.IO; using System.Text;
+class P { static void Main(string[] a) {
+  string self = Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(typeof(P).Assembly.Location));
+  string[] lines = self.Substring(self.LastIndexOf("--says--")).Split('\\n');
+  if (lines[2] != "") File.AppendAllText(Encoding.UTF8.GetString(Convert.FromBase64String(lines[2])), "ran");
+  if (a.Length > 0 && a[0] == "wait") System.Threading.Thread.Sleep(20000);
+  Console.WriteLine(lines[1]);
+} }`,
+    );
+    execFileSync(
+      join(
+        process.env.WINDIR ?? "C:/Windows",
+        "Microsoft.NET/Framework64/v4.0.30319/csc.exe",
+      ),
+      ["-nologo", `-out:${out}`, source],
+    );
+    speaker = readFileSync(out);
+  }
+  const marking = Buffer.from(mark).toString("base64");
+  return Buffer.concat([speaker, Buffer.from(`${LINES}${says}\n${marking}`)]);
 }
 
 const powershell = (shell: string): Installer => ({
@@ -313,7 +320,7 @@ describe.each(installers)("$name", { timeout: 60_000 }, (installer) => {
   let current: Fake;
   beforeAll(() => {
     current = release("0.3.0");
-  });
+  }, 60_000);
 
   const bin = (home: string) => join(home, ".eta", "bin");
   const read = (home: string, name: string) =>

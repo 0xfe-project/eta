@@ -4,6 +4,7 @@ param([string]$Version, [switch]$Rc)
   param([string]$Version, [bool]$Rc)
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
+  Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
   function Get-EtaUrl([string]$Url, [string]$Accept, [string]$OutFile, [switch]$AllowMissing) {
