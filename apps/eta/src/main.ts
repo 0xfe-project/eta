@@ -342,6 +342,8 @@ const host = await startHost({
   allowOrigins: values["allow-origin"] ?? [],
   // Subscriptions and Gemini keys, through the LLM gateway (CLIProxyAPI in a child process).
   llm: values["no-llm"] !== true,
+  // Local periodic models.dev cache (24h ETag refresh, non-blocking startup, offline fallback).
+  modelsDev: true,
   // Reading the web, in this process; an empty SearXNG address means the host's own.
   web:
     values["no-web"] === true

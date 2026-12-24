@@ -122,6 +122,16 @@ export {
   type DiscoveryOptions,
   type DiscoveryResult,
 } from "./providers/discovery";
+export {
+  lookupModelsDevModel,
+  MODELS_DEV_REFRESH_INTERVAL_MS,
+  ModelsDevCache,
+  type ModelsDevCacheOptions,
+  type ModelsDevModelCapabilities,
+  type ModelsDevPricing,
+  parseModelsDevPriceMap,
+  type PersistedModelsDevCache,
+} from "./providers/models-dev-cache";
 export { createModels } from "./providers/models-registry";
 export {
   buildModels,

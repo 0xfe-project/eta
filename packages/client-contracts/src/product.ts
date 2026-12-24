@@ -354,6 +354,7 @@ export const AGENT_ACTIONS = [
   "delete",
   "runtimes",
   "runtimeAccount",
+  "probeModel",
 ] as const;
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
@@ -531,6 +532,8 @@ export interface AgentArgs {
   runtimes: { fresh?: boolean; machineId?: string };
   /** A built-in runtime's sign-in and plan usage on the primary or `machineId` (online). */
   runtimeAccount: { runtime: string; machineId?: string };
+  /** Targeted lazy probe of a single external runtime model's exact reasoning levels (`thought_level`). */
+  probeModel: { runtime: AgentRuntime; modelId: string; machineId?: string };
 }
 export interface AgentResults {
   create: { agent: AgentView };
@@ -545,6 +548,10 @@ export interface AgentResults {
   delete: { agentId: string };
   runtimes: { runtimes: AgentRuntimeInfo[] };
   runtimeAccount: { account: AgentRuntimeAccount };
+  probeModel: {
+    model: AgentRuntimeModel | null;
+    models: AgentRuntimeModel[];
+  };
 }
 export type AgentCall = {
   [A in AgentAction]: Omit<CallFrame, "target" | "action" | "args"> & {

@@ -69,7 +69,9 @@ export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
   const subscriptionsQuery = useQuery(() =>
     usageApi.queries.subscriptions(transport),
   );
-  const modelPricesQuery = useQuery(() => usageApi.queries.modelPrices());
+  const modelPricesQuery = useQuery(() =>
+    usageApi.queries.modelPrices(transport),
+  );
   const refreshMutation = useMutation(() =>
     usageApi.mutations.refresh(transport, getClient()),
   );
