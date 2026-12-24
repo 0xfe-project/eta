@@ -2,7 +2,14 @@ import type { RoutineSummary, UsageQueryResult } from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import type { EstimatedUsageCosts } from "../../shared/usage-model";
 import { signal, View } from "nsh";
-import { Button, colors, focusRing, Label, row } from "../../components";
+import {
+  Button,
+  ChromeText,
+  colors,
+  focusRing,
+  Label,
+  row,
+} from "../../components";
 import { control, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
@@ -685,14 +692,16 @@ function SortHeader(props: {
         cursor: "pointer",
       }}
     >
-      <Label
-        variant="caption"
-        tone={props.active ? "ink" : "muted"}
-        weight={weight.strong}
-        lines={1}
-      >
-        {props.label}
-      </Label>
+      <ChromeText>
+        <Label
+          variant="caption"
+          tone={props.active ? "ink" : "muted"}
+          weight={weight.strong}
+          lines={1}
+        >
+          {props.label}
+        </Label>
+      </ChromeText>
     </View>
   );
 }

@@ -26,6 +26,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextSpinner,
   NextStatusBanner,
   NextText,
@@ -216,7 +217,12 @@ export function NextClientUpdateNotice(
               flexShrink: 0,
             }}
           >
-            <NextText variant="caption" tone="buttonInk" weight={weight.strong}>
+            <NextText
+              variant="caption"
+              tone="buttonInk"
+              weight={weight.strong}
+              selectable={false}
+            >
               {clientUpdateActionLabel(offer(), platformKind, update)}
             </NextText>
           </View>
@@ -272,9 +278,11 @@ export function NextClientUpdateNotice(
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="small" tone="mutedInk">
-                        {uiText("cancel")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="small" tone="mutedInk">
+                          {uiText("cancel")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                     <View
                       testID="next-client-update-restart-btn"
@@ -309,15 +317,17 @@ export function NextClientUpdateNotice(
                             : "pointer",
                       }}
                     >
-                      <NextText
-                        variant="small"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {update.restarting()
-                          ? uiText("restarting")
-                          : uiText("restartToUpdate")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="small"
+                          tone="buttonInk"
+                          weight={weight.strong}
+                        >
+                          {update.restarting()
+                            ? uiText("restarting")
+                            : uiText("restartToUpdate")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
                 </>

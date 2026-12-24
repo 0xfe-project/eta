@@ -4,7 +4,7 @@ import { uiText } from "../../i18n";
 import { registerBackHandler } from "../../shared/back-handler";
 import { EmptyState } from "../empty-state";
 import { SmoothScroll } from "../smooth-scroll";
-import { Caption, Label } from "../text";
+import { Caption, ChromeText, Label } from "../text";
 import { colors, row } from "../theme";
 import { control, opacity, shadow, space, weight } from "../tokens";
 
@@ -105,49 +105,51 @@ export function LegacySuggestionList(props: EditorSuggestionListProps) {
                     props.selected() === i() ? c().ink : "transparent",
                 }}
               >
-                <Label
-                  variant="small"
-                  weight={weight.strong}
-                  lines={1}
-                  tone={props.selected() === i() ? "canvas" : "ink"}
-                  style={{
-                    flexShrink:
-                      entry().kind === "task" || entry().kind === "skill"
-                        ? 0
-                        : 1,
-                    minWidth: 0,
-                  }}
-                >
-                  {entry().value.trim()}
-                </Label>
-                <If when={entry().kind === "skill"}>
-                  <View
+                <ChromeText>
+                  <Label
+                    variant="small"
+                    weight={weight.strong}
+                    lines={1}
+                    tone={props.selected() === i() ? "canvas" : "ink"}
                     style={{
-                      borderWidth: 1,
-                      borderColor:
-                        props.selected() === i() ? c().canvas : c().border,
-                      paddingHorizontal: space[4],
-                      flexShrink: 0,
+                      flexShrink:
+                        entry().kind === "task" || entry().kind === "skill"
+                          ? 0
+                          : 1,
+                      minWidth: 0,
                     }}
                   >
-                    <Caption
-                      text={uiText("skillBadge")}
-                      tone={props.selected() === i() ? "canvas" : "muted"}
-                    />
-                  </View>
-                </If>
-                <Label
-                  variant="small"
-                  lines={1}
-                  tone={props.selected() === i() ? "canvas" : "muted"}
-                  style={{
-                    flexShrink: 1,
-                    minWidth: 0,
-                    opacity: props.selected() === i() ? opacity.muted : 1,
-                  }}
-                >
-                  {props.describe?.(entry()) ?? ""}
-                </Label>
+                    {entry().value.trim()}
+                  </Label>
+                  <If when={entry().kind === "skill"}>
+                    <View
+                      style={{
+                        borderWidth: 1,
+                        borderColor:
+                          props.selected() === i() ? c().canvas : c().border,
+                        paddingHorizontal: space[4],
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Caption
+                        text={uiText("skillBadge")}
+                        tone={props.selected() === i() ? "canvas" : "muted"}
+                      />
+                    </View>
+                  </If>
+                  <Label
+                    variant="small"
+                    lines={1}
+                    tone={props.selected() === i() ? "canvas" : "muted"}
+                    style={{
+                      flexShrink: 1,
+                      minWidth: 0,
+                      opacity: props.selected() === i() ? opacity.muted : 1,
+                    }}
+                  >
+                    {props.describe?.(entry()) ?? ""}
+                  </Label>
+                </ChromeText>
               </View>
             )}
           </Each>

@@ -4,6 +4,7 @@ import { View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
+  ChromeText,
   colors,
   grow,
   Label,
@@ -93,21 +94,23 @@ export function MachineField(props: { form: AgentForm }) {
                   cursor: "pointer",
                 }}
               >
-                <View style={{ ...grow, gap: space[2] }}>
-                  <Label weight={weight.regular} lines={1}>
-                    {item().title}
-                  </Label>
-                  <View style={{ ...row, gap: space[4] }}>
-                    <If when={item().id}>
-                      <StatusDot
-                        color={item().online ? c().green : c().strong}
-                      />
-                    </If>
-                    <Label variant="small" tone="muted">
-                      {item().detail}
+                <ChromeText>
+                  <View style={{ ...grow, gap: space[2] }}>
+                    <Label weight={weight.regular} lines={1}>
+                      {item().title}
                     </Label>
+                    <View style={{ ...row, gap: space[4] }}>
+                      <If when={item().id}>
+                        <StatusDot
+                          color={item().online ? c().green : c().strong}
+                        />
+                      </If>
+                      <Label variant="small" tone="muted">
+                        {item().detail}
+                      </Label>
+                    </View>
                   </View>
-                </View>
+                </ChromeText>
               </CheckControl>
             );
           }}

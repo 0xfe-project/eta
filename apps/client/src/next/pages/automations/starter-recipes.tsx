@@ -13,7 +13,7 @@ import {
   row,
 } from "../../../shared/theme";
 import { border, control, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, NextText } from "../../ui";
 
 function recipeIconColor(
   recipe: StarterRecipe,
@@ -195,19 +195,21 @@ export function StarterRecipes(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon
-                    name={recipe().icon}
-                    sm
-                    color={recipeIconColor(recipe(), c, el().isDark)}
-                  />
-                  <NextText
-                    variant="caption"
-                    tone={active() ? "ink" : "mutedInk"}
-                    weight={active() ? weight.strong : weight.medium}
-                    lines={1}
-                  >
-                    {recipeText(recipe().title)}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon
+                      name={recipe().icon}
+                      sm
+                      color={recipeIconColor(recipe(), c, el().isDark)}
+                    />
+                    <NextText
+                      variant="caption"
+                      tone={active() ? "ink" : "mutedInk"}
+                      weight={active() ? weight.strong : weight.medium}
+                      lines={1}
+                    >
+                      {recipeText(recipe().title)}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               );
             }}

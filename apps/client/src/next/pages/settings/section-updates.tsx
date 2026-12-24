@@ -47,6 +47,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextMarkdown,
   NextSpinner,
   NextStatusBanner,
@@ -788,13 +789,19 @@ export function UpdatesSection(props: UpdatesSectionProps) {
                   cursor: "pointer",
                 }}
               >
-                <View style={{ ...row, gap: space[8] }}>
-                  <KubaiIcon name="file" sm tone="muted" />
-                  <NextText variant="small" tone="ink" weight={weight.medium}>
-                    {uiText("whatsNew")}
-                  </NextText>
-                </View>
-                <KubaiIcon name={notes() ? "down" : "right"} sm tone="muted" />
+                <NextChromeText>
+                  <View style={{ ...row, gap: space[8] }}>
+                    <KubaiIcon name="file" sm tone="muted" />
+                    <NextText variant="small" tone="ink" weight={weight.medium}>
+                      {uiText("whatsNew")}
+                    </NextText>
+                  </View>
+                  <KubaiIcon
+                    name={notes() ? "down" : "right"}
+                    sm
+                    tone="muted"
+                  />
+                </NextChromeText>
               </View>
               <If when={notes()}>
                 <View

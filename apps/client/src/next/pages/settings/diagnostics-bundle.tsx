@@ -21,7 +21,14 @@ import {
 import { formatFileSize } from "../../../shared/file-format";
 import { colors, nextElevation, row } from "../../../shared/theme";
 import { border, icon, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, Modal, NextScroll, NextText, SegControl } from "../../ui";
+import {
+  KubaiIcon,
+  Modal,
+  NextChromeText,
+  NextScroll,
+  NextText,
+  SegControl,
+} from "../../ui";
 import {
   SetButton,
   SetRow,
@@ -385,41 +392,45 @@ export function NextBundleModal(props: { onClose: () => void }) {
                             borderTopColor: c().border,
                           }}
                         >
-                          <View
-                            style={{
-                              width: checkBoxSize,
-                              height: checkBoxSize,
-                              borderRadius: radius.sm,
-                              borderWidth: border.hair,
-                              borderColor: checked() ? c().button : c().border,
-                              backgroundColor: checked()
-                                ? c().button
-                                : "transparent",
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <If when={checked()}>
-                              <KubaiIcon
-                                name="check"
-                                size={icon.sm}
-                                tone="buttonInk"
-                              />
-                            </If>
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <NextText
-                              variant="small"
-                              tone="ink"
-                              weight={weight.medium}
+                          <NextChromeText>
+                            <View
+                              style={{
+                                width: checkBoxSize,
+                                height: checkBoxSize,
+                                borderRadius: radius.sm,
+                                borderWidth: border.hair,
+                                borderColor: checked()
+                                  ? c().button
+                                  : c().border,
+                                backgroundColor: checked()
+                                  ? c().button
+                                  : "transparent",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
                             >
-                              {session().title ??
-                                session().sessionId.slice(0, 8)}
-                            </NextText>
-                            <NextText variant="caption" tone="muted">
-                              {`${when(session().lastRunAt)} · ${formatFileSize(session().bytes)}`}
-                            </NextText>
-                          </View>
+                              <If when={checked()}>
+                                <KubaiIcon
+                                  name="check"
+                                  size={icon.sm}
+                                  tone="buttonInk"
+                                />
+                              </If>
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <NextText
+                                variant="small"
+                                tone="ink"
+                                weight={weight.medium}
+                              >
+                                {session().title ??
+                                  session().sessionId.slice(0, 8)}
+                              </NextText>
+                              <NextText variant="caption" tone="muted">
+                                {`${when(session().lastRunAt)} · ${formatFileSize(session().bytes)}`}
+                              </NextText>
+                            </View>
+                          </NextChromeText>
                         </View>
                       );
                     }}

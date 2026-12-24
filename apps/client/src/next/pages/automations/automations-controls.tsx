@@ -14,7 +14,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, NextText } from "../../ui";
 
 // design-value: concept v73 .toggle is 30x17px with 13px knob
 const toggleWidth = 30;
@@ -308,25 +308,27 @@ export function AutoButton(props: {
         ...props.style,
       }}
     >
-      <If when={props.icon}>
-        {(name) => (
-          <KubaiIcon name={name()} sm tone={textTone()} hovered={hovered()} />
-        )}
-      </If>
-      <NextText
-        variant={props.compact ? "caption" : "small"}
-        tone={textTone()}
-        weight={
-          props.variant === "primary"
-            ? weight.strong
-            : props.variant === "quiet"
-              ? weight.regular
-              : weight.medium
-        }
-        lines={1}
-      >
-        {props.label}
-      </NextText>
+      <NextChromeText>
+        <If when={props.icon}>
+          {(name) => (
+            <KubaiIcon name={name()} sm tone={textTone()} hovered={hovered()} />
+          )}
+        </If>
+        <NextText
+          variant={props.compact ? "caption" : "small"}
+          tone={textTone()}
+          weight={
+            props.variant === "primary"
+              ? weight.strong
+              : props.variant === "quiet"
+                ? weight.regular
+                : weight.medium
+          }
+          lines={1}
+        >
+          {props.label}
+        </NextText>
+      </NextChromeText>
     </View>
   );
 }

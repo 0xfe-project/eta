@@ -27,6 +27,7 @@ import {
   ActionItem,
   ActionMenu,
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   Field,
@@ -970,13 +971,15 @@ export function RoutineEditor(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <Label
-                    variant="small"
-                    tone={active() ? "buttonInk" : "muted"}
-                    weight={active() ? weight.strong : weight.regular}
-                  >
-                    {opt.label}
-                  </Label>
+                  <ChromeText>
+                    <Label
+                      variant="small"
+                      tone={active() ? "buttonInk" : "muted"}
+                      weight={active() ? weight.strong : weight.regular}
+                    >
+                      {opt.label}
+                    </Label>
+                  </ChromeText>
                 </View>
               );
             })}
@@ -1091,28 +1094,32 @@ export function RoutineEditor(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <View
-                          style={{
-                            width: space[12],
-                            height: space[12],
-                            borderWidth: border.hair,
-                            borderColor: active() ? c().button : c().strong,
-                            backgroundColor: active() ? c().button : c().canvas,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <If when={active()}>
-                            <Icon
-                              name="check"
-                              size={space[8]}
-                              tone="buttonInk"
-                            />
-                          </If>
-                        </View>
-                        <Label variant="caption" tone="ink" mono>
-                          {perm()}
-                        </Label>
+                        <ChromeText>
+                          <View
+                            style={{
+                              width: space[12],
+                              height: space[12],
+                              borderWidth: border.hair,
+                              borderColor: active() ? c().button : c().strong,
+                              backgroundColor: active()
+                                ? c().button
+                                : c().canvas,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <If when={active()}>
+                              <Icon
+                                name="check"
+                                size={space[8]}
+                                tone="buttonInk"
+                              />
+                            </If>
+                          </View>
+                          <Label variant="caption" tone="ink" mono>
+                            {perm()}
+                          </Label>
+                        </ChromeText>
                       </View>
                     );
                   }}
@@ -1201,9 +1208,15 @@ export function RoutineEditor(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <Label variant="caption" tone="ink" weight={weight.strong}>
-                      {uiText("autoGrantDetectedWrites")}
-                    </Label>
+                    <ChromeText>
+                      <Label
+                        variant="caption"
+                        tone="ink"
+                        weight={weight.strong}
+                      >
+                        {uiText("autoGrantDetectedWrites")}
+                      </Label>
+                    </ChromeText>
                   </View>
                 </View>
               </If>
@@ -1317,9 +1330,11 @@ export function RoutineEditor(props: {
                     verifying() || !scriptCode().trim() ? "default" : "pointer",
                 }}
               >
-                <Label variant="caption" tone="ink" weight={weight.strong}>
-                  {uiText("autoVerifyScript")}
-                </Label>
+                <ChromeText>
+                  <Label variant="caption" tone="ink" weight={weight.strong}>
+                    {uiText("autoVerifyScript")}
+                  </Label>
+                </ChromeText>
               </View>
             </View>
 
@@ -1523,9 +1538,11 @@ export function RoutineEditor(props: {
                 cursor: testingTrigger() ? "default" : "pointer",
               }}
             >
-              <Label variant="caption" tone="ink" weight={weight.strong}>
-                {uiText("autoTestTrigger")}
-              </Label>
+              <ChromeText>
+                <Label variant="caption" tone="ink" weight={weight.strong}>
+                  {uiText("autoTestTrigger")}
+                </Label>
+              </ChromeText>
             </View>
             <If when={triggerTestNotice()}>
               <Label variant="caption" tone="green" mono>
@@ -1613,18 +1630,20 @@ export function RoutineEditor(props: {
                             : undefined,
                         }}
                       >
-                        <Label
-                          variant="small"
-                          tone={
-                            days().includes(day())
-                              ? "buttonInk"
-                              : props.tablet
-                                ? "mutedInk"
-                                : "muted"
-                          }
-                        >
-                          {weekday(day())}
-                        </Label>
+                        <ChromeText>
+                          <Label
+                            variant="small"
+                            tone={
+                              days().includes(day())
+                                ? "buttonInk"
+                                : props.tablet
+                                  ? "mutedInk"
+                                  : "muted"
+                            }
+                          >
+                            {weekday(day())}
+                          </Label>
+                        </ChromeText>
                       </View>
                     )}
                   </Each>

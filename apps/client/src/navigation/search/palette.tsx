@@ -18,6 +18,7 @@ import type {
 import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
+  ChromeText,
   colors,
   dialogWidth,
   Icon,
@@ -651,59 +652,64 @@ export function SearchPalette(
           }}
         >
           {field()}
-          <View
-            role="button"
-            accessibilityLabel={uiText("cancel")}
-            onPress={() => props.onClose()}
+          <ChromeText>
+            <View
+              role="button"
+              accessibilityLabel={uiText("cancel")}
+              onPress={() => props.onClose()}
+              style={{
+                height: control.touch,
+                justifyContent: "center",
+                paddingHorizontal: space[8],
+              }}
+            >
+              <Label>{uiText("cancel")}</Label>
+            </View>
+          </ChromeText>
+        </View>
+        <ChromeText>
+          <Scroll
+            horizontal
+            scrollbar={false}
             style={{
-              height: control.touch,
-              justifyContent: "center",
-              paddingHorizontal: space[8],
+              flexShrink: 0,
+              borderBottomWidth: 1,
+              borderColor: c().border,
+            }}
+            contentStyle={{
+              ...row,
+              gap: space[8],
+              paddingHorizontal: space[16],
+              paddingVertical: space[8],
             }}
           >
-            <Label>{uiText("cancel")}</Label>
-          </View>
-        </View>
-        <Scroll
-          horizontal
-          scrollbar={false}
-          style={{
-            flexShrink: 0,
-            borderBottomWidth: 1,
-            borderColor: c().border,
-          }}
-          contentStyle={{
-            ...row,
-            gap: space[8],
-            paddingHorizontal: space[16],
-            paddingVertical: space[8],
-          }}
-        >
-          <Each of={scopeChips}>
-            {(chip) => (
-              <View
-                role="button"
-                accessibilityLabel={chip().label()}
-                accessibilityState={{ selected: scope() === chip().scope }}
-                onPress={() => narrow(chip().scope)}
-                style={{
-                  paddingHorizontal: space[12],
-                  paddingVertical: space[4],
-                  borderWidth: 1,
-                  borderColor: scope() === chip().scope ? c().ink : c().border,
-                }}
-              >
-                <Label
-                  variant="small"
-                  tone={scope() === chip().scope ? "ink" : "mutedInk"}
+            <Each of={scopeChips}>
+              {(chip) => (
+                <View
+                  role="button"
+                  accessibilityLabel={chip().label()}
+                  accessibilityState={{ selected: scope() === chip().scope }}
+                  onPress={() => narrow(chip().scope)}
+                  style={{
+                    paddingHorizontal: space[12],
+                    paddingVertical: space[4],
+                    borderWidth: 1,
+                    borderColor:
+                      scope() === chip().scope ? c().ink : c().border,
+                  }}
                 >
-                  {chip().label()}
-                </Label>
-              </View>
-            )}
-          </Each>
-        </Scroll>
-        {list()}
+                  <Label
+                    variant="small"
+                    tone={scope() === chip().scope ? "ink" : "mutedInk"}
+                  >
+                    {chip().label()}
+                  </Label>
+                </View>
+              )}
+            </Each>
+          </Scroll>
+        </ChromeText>
+        <ChromeText>{list()}</ChromeText>
       </If>
     </Modal>
   );
@@ -737,17 +743,19 @@ function SectionHeading(props: {
       <View style={{ flex: 1 }} />
       <If when={props.all}>
         {(all) => (
-          <View
-            role="button"
-            accessibilityLabel={all().label}
-            onPress={() => all().onPress()}
-            hoverStyle={{ opacity: opacity.muted }}
-            style={{ cursor: "pointer" }}
-          >
-            <Label variant="caption" tone="mutedInk">
-              {all().label}
-            </Label>
-          </View>
+          <ChromeText>
+            <View
+              role="button"
+              accessibilityLabel={all().label}
+              onPress={() => all().onPress()}
+              hoverStyle={{ opacity: opacity.muted }}
+              style={{ cursor: "pointer" }}
+            >
+              <Label variant="caption" tone="mutedInk">
+                {all().label}
+              </Label>
+            </View>
+          </ChromeText>
         )}
       </If>
     </View>
@@ -783,7 +791,9 @@ function Note(props: {
             onPress={() => action().onPress()}
             style={{ cursor: "pointer" }}
           >
-            <Label variant="small">{action().label}</Label>
+            <ChromeText>
+              <Label variant="small">{action().label}</Label>
+            </ChromeText>
           </View>
         )}
       </If>

@@ -28,7 +28,7 @@ import {
   row,
 } from "../../../shared/theme";
 import { border, radius, space, weight } from "../../../shared/tokens";
-import { NextText } from "../../ui";
+import { NextChromeText, NextText } from "../../ui";
 
 const terminalMinHeight = 240;
 
@@ -303,9 +303,11 @@ function EmbeddedShell(props: { projectId: string }) {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="small" tone="ink" weight={weight.medium}>
-                {uiText("terminalRestart")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="ink" weight={weight.medium}>
+                  {uiText("terminalRestart")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         )}

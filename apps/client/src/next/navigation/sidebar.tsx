@@ -75,6 +75,7 @@ import {
 import {
   CaptainBloomAvatar,
   KubaiIcon,
+  NextChromeText,
   NextEmptyState,
   nextHintTooltip,
   NextListSkeleton,
@@ -351,43 +352,45 @@ function SidebarNavItem(props: {
         cursor: "pointer",
       }}
     >
-      <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-        <KubaiIcon name={props.icon} hovered={hovered()} />
-        <If when={!props.collapsed}>
-          <NextText
-            variant="small"
-            tone={props.active ? "ink" : props.muted ? "muted" : "mutedInk"}
-            weight={props.active ? weight.strong : weight.medium}
-            lines={1}
-          >
-            {props.label}
-          </NextText>
-        </If>
-      </View>
-      <If
-        when={
-          !props.collapsed &&
-          ((props.badgeCount ?? 0) > 0 || props.chevronOpen !== undefined)
-        }
-      >
-        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-          <If when={(props.badgeCount ?? 0) > 0}>
-            <NumBadge
-              testID={props.badgeTestID}
-              count={props.badgeCount!}
-              tone={props.badgeTone ?? "red"}
-            />
-          </If>
-          <If when={props.chevronOpen !== undefined}>
-            <KubaiIcon
-              name="down"
-              sm
-              tone="faint"
-              rotateDeg={props.chevronOpen ? 0 : -90}
-            />
+      <NextChromeText>
+        <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+          <KubaiIcon name={props.icon} hovered={hovered()} />
+          <If when={!props.collapsed}>
+            <NextText
+              variant="small"
+              tone={props.active ? "ink" : props.muted ? "muted" : "mutedInk"}
+              weight={props.active ? weight.strong : weight.medium}
+              lines={1}
+            >
+              {props.label}
+            </NextText>
           </If>
         </View>
-      </If>
+        <If
+          when={
+            !props.collapsed &&
+            ((props.badgeCount ?? 0) > 0 || props.chevronOpen !== undefined)
+          }
+        >
+          <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+            <If when={(props.badgeCount ?? 0) > 0}>
+              <NumBadge
+                testID={props.badgeTestID}
+                count={props.badgeCount!}
+                tone={props.badgeTone ?? "red"}
+              />
+            </If>
+            <If when={props.chevronOpen !== undefined}>
+              <KubaiIcon
+                name="down"
+                sm
+                tone="faint"
+                rotateDeg={props.chevronOpen ? 0 : -90}
+              />
+            </If>
+          </View>
+        </If>
+      </NextChromeText>
     </View>
   );
 }
@@ -632,44 +635,50 @@ function GroupChatRow(props: {
         cursor: "pointer",
       }}
     >
-      <View style={{ ...row, justifyContent: "space-between", gap: space[4] }}>
-        <NextText
-          variant="small"
-          tone="ink"
-          weight={props.active ? weight.strong : weight.medium}
-          lines={1}
-          style={{ flex: 1, minWidth: 0 }}
+      <NextChromeText>
+        <View
+          style={{ ...row, justifyContent: "space-between", gap: space[4] }}
         >
-          {props.group.name}
-        </NextText>
-        <If when={faces().length > 0}>
-          <WinkfoldAvatarStack
-            faces={faces()}
-            active={props.active}
-            hovered={hovered()}
-          />
-        </If>
-      </View>
-      <View style={{ ...row, justifyContent: "space-between", gap: space[4] }}>
-        <NextText
-          variant="caption"
-          tone={preview() ? "muted" : "faint"}
-          lines={1}
-          style={{ flex: 1, minWidth: 0 }}
+          <NextText
+            variant="small"
+            tone="ink"
+            weight={props.active ? weight.strong : weight.medium}
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {props.group.name}
+          </NextText>
+          <If when={faces().length > 0}>
+            <WinkfoldAvatarStack
+              faces={faces()}
+              active={props.active}
+              hovered={hovered()}
+            />
+          </If>
+        </View>
+        <View
+          style={{ ...row, justifyContent: "space-between", gap: space[4] }}
         >
-          {preview() || text("nextNoMessagesYet")}
-        </NextText>
-        <If
-          when={props.group.unread > 0}
-          else={
-            <NextText variant="caption" tone="faint" mono tabular>
-              {time()}
-            </NextText>
-          }
-        >
-          <NumBadge count={props.group.unread} tone="blue" />
-        </If>
-      </View>
+          <NextText
+            variant="caption"
+            tone={preview() ? "muted" : "faint"}
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {preview() || text("nextNoMessagesYet")}
+          </NextText>
+          <If
+            when={props.group.unread > 0}
+            else={
+              <NextText variant="caption" tone="faint" mono tabular>
+                {time()}
+              </NextText>
+            }
+          >
+            <NumBadge count={props.group.unread} tone="blue" />
+          </If>
+        </View>
+      </NextChromeText>
     </View>
   );
 }
@@ -1197,343 +1206,445 @@ export function NextSidebar(props: SidebarProps) {
   );
 
   return (
-    <View
-      testID="next-desktop-sidebar"
-      style={{
-        position: "relative",
-        width: props.collapsed ? railWidth() : paneWidth("sidebar"),
-        height: "100%",
-        flexShrink: 0,
-        backgroundColor: navigationFill(el().recessed),
-        borderRightWidth: !desktopWindow && el().isDark ? border.hair : 0,
-        borderColor: el().railBorder,
-        padding: space[8],
-        paddingTop: embedded() ? 0 : space[8],
-        gap: space[8],
-        ...widthTransitionStyle(),
-        ...props.previewStyle,
-      }}
-    >
-      <If when={embedded()}>
-        <View style={{ marginHorizontal: -space[8], flexShrink: 0 }}>
-          <WindowBar embedded rail={props.collapsed}>
-            <If when={!props.collapsed}>{actions()}</If>
-          </WindowBar>
-        </View>
-      </If>
+    <NextChromeText>
       <View
-        testID="next-sidebar-body"
-        accessibilityState={
-          transitionPhase() !== null ? { busy: true } : undefined
-        }
+        testID="next-desktop-sidebar"
         style={{
-          ...grow,
-          minHeight: 0,
+          position: "relative",
+          width: props.collapsed ? railWidth() : paneWidth("sidebar"),
+          height: "100%",
+          flexShrink: 0,
+          backgroundColor: navigationFill(el().recessed),
+          borderRightWidth: !desktopWindow && el().isDark ? border.hair : 0,
+          borderColor: el().railBorder,
+          padding: space[8],
+          paddingTop: embedded() ? 0 : space[8],
           gap: space[8],
-          overflow: transitionPhase() !== null ? "hidden" : undefined,
-          ...(transitionPhase() !== null ? bodyMotion.style : {}),
+          ...widthTransitionStyle(),
+          ...props.previewStyle,
         }}
       >
-        <If when={!embedded() || props.collapsed}>
-          <View style={{ ...row, padding: space[2], flexShrink: 0 }}>
-            {actions()}
+        <If when={embedded()}>
+          <View style={{ marginHorizontal: -space[8], flexShrink: 0 }}>
+            <WindowBar embedded rail={props.collapsed}>
+              <If when={!props.collapsed}>{actions()}</If>
+            </WindowBar>
           </View>
         </If>
-        {/* Captain status card (status + last reply only) */}
         <View
-          testID="next-captain-card"
-          role="button"
-          accessibilityLabel={text("captain")}
-          accessibilityState={{ selected: props.page === "captain" }}
-          tooltip={
-            props.collapsed
-              ? nextHintTooltip(
-                  `${text("captain")} · ${text(captainWorking() ? "working" : "idle")}`,
-                  { placement: "right" },
-                )
-              : undefined
+          testID="next-sidebar-body"
+          accessibilityState={
+            transitionPhase() !== null ? { busy: true } : undefined
           }
-          activeStyle={{ opacity: opacity.hover }}
-          onPress={() => props.onNavigate("captain")}
-          onContextMenu={captainMenu}
-          hoverStyle={{
-            backgroundColor: el().cardHover,
-            ...(el().isDark ? { borderColor: el().cardBorderHover } : {}),
-          }}
-          focusVisibleStyle={focusRing(c())}
           style={{
-            ...row,
-            justifyContent: props.collapsed ? "center" : "flex-start",
+            ...grow,
+            minHeight: 0,
             gap: space[8],
-            paddingVertical: space[8],
-            paddingHorizontal: props.collapsed ? space[4] : space[8],
-            borderRadius: radius.lg,
-            ...(desktopWindow
-              ? { backgroundColor: c().selectedSoft }
-              : el().cardStyle),
-            flexShrink: 0,
-            cursor: "pointer",
+            overflow: transitionPhase() !== null ? "hidden" : undefined,
+            ...(transitionPhase() !== null ? bodyMotion.style : {}),
           }}
         >
-          <CaptainBloomAvatar />
-          <If when={!props.collapsed}>
-            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-              <View style={{ ...row, gap: space[4] }}>
-                <NextText variant="small" weight={weight.strong}>
-                  {text("captain")}
-                </NextText>
-                <NextText variant="caption" tone="muted">
-                  {text(captainWorking() ? "working" : "idle")}
+          <If when={!embedded() || props.collapsed}>
+            <View style={{ ...row, padding: space[2], flexShrink: 0 }}>
+              {actions()}
+            </View>
+          </If>
+          {/* Captain status card (status + last reply only) */}
+          <View
+            testID="next-captain-card"
+            role="button"
+            accessibilityLabel={text("captain")}
+            accessibilityState={{ selected: props.page === "captain" }}
+            tooltip={
+              props.collapsed
+                ? nextHintTooltip(
+                    `${text("captain")} · ${text(captainWorking() ? "working" : "idle")}`,
+                    { placement: "right" },
+                  )
+                : undefined
+            }
+            activeStyle={{ opacity: opacity.hover }}
+            onPress={() => props.onNavigate("captain")}
+            onContextMenu={captainMenu}
+            hoverStyle={{
+              backgroundColor: el().cardHover,
+              ...(el().isDark ? { borderColor: el().cardBorderHover } : {}),
+            }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              justifyContent: props.collapsed ? "center" : "flex-start",
+              gap: space[8],
+              paddingVertical: space[8],
+              paddingHorizontal: props.collapsed ? space[4] : space[8],
+              borderRadius: radius.lg,
+              ...(desktopWindow
+                ? { backgroundColor: c().selectedSoft }
+                : el().cardStyle),
+              flexShrink: 0,
+              cursor: "pointer",
+            }}
+          >
+            <CaptainBloomAvatar />
+            <If when={!props.collapsed}>
+              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                <View style={{ ...row, gap: space[4] }}>
+                  <NextText variant="small" weight={weight.strong}>
+                    {text("captain")}
+                  </NextText>
+                  <NextText variant="caption" tone="muted">
+                    {text(captainWorking() ? "working" : "idle")}
+                  </NextText>
+                </View>
+                <NextText variant="caption" tone="muted" lines={1}>
+                  {lastCaptainReply()
+                    ? uiText("captainLastReply", {
+                        time: messageTime(lastCaptainReply()!, false),
+                      })
+                    : text("captainNoConversation")}
                 </NextText>
               </View>
-              <NextText variant="caption" tone="muted" lines={1}>
-                {lastCaptainReply()
-                  ? uiText("captainLastReply", {
-                      time: messageTime(lastCaptainReply()!, false),
-                    })
-                  : text("captainNoConversation")}
-              </NextText>
-            </View>
-          </If>
-        </View>
+            </If>
+          </View>
 
-        {/* Utility navigation: customizable pinned items + 更多 (collapsible group) */}
-        <View
-          web={{ element: "nav" }}
-          style={{ position: "relative", gap: space[1], flexShrink: 0 }}
-        >
-          <If
-            when={
-              !props.collapsed &&
-              layout().pinned.length === 0 &&
-              dragState()?.sourceBucket === "more" &&
-              dragState()?.target?.bucket === "pinned"
-            }
+          {/* Utility navigation: customizable pinned items + 更多 (collapsible group) */}
+          <View
+            web={{ element: "nav" }}
+            style={{ position: "relative", gap: space[1], flexShrink: 0 }}
           >
-            <View
-              testID="next-nav-pinned-drop-zone"
-              style={{
-                ...row,
-                justifyContent: "center",
-                paddingVertical: space[4],
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                borderWidth: border.hair,
-                borderStyle: "dashed",
-                borderColor: c().ring,
-                backgroundColor: c().selectedSoft,
-              }}
+            <If
+              when={
+                !props.collapsed &&
+                layout().pinned.length === 0 &&
+                dragState()?.sourceBucket === "more" &&
+                dragState()?.target?.bucket === "pinned"
+              }
             >
-              <NextText variant="caption" tone="ink" lines={1}>
-                {text("nextSidebarDropHere")}
-              </NextText>
-            </View>
-          </If>
+              <View
+                testID="next-nav-pinned-drop-zone"
+                style={{
+                  ...row,
+                  justifyContent: "center",
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  borderWidth: border.hair,
+                  borderStyle: "dashed",
+                  borderColor: c().ring,
+                  backgroundColor: c().selectedSoft,
+                }}
+              >
+                <NextText variant="caption" tone="ink" lines={1}>
+                  {text("nextSidebarDropHere")}
+                </NextText>
+              </View>
+            </If>
 
-          <Each of={layout().pinned} key={(id) => id}>
-            {(id) => (
-              <DraggableSidebarNavItem
-                id={id()}
-                bucket="pinned"
-                active={props.page === id()}
-                collapsed={props.collapsed}
-                badgeCount={id() === "pending" ? inboxCount() : undefined}
-                dragDimmed={dragState()?.id === id()}
-                onNavigate={(navId) => props.onNavigate(navId)}
-                onContextMenu={handleNavItemContextMenu}
-                onFrameLayout={handleFrameLayout}
-                onFrameRemove={handleFrameRemove}
-                getStartFrameInNav={getStartFrameInNav}
-                onDragStart={handleDragStart}
-                onDragMove={handleDragMove}
-                onDragEnd={handleDragEnd}
+            <Each of={layout().pinned} key={(id) => id}>
+              {(id) => (
+                <DraggableSidebarNavItem
+                  id={id()}
+                  bucket="pinned"
+                  active={props.page === id()}
+                  collapsed={props.collapsed}
+                  badgeCount={id() === "pending" ? inboxCount() : undefined}
+                  dragDimmed={dragState()?.id === id()}
+                  onNavigate={(navId) => props.onNavigate(navId)}
+                  onContextMenu={handleNavItemContextMenu}
+                  onFrameLayout={handleFrameLayout}
+                  onFrameRemove={handleFrameRemove}
+                  getStartFrameInNav={getStartFrameInNav}
+                  onDragStart={handleDragStart}
+                  onDragMove={handleDragMove}
+                  onDragEnd={handleDragEnd}
+                />
+              )}
+            </Each>
+
+            <If
+              when={!props.collapsed}
+              else={
+                <If when={layout().more.length > 0}>
+                  <NextPopover
+                    open={collapsedMoreOpen()}
+                    onOpenChange={collapsedMoreOpen.set}
+                    placement="right"
+                    align="start"
+                    offset={space[8]}
+                    popupStyle={{
+                      minWidth: collapsedMorePopoverMinWidth,
+                      padding: space[4],
+                      gap: space[1],
+                    }}
+                    trigger={
+                      <SidebarNavItem
+                        testID="next-nav-more"
+                        icon="more"
+                        label={text("more")}
+                        active={
+                          collapsedMoreOpen() ||
+                          layout().more.includes(
+                            props.page as SidebarUtilityNavId,
+                          )
+                        }
+                        collapsed
+                        muted={
+                          !collapsedMoreOpen() &&
+                          !layout().more.includes(
+                            props.page as SidebarUtilityNavId,
+                          )
+                        }
+                        badgeCount={collapsedMoreBadgeCount()}
+                        suppressTooltip={collapsedMoreOpen()}
+                      />
+                    }
+                  >
+                    <View
+                      testID="next-nav-more-popover"
+                      style={{ gap: space[1] }}
+                    >
+                      <Each of={layout().more} key={(id) => id}>
+                        {(id) => {
+                          const meta = () => UTILITY_NAV_ITEMS[id()];
+                          return (
+                            <SidebarNavItem
+                              testID={meta().testID}
+                              icon={meta().icon}
+                              label={text(meta().labelKey)}
+                              active={props.page === id()}
+                              badgeCount={
+                                id() === "pending" ? inboxCount() : undefined
+                              }
+                              onPress={() => {
+                                collapsedMoreOpen.set(false);
+                                props.onNavigate(id());
+                              }}
+                            />
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </NextPopover>
+                </If>
+              }
+            >
+              <SidebarNavItem
+                testID="next-nav-more"
+                icon="more"
+                label={text("more")}
+                muted
+                badgeCount={moreBadgeCount()}
+                badgeTone="red"
+                badgeTestID="next-nav-more-badge"
+                chevronOpen={moreOpen()}
+                dropHighlighted={Boolean(dragState()?.target?.overMoreHeader)}
+                onLayout={({ bounds }) => {
+                  moreHeaderFrame = bounds;
+                }}
+                onPress={() => moreOpen.set(!moreOpen())}
+                onContextMenu={handleMoreContextMenu}
               />
-            )}
-          </Each>
+              <If when={moreOpen()}>
+                <View
+                  onLayout={({ bounds }) => {
+                    moreListFrame = bounds;
+                  }}
+                  style={{ gap: space[1], paddingLeft: space[8] }}
+                >
+                  <If when={layout().more.length === 0}>
+                    <View
+                      testID="next-nav-more-empty-hint"
+                      style={{
+                        ...row,
+                        paddingVertical: space[4],
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.md,
+                        borderWidth: border.hair,
+                        borderStyle: "dashed",
+                        borderColor:
+                          dragState()?.target?.bucket === "more"
+                            ? c().ring
+                            : el().surfaceBorder,
+                        backgroundColor:
+                          dragState()?.target?.bucket === "more"
+                            ? c().selectedSoft
+                            : "transparent",
+                      }}
+                    >
+                      <NextText variant="caption" tone="muted" lines={1}>
+                        {text("nextSidebarDropHere")}
+                      </NextText>
+                    </View>
+                  </If>
+                  <Each of={layout().more} key={(id) => id}>
+                    {(id) => (
+                      <DraggableSidebarNavItem
+                        id={id()}
+                        bucket="more"
+                        active={props.page === id()}
+                        collapsed={false}
+                        badgeCount={
+                          id() === "pending" ? inboxCount() : undefined
+                        }
+                        dragDimmed={dragState()?.id === id()}
+                        onNavigate={(navId) => props.onNavigate(navId)}
+                        onContextMenu={handleNavItemContextMenu}
+                        onFrameLayout={handleFrameLayout}
+                        onFrameRemove={handleFrameRemove}
+                        getStartFrameInNav={getStartFrameInNav}
+                        onDragStart={handleDragStart}
+                        onDragMove={handleDragMove}
+                        onDragEnd={handleDragEnd}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </If>
+            </If>
 
+            <If when={dragState()?.target && !dragState()!.target!.isNoOp}>
+              <View
+                testID="next-nav-drop-indicator"
+                style={{
+                  position: "absolute",
+                  pointerEvents: "none",
+                  left: dragState()!.target!.indented ? space[8] : 0,
+                  right: 0,
+                  top: Math.max(
+                    0,
+                    dragState()!.target!.indicatorY - border.hair,
+                  ),
+                  height: border.thick,
+                  borderRadius: radius.pill,
+                  backgroundColor: c().ring,
+                  zIndex: layer.sticky,
+                }}
+              />
+            </If>
+          </View>
+
+          {/* Group chats section header + scrollable list */}
           <If
             when={!props.collapsed}
             else={
-              <If when={layout().more.length > 0}>
-                <NextPopover
-                  open={collapsedMoreOpen()}
-                  onOpenChange={collapsedMoreOpen.set}
-                  placement="right"
-                  align="start"
-                  offset={space[8]}
-                  popupStyle={{
-                    minWidth: collapsedMorePopoverMinWidth,
-                    padding: space[4],
-                    gap: space[1],
-                  }}
-                  trigger={
-                    <SidebarNavItem
-                      testID="next-nav-more"
-                      icon="more"
-                      label={text("more")}
-                      active={
-                        collapsedMoreOpen() ||
-                        layout().more.includes(
-                          props.page as SidebarUtilityNavId,
-                        )
+              <View style={{ ...grow, alignItems: "center", gap: space[4] }}>
+                <If when={props.onCreateGroup}>
+                  <SidebarIconBtn
+                    testID="next-sidebar-collapsed-new-group-btn"
+                    icon="plus"
+                    sm
+                    showTooltip
+                    label={text("newGroup")}
+                    onPress={() => props.onCreateGroup?.()}
+                  />
+                </If>
+                <NextScroll
+                  style={{ ...grow, width: "100%" }}
+                  scrollbar={false}
+                >
+                  <View
+                    style={{
+                      gap: space[4],
+                      paddingVertical: space[2],
+                      alignItems: "center",
+                    }}
+                  >
+                    <Each of={groups()} key={(item) => item.id}>
+                      {(group) => (
+                        <CollapsedGroupRow
+                          group={group()}
+                          active={
+                            props.page === "chat" &&
+                            props.selectedConversation === group().id
+                          }
+                          onPress={() => props.onSelectConversation(group().id)}
+                          onContextMenu={(e) =>
+                            handleGroupContextMenu(group(), e)
+                          }
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </NextScroll>
+              </View>
+            }
+          >
+            <View
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                paddingTop: space[4],
+                paddingLeft: space[8],
+                paddingRight: space[4],
+                flexShrink: 0,
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone="faint"
+                mono
+                weight={weight.strong}
+                tracking="caps"
+                style={{ textTransform: "uppercase" }}
+              >
+                {text("nextGroupsHeader")}
+              </NextText>
+              <View style={{ ...row, gap: space[2] }}>
+                <If when={!desktopWindow && props.onSearch}>
+                  <SidebarIconBtn
+                    testID="next-sidebar-search-btn"
+                    icon="search"
+                    sm
+                    label={text("searchConversations")}
+                    onPress={() => props.onSearch?.()}
+                  />
+                </If>
+                <If when={props.onCreateGroup}>
+                  <SidebarIconBtn
+                    testID="next-sidebar-new-group-btn"
+                    icon="plus"
+                    sm
+                    label={text("newGroup")}
+                    onPress={() => props.onCreateGroup?.()}
+                  />
+                </If>
+              </View>
+            </View>
+            <NextScroll
+              style={{ ...grow, marginHorizontal: -space[8] }}
+              scrollbar={false}
+            >
+              <View
+                style={{
+                  gap: space[4],
+                  paddingHorizontal: space[8],
+                  paddingTop: space[4],
+                  paddingBottom: space[8],
+                }}
+              >
+                <If
+                  when={groups().length > 0}
+                  else={
+                    <NextEmptyState
+                      testID="next-sidebar-groups-empty"
+                      size="row"
+                      load={groupsLoad}
+                      loading={
+                        <NextListSkeleton
+                          label={uiText("loadingConversations")}
+                          compact
+                          rows={4}
+                        />
                       }
-                      collapsed
-                      muted={
-                        !collapsedMoreOpen() &&
-                        !layout().more.includes(
-                          props.page as SidebarUtilityNavId,
-                        )
-                      }
-                      badgeCount={collapsedMoreBadgeCount()}
-                      suppressTooltip={collapsedMoreOpen()}
+                      empty={{
+                        title: text("nextNoGroups"),
+                      }}
                     />
                   }
                 >
-                  <View
-                    testID="next-nav-more-popover"
-                    style={{ gap: space[1] }}
-                  >
-                    <Each of={layout().more} key={(id) => id}>
-                      {(id) => {
-                        const meta = () => UTILITY_NAV_ITEMS[id()];
-                        return (
-                          <SidebarNavItem
-                            testID={meta().testID}
-                            icon={meta().icon}
-                            label={text(meta().labelKey)}
-                            active={props.page === id()}
-                            badgeCount={
-                              id() === "pending" ? inboxCount() : undefined
-                            }
-                            onPress={() => {
-                              collapsedMoreOpen.set(false);
-                              props.onNavigate(id());
-                            }}
-                          />
-                        );
-                      }}
-                    </Each>
-                  </View>
-                </NextPopover>
-              </If>
-            }
-          >
-            <SidebarNavItem
-              testID="next-nav-more"
-              icon="more"
-              label={text("more")}
-              muted
-              badgeCount={moreBadgeCount()}
-              badgeTone="red"
-              badgeTestID="next-nav-more-badge"
-              chevronOpen={moreOpen()}
-              dropHighlighted={Boolean(dragState()?.target?.overMoreHeader)}
-              onLayout={({ bounds }) => {
-                moreHeaderFrame = bounds;
-              }}
-              onPress={() => moreOpen.set(!moreOpen())}
-              onContextMenu={handleMoreContextMenu}
-            />
-            <If when={moreOpen()}>
-              <View
-                onLayout={({ bounds }) => {
-                  moreListFrame = bounds;
-                }}
-                style={{ gap: space[1], paddingLeft: space[8] }}
-              >
-                <If when={layout().more.length === 0}>
-                  <View
-                    testID="next-nav-more-empty-hint"
-                    style={{
-                      ...row,
-                      paddingVertical: space[4],
-                      paddingHorizontal: space[8],
-                      borderRadius: radius.md,
-                      borderWidth: border.hair,
-                      borderStyle: "dashed",
-                      borderColor:
-                        dragState()?.target?.bucket === "more"
-                          ? c().ring
-                          : el().surfaceBorder,
-                      backgroundColor:
-                        dragState()?.target?.bucket === "more"
-                          ? c().selectedSoft
-                          : "transparent",
-                    }}
-                  >
-                    <NextText variant="caption" tone="muted" lines={1}>
-                      {text("nextSidebarDropHere")}
-                    </NextText>
-                  </View>
-                </If>
-                <Each of={layout().more} key={(id) => id}>
-                  {(id) => (
-                    <DraggableSidebarNavItem
-                      id={id()}
-                      bucket="more"
-                      active={props.page === id()}
-                      collapsed={false}
-                      badgeCount={id() === "pending" ? inboxCount() : undefined}
-                      dragDimmed={dragState()?.id === id()}
-                      onNavigate={(navId) => props.onNavigate(navId)}
-                      onContextMenu={handleNavItemContextMenu}
-                      onFrameLayout={handleFrameLayout}
-                      onFrameRemove={handleFrameRemove}
-                      getStartFrameInNav={getStartFrameInNav}
-                      onDragStart={handleDragStart}
-                      onDragMove={handleDragMove}
-                      onDragEnd={handleDragEnd}
-                    />
-                  )}
-                </Each>
-              </View>
-            </If>
-          </If>
-
-          <If when={dragState()?.target && !dragState()!.target!.isNoOp}>
-            <View
-              testID="next-nav-drop-indicator"
-              style={{
-                position: "absolute",
-                pointerEvents: "none",
-                left: dragState()!.target!.indented ? space[8] : 0,
-                right: 0,
-                top: Math.max(0, dragState()!.target!.indicatorY - border.hair),
-                height: border.thick,
-                borderRadius: radius.pill,
-                backgroundColor: c().ring,
-                zIndex: layer.sticky,
-              }}
-            />
-          </If>
-        </View>
-
-        {/* Group chats section header + scrollable list */}
-        <If
-          when={!props.collapsed}
-          else={
-            <View style={{ ...grow, alignItems: "center", gap: space[4] }}>
-              <If when={props.onCreateGroup}>
-                <SidebarIconBtn
-                  testID="next-sidebar-collapsed-new-group-btn"
-                  icon="plus"
-                  sm
-                  showTooltip
-                  label={text("newGroup")}
-                  onPress={() => props.onCreateGroup?.()}
-                />
-              </If>
-              <NextScroll style={{ ...grow, width: "100%" }} scrollbar={false}>
-                <View
-                  style={{
-                    gap: space[4],
-                    paddingVertical: space[2],
-                    alignItems: "center",
-                  }}
-                >
                   <Each of={groups()} key={(item) => item.id}>
                     {(group) => (
-                      <CollapsedGroupRow
+                      <GroupChatRow
                         group={group()}
                         active={
                           props.page === "chat" &&
@@ -1546,286 +1657,198 @@ export function NextSidebar(props: SidebarProps) {
                       />
                     )}
                   </Each>
-                </View>
-              </NextScroll>
-            </View>
-          }
-        >
-          <View
-            style={{
-              ...row,
-              justifyContent: "space-between",
-              paddingTop: space[4],
-              paddingLeft: space[8],
-              paddingRight: space[4],
-              flexShrink: 0,
-            }}
-          >
-            <NextText
-              variant="caption"
-              tone="faint"
-              mono
-              weight={weight.strong}
-              tracking="caps"
-              style={{ textTransform: "uppercase" }}
-            >
-              {text("nextGroupsHeader")}
-            </NextText>
-            <View style={{ ...row, gap: space[2] }}>
-              <If when={!desktopWindow && props.onSearch}>
-                <SidebarIconBtn
-                  testID="next-sidebar-search-btn"
-                  icon="search"
-                  sm
-                  label={text("searchConversations")}
-                  onPress={() => props.onSearch?.()}
-                />
-              </If>
-              <If when={props.onCreateGroup}>
-                <SidebarIconBtn
-                  testID="next-sidebar-new-group-btn"
-                  icon="plus"
-                  sm
-                  label={text("newGroup")}
-                  onPress={() => props.onCreateGroup?.()}
-                />
-              </If>
-            </View>
-          </View>
-          <NextScroll
-            style={{ ...grow, marginHorizontal: -space[8] }}
-            scrollbar={false}
-          >
-            <View
-              style={{
-                gap: space[4],
-                paddingHorizontal: space[8],
-                paddingTop: space[4],
-                paddingBottom: space[8],
-              }}
-            >
-              <If
-                when={groups().length > 0}
-                else={
-                  <NextEmptyState
-                    testID="next-sidebar-groups-empty"
-                    size="row"
-                    load={groupsLoad}
-                    loading={
-                      <NextListSkeleton
-                        label={uiText("loadingConversations")}
-                        compact
-                        rows={4}
-                      />
-                    }
-                    empty={{
-                      title: text("nextNoGroups"),
-                    }}
-                  />
-                }
-              >
-                <Each of={groups()} key={(item) => item.id}>
-                  {(group) => (
-                    <GroupChatRow
-                      group={group()}
-                      active={
-                        props.page === "chat" &&
-                        props.selectedConversation === group().id
-                      }
-                      onPress={() => props.onSelectConversation(group().id)}
-                      onContextMenu={(e) => handleGroupContextMenu(group(), e)}
-                    />
-                  )}
-                </Each>
-              </If>
-            </View>
-          </NextScroll>
-        </If>
-
-        {/* Footer: Settings */}
-        <View style={{ paddingTop: space[4], flexShrink: 0 }}>
-          <SidebarNavItem
-            testID="next-nav-settings"
-            icon="settings"
-            label={text("settings")}
-            active={props.page === "settings"}
-            collapsed={props.collapsed}
-            onPress={() => props.onNavigate("settings")}
-          />
-        </View>
-      </View>
-      <If when={!props.collapsed}>
-        <PaneHandle pane="sidebar" />
-      </If>
-
-      {/* Floating drag ghost */}
-      <If when={dragState()}>
-        {(drag) => {
-          const meta = () => UTILITY_NAV_ITEMS[drag().id];
-          return (
-            <Overlay
-              style={{ ...fill, zIndex: layer.toast, pointerEvents: "none" }}
-            >
-              <View
-                testID="next-nav-drag-ghost"
-                style={{
-                  position: "absolute",
-                  pointerEvents: "none",
-                  left: 0,
-                  top: 0,
-                  transform: [
-                    { translateX: drag().ghostLeft },
-                    { translateY: drag().ghostTop },
-                  ],
-                  width: drag().ghostWidth,
-                  ...row,
-                  justifyContent: "space-between",
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  ...el().popoverStyle,
-                }}
-              >
-                <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-                  <KubaiIcon name={meta().icon} />
-                  <NextText
-                    variant="small"
-                    tone="ink"
-                    weight={weight.strong}
-                    lines={1}
-                  >
-                    {text(meta().labelKey)}
-                  </NextText>
-                </View>
-                <If when={drag().id === "pending" && inboxCount() > 0}>
-                  <NumBadge count={inboxCount()} tone="red" />
                 </If>
               </View>
-            </Overlay>
-          );
-        }}
-      </If>
+            </NextScroll>
+          </If>
 
-      {/* Web context menu fallback */}
-      <If when={webMenu()}>
-        {(menu) => {
-          const enter = menuEnter("top left");
-          return (
-            <Overlay
-              anchor={menu().at}
-              placement="bottom"
-              align="start"
-              offset={space[2]}
-              onPressOutside={() => webMenu.set(null)}
-              onCancel={() => webMenu.set(null)}
-            >
-              <View
-                testID={menu().testID}
-                style={{
-                  padding: space[4],
-                  borderRadius: radius.md,
-                  gap: space[2],
-                  ...el().popoverStyle,
-                  ...enter(),
-                }}
+          {/* Footer: Settings */}
+          <View style={{ paddingTop: space[4], flexShrink: 0 }}>
+            <SidebarNavItem
+              testID="next-nav-settings"
+              icon="settings"
+              label={text("settings")}
+              active={props.page === "settings"}
+              collapsed={props.collapsed}
+              onPress={() => props.onNavigate("settings")}
+            />
+          </View>
+        </View>
+        <If when={!props.collapsed}>
+          <PaneHandle pane="sidebar" />
+        </If>
+
+        {/* Floating drag ghost */}
+        <If when={dragState()}>
+          {(drag) => {
+            const meta = () => UTILITY_NAV_ITEMS[drag().id];
+            return (
+              <Overlay
+                style={{ ...fill, zIndex: layer.toast, pointerEvents: "none" }}
               >
-                <Each of={menu().items}>
-                  {(entry) => {
-                    const item = entry();
-                    if ("type" in item) {
+                <View
+                  testID="next-nav-drag-ghost"
+                  style={{
+                    position: "absolute",
+                    pointerEvents: "none",
+                    left: 0,
+                    top: 0,
+                    transform: [
+                      { translateX: drag().ghostLeft },
+                      { translateY: drag().ghostTop },
+                    ],
+                    width: drag().ghostWidth,
+                    ...row,
+                    justifyContent: "space-between",
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    ...el().popoverStyle,
+                  }}
+                >
+                  <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+                    <KubaiIcon name={meta().icon} />
+                    <NextText
+                      variant="small"
+                      tone="ink"
+                      weight={weight.strong}
+                      lines={1}
+                    >
+                      {text(meta().labelKey)}
+                    </NextText>
+                  </View>
+                  <If when={drag().id === "pending" && inboxCount() > 0}>
+                    <NumBadge count={inboxCount()} tone="red" />
+                  </If>
+                </View>
+              </Overlay>
+            );
+          }}
+        </If>
+
+        {/* Web context menu fallback */}
+        <If when={webMenu()}>
+          {(menu) => {
+            const enter = menuEnter("top left");
+            return (
+              <Overlay
+                anchor={menu().at}
+                placement="bottom"
+                align="start"
+                offset={space[2]}
+                onPressOutside={() => webMenu.set(null)}
+                onCancel={() => webMenu.set(null)}
+              >
+                <View
+                  testID={menu().testID}
+                  style={{
+                    padding: space[4],
+                    borderRadius: radius.md,
+                    gap: space[2],
+                    ...el().popoverStyle,
+                    ...enter(),
+                  }}
+                >
+                  <Each of={menu().items}>
+                    {(entry) => {
+                      const item = entry();
+                      if ("type" in item) {
+                        return (
+                          <View
+                            style={{
+                              height: border.hair,
+                              backgroundColor: el().surfaceBorder,
+                              marginVertical: space[2],
+                            }}
+                          />
+                        );
+                      }
                       return (
                         <View
-                          style={{
-                            height: border.hair,
-                            backgroundColor: el().surfaceBorder,
-                            marginVertical: space[2],
+                          role="menuitem"
+                          disabled={item.disabled}
+                          onPress={() => {
+                            if (item.disabled) return;
+                            webMenu.set(null);
+                            item.onSelect();
                           }}
-                        />
+                          hoverStyle={
+                            item.disabled
+                              ? undefined
+                              : { backgroundColor: el().cardHover }
+                          }
+                          style={{
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.sm,
+                            opacity: item.disabled
+                              ? opacity.disabled
+                              : undefined,
+                            cursor: item.disabled ? "default" : "pointer",
+                          }}
+                        >
+                          <NextText
+                            variant="small"
+                            tone={
+                              item.disabled
+                                ? "muted"
+                                : item.tone === "red"
+                                  ? "red"
+                                  : "ink"
+                            }
+                          >
+                            {item.label}
+                          </NextText>
+                        </View>
                       );
-                    }
-                    return (
-                      <View
-                        role="menuitem"
-                        disabled={item.disabled}
-                        onPress={() => {
-                          if (item.disabled) return;
-                          webMenu.set(null);
-                          item.onSelect();
-                        }}
-                        hoverStyle={
-                          item.disabled
-                            ? undefined
-                            : { backgroundColor: el().cardHover }
-                        }
+                    }}
+                  </Each>
+                  <If when={menu().note}>
+                    {(note) => (
+                      <NextText
+                        variant="caption"
+                        tone="muted"
                         style={{
                           paddingVertical: space[4],
                           paddingHorizontal: space[8],
-                          borderRadius: radius.sm,
-                          opacity: item.disabled ? opacity.disabled : undefined,
-                          cursor: item.disabled ? "default" : "pointer",
                         }}
                       >
-                        <NextText
-                          variant="small"
-                          tone={
-                            item.disabled
-                              ? "muted"
-                              : item.tone === "red"
-                                ? "red"
-                                : "ink"
-                          }
-                        >
-                          {item.label}
-                        </NextText>
-                      </View>
-                    );
-                  }}
-                </Each>
-                <If when={menu().note}>
-                  {(note) => (
-                    <NextText
-                      variant="caption"
-                      tone="muted"
-                      style={{
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[8],
-                      }}
-                    >
-                      {note()}
-                    </NextText>
-                  )}
-                </If>
-              </View>
-            </Overlay>
-          );
-        }}
-      </If>
+                        {note()}
+                      </NextText>
+                    )}
+                  </If>
+                </View>
+              </Overlay>
+            );
+          }}
+        </If>
 
-      <If when={renamingGroup()}>
-        {(group) => (
-          <NextRenameGroupModal
-            group={group()}
-            onClose={() => renamingGroup.set(undefined)}
-          />
-        )}
-      </If>
-      <If when={host.conversation(resettingId())}>
-        {(conversation) => (
-          <NextResetConversationContextModal
-            conversation={conversation()}
-            onClose={() => resettingId.set("")}
-          />
-        )}
-      </If>
-      <If when={archivingGroup()}>
-        {(group) => (
-          <NextArchiveGroupModal
-            group={group()}
-            onArchived={(id) => props.onArchived?.(id)}
-            onClose={() => archivingGroup.set(undefined)}
-          />
-        )}
-      </If>
-    </View>
+        <If when={renamingGroup()}>
+          {(group) => (
+            <NextRenameGroupModal
+              group={group()}
+              onClose={() => renamingGroup.set(undefined)}
+            />
+          )}
+        </If>
+        <If when={host.conversation(resettingId())}>
+          {(conversation) => (
+            <NextResetConversationContextModal
+              conversation={conversation()}
+              onClose={() => resettingId.set("")}
+            />
+          )}
+        </If>
+        <If when={archivingGroup()}>
+          {(group) => (
+            <NextArchiveGroupModal
+              group={group()}
+              onArchived={(id) => props.onArchived?.(id)}
+              onClose={() => archivingGroup.set(undefined)}
+            />
+          )}
+        </If>
+      </View>
+    </NextChromeText>
   );
 }

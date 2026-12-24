@@ -1,7 +1,15 @@
 import type { RoutineSummary } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import { Overlay, signal, View } from "nsh";
-import { Button, colors, focusRing, Icon, Label, row } from "../../components";
+import {
+  Button,
+  ChromeText,
+  colors,
+  focusRing,
+  Icon,
+  Label,
+  row,
+} from "../../components";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import {
   border,
@@ -82,22 +90,24 @@ export function GroupRoutinesPill(props: {
           cursor: "pointer",
         }}
       >
-        <MonoKubaiIcon name="workflow" size={icon.sm} tone="ink" />
-        <Label variant="caption" tone="ink" weight={weight.strong}>
-          {String(props.routines.length)}
-        </Label>
-        <If when={anyRunning()}>
-          <View
-            testID="legacy-chat-routines-running-dot"
-            style={{
-              width: statusDotSize,
-              height: statusDotSize,
-              borderRadius: statusDotSize,
-              backgroundColor: c().green,
-              flexShrink: 0,
-            }}
-          />
-        </If>
+        <ChromeText>
+          <MonoKubaiIcon name="workflow" size={icon.sm} tone="ink" />
+          <Label variant="caption" tone="ink" weight={weight.strong}>
+            {String(props.routines.length)}
+          </Label>
+          <If when={anyRunning()}>
+            <View
+              testID="legacy-chat-routines-running-dot"
+              style={{
+                width: statusDotSize,
+                height: statusDotSize,
+                borderRadius: statusDotSize,
+                backgroundColor: c().green,
+                flexShrink: 0,
+              }}
+            />
+          </If>
+        </ChromeText>
       </View>
 
       <If when={open() && pillRef}>
@@ -244,10 +254,12 @@ export function GroupRoutinesPill(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <Label variant="caption" tone="ink">
-                          {uiText("autoGroupPillOpen")}
-                        </Label>
-                        <Icon name="right" size={icon.sm} tone="muted" />
+                        <ChromeText>
+                          <Label variant="caption" tone="ink">
+                            {uiText("autoGroupPillOpen")}
+                          </Label>
+                          <Icon name="right" size={icon.sm} tone="muted" />
+                        </ChromeText>
                       </View>
                     </View>
                   </View>

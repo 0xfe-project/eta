@@ -33,7 +33,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, NextText } from "../../ui";
 import { NextProcessModal } from "../chat/process-modal";
 
 // design-value: calm 6px live run status dot matching Next status strip spec
@@ -158,14 +158,16 @@ export function NextTaskLiveRunStrip(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone="mutedInk"
-                    weight={props.compact ? weight.medium : weight.regular}
-                    mono
-                  >
-                    {uiText("executionLog")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      tone="mutedInk"
+                      weight={props.compact ? weight.medium : weight.regular}
+                      mono
+                    >
+                      {uiText("executionLog")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <View
                   testID={`next-task-live-stop-${line().run.id}`}
@@ -192,15 +194,17 @@ export function NextTaskLiveRunStrip(props: {
                       : "pointer",
                   }}
                 >
-                  <KubaiIcon name="stop" sm tone="red" />
-                  <NextText
-                    variant="caption"
-                    tone="red"
-                    weight={weight.medium}
-                    mono
-                  >
-                    {text("nextStop")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="stop" sm tone="red" />
+                    <NextText
+                      variant="caption"
+                      tone="red"
+                      weight={weight.medium}
+                      mono
+                    >
+                      {text("nextStop")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             )}
@@ -338,16 +342,20 @@ export function NextTaskBackgroundList(props: {
                     cursor: stops.asked(bg().id) ? "default" : "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone="red"
-                    weight={weight.medium}
-                    mono
-                  >
-                    {uiText(
-                      stops.asked(bg().id) ? "stopping" : "stopBackgroundTask",
-                    )}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      tone="red"
+                      weight={weight.medium}
+                      mono
+                    >
+                      {uiText(
+                        stops.asked(bg().id)
+                          ? "stopping"
+                          : "stopBackgroundTask",
+                      )}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </If>
             </View>

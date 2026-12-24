@@ -32,6 +32,7 @@ import {
   ActionItem,
   ActionMenu,
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   Field,
@@ -785,18 +786,20 @@ export function TemplateGallery(props: TemplateGalleryProps) {
                   cursor: "pointer",
                 }}
               >
-                <AgentFace
-                  id={avatarSeedFor(entry().template.id)}
-                  size={avatar.md}
-                />
-                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                  <Label variant="small" weight={500} lines={1}>
-                    {entry().template.name}
-                  </Label>
-                  <Label variant="caption" tone="muted" lines={1}>
-                    {listRowSubtitle(entry())}
-                  </Label>
-                </View>
+                <ChromeText>
+                  <AgentFace
+                    id={avatarSeedFor(entry().template.id)}
+                    size={avatar.md}
+                  />
+                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                    <Label variant="small" weight={500} lines={1}>
+                      {entry().template.name}
+                    </Label>
+                    <Label variant="caption" tone="muted" lines={1}>
+                      {listRowSubtitle(entry())}
+                    </Label>
+                  </View>
+                </ChromeText>
               </View>
             )}
           </Each>

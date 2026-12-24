@@ -89,6 +89,7 @@ import {
   ArtifactPreviewModal,
   CaptainBloomAvatar,
   KubaiIcon,
+  NextChromeText,
   NextDetailSkeleton,
   NextEmptyState,
   NextMarkdown,
@@ -519,10 +520,12 @@ function InboxDeliverablePrRow(props: {
             cursor: "pointer",
           }}
         >
-          <NextText variant="caption" tone="ink" weight={weight.medium}>
-            {text("nextInboxOpenPr")}
-          </NextText>
-          <KubaiIcon name="external" sm tone="mutedInk" />
+          <NextChromeText>
+            <NextText variant="caption" tone="ink" weight={weight.medium}>
+              {text("nextInboxOpenPr")}
+            </NextText>
+            <KubaiIcon name="external" sm tone="mutedInk" />
+          </NextChromeText>
         </View>
       </View>
 
@@ -546,16 +549,18 @@ function InboxDeliverablePrRow(props: {
                 hoverStyle={{ opacity: opacity.hover }}
                 style={{ ...row, gap: space[4], cursor: "pointer" }}
               >
-                <NextText variant="caption" tone="muted" mono>
-                  {props.pr.baseBranch
-                    ? `${head()} → ${props.pr.baseBranch}`
-                    : head()}
-                </NextText>
-                <If when={copiedBranch()}>
-                  <NextText variant="caption" tone="green" mono>
-                    {text("nextInboxCopied")}
+                <NextChromeText>
+                  <NextText variant="caption" tone="muted" mono>
+                    {props.pr.baseBranch
+                      ? `${head()} → ${props.pr.baseBranch}`
+                      : head()}
                   </NextText>
-                </If>
+                  <If when={copiedBranch()}>
+                    <NextText variant="caption" tone="green" mono>
+                      {text("nextInboxCopied")}
+                    </NextText>
+                  </If>
+                </NextChromeText>
               </View>
             )}
           </If>
@@ -951,24 +956,28 @@ function InboxTaskPreviewBody(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
-                    <KubaiIcon name="artifact" sm />
-                    <NextText
-                      variant="small"
-                      weight={weight.medium}
-                      lines={1}
-                      style={{ flex: 1, minWidth: 0 }}
+                  <NextChromeText>
+                    <View
+                      style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
                     >
-                      {art().title}
-                    </NextText>
-                  </View>
-                  <If when={art().version}>
-                    {(ver) => (
-                      <NextText variant="caption" tone="faint" mono tabular>
-                        {`v${ver()}`}
+                      <KubaiIcon name="artifact" sm />
+                      <NextText
+                        variant="small"
+                        weight={weight.medium}
+                        lines={1}
+                        style={{ flex: 1, minWidth: 0 }}
+                      >
+                        {art().title}
                       </NextText>
-                    )}
-                  </If>
+                    </View>
+                    <If when={art().version}>
+                      {(ver) => (
+                        <NextText variant="caption" tone="faint" mono tabular>
+                          {`v${ver()}`}
+                        </NextText>
+                      )}
+                    </If>
+                  </NextChromeText>
                 </View>
               )}
             </Each>
@@ -1030,9 +1039,11 @@ function InboxTaskPreviewBody(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="caption" tone="muted" mono tabular>
-                    {formatPrShortRef(pr(), primaryRepo())}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="caption" tone="muted" mono tabular>
+                      {formatPrShortRef(pr(), primaryRepo())}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               )}
             </Each>
@@ -1058,9 +1069,11 @@ function InboxTaskPreviewBody(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="muted" weight={weight.medium}>
-                {`${activityExpanded() ? "▾" : "▸"} ${text("nextInboxRecentActivity")}`}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="muted" weight={weight.medium}>
+                  {`${activityExpanded() ? "▾" : "▸"} ${text("nextInboxRecentActivity")}`}
+                </NextText>
+              </NextChromeText>
             </View>
 
             <If when={activityExpanded()}>
@@ -1122,17 +1135,19 @@ function InboxTaskPreviewBody(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <KubaiIcon name="artifact" sm />
-                            <NextText
-                              variant="small"
-                              weight={weight.medium}
-                              style={{ flex: 1 }}
-                            >
-                              {art().title}
-                            </NextText>
-                            <NextText variant="caption" tone="faint" mono>
-                              {relativeTime(ev().createdAt)}
-                            </NextText>
+                            <NextChromeText>
+                              <KubaiIcon name="artifact" sm />
+                              <NextText
+                                variant="small"
+                                weight={weight.medium}
+                                style={{ flex: 1 }}
+                              >
+                                {art().title}
+                              </NextText>
+                              <NextText variant="caption" tone="faint" mono>
+                                {relativeTime(ev().createdAt)}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         )}
                       </If>
@@ -1258,20 +1273,22 @@ function InboxRoutinePreviewBody(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="caption" tone="muted" mono tabular>
-                    {routineTime(runItem().startedAt)}
-                  </NextText>
-                  <NextText
-                    variant="small"
-                    tone={runItem().status === "failed" ? "red" : "ink"}
-                    lines={1}
-                    style={{ flex: 1 }}
-                  >
-                    {runItem().title ??
-                      (runItem().status === "failed"
-                        ? uiText("pendingRunFailed")
-                        : uiText("noReport"))}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="caption" tone="muted" mono tabular>
+                      {routineTime(runItem().startedAt)}
+                    </NextText>
+                    <NextText
+                      variant="small"
+                      tone={runItem().status === "failed" ? "red" : "ink"}
+                      lines={1}
+                      style={{ flex: 1 }}
+                    >
+                      {runItem().title ??
+                        (runItem().status === "failed"
+                          ? uiText("pendingRunFailed")
+                          : uiText("noReport"))}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               )}
             </Each>
@@ -1631,9 +1648,11 @@ export function NextInboxPreview(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="ink" weight={weight.medium}>
-                {text("nextTasksPageBtn")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="ink" weight={weight.medium}>
+                  {text("nextTasksPageBtn")}
+                </NextText>
+              </NextChromeText>
             </View>
           )}
         </If>
@@ -1660,10 +1679,12 @@ export function NextInboxPreview(props: {
             cursor: "pointer",
           }}
         >
-          <NextText variant="caption" tone="ink" weight={weight.medium}>
-            {text("nextOpen")}
-          </NextText>
-          <KubaiIcon name="external" sm tone="mutedInk" />
+          <NextChromeText>
+            <NextText variant="caption" tone="ink" weight={weight.medium}>
+              {text("nextOpen")}
+            </NextText>
+            <KubaiIcon name="external" sm tone="mutedInk" />
+          </NextChromeText>
         </View>
       </View>
 
@@ -1800,18 +1821,20 @@ export function NextInboxPreview(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText
-                          variant="small"
-                          weight={weight.medium}
-                          style={{ flex: 1 }}
-                        >
-                          {opt()}
-                        </NextText>
-                        <View
-                          style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}
-                        >
-                          <KubaiIcon name="check" sm />
-                        </View>
+                        <NextChromeText>
+                          <NextText
+                            variant="small"
+                            weight={weight.medium}
+                            style={{ flex: 1 }}
+                          >
+                            {opt()}
+                          </NextText>
+                          <View
+                            style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}
+                          >
+                            <KubaiIcon name="check" sm />
+                          </View>
+                        </NextChromeText>
                       </View>
                     );
                   }}
@@ -2192,13 +2215,15 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone="mutedInk"
-                    weight={weight.medium}
-                  >
-                    {uiText("skip")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="mutedInk"
+                      weight={weight.medium}
+                    >
+                      {uiText("skip")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -2229,14 +2254,16 @@ export function NextInboxPreview(props: {
                     cursor: canSubmitQuestion() ? "pointer" : "default",
                   }}
                 >
-                  <KubaiIcon name="check" sm tone="buttonInk" />
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {text("nextSubmitAnswer")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="check" sm tone="buttonInk" />
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {text("nextSubmitAnswer")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </If>
@@ -2267,14 +2294,16 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <KubaiIcon name="check" sm tone="buttonInk" />
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {text("nextInboxMarkDone")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="check" sm tone="buttonInk" />
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {text("nextInboxMarkDone")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -2298,10 +2327,12 @@ export function NextInboxPreview(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" tone="ink" weight={weight.medium}>
-                    {uiText("pendingOpenTask")}
-                  </NextText>
-                  <KubaiIcon name="external" sm tone="mutedInk" />
+                  <NextChromeText>
+                    <NextText variant="small" tone="ink" weight={weight.medium}>
+                      {uiText("pendingOpenTask")}
+                    </NextText>
+                    <KubaiIcon name="external" sm tone="mutedInk" />
+                  </NextChromeText>
                 </View>
 
                 <If when={canShare()}>
@@ -2342,10 +2373,16 @@ export function NextInboxPreview(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="share" sm />
-                    <NextText variant="small" tone="ink" weight={weight.medium}>
-                      {uiText("share")}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="share" sm />
+                      <NextText
+                        variant="small"
+                        tone="ink"
+                        weight={weight.medium}
+                      >
+                        {uiText("share")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
               </View>
@@ -2379,14 +2416,16 @@ export function NextInboxPreview(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="small"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {uiText("pendingOpenTask")}
-                      </NextText>
-                      <KubaiIcon name="external" sm tone="buttonInk" />
+                      <NextChromeText>
+                        <NextText
+                          variant="small"
+                          tone="buttonInk"
+                          weight={weight.strong}
+                        >
+                          {uiText("pendingOpenTask")}
+                        </NextText>
+                        <KubaiIcon name="external" sm tone="buttonInk" />
+                      </NextChromeText>
                     </View>
 
                     <View
@@ -2415,10 +2454,12 @@ export function NextInboxPreview(props: {
                         cursor: busy() ? "default" : "pointer",
                       }}
                     >
-                      <KubaiIcon name="refresh" sm />
-                      <NextText variant="small" weight={weight.medium}>
-                        {text("nextInboxRerun")}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon name="refresh" sm />
+                        <NextText variant="small" weight={weight.medium}>
+                          {text("nextInboxRerun")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
 
                     <If when={canShare()}>
@@ -2461,14 +2502,16 @@ export function NextInboxPreview(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <KubaiIcon name="share" sm />
-                        <NextText
-                          variant="small"
-                          tone="ink"
-                          weight={weight.medium}
-                        >
-                          {uiText("share")}
-                        </NextText>
+                        <NextChromeText>
+                          <KubaiIcon name="share" sm />
+                          <NextText
+                            variant="small"
+                            tone="ink"
+                            weight={weight.medium}
+                          >
+                            {uiText("share")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
                   </View>
@@ -2497,13 +2540,15 @@ export function NextInboxPreview(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText
-                      variant="small"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      {uiText("pendingDecideOnTask")}
-                    </NextText>
+                    <NextChromeText>
+                      <NextText
+                        variant="small"
+                        tone="buttonInk"
+                        weight={weight.strong}
+                      >
+                        {uiText("pendingDecideOnTask")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
 
                   <If when={canShare()}>
@@ -2546,14 +2591,16 @@ export function NextInboxPreview(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <KubaiIcon name="share" sm />
-                      <NextText
-                        variant="small"
-                        tone="ink"
-                        weight={weight.medium}
-                      >
-                        {uiText("share")}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon name="share" sm />
+                        <NextText
+                          variant="small"
+                          tone="ink"
+                          weight={weight.medium}
+                        >
+                          {uiText("share")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </If>
                 </View>
@@ -2589,22 +2636,24 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <If
-                    when={taskDraft.confirm.pending()}
-                    else={<KubaiIcon name="check" sm tone="buttonInk" />}
-                  >
-                    <NextSpinner
+                  <NextChromeText>
+                    <If
+                      when={taskDraft.confirm.pending()}
+                      else={<KubaiIcon name="check" sm tone="buttonInk" />}
+                    >
+                      <NextSpinner
+                        tone="buttonInk"
+                        testID="next-inbox-draft-confirm-spinner"
+                      />
+                    </If>
+                    <NextText
+                      variant="small"
                       tone="buttonInk"
-                      testID="next-inbox-draft-confirm-spinner"
-                    />
-                  </If>
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {text("nextInboxConfirmTask")}
-                  </NextText>
+                      weight={weight.strong}
+                    >
+                      {text("nextInboxConfirmTask")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -2632,10 +2681,12 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <KubaiIcon name="pencil" sm />
-                  <NextText variant="small" weight={weight.medium}>
-                    {text("nextEdit")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="pencil" sm />
+                    <NextText variant="small" weight={weight.medium}>
+                      {text("nextEdit")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -2664,15 +2715,17 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <If when={taskDraft.discard.pending()}>
-                    <NextSpinner
-                      tone="red"
-                      testID="next-inbox-draft-discard-spinner"
-                    />
-                  </If>
-                  <NextText variant="small" tone="red" weight={weight.medium}>
-                    {text("nextDiscard")}
-                  </NextText>
+                  <NextChromeText>
+                    <If when={taskDraft.discard.pending()}>
+                      <NextSpinner
+                        tone="red"
+                        testID="next-inbox-draft-discard-spinner"
+                      />
+                    </If>
+                    <NextText variant="small" tone="red" weight={weight.medium}>
+                      {text("nextDiscard")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </If>
@@ -2706,22 +2759,24 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <If
-                    when={routineDraft.confirm.pending()}
-                    else={<KubaiIcon name="check" sm tone="buttonInk" />}
-                  >
-                    <NextSpinner
+                  <NextChromeText>
+                    <If
+                      when={routineDraft.confirm.pending()}
+                      else={<KubaiIcon name="check" sm tone="buttonInk" />}
+                    >
+                      <NextSpinner
+                        tone="buttonInk"
+                        testID="next-inbox-routine-draft-confirm-spinner"
+                      />
+                    </If>
+                    <NextText
+                      variant="small"
                       tone="buttonInk"
-                      testID="next-inbox-routine-draft-confirm-spinner"
-                    />
-                  </If>
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {uiText("autoDraftConfirmSave")}
-                  </NextText>
+                      weight={weight.strong}
+                    >
+                      {uiText("autoDraftConfirmSave")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -2749,10 +2804,12 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <KubaiIcon name="pencil" sm />
-                  <NextText variant="small" weight={weight.medium}>
-                    {text("nextEdit")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="pencil" sm />
+                    <NextText variant="small" weight={weight.medium}>
+                      {text("nextEdit")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -2781,15 +2838,17 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <If when={routineDraft.discard.pending()}>
-                    <NextSpinner
-                      tone="red"
-                      testID="next-inbox-routine-draft-discard-spinner"
-                    />
-                  </If>
-                  <NextText variant="small" tone="red" weight={weight.medium}>
-                    {text("nextDiscard")}
-                  </NextText>
+                  <NextChromeText>
+                    <If when={routineDraft.discard.pending()}>
+                      <NextSpinner
+                        tone="red"
+                        testID="next-inbox-routine-draft-discard-spinner"
+                      />
+                    </If>
+                    <NextText variant="small" tone="red" weight={weight.medium}>
+                      {text("nextDiscard")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </If>
@@ -2820,14 +2879,16 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <KubaiIcon name="check" sm tone="buttonInk" />
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {text("nextApprove")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="check" sm tone="buttonInk" />
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {text("nextApprove")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -2852,9 +2913,11 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <NextText variant="small" tone="red" weight={weight.medium}>
-                    {text("nextReject")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="small" tone="red" weight={weight.medium}>
+                      {text("nextReject")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </If>
@@ -2885,14 +2948,16 @@ export function NextInboxPreview(props: {
                     cursor: busy() ? "default" : "pointer",
                   }}
                 >
-                  <KubaiIcon name="check" sm tone="buttonInk" />
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {text("nextMarkRead")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="check" sm tone="buttonInk" />
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {text("nextMarkRead")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -2924,10 +2989,12 @@ export function NextInboxPreview(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" tone="ink" weight={weight.medium}>
-                    {text("nextInboxOpenRoutine")}
-                  </NextText>
-                  <KubaiIcon name="external" sm tone="mutedInk" />
+                  <NextChromeText>
+                    <NextText variant="small" tone="ink" weight={weight.medium}>
+                      {text("nextInboxOpenRoutine")}
+                    </NextText>
+                    <KubaiIcon name="external" sm tone="mutedInk" />
+                  </NextChromeText>
                 </View>
               </View>
             </If>

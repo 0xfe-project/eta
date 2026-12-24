@@ -1,6 +1,7 @@
 import type { RoutineSummary, RunListing } from "@eta/client-contracts";
 import { View } from "nsh";
 import {
+  ChromeText,
   colors,
   dialogWidth,
   focusRing,
@@ -110,18 +111,20 @@ export function PendingReports(props: {
                   focusVisibleStyle={focusRing(c(), "inset")}
                   style={{ alignSelf: "flex-start", cursor: "pointer" }}
                 >
-                  <Label
-                    variant="caption"
-                    tone="mutedInk"
-                    style={{
-                      textDecorationLine: "underline",
-                      textDecorationThickness: 1,
-                    }}
-                  >
-                    {entry().run.status === "sent"
-                      ? uiText("openReport")
-                      : uiText("viewRun")}
-                  </Label>
+                  <ChromeText>
+                    <Label
+                      variant="caption"
+                      tone="mutedInk"
+                      style={{
+                        textDecorationLine: "underline",
+                        textDecorationThickness: 1,
+                      }}
+                    >
+                      {entry().run.status === "sent"
+                        ? uiText("openReport")
+                        : uiText("viewRun")}
+                    </Label>
+                  </ChromeText>
                 </View>
               </View>
             )}

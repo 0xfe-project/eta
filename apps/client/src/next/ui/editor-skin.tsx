@@ -40,7 +40,7 @@ import { KubaiIcon } from "./kubai-icon";
 import { NextEmptyState } from "./load-state";
 import { NextPictureLightbox, nextPicturePreview } from "./markdown-pictures";
 import { NextScroll } from "./scroll";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 import { WinkfoldAvatar } from "./winkfold-avatar";
 
 const pastePreviewMaxWidth = 420;
@@ -79,149 +79,151 @@ function NextEditorChip(props: EditorChipProps) {
     Math.round(Math.max(0, Math.min(1, props.progress ?? 0)) * 100);
 
   return (
-    <View
-      testID="next-editor-chip"
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      style={{
-        ...row,
-        gap: space[4],
-        maxWidth: clampInlineChipMaxWidth(room()),
-        overflow: "hidden",
-        height: type("small").line + space[8],
-        paddingLeft: props.thumbnail ? space[2] : space[8],
-        paddingRight: removable() ? space[2] : space[8],
-        marginHorizontal: space[1],
-        borderRadius: radius.md,
-        borderWidth: border.hair,
-        borderColor: props.selected
-          ? c().blue
-          : props.tone === "red"
-            ? c().red
-            : props.tone === "warning"
-              ? c().warning
-              : el().isDark
-                ? el().cardBorder
-                : c().border,
-        backgroundColor:
-          props.tone === "red"
-            ? c().redFill
-            : props.tone === "warning"
-              ? c().warningFill
-              : el().isDark
-                ? el().cardActive
-                : c().selected,
-        opacity: props.dim ? opacity.muted : 1,
-      }}
-    >
+    <NextChromeText>
       <View
-        role="button"
-        tooltip={props.tooltip}
-        accessibilityLabel={props.accessibilityLabel}
-        onPress={props.onPress}
-        focusVisibleStyle={focusRing(c(), "inset")}
+        testID="next-editor-chip"
+        onMouseEnter={() => hovered.set(true)}
+        onMouseLeave={() => hovered.set(false)}
         style={{
           ...row,
           gap: space[4],
-          flexShrink: 1,
-          minWidth: 0,
-          cursor: props.cursor ?? (props.onPress ? "pointer" : "default"),
+          maxWidth: clampInlineChipMaxWidth(room()),
+          overflow: "hidden",
+          height: type("small").line + space[8],
+          paddingLeft: props.thumbnail ? space[2] : space[8],
+          paddingRight: removable() ? space[2] : space[8],
+          marginHorizontal: space[1],
+          borderRadius: radius.md,
+          borderWidth: border.hair,
+          borderColor: props.selected
+            ? c().blue
+            : props.tone === "red"
+              ? c().red
+              : props.tone === "warning"
+                ? c().warning
+                : el().isDark
+                  ? el().cardBorder
+                  : c().border,
+          backgroundColor:
+            props.tone === "red"
+              ? c().redFill
+              : props.tone === "warning"
+                ? c().warningFill
+                : el().isDark
+                  ? el().cardActive
+                  : c().selected,
+          opacity: props.dim ? opacity.muted : 1,
         }}
       >
-        <If when={props.thumbnail}>
-          <Image
-            src={props.thumbnail!}
-            fadeDuration={0}
+        <View
+          role="button"
+          tooltip={props.tooltip}
+          accessibilityLabel={props.accessibilityLabel}
+          onPress={props.onPress}
+          focusVisibleStyle={focusRing(c(), "inset")}
+          style={{
+            ...row,
+            gap: space[4],
+            flexShrink: 1,
+            minWidth: 0,
+            cursor: props.cursor ?? (props.onPress ? "pointer" : "default"),
+          }}
+        >
+          <If when={props.thumbnail}>
+            <Image
+              src={props.thumbnail!}
+              fadeDuration={0}
+              style={{
+                width: type("small").line,
+                height: type("small").line,
+                borderRadius: radius.sm,
+                objectFit: "cover",
+              }}
+            />
+          </If>
+          <If when={!props.thumbnail && props.icon}>
+            <KubaiIcon
+              name="file"
+              sm
+              tone={
+                props.tone === "red"
+                  ? "red"
+                  : props.tone === "warning"
+                    ? "warning"
+                    : undefined
+              }
+            />
+          </If>
+          <If when={props.kind}>
+            {chipText("muted", props.kind!)}
+            {chipText("faint", "·")}
+          </If>
+          {chipText(
+            "ink",
+            props.label,
+            props.kind ? weight.strong : weight.regular,
+            1,
+          )}
+          <If when={props.detail}>{chipText("faint", props.detail!)}</If>
+          <If when={props.status}>
+            {chipText(
+              props.tone === "red"
+                ? "red"
+                : props.tone === "warning"
+                  ? "warningInk"
+                  : "muted",
+              props.status!,
+            )}
+          </If>
+        </View>
+
+        <If when={removable()}>
+          <View
+            role="button"
+            accessibilityLabel={props.removeLabel ?? "Remove"}
+            onPress={props.onRemove}
+            hoverStyle={{ backgroundColor: el().cardHover }}
+            focusVisibleStyle={focusRing(c(), "inset")}
             style={{
               width: type("small").line,
               height: type("small").line,
               borderRadius: radius.sm,
-              objectFit: "cover",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
             }}
-          />
+          >
+            <KubaiIcon name="close" size={icon.sm} tone="muted" />
+          </View>
         </If>
-        <If when={!props.thumbnail && props.icon}>
-          <KubaiIcon
-            name="file"
-            sm
-            tone={
-              props.tone === "red"
-                ? "red"
-                : props.tone === "warning"
-                  ? "warning"
-                  : undefined
-            }
-          />
-        </If>
-        <If when={props.kind}>
-          {chipText("muted", props.kind!)}
-          {chipText("faint", "·")}
-        </If>
-        {chipText(
-          "ink",
-          props.label,
-          props.kind ? weight.strong : weight.regular,
-          1,
-        )}
-        <If when={props.detail}>{chipText("faint", props.detail!)}</If>
-        <If when={props.status}>
-          {chipText(
-            props.tone === "red"
-              ? "red"
-              : props.tone === "warning"
-                ? "warningInk"
-                : "muted",
-            props.status!,
-          )}
+
+        <If when={props.progress !== undefined}>
+          <View
+            testID="next-chip-progress"
+            role="progressbar"
+            accessibilityLabel={props.accessibilityLabel}
+            accessibilityValue={{ min: 0, max: 100, now: progressPct() }}
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: space[2],
+              backgroundColor: el().isDark ? el().surfaceBorder : c().border,
+              pointerEvents: "none",
+            }}
+          >
+            <View
+              style={{
+                height: space[2],
+                width: `${progressPct()}%`,
+                backgroundColor: c().blue,
+              }}
+            />
+          </View>
         </If>
       </View>
-
-      <If when={removable()}>
-        <View
-          role="button"
-          accessibilityLabel={props.removeLabel ?? "Remove"}
-          onPress={props.onRemove}
-          hoverStyle={{ backgroundColor: el().cardHover }}
-          focusVisibleStyle={focusRing(c(), "inset")}
-          style={{
-            width: type("small").line,
-            height: type("small").line,
-            borderRadius: radius.sm,
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-          }}
-        >
-          <KubaiIcon name="close" size={icon.sm} tone="muted" />
-        </View>
-      </If>
-
-      <If when={props.progress !== undefined}>
-        <View
-          testID="next-chip-progress"
-          role="progressbar"
-          accessibilityLabel={props.accessibilityLabel}
-          accessibilityValue={{ min: 0, max: 100, now: progressPct() }}
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: space[2],
-            backgroundColor: el().isDark ? el().surfaceBorder : c().border,
-            pointerEvents: "none",
-          }}
-        >
-          <View
-            style={{
-              height: space[2],
-              width: `${progressPct()}%`,
-              backgroundColor: c().blue,
-            }}
-          />
-        </View>
-      </If>
-    </View>
+    </NextChromeText>
   );
 }
 
@@ -253,6 +255,7 @@ function NextMentionChip(props: EditorMentionChipProps) {
         tone="blue"
         weight={weight.medium}
         lines={1}
+        selectable={props.onPress ? false : undefined}
         style={{ flexShrink: 1, minWidth: 0 }}
       >
         {`@${props.label}`}
@@ -441,120 +444,124 @@ function NextSuggestionList(props: EditorSuggestionListProps) {
             )}
           </NextText>
         </View>
-        <NextScroll style={{ maxHeight: listHeight, flexShrink: 1 }}>
-          <Each
-            of={props.menu()?.items ?? []}
-            key={(entry) => entry.kind + entry.value}
-          >
-            {(entry, i) => {
-              const active = () => props.selected() === i();
-              const description = () => props.describe?.(entry()) ?? "";
-              return (
-                <View
-                  testID="next-suggestion-option"
-                  role="option"
-                  accessibilityLabel={
-                    entry().kind === "member"
-                      ? uiText("mention", { name: entry().label })
-                      : entry().value.trim()
-                  }
-                  accessibilityState={{ selected: active() }}
-                  onMouseEnter={() => props.onHover(i())}
-                  onPress={() => props.onPick(entry())}
-                  hoverStyle={
-                    active() ? undefined : { backgroundColor: el().cardHover }
-                  }
-                  style={{
-                    ...row,
-                    height: control.md,
-                    paddingHorizontal: space[8],
-                    gap: space[8],
-                    borderRadius: radius.md,
-                    cursor: "pointer",
-                    backgroundColor: active() ? el().cardActive : "transparent",
-                  }}
-                >
-                  <If
-                    when={entry().kind === "member"}
-                    else={
-                      <KubaiIcon
-                        name={
-                          entry().kind === "task"
-                            ? "tasks"
-                            : entry().kind === "skill"
-                              ? "plugins"
-                              : "file"
-                        }
-                        sm
-                        tone="muted"
-                      />
+        <NextChromeText>
+          <NextScroll style={{ maxHeight: listHeight, flexShrink: 1 }}>
+            <Each
+              of={props.menu()?.items ?? []}
+              key={(entry) => entry.kind + entry.value}
+            >
+              {(entry, i) => {
+                const active = () => props.selected() === i();
+                const description = () => props.describe?.(entry()) ?? "";
+                return (
+                  <View
+                    testID="next-suggestion-option"
+                    role="option"
+                    accessibilityLabel={
+                      entry().kind === "member"
+                        ? uiText("mention", { name: entry().label })
+                        : entry().value.trim()
                     }
-                  >
-                    <WinkfoldAvatar
-                      id={
-                        (entry() as Extract<MenuItem, { kind: "member" }>)
-                          .memberId
-                      }
-                      size={avatar.sm}
-                      shape="circle"
-                    />
-                  </If>
-                  <NextText
-                    variant="small"
-                    weight={weight.strong}
-                    mono={entry().kind === "task"}
-                    tabular={entry().kind === "task"}
-                    lines={1}
-                    tone="ink"
+                    accessibilityState={{ selected: active() }}
+                    onMouseEnter={() => props.onHover(i())}
+                    onPress={() => props.onPick(entry())}
+                    hoverStyle={
+                      active() ? undefined : { backgroundColor: el().cardHover }
+                    }
                     style={{
-                      flexShrink:
-                        entry().kind === "task" || entry().kind === "skill"
-                          ? 0
-                          : 1,
-                      minWidth: 0,
+                      ...row,
+                      height: control.md,
+                      paddingHorizontal: space[8],
+                      gap: space[8],
+                      borderRadius: radius.md,
+                      cursor: "pointer",
+                      backgroundColor: active()
+                        ? el().cardActive
+                        : "transparent",
                     }}
                   >
-                    {entry().value.trim()}
-                  </NextText>
-                  <If when={entry().kind === "skill"}>
-                    <View
-                      style={{
-                        paddingHorizontal: space[4],
-                        borderRadius: radius.sm,
-                        borderWidth: border.hair,
-                        borderColor: c().border,
-                        backgroundColor: c().surface,
-                        flexShrink: 0,
-                      }}
+                    <If
+                      when={entry().kind === "member"}
+                      else={
+                        <KubaiIcon
+                          name={
+                            entry().kind === "task"
+                              ? "tasks"
+                              : entry().kind === "skill"
+                                ? "plugins"
+                                : "file"
+                          }
+                          sm
+                          tone="muted"
+                        />
+                      }
                     >
-                      <NextText
-                        variant="caption"
-                        tone="muted"
-                        weight={weight.medium}
-                      >
-                        {uiText("skillBadge")}
-                      </NextText>
-                    </View>
-                  </If>
-                  <If when={description()}>
+                      <WinkfoldAvatar
+                        id={
+                          (entry() as Extract<MenuItem, { kind: "member" }>)
+                            .memberId
+                        }
+                        size={avatar.sm}
+                        shape="circle"
+                      />
+                    </If>
                     <NextText
                       variant="small"
+                      weight={weight.strong}
+                      mono={entry().kind === "task"}
+                      tabular={entry().kind === "task"}
                       lines={1}
-                      tone="muted"
+                      tone="ink"
                       style={{
-                        flex: 1,
-                        flexShrink: 1,
+                        flexShrink:
+                          entry().kind === "task" || entry().kind === "skill"
+                            ? 0
+                            : 1,
                         minWidth: 0,
                       }}
                     >
-                      {description()}
+                      {entry().value.trim()}
                     </NextText>
-                  </If>
-                </View>
-              );
-            }}
-          </Each>
-        </NextScroll>
+                    <If when={entry().kind === "skill"}>
+                      <View
+                        style={{
+                          paddingHorizontal: space[4],
+                          borderRadius: radius.sm,
+                          borderWidth: border.hair,
+                          borderColor: c().border,
+                          backgroundColor: c().surface,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <NextText
+                          variant="caption"
+                          tone="muted"
+                          weight={weight.medium}
+                        >
+                          {uiText("skillBadge")}
+                        </NextText>
+                      </View>
+                    </If>
+                    <If when={description()}>
+                      <NextText
+                        variant="small"
+                        lines={1}
+                        tone="muted"
+                        style={{
+                          flex: 1,
+                          flexShrink: 1,
+                          minWidth: 0,
+                        }}
+                      >
+                        {description()}
+                      </NextText>
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </NextScroll>
+        </NextChromeText>
         <If when={!props.menu() && props.missed()}>
           <NextEmptyState
             size="menu"

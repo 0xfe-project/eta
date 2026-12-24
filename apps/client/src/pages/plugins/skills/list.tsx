@@ -12,6 +12,7 @@ import {
   ActionItem,
   ActionMenu,
   Button,
+  ChromeText,
   colors,
   grow,
   Header,
@@ -288,12 +289,14 @@ export function Skills(props: {
                 cursor: "pointer",
               }}
             >
-              <Label
-                variant="caption"
-                tone={scope() === item() ? "ink" : "muted"}
-              >
-                {uiText(item() === "personal" ? "personal" : "project2")}
-              </Label>
+              <ChromeText>
+                <Label
+                  variant="caption"
+                  tone={scope() === item() ? "ink" : "muted"}
+                >
+                  {uiText(item() === "personal" ? "personal" : "project2")}
+                </Label>
+              </ChromeText>
             </View>
           )}
         </Each>
@@ -498,47 +501,49 @@ export function Skills(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <If when={tablet() || phone()}>
+                  <ChromeText>
+                    <If when={tablet() || phone()}>
+                      <View
+                        style={{
+                          width: phone() ? space[32] : control.md,
+                          height: phone() ? space[32] : control.md,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          borderWidth: 1,
+                          borderColor: c().border,
+                          backgroundColor: c().selected,
+                        }}
+                      >
+                        <View style={{ opacity: opacity.muted }}>
+                          <Icon name="scroll" size={icon.md} tone="mutedInk" />
+                        </View>
+                      </View>
+                    </If>
                     <View
                       style={{
-                        width: phone() ? space[32] : control.md,
-                        height: phone() ? space[32] : control.md,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderWidth: 1,
-                        borderColor: c().border,
-                        backgroundColor: c().selected,
+                        flex: 1,
+                        minWidth: 0,
+                        gap: tablet() || phone() ? space[2] : space[4],
                       }}
                     >
-                      <View style={{ opacity: opacity.muted }}>
-                        <Icon name="scroll" size={icon.md} tone="mutedInk" />
-                      </View>
+                      <Label weight={weight.regular} lines={1}>
+                        {entry().name}
+                      </Label>
+                      <Label
+                        variant="small"
+                        tone="muted"
+                        lines={tablet() || phone() ? 1 : 2}
+                        style={{
+                          height: tablet() || phone() ? undefined : space[32],
+                        }}
+                      >
+                        {entry().description}
+                      </Label>
                     </View>
-                  </If>
-                  <View
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      gap: tablet() || phone() ? space[2] : space[4],
-                    }}
-                  >
-                    <Label weight={weight.regular} lines={1}>
-                      {entry().name}
-                    </Label>
-                    <Label
-                      variant="small"
-                      tone="muted"
-                      lines={tablet() || phone() ? 1 : 2}
-                      style={{
-                        height: tablet() || phone() ? undefined : space[32],
-                      }}
-                    >
-                      {entry().description}
-                    </Label>
-                  </View>
-                  <If when={phone()}>
-                    <Icon name="right" size={icon.md} />
-                  </If>
+                    <If when={phone()}>
+                      <Icon name="right" size={icon.md} />
+                    </If>
+                  </ChromeText>
                 </View>
               )}
             </Each>

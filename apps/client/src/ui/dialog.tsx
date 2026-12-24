@@ -42,6 +42,7 @@ import {
   sheetScrimAt,
   sheetSpring,
 } from "../shared/sheet-gesture";
+import { TextSelectable } from "../shared/text-selectable";
 import { CloseButton } from "./button";
 import { Header } from "./header";
 import { Label } from "./text";
@@ -496,37 +497,39 @@ export function Modal(props: {
     </View>
   );
   const panel = () => (
-    <Regular>
-      <View
-        style={{
-          ...fill,
-          ...(dragScrim ? dragScrim.style : {}),
-          pointerEvents: leaving() ? "none" : "auto",
-        }}
-      >
+    <TextSelectable.Provider value={undefined}>
+      <Regular>
         <View
-          testID={props.testID ? `${props.testID}-backdrop` : undefined}
           style={{
             ...fill,
-            ...backdropStyle(),
-            ...presence.scrim(),
+            ...(dragScrim ? dragScrim.style : {}),
             pointerEvents: leaving() ? "none" : "auto",
           }}
-          onPress={props.dismissible === false ? undefined : close}
-        />
-      </View>
-      <If when={Boolean(dragPanel)} else={dialogContent()}>
-        <View
-          style={{
-            width: "100%",
-            maxHeight: "100%",
-            ...(dragPanel ? dragPanel.style : {}),
-          }}
         >
-          {dialogContent()}
+          <View
+            testID={props.testID ? `${props.testID}-backdrop` : undefined}
+            style={{
+              ...fill,
+              ...backdropStyle(),
+              ...presence.scrim(),
+              pointerEvents: leaving() ? "none" : "auto",
+            }}
+            onPress={props.dismissible === false ? undefined : close}
+          />
         </View>
-      </If>
-    </Regular>
+        <If when={Boolean(dragPanel)} else={dialogContent()}>
+          <View
+            style={{
+              width: "100%",
+              maxHeight: "100%",
+              ...(dragPanel ? dragPanel.style : {}),
+            }}
+          >
+            {dialogContent()}
+          </View>
+        </If>
+      </Regular>
+    </TextSelectable.Provider>
   );
   if (focused)
     return (

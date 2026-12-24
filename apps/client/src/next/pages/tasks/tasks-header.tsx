@@ -32,6 +32,7 @@ import {
 import {
   KubaiIcon,
   NextBottomSheet,
+  NextChromeText,
   NextPopover,
   NextScroll,
   NextText,
@@ -137,16 +138,18 @@ export function NextTasksHeader(props: {
         cursor: "pointer",
       }}
     >
-      <KubaiIcon name="sliders" sm />
-      <If when={!isPhone()}>
-        <NextText
-          variant="small"
-          tone={props.displayOpen ? "ink" : "mutedInk"}
-          weight={weight.medium}
-        >
-          {text("nextDisplay")}
-        </NextText>
-      </If>
+      <NextChromeText>
+        <KubaiIcon name="sliders" sm />
+        <If when={!isPhone()}>
+          <NextText
+            variant="small"
+            tone={props.displayOpen ? "ink" : "mutedInk"}
+            weight={weight.medium}
+          >
+            {text("nextDisplay")}
+          </NextText>
+        </If>
+      </NextChromeText>
     </View>
   );
 
@@ -173,14 +176,16 @@ export function NextTasksHeader(props: {
             cursor: "pointer",
           }}
         >
-          <KubaiIcon name="tasks" sm />
-          <NextText
-            variant="caption"
-            tone={props.view === "list" ? "ink" : "muted"}
-            weight={weight.medium}
-          >
-            {text("nextListView")}
-          </NextText>
+          <NextChromeText>
+            <KubaiIcon name="tasks" sm />
+            <NextText
+              variant="caption"
+              tone={props.view === "list" ? "ink" : "muted"}
+              weight={weight.medium}
+            >
+              {text("nextListView")}
+            </NextText>
+          </NextChromeText>
         </View>
 
         <View
@@ -205,14 +210,16 @@ export function NextTasksHeader(props: {
             cursor: "pointer",
           }}
         >
-          <KubaiIcon name="sidebar" sm />
-          <NextText
-            variant="caption"
-            tone={props.view === "board" ? "ink" : "muted"}
-            weight={weight.medium}
-          >
-            {text("nextBoardView")}
-          </NextText>
+          <NextChromeText>
+            <KubaiIcon name="sidebar" sm />
+            <NextText
+              variant="caption"
+              tone={props.view === "board" ? "ink" : "muted"}
+              weight={weight.medium}
+            >
+              {text("nextBoardView")}
+            </NextText>
+          </NextChromeText>
         </View>
 
         <View
@@ -237,14 +244,16 @@ export function NextTasksHeader(props: {
             cursor: "pointer",
           }}
         >
-          <KubaiIcon name="workflow" sm />
-          <NextText
-            variant="caption"
-            tone={props.view === "plan" ? "ink" : "muted"}
-            weight={weight.medium}
-          >
-            {uiText("plan")}
-          </NextText>
+          <NextChromeText>
+            <KubaiIcon name="workflow" sm />
+            <NextText
+              variant="caption"
+              tone={props.view === "plan" ? "ink" : "muted"}
+              weight={weight.medium}
+            >
+              {uiText("plan")}
+            </NextText>
+          </NextChromeText>
         </View>
       </View>
 
@@ -287,13 +296,15 @@ export function NextTasksHeader(props: {
             cursor: "pointer",
           }}
         >
-          <NextText
-            variant="caption"
-            tone={props.showDone ? "ink" : "muted"}
-            weight={weight.medium}
-          >
-            {props.showDone ? text("nextOn") : text("nextOff")}
-          </NextText>
+          <NextChromeText>
+            <NextText
+              variant="caption"
+              tone={props.showDone ? "ink" : "muted"}
+              weight={weight.medium}
+            >
+              {props.showDone ? text("nextOn") : text("nextOff")}
+            </NextText>
+          </NextChromeText>
         </View>
       </View>
 
@@ -318,13 +329,15 @@ export function NextTasksHeader(props: {
             cursor: "pointer",
           }}
         >
-          <NextText
-            variant="caption"
-            tone={props.showArchived ? "ink" : "muted"}
-            weight={weight.medium}
-          >
-            {props.showArchived ? text("nextOn") : text("nextOff")}
-          </NextText>
+          <NextChromeText>
+            <NextText
+              variant="caption"
+              tone={props.showArchived ? "ink" : "muted"}
+              weight={weight.medium}
+            >
+              {props.showArchived ? text("nextOn") : text("nextOff")}
+            </NextText>
+          </NextChromeText>
         </View>
       </View>
 
@@ -368,13 +381,15 @@ export function NextTasksHeader(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone={active() ? "ink" : "muted"}
-                    weight={weight.medium}
-                  >
-                    {entry().label}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      tone={active() ? "ink" : "muted"}
+                      weight={weight.medium}
+                    >
+                      {entry().label}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               );
             }}
@@ -468,16 +483,18 @@ export function NextTasksHeader(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="small"
-                        tone={active() ? "ink" : "muted"}
-                        weight={weight.medium}
-                      >
-                        {tab().label}
-                      </NextText>
-                      <NextText variant="caption" tone="faint" mono>
-                        {String(tab().count)}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="small"
+                          tone={active() ? "ink" : "muted"}
+                          weight={weight.medium}
+                        >
+                          {tab().label}
+                        </NextText>
+                        <NextText variant="caption" tone="faint" mono>
+                          {String(tab().count)}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   );
                 }}
@@ -668,13 +685,15 @@ export function NextTasksHeader(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText
-                          variant="small"
-                          tone="buttonInk"
-                          weight={weight.strong}
-                        >
-                          {text("close")}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText
+                            variant="small"
+                            tone="buttonInk"
+                            weight={weight.strong}
+                          >
+                            {text("close")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </View>
                   )}
@@ -718,10 +737,12 @@ export function NextTasksHeader(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon name="plus" sm tone="buttonInk" />
-            <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-              {text("nextNew")}
-            </NextText>
+            <NextChromeText>
+              <KubaiIcon name="plus" sm tone="buttonInk" />
+              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
+                {text("nextNew")}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </View>
@@ -760,16 +781,18 @@ export function NextTasksHeader(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone={active() ? "ink" : "muted"}
-                    weight={weight.medium}
-                  >
-                    {tab().label}
-                  </NextText>
-                  <NextText variant="caption" tone="faint" mono>
-                    {String(tab().count)}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone={active() ? "ink" : "muted"}
+                      weight={weight.medium}
+                    >
+                      {tab().label}
+                    </NextText>
+                    <NextText variant="caption" tone="faint" mono>
+                      {String(tab().count)}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               );
             }}

@@ -4,6 +4,7 @@ import type { Layout } from "../../components";
 import { computed, View } from "nsh";
 import {
   Button,
+  ChromeText,
   colors,
   grow,
   Icon,
@@ -142,70 +143,72 @@ export function TaskWorkspaceList(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <TaskGlyph
-                        status={group().parent.status}
-                        size={icon.sm}
-                      />
-                      <Label
-                        variant="small"
-                        weight={weight.strong}
-                        lines={1}
-                        style={{ flexShrink: 1, minWidth: 0 }}
-                      >
-                        {group().parent.title}
-                      </Label>
-                      <Label
-                        variant="caption"
-                        tone="muted"
-                        lines={1}
-                        style={{ flex: 1, minWidth: 0 }}
-                      >
-                        {uiText("subtasksDone", {
-                          number: group().parent.number,
-                          value2: group().parent.subtasks?.total ?? 0,
-                          value3: group().parent.subtasks?.done ?? 0,
-                          value4: group().parent.subtasks?.total ?? 0,
-                        })}
-                      </Label>
-                      <UsageLine
-                        task={group().parent}
-                        variant="caption"
-                        style={{ flexShrink: 0, marginRight: space[8] }}
-                      />
-                      <View
-                        style={{
-                          ...row,
-                          gap: space[2],
-                          flexShrink: 0,
-                          width:
-                            props.layout === "desktop"
-                              ? progressWidth.desktop
-                              : progressWidth.tablet,
-                        }}
-                      >
-                        <Each
-                          of={host
-                            .tasks()
-                            .filter(
-                              (child) => child.parentId === group().parent.id,
-                            )
-                            .sort((a, b) => a.number - b.number)}
-                          key={(child) => child.id}
+                      <ChromeText>
+                        <TaskGlyph
+                          status={group().parent.status}
+                          size={icon.sm}
+                        />
+                        <Label
+                          variant="small"
+                          weight={weight.strong}
+                          lines={1}
+                          style={{ flexShrink: 1, minWidth: 0 }}
                         >
-                          {(child) => (
-                            <View
-                              style={{
-                                height: space[4],
-                                flex: 1,
-                                backgroundColor: progressColor(
-                                  child().status,
-                                  c(),
-                                ),
-                              }}
-                            />
-                          )}
-                        </Each>
-                      </View>
+                          {group().parent.title}
+                        </Label>
+                        <Label
+                          variant="caption"
+                          tone="muted"
+                          lines={1}
+                          style={{ flex: 1, minWidth: 0 }}
+                        >
+                          {uiText("subtasksDone", {
+                            number: group().parent.number,
+                            value2: group().parent.subtasks?.total ?? 0,
+                            value3: group().parent.subtasks?.done ?? 0,
+                            value4: group().parent.subtasks?.total ?? 0,
+                          })}
+                        </Label>
+                        <UsageLine
+                          task={group().parent}
+                          variant="caption"
+                          style={{ flexShrink: 0, marginRight: space[8] }}
+                        />
+                        <View
+                          style={{
+                            ...row,
+                            gap: space[2],
+                            flexShrink: 0,
+                            width:
+                              props.layout === "desktop"
+                                ? progressWidth.desktop
+                                : progressWidth.tablet,
+                          }}
+                        >
+                          <Each
+                            of={host
+                              .tasks()
+                              .filter(
+                                (child) => child.parentId === group().parent.id,
+                              )
+                              .sort((a, b) => a.number - b.number)}
+                            key={(child) => child.id}
+                          >
+                            {(child) => (
+                              <View
+                                style={{
+                                  height: space[4],
+                                  flex: 1,
+                                  backgroundColor: progressColor(
+                                    child().status,
+                                    c(),
+                                  ),
+                                }}
+                              />
+                            )}
+                          </Each>
+                        </View>
+                      </ChromeText>
                     </View>
                   </View>
                   <If when={!isFolded()}>

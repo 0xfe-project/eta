@@ -23,6 +23,7 @@ import { desktopPanelOpen, setDesktopPanelOpen } from "../../app/desktop-panel";
 import { paneWidth } from "../../app/pane-width";
 import {
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   grow,
@@ -801,20 +802,22 @@ export function Conversation(props: {
                 cursor: "pointer",
               }}
             >
-              <StatusDot color={c().warning} />
-              <Label variant="small" lines={1} style={{ flex: 1 }}>
-                {approvals().length === 1
-                  ? uiText("proposalWaitingForApproval")
-                  : uiText("proposalsWaitingForApproval", {
-                      count: approvals().length,
-                    })}
-              </Label>
-              <Label variant="small" weight={weight.strong}>
-                {uiText("reviewProposals")}
-              </Label>
-              <View style={{ opacity: opacity.disabled }}>
-                <Icon name="right" size={icon.md} />
-              </View>
+              <ChromeText>
+                <StatusDot color={c().warning} />
+                <Label variant="small" lines={1} style={{ flex: 1 }}>
+                  {approvals().length === 1
+                    ? uiText("proposalWaitingForApproval")
+                    : uiText("proposalsWaitingForApproval", {
+                        count: approvals().length,
+                      })}
+                </Label>
+                <Label variant="small" weight={weight.strong}>
+                  {uiText("reviewProposals")}
+                </Label>
+                <View style={{ opacity: opacity.disabled }}>
+                  <Icon name="right" size={icon.md} />
+                </View>
+              </ChromeText>
             </View>
           </If>
           <If when={offline()}>
@@ -979,9 +982,11 @@ export function Conversation(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <Label variant="small" style={{ flex: 1 }}>
-                    {uiText("insertEnded")}
-                  </Label>
+                  <ChromeText>
+                    <Label variant="small" style={{ flex: 1 }}>
+                      {uiText("insertEnded")}
+                    </Label>
+                  </ChromeText>
                 </View>
               </View>
             </If>

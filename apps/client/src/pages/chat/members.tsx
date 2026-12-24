@@ -5,6 +5,7 @@ import { conversationsApi } from "../../api/domains/conversations";
 import { useSubmit } from "../../api/use-submit";
 import {
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   fill,
@@ -178,13 +179,19 @@ export function StewardMenu(props: {
             style={itemStyle()}
             onSelect={() => choose(member().agentId)}
           >
-            <AgentFace id={member().agentId} size={avatar.sm} />
-            <Label variant="caption" lines={1} style={{ flex: 1, minWidth: 0 }}>
-              {host.agent(member().agentId)?.name ?? uiText("agent")}
-            </Label>
-            <If when={member().agentId === activeSteward()}>
-              <Icon name="check" size={icon.sm} />
-            </If>
+            <ChromeText>
+              <AgentFace id={member().agentId} size={avatar.sm} />
+              <Label
+                variant="caption"
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {host.agent(member().agentId)?.name ?? uiText("agent")}
+              </Label>
+              <If when={member().agentId === activeSteward()}>
+                <Icon name="check" size={icon.sm} />
+              </If>
+            </ChromeText>
           </MenuRow>
         )}
       </Each>
@@ -196,12 +203,14 @@ export function StewardMenu(props: {
         style={itemStyle()}
         onSelect={() => choose(null)}
       >
-        <Label variant="caption" style={{ flex: 1 }}>
-          {uiText("noSteward")}
-        </Label>
-        <If when={!activeSteward()}>
-          <Icon name="check" size={icon.sm} />
-        </If>
+        <ChromeText>
+          <Label variant="caption" style={{ flex: 1 }}>
+            {uiText("noSteward")}
+          </Label>
+          <If when={!activeSteward()}>
+            <Icon name="check" size={icon.sm} />
+          </If>
+        </ChromeText>
       </MenuRow>
     </MenuFrame>
   );

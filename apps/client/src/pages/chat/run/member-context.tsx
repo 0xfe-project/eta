@@ -8,6 +8,7 @@ import { Clipboard, signal, View } from "nsh";
 import {
   Button,
   Caption,
+  ChromeText,
   colors,
   DetailSkeleton,
   focusRing,
@@ -144,27 +145,29 @@ export function MemberContext(props: {
             backgroundColor: c().canvas,
           }}
         >
-          <Icon
-            name={opened() ? "down" : "right"}
-            size={icon.sm}
-            tone="muted"
-          />
-          <Label variant="small" lines={1} style={{ flexShrink: 0 }}>
-            {item().name}
-          </Label>
-          <Label
-            variant="small"
-            tone="muted"
-            lines={1}
-            style={{ flex: 1, minWidth: 0 }}
-          >
-            {item().brief ? `· ${item().brief}` : ""}
-          </Label>
-          <If when={item().meta}>
-            <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
-              {item().meta}
+          <ChromeText>
+            <Icon
+              name={opened() ? "down" : "right"}
+              size={icon.sm}
+              tone="muted"
+            />
+            <Label variant="small" lines={1} style={{ flexShrink: 0 }}>
+              {item().name}
             </Label>
-          </If>
+            <Label
+              variant="small"
+              tone="muted"
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {item().brief ? `· ${item().brief}` : ""}
+            </Label>
+            <If when={item().meta}>
+              <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
+                {item().meta}
+              </Label>
+            </If>
+          </ChromeText>
         </View>
         <If when={opened()}>
           <View
@@ -197,16 +200,18 @@ export function MemberContext(props: {
                   cursor: "pointer",
                 }}
               >
-                <Icon
-                  name={copied() === item().key ? "check" : "copy"}
-                  size={icon.sm}
-                  tone="muted"
-                />
-                <Label variant="caption" tone="muted">
-                  {copied() === item().key
-                    ? uiText("copied")
-                    : uiText("copyAction")}
-                </Label>
+                <ChromeText>
+                  <Icon
+                    name={copied() === item().key ? "check" : "copy"}
+                    size={icon.sm}
+                    tone="muted"
+                  />
+                  <Label variant="caption" tone="muted">
+                    {copied() === item().key
+                      ? uiText("copied")
+                      : uiText("copyAction")}
+                  </Label>
+                </ChromeText>
               </View>
             </View>
             <View selectable>

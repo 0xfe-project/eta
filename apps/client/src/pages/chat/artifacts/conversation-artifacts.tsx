@@ -5,6 +5,7 @@ import { keymap, View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
+  ChromeText,
   colors,
   Field,
   grow,
@@ -295,9 +296,11 @@ function ArtifactBrowser(props: {
             hoverStyle={{ opacity: opacity.muted }}
             style={{ cursor: "pointer" }}
           >
-            <Label variant="caption" tone="mutedInk">
-              {uiText("artifactsClearFilters")}
-            </Label>
+            <ChromeText>
+              <Label variant="caption" tone="mutedInk">
+                {uiText("artifactsClearFilters")}
+              </Label>
+            </ChromeText>
           </View>
         </View>
       </If>
@@ -546,9 +549,11 @@ function PageButton(props: {
         cursor: props.disabled ? "default" : "pointer",
       }}
     >
-      <Label variant="caption" tone={props.selected ? "ink" : "muted"}>
-        {props.label}
-      </Label>
+      <ChromeText>
+        <Label variant="caption" tone={props.selected ? "ink" : "muted"}>
+          {props.label}
+        </Label>
+      </ChromeText>
     </View>
   );
 }

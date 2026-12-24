@@ -3,7 +3,15 @@ import type { IconName } from "../components/icons";
 import type { Page } from "../navigation/routes";
 import { View } from "nsh";
 import { useSavedHosts } from "../app/saved-hosts";
-import { colors, grow, Header, Icon, Label, row } from "../components";
+import {
+  ChromeText,
+  colors,
+  grow,
+  Header,
+  Icon,
+  Label,
+  row,
+} from "../components";
 import { canHover } from "../components/menu";
 import { icon, space } from "../components/tokens";
 import { useText } from "../i18n";
@@ -78,32 +86,34 @@ function MoreRow(props: {
         cursor: "pointer",
       }}
     >
-      <View
-        style={{
-          width: space[20],
-          height: space[20],
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-        }}
-      >
-        <Icon name={props.icon} size={icon.md} />
-      </View>
-      <Label lines={1} style={{ flexShrink: 0 }}>
-        {props.title}
-      </Label>
-      <View style={{ flex: 1, minWidth: space[8] }} />
-      <If when={props.detail}>
-        <Label
-          variant="small"
-          tone="muted"
-          lines={1}
-          style={{ flexShrink: 1, minWidth: 0 }}
+      <ChromeText>
+        <View
+          style={{
+            width: space[20],
+            height: space[20],
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
         >
-          {props.detail}
+          <Icon name={props.icon} size={icon.md} />
+        </View>
+        <Label lines={1} style={{ flexShrink: 0 }}>
+          {props.title}
         </Label>
-      </If>
-      <Icon name="right" size={icon.md} />
+        <View style={{ flex: 1, minWidth: space[8] }} />
+        <If when={props.detail}>
+          <Label
+            variant="small"
+            tone="muted"
+            lines={1}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
+            {props.detail}
+          </Label>
+        </If>
+        <Icon name="right" size={icon.md} />
+      </ChromeText>
     </View>
   );
 }

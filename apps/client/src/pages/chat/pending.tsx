@@ -9,6 +9,7 @@ import type { JSX } from "nsh";
 import type { Layout, TextVariant } from "../../components";
 import { signal, View } from "nsh";
 import {
+  ChromeText,
   colors,
   grow,
   Header,
@@ -223,42 +224,44 @@ export function Pending(props: {
           cursor: "pointer",
         }}
       >
-        <View
-          style={{
-            ...row,
-            justifyContent: "center",
-            width: space[16],
-            height: space[16],
-            flexShrink: 0,
-          }}
-        >
-          {props.children}
-        </View>
-        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-          <Label variant="small" lines={1}>
-            {props.title}
-          </Label>
-          <Label
-            variant={props.detailVariant ?? "caption"}
-            tone={props.detailTone ?? "muted"}
-            lines={1}
+        <ChromeText>
+          <View
+            style={{
+              ...row,
+              justifyContent: "center",
+              width: space[16],
+              height: space[16],
+              flexShrink: 0,
+            }}
           >
-            {props.detail}
+            {props.children}
+          </View>
+          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+            <Label variant="small" lines={1}>
+              {props.title}
+            </Label>
+            <Label
+              variant={props.detailVariant ?? "caption"}
+              tone={props.detailTone ?? "muted"}
+              lines={1}
+            >
+              {props.detail}
+            </Label>
+          </View>
+          <Label
+            variant="caption"
+            tone={props.actionTone ?? "ink"}
+            style={{
+              width: actionWidth,
+              flexShrink: 0,
+              textAlign: "right",
+              textDecorationLine: props.actionLink ? "underline" : "none",
+            }}
+          >
+            {props.action}
           </Label>
-        </View>
-        <Label
-          variant="caption"
-          tone={props.actionTone ?? "ink"}
-          style={{
-            width: actionWidth,
-            flexShrink: 0,
-            textAlign: "right",
-            textDecorationLine: props.actionLink ? "underline" : "none",
-          }}
-        >
-          {props.action}
-        </Label>
-        <Icon name="right" size={icon.sm} tone="muted" />
+          <Icon name="right" size={icon.sm} tone="muted" />
+        </ChromeText>
       </View>
     );
   }
@@ -397,16 +400,18 @@ export function Pending(props: {
           cursor: "pointer",
         }}
       >
-        <Label
-          tracking="caps"
-          variant="caption"
-          tone="warning"
-          lines={1}
-          style={{ textTransform: "uppercase" }}
-        >
-          {props.caption}
-        </Label>
-        <Label variant="small">{props.text}</Label>
+        <ChromeText>
+          <Label
+            tracking="caps"
+            variant="caption"
+            tone="warning"
+            lines={1}
+            style={{ textTransform: "uppercase" }}
+          >
+            {props.caption}
+          </Label>
+          <Label variant="small">{props.text}</Label>
+        </ChromeText>
       </View>
     );
   }

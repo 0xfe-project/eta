@@ -1,6 +1,7 @@
 import type { CaptainReviewItem } from "../../shared/captain-review";
 import { signal, View } from "nsh";
 import {
+  ChromeText,
   colors,
   Fonts,
   Icon,
@@ -152,15 +153,21 @@ function Observation(props: {
             onPress={() => raw.set(!raw())}
             style={{ ...row, gap: space[4], cursor: "pointer" }}
           >
-            <Icon name={raw() ? "down" : "right"} size={icon.sm} tone="faint" />
-            <Label
-              tracking="caps"
-              variant="caption"
-              tone="faint"
-              style={{ textTransform: "uppercase" }}
-            >
-              {uiText("reviewRawDetails")}
-            </Label>
+            <ChromeText>
+              <Icon
+                name={raw() ? "down" : "right"}
+                size={icon.sm}
+                tone="faint"
+              />
+              <Label
+                tracking="caps"
+                variant="caption"
+                tone="faint"
+                style={{ textTransform: "uppercase" }}
+              >
+                {uiText("reviewRawDetails")}
+              </Label>
+            </ChromeText>
           </View>
         </View>
         <If when={raw()}>

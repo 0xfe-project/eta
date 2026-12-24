@@ -26,7 +26,7 @@ import {
   space,
   weight,
 } from "../../shared/tokens";
-import { Modal, NextText } from "../ui";
+import { Modal, NextChromeText, NextText } from "../ui";
 
 const confirmModalWidth = 440;
 
@@ -70,9 +70,11 @@ export function NextRenameGroupModal(props: {
                 cursor: busy() ? "default" : "pointer",
               }}
             >
-              <NextText variant="small" tone="mutedInk">
-                {uiText("cancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="mutedInk">
+                  {uiText("cancel")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID="next-rename-group-save"
@@ -91,9 +93,15 @@ export function NextRenameGroupModal(props: {
                 cursor: busy() || !valid() ? "default" : "pointer",
               }}
             >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("save")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText("save")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </>
@@ -186,9 +194,11 @@ export function NextResetConversationContextModal(props: {
                 cursor: busy() ? "default" : "pointer",
               }}
             >
-              <NextText variant="small" tone="mutedInk">
-                {uiText("cancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="mutedInk">
+                  {uiText("cancel")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID="next-reset-context-confirm"
@@ -207,9 +217,15 @@ export function NextResetConversationContextModal(props: {
                 cursor: disabled() ? "default" : "pointer",
               }}
             >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("resetContextConfirm")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText("resetContextConfirm")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </>
@@ -268,9 +284,11 @@ export function NextArchiveGroupModal(props: {
                 cursor: busy() ? "default" : "pointer",
               }}
             >
-              <NextText variant="small" tone="mutedInk">
-                {uiText("cancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="mutedInk">
+                  {uiText("cancel")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID="next-archive-group-confirm"
@@ -289,9 +307,15 @@ export function NextArchiveGroupModal(props: {
                 cursor: busy() ? "default" : "pointer",
               }}
             >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("archive")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText("archive")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </>

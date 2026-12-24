@@ -17,7 +17,7 @@ import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, opacity, radius, space, weight } from "../../../shared/tokens";
 import { chunkRows, pctWidth, quotaTone } from "../../../shared/usage-format";
 import { buildQuotaCards } from "../../../shared/usage-model";
-import { KubaiIcon, NextText, TonalCard } from "../../ui";
+import { KubaiIcon, NextChromeText, NextText, TonalCard } from "../../ui";
 
 const subTrackHeight = 4;
 const subColumns = 3;
@@ -142,9 +142,11 @@ export function SubscriptionsTray(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" weight={weight.medium}>
-                    {emptyAction()}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="small" weight={weight.medium}>
+                      {emptyAction()}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             </If>

@@ -13,6 +13,7 @@ import type {
 import { signal, Text, View } from "nsh";
 import {
   Caption,
+  ChromeText,
   colors,
   focusRing,
   fontFamily,
@@ -365,9 +366,11 @@ export function TaskActivity(props: {
                 focusVisibleStyle={focusRing(c())}
                 style={{ alignSelf: "flex-start", cursor: "pointer" }}
               >
-                <Label variant="caption" tone="muted">
-                  {uiText("executionLog")}
-                </Label>
+                <ChromeText>
+                  <Label variant="caption" tone="muted">
+                    {uiText("executionLog")}
+                  </Label>
+                </ChromeText>
               </View>
             )}
           </If>
@@ -433,14 +436,16 @@ export function TaskActivity(props: {
                   cursor: "pointer",
                 }}
               >
-                <Icon
-                  name={open() ? "down" : "right"}
-                  size={icon.sm}
-                  tone={open() ? "ink" : "muted"}
-                />
-                <Label variant="caption" tone={open() ? "ink" : "muted"}>
-                  {label()}
-                </Label>
+                <ChromeText>
+                  <Icon
+                    name={open() ? "down" : "right"}
+                    size={icon.sm}
+                    tone={open() ? "ink" : "muted"}
+                  />
+                  <Label variant="caption" tone={open() ? "ink" : "muted"}>
+                    {label()}
+                  </Label>
+                </ChromeText>
               </View>
               <Label
                 variant="caption"
@@ -553,9 +558,13 @@ export function TaskActivity(props: {
               onPress={() => full.set(!full())}
               style={{ alignSelf: "flex-start", cursor: "pointer" }}
             >
-              <Label variant="caption" tone="muted">
-                {full() ? uiText("collapseFullText") : uiText("expandFullText")}
-              </Label>
+              <ChromeText>
+                <Label variant="caption" tone="muted">
+                  {full()
+                    ? uiText("collapseFullText")
+                    : uiText("expandFullText")}
+                </Label>
+              </ChromeText>
             </View>
           </If>
         </View>

@@ -63,6 +63,7 @@ import {
   ArtifactPreviewModal,
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextMarkdown,
   NextPopover,
   NextScroll,
@@ -429,10 +430,12 @@ export function NextTaskDetailModal(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <KubaiIcon name="share" sm />
-                      <NextText variant="caption" tone="mutedInk">
-                        {uiText("share")}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon name="share" sm />
+                        <NextText variant="caption" tone="mutedInk">
+                          {uiText("share")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </If>
                   <View
@@ -454,10 +457,12 @@ export function NextTaskDetailModal(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="pencil" sm />
-                    <NextText variant="caption" tone="mutedInk">
-                      {text("nextEdit")}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="pencil" sm />
+                      <NextText variant="caption" tone="mutedInk">
+                        {text("nextEdit")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </View>
               }
@@ -485,10 +490,12 @@ export function NextTaskDetailModal(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <KubaiIcon name="external" sm />
-                      <NextText variant="small" weight={weight.medium}>
-                        {text("nextOpen")}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon name="external" sm />
+                        <NextText variant="small" weight={weight.medium}>
+                          {text("nextOpen")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
 
                     <If when={canRerun()}>
@@ -507,10 +514,12 @@ export function NextTaskDetailModal(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <KubaiIcon name="refresh" sm />
-                        <NextText variant="small" tone="mutedInk">
-                          {text("nextRetry")}
-                        </NextText>
+                        <NextChromeText>
+                          <KubaiIcon name="refresh" sm />
+                          <NextText variant="small" tone="mutedInk">
+                            {text("nextRetry")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
 
@@ -530,11 +539,13 @@ export function NextTaskDetailModal(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="small" tone="mutedInk">
-                        {item().archivedAt
-                          ? text("nextRestore")
-                          : text("nextArchive")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="small" tone="mutedInk">
+                          {item().archivedAt
+                            ? text("nextRestore")
+                            : text("nextArchive")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
 
                     <View
@@ -551,9 +562,11 @@ export function NextTaskDetailModal(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="small" tone="red">
-                        {text("nextDeleteTask")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="small" tone="red">
+                          {text("nextDeleteTask")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
 
@@ -582,9 +595,11 @@ export function NextTaskDetailModal(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText variant="small" weight={weight.medium}>
-                          {uiText("sendBack")}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText variant="small" weight={weight.medium}>
+                            {uiText("sendBack")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
 
                       <View
@@ -608,14 +623,16 @@ export function NextTaskDetailModal(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <KubaiIcon name="check" sm tone="buttonInk" />
-                        <NextText
-                          variant="small"
-                          tone="buttonInk"
-                          weight={weight.strong}
-                        >
-                          {text("nextMarkDone")}
-                        </NextText>
+                        <NextChromeText>
+                          <KubaiIcon name="check" sm tone="buttonInk" />
+                          <NextText
+                            variant="small"
+                            tone="buttonInk"
+                            weight={weight.strong}
+                          >
+                            {text("nextMarkDone")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
 
@@ -636,9 +653,11 @@ export function NextTaskDetailModal(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="small" weight={weight.medium}>
-                        {text("nextClose")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="small" weight={weight.medium}>
+                          {text("nextClose")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
                 </>
@@ -681,13 +700,15 @@ export function NextTaskDetailModal(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="caption"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {text("nextSave")}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="caption"
+                          tone="buttonInk"
+                          weight={weight.strong}
+                        >
+                          {text("nextSave")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </View>
                 </If>
@@ -856,9 +877,11 @@ export function NextTaskDetailModal(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText variant="caption" tone="mutedInk">
-                          {text("nextEdit")}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText variant="caption" tone="mutedInk">
+                            {text("nextEdit")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
                   </View>
@@ -925,9 +948,11 @@ export function NextTaskDetailModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="caption" tone="mutedInk">
-                            {text("nextCancel")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText variant="caption" tone="mutedInk">
+                              {text("nextCancel")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                         <View
                           testID="next-modal-desc-save"
@@ -941,13 +966,15 @@ export function NextTaskDetailModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText
-                            variant="caption"
-                            tone="buttonInk"
-                            weight={weight.strong}
-                          >
-                            {text("nextSave")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText
+                              variant="caption"
+                              tone="buttonInk"
+                              weight={weight.strong}
+                            >
+                              {text("nextSave")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </View>
                     </View>
@@ -988,10 +1015,12 @@ export function NextTaskDetailModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <KubaiIcon name="plus" sm />
-                          <NextText variant="caption" tone="mutedInk">
-                            {text("nextAddSubtask")}
-                          </NextText>
+                          <NextChromeText>
+                            <KubaiIcon name="plus" sm />
+                            <NextText variant="caption" tone="mutedInk">
+                              {text("nextAddSubtask")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       )}
                     </If>
@@ -1032,17 +1061,19 @@ export function NextTaskDetailModal(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <TaskGlyph status={ch().status} />
-                            <NextText variant="caption" tone="muted" mono>
-                              {`#${ch().number}`}
-                            </NextText>
-                            <NextText
-                              variant="caption"
-                              lines={1}
-                              style={{ flex: 1 }}
-                            >
-                              {ch().title}
-                            </NextText>
+                            <NextChromeText>
+                              <TaskGlyph status={ch().status} />
+                              <NextText variant="caption" tone="muted" mono>
+                                {`#${ch().number}`}
+                              </NextText>
+                              <NextText
+                                variant="caption"
+                                lines={1}
+                                style={{ flex: 1 }}
+                              >
+                                {ch().title}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         )}
                       </Each>
@@ -1089,10 +1120,12 @@ export function NextTaskDetailModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <KubaiIcon name="plus" sm />
-                          <NextText variant="caption" tone="mutedInk">
-                            {text("nextAddDependency")}
-                          </NextText>
+                          <NextChromeText>
+                            <KubaiIcon name="plus" sm />
+                            <NextText variant="caption" tone="mutedInk">
+                              {text("nextAddDependency")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       }
                     >
@@ -1117,17 +1150,19 @@ export function NextTaskDetailModal(props: {
                                 cursor: "pointer",
                               }}
                             >
-                              <TaskGlyph status={t().status} />
-                              <NextText variant="caption" tone="muted" mono>
-                                {`#${t().number}`}
-                              </NextText>
-                              <NextText
-                                variant="caption"
-                                lines={1}
-                                style={{ flex: 1 }}
-                              >
-                                {t().title}
-                              </NextText>
+                              <NextChromeText>
+                                <TaskGlyph status={t().status} />
+                                <NextText variant="caption" tone="muted" mono>
+                                  {`#${t().number}`}
+                                </NextText>
+                                <NextText
+                                  variant="caption"
+                                  lines={1}
+                                  style={{ flex: 1 }}
+                                >
+                                  {t().title}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                           )}
                         </Each>
@@ -1173,29 +1208,31 @@ export function NextTaskDetailModal(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <View
-                              style={{
-                                ...row,
-                                gap: space[8],
-                                flex: 1,
-                                minWidth: 0,
-                              }}
-                            >
-                              <TaskGlyph status={anc().status} />
-                              <NextText variant="caption" tone="muted" mono>
-                                {`#${anc().number}`}
-                              </NextText>
-                              <NextText
-                                variant="caption"
-                                lines={1}
-                                style={{ flex: 1 }}
+                            <NextChromeText>
+                              <View
+                                style={{
+                                  ...row,
+                                  gap: space[8],
+                                  flex: 1,
+                                  minWidth: 0,
+                                }}
                               >
-                                {anc().title}
+                                <TaskGlyph status={anc().status} />
+                                <NextText variant="caption" tone="muted" mono>
+                                  {`#${anc().number}`}
+                                </NextText>
+                                <NextText
+                                  variant="caption"
+                                  lines={1}
+                                  style={{ flex: 1 }}
+                                >
+                                  {anc().title}
+                                </NextText>
+                              </View>
+                              <NextText variant="caption" tone="faint" mono>
+                                {text("nextParentTask")}
                               </NextText>
-                            </View>
-                            <NextText variant="caption" tone="faint" mono>
-                              {text("nextParentTask")}
-                            </NextText>
+                            </NextChromeText>
                           </View>
                         )}
                       </Each>
@@ -1225,17 +1262,19 @@ export function NextTaskDetailModal(props: {
                                 cursor: "pointer",
                               }}
                             >
-                              <TaskGlyph status={dep().status} />
-                              <NextText variant="caption" tone="muted" mono>
-                                {`#${dep().number}`}
-                              </NextText>
-                              <NextText
-                                variant="caption"
-                                lines={1}
-                                style={{ flex: 1 }}
-                              >
-                                {dep().title}
-                              </NextText>
+                              <NextChromeText>
+                                <TaskGlyph status={dep().status} />
+                                <NextText variant="caption" tone="muted" mono>
+                                  {`#${dep().number}`}
+                                </NextText>
+                                <NextText
+                                  variant="caption"
+                                  lines={1}
+                                  style={{ flex: 1 }}
+                                >
+                                  {dep().title}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                             <View
                               style={{ ...row, gap: space[8], flexShrink: 0 }}
@@ -1271,30 +1310,32 @@ export function NextTaskDetailModal(props: {
                                   cursor: "pointer",
                                 }}
                               >
-                                <View
-                                  style={{
-                                    width: space[8],
-                                    height: space[8],
-                                    borderWidth: 1,
-                                    borderColor: dep().requireDone
-                                      ? c().ink
-                                      : c().faint,
-                                    backgroundColor: dep().requireDone
-                                      ? c().ink
-                                      : "transparent",
-                                  }}
-                                />
-                                <NextText
-                                  variant="caption"
-                                  tone={dep().requireDone ? "ink" : "muted"}
-                                  weight={
-                                    dep().requireDone
-                                      ? weight.medium
-                                      : weight.regular
-                                  }
-                                >
-                                  {uiText("mustBeDone")}
-                                </NextText>
+                                <NextChromeText>
+                                  <View
+                                    style={{
+                                      width: space[8],
+                                      height: space[8],
+                                      borderWidth: 1,
+                                      borderColor: dep().requireDone
+                                        ? c().ink
+                                        : c().faint,
+                                      backgroundColor: dep().requireDone
+                                        ? c().ink
+                                        : "transparent",
+                                    }}
+                                  />
+                                  <NextText
+                                    variant="caption"
+                                    tone={dep().requireDone ? "ink" : "muted"}
+                                    weight={
+                                      dep().requireDone
+                                        ? weight.medium
+                                        : weight.regular
+                                    }
+                                  >
+                                    {uiText("mustBeDone")}
+                                  </NextText>
+                                </NextChromeText>
                               </View>
                               <NextText variant="caption" tone="faint" mono>
                                 {text("nextWaitingOnLabel")}
@@ -1336,29 +1377,31 @@ export function NextTaskDetailModal(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <View
-                              style={{
-                                ...row,
-                                gap: space[8],
-                                flex: 1,
-                                minWidth: 0,
-                              }}
-                            >
-                              <TaskGlyph status={dep().status} />
-                              <NextText variant="caption" tone="muted" mono>
-                                {`#${dep().number}`}
-                              </NextText>
-                              <NextText
-                                variant="caption"
-                                lines={1}
-                                style={{ flex: 1 }}
+                            <NextChromeText>
+                              <View
+                                style={{
+                                  ...row,
+                                  gap: space[8],
+                                  flex: 1,
+                                  minWidth: 0,
+                                }}
                               >
-                                {dep().title}
+                                <TaskGlyph status={dep().status} />
+                                <NextText variant="caption" tone="muted" mono>
+                                  {`#${dep().number}`}
+                                </NextText>
+                                <NextText
+                                  variant="caption"
+                                  lines={1}
+                                  style={{ flex: 1 }}
+                                >
+                                  {dep().title}
+                                </NextText>
+                              </View>
+                              <NextText variant="caption" tone="faint" mono>
+                                {text("nextDependentsLabel")}
                               </NextText>
-                            </View>
-                            <NextText variant="caption" tone="faint" mono>
-                              {text("nextDependentsLabel")}
-                            </NextText>
+                            </NextChromeText>
                           </View>
                         )}
                       </Each>
@@ -1427,30 +1470,32 @@ export function NextTaskDetailModal(props: {
                                   cursor: "pointer",
                                 }}
                               >
-                                <KubaiIcon
-                                  name="gitBranch"
-                                  sm
-                                  tone="mutedInk"
-                                />
-                                <NextText
-                                  variant="caption"
-                                  weight={weight.medium}
-                                  mono
-                                  tabular
-                                  style={{ flexShrink: 0 }}
-                                >
-                                  {shortRef()}
-                                </NextText>
-                                <If when={pr().title}>
+                                <NextChromeText>
+                                  <KubaiIcon
+                                    name="gitBranch"
+                                    sm
+                                    tone="mutedInk"
+                                  />
                                   <NextText
                                     variant="caption"
-                                    tone="muted"
-                                    lines={1}
-                                    style={{ flex: 1, minWidth: 0 }}
+                                    weight={weight.medium}
+                                    mono
+                                    tabular
+                                    style={{ flexShrink: 0 }}
                                   >
-                                    {pr().title}
+                                    {shortRef()}
                                   </NextText>
-                                </If>
+                                  <If when={pr().title}>
+                                    <NextText
+                                      variant="caption"
+                                      tone="muted"
+                                      lines={1}
+                                      style={{ flex: 1, minWidth: 0 }}
+                                    >
+                                      {pr().title}
+                                    </NextText>
+                                  </If>
+                                </NextChromeText>
                               </View>
                               <If when={canShare()}>
                                 <View
@@ -1558,26 +1603,28 @@ export function NextTaskDetailModal(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <View
-                              style={{
-                                ...row,
-                                gap: space[8],
-                                flex: 1,
-                                minWidth: 0,
-                              }}
-                            >
-                              <KubaiIcon name="artifact" sm tone="muted" />
-                              <NextText
-                                variant="caption"
-                                lines={1}
-                                style={{ flex: 1 }}
+                            <NextChromeText>
+                              <View
+                                style={{
+                                  ...row,
+                                  gap: space[8],
+                                  flex: 1,
+                                  minWidth: 0,
+                                }}
                               >
-                                {art().title}
+                                <KubaiIcon name="artifact" sm tone="muted" />
+                                <NextText
+                                  variant="caption"
+                                  lines={1}
+                                  style={{ flex: 1 }}
+                                >
+                                  {art().title}
+                                </NextText>
+                              </View>
+                              <NextText variant="caption" tone="faint" mono>
+                                {`v${art().version}`}
                               </NextText>
-                            </View>
-                            <NextText variant="caption" tone="faint" mono>
-                              {`v${art().version}`}
-                            </NextText>
+                            </NextChromeText>
                           </View>
                         )}
                       </Each>
@@ -1667,13 +1714,15 @@ export function NextTaskDetailModal(props: {
                                 cursor: "pointer",
                               }}
                             >
-                              <NextText
-                                variant="caption"
-                                tone="red"
-                                weight={weight.medium}
-                              >
-                                {text("nextStop")}
-                              </NextText>
+                              <NextChromeText>
+                                <NextText
+                                  variant="caption"
+                                  tone="red"
+                                  weight={weight.medium}
+                                >
+                                  {text("nextStop")}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                           </View>
                         )}
@@ -1727,9 +1776,11 @@ export function NextTaskDetailModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="caption" weight={weight.medium}>
-                            {uiText("dontWaitStartNow")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText variant="caption" weight={weight.medium}>
+                              {uiText("dontWaitStartNow")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                         <View
                           testID="next-modal-replace-wait"
@@ -1747,9 +1798,11 @@ export function NextTaskDetailModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="caption" weight={weight.medium}>
-                            {uiText("waitForAnotherTask")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText variant="caption" weight={weight.medium}>
+                              {uiText("waitForAnotherTask")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                         <View
                           testID="next-modal-cancel-blocked"
@@ -1767,9 +1820,11 @@ export function NextTaskDetailModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="caption" weight={weight.medium}>
-                            {uiText("cancelThisTask")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText variant="caption" weight={weight.medium}>
+                              {uiText("cancelThisTask")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </View>
                     </If>

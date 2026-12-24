@@ -55,6 +55,7 @@ import {
 } from "../../../shared/tokens";
 import {
   Modal,
+  NextChromeText,
   NextEmptyState,
   NextListSkeleton,
   NextText,
@@ -1061,16 +1062,18 @@ export function AgentsSection(props: {
                                 cursor: "pointer",
                               }}
                             >
-                              <WinkfoldAvatar
-                                seed={seed()}
-                                size={avatarChipSize}
-                              />
-                              <NextText
-                                variant="caption"
-                                weight={weight.medium}
-                              >
-                                {avatarName(seed())}
-                              </NextText>
+                              <NextChromeText>
+                                <WinkfoldAvatar
+                                  seed={seed()}
+                                  size={avatarChipSize}
+                                />
+                                <NextText
+                                  variant="caption"
+                                  weight={weight.medium}
+                                >
+                                  {avatarName(seed())}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                           );
                         }}
@@ -1186,13 +1189,15 @@ export function AgentsSection(props: {
                                 cursor: "pointer",
                               }}
                             >
-                              <NextText
-                                variant="small"
-                                tone={active() ? "buttonInk" : "ink"}
-                                weight={weight.medium}
-                              >
-                                {pl().name}
-                              </NextText>
+                              <NextChromeText>
+                                <NextText
+                                  variant="small"
+                                  tone={active() ? "buttonInk" : "ink"}
+                                  weight={weight.medium}
+                                >
+                                  {pl().name}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                             <If when={needs()}>
                               <SetButton

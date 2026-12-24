@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 import { signal, View } from "nsh";
 import {
   Button,
+  ChromeText,
   colors,
   focusRing,
   grow,
@@ -100,22 +101,24 @@ export function PluginTablet(props: {
                   opacity: item().enabled ? 1 : opacity.muted,
                 }}
               >
-                <PluginGlyph size={avatar.lg} />
-                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                  <PluginName name={item().name} />
-                  <Label variant="caption" tone="muted" lines={1}>
-                    {[
-                      item().version,
-                      uiText("skillsMcpServers", {
-                        length: item().skills.length,
-                        value2: item().servers.length,
-                      }),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Label>
-                </View>
-                <Status item={item()} />
+                <ChromeText>
+                  <PluginGlyph size={avatar.lg} />
+                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                    <PluginName name={item().name} />
+                    <Label variant="caption" tone="muted" lines={1}>
+                      {[
+                        item().version,
+                        uiText("skillsMcpServers", {
+                          length: item().skills.length,
+                          value2: item().servers.length,
+                        }),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Label>
+                  </View>
+                  <Status item={item()} />
+                </ChromeText>
               </View>
             )}
           </Each>

@@ -199,7 +199,11 @@ function NextToastStack(props: { phone: () => boolean }) {
                         flexShrink: 0,
                       }}
                     >
-                      <NextText variant="caption" weight={weight.strong}>
+                      <NextText
+                        variant="caption"
+                        weight={weight.strong}
+                        selectable={false}
+                      >
                         {action().label}
                       </NextText>
                     </View>
@@ -399,7 +403,11 @@ function NextProgressCard(props: {
                   cursor: "pointer",
                 }}
               >
-                <NextText variant="caption" weight={weight.strong}>
+                <NextText
+                  variant="caption"
+                  weight={weight.strong}
+                  selectable={false}
+                >
                   {uiText("retry")}
                 </NextText>
               </View>
@@ -437,7 +445,11 @@ function NextProgressCard(props: {
                     }}
                   >
                     <KubaiIcon name="copy" sm />
-                    <NextText variant="caption" weight={weight.strong}>
+                    <NextText
+                      variant="caption"
+                      weight={weight.strong}
+                      selectable={false}
+                    >
                       {uiText("artifactCopyPath")}
                     </NextText>
                   </View>
@@ -562,7 +574,12 @@ function NextHostErrorAlert(props: {
       }}
     >
       <KubaiIcon name="down" sm rotateDeg={errorDetailsOpen() ? 0 : -90} />
-      <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
+      <NextText
+        variant="caption"
+        tone="mutedInk"
+        weight={weight.medium}
+        selectable={false}
+      >
         {errorDetailsOpen() ? uiText("hideDetails") : uiText("showDetails")}
       </NextText>
     </View>

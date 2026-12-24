@@ -30,6 +30,7 @@ import { border, control, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextCardSkeleton,
+  NextChromeText,
   NextEmptyState,
   NextText,
 } from "../../ui";
@@ -353,10 +354,12 @@ export function NextTasksPage(props: {
             cursor: "pointer",
           }}
         >
-          <KubaiIcon name="back" sm />
-          <NextText variant="small" weight={weight.medium}>
-            {text("tasks")}
-          </NextText>
+          <NextChromeText>
+            <KubaiIcon name="back" sm />
+            <NextText variant="small" weight={weight.medium}>
+              {text("tasks")}
+            </NextText>
+          </NextChromeText>
         </View>
       </View>
       <If when={leavingTaskId()}>

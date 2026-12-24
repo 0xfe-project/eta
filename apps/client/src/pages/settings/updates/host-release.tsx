@@ -1,7 +1,14 @@
 import type { UpgradePhase } from "@eta/client-contracts";
 import type { HostUpdate } from "./host-update";
 import { View } from "nsh";
-import { Button, colors, Icon, Label, row } from "../../../components";
+import {
+  Button,
+  ChromeText,
+  colors,
+  Icon,
+  Label,
+  row,
+} from "../../../components";
 import { chatText } from "../../../components/eta-editor";
 import { Spinner } from "../../../components/spinner";
 import { StatusDot } from "../../../components/status-dot";
@@ -336,14 +343,16 @@ export function HostRelease(props: {
                 cursor: "pointer",
               }}
             >
-              <Label variant="small" tone="mutedInk">
-                {uiText("whatsNew")}
-              </Label>
-              <Icon
-                name={notes() ? "down" : "right"}
-                size={icon.sm}
-                tone="muted"
-              />
+              <ChromeText>
+                <Label variant="small" tone="mutedInk">
+                  {uiText("whatsNew")}
+                </Label>
+                <Icon
+                  name={notes() ? "down" : "right"}
+                  size={icon.sm}
+                  tone="muted"
+                />
+              </ChromeText>
             </View>
           </If>
         </View>

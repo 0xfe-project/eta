@@ -3,6 +3,7 @@ import type { JSX, ScrollRef, ViewProps } from "nsh";
 import { context, signal, View } from "nsh";
 import {
   Caption,
+  ChromeText,
   colors,
   Icon,
   Label,
@@ -214,8 +215,10 @@ function TextStep(props: {
             : {}),
         }}
       >
-        <Icon name={open() ? "down" : "right"} size={icon.sm} tone="faint" />
-        <Caption mono text={label()} style={{ color: c().faint }} />
+        <ChromeText>
+          <Icon name={open() ? "down" : "right"} size={icon.sm} tone="faint" />
+          <Caption mono text={label()} style={{ color: c().faint }} />
+        </ChromeText>
       </View>
       <If when={open()}>
         <View

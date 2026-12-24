@@ -14,6 +14,7 @@ import {
   ActionItem,
   ActionMenu,
   Button,
+  ChromeText,
   colors,
   Field,
   grow,
@@ -600,14 +601,16 @@ function ArchiveToggle(props: {
         backgroundColor: props.selected ? c().selected : undefined,
       }}
     >
-      <Icon
-        name="archive"
-        size={icon.sm}
-        tone={props.selected ? "ink" : "muted"}
-      />
-      <Label variant="small" tone={props.selected ? "ink" : "muted"}>
-        {props.label}
-      </Label>
+      <ChromeText>
+        <Icon
+          name="archive"
+          size={icon.sm}
+          tone={props.selected ? "ink" : "muted"}
+        />
+        <Label variant="small" tone={props.selected ? "ink" : "muted"}>
+          {props.label}
+        </Label>
+      </ChromeText>
     </View>
   );
 }
@@ -668,8 +671,10 @@ function ArchivedTasks(props: {
             cursor: "pointer",
           }}
         >
-          <Icon name="arrowLeft" size={icon.sm} />
-          <Label variant="small">{uiText("backToBoard")}</Label>
+          <ChromeText>
+            <Icon name="arrowLeft" size={icon.sm} />
+            <Label variant="small">{uiText("backToBoard")}</Label>
+          </ChromeText>
         </View>
       </View>
       <View

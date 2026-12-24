@@ -16,7 +16,7 @@ import {
   space,
   weight,
 } from "../../shared/tokens";
-import { KubaiIcon, NextText } from "../ui";
+import { KubaiIcon, NextChromeText, NextText } from "../ui";
 
 // design-value: iOS-proportioned bottom tab bar height (56px), badge pill height (16px), and compact badge text (10px)
 const tabBarHeight = 56;
@@ -153,89 +153,91 @@ export function NextPhoneTabBar(props: {
         flexShrink: 0,
       }}
     >
-      <Each of={PHONE_TABS} key={(tab) => tab.id}>
-        {(tab) => {
-          const active = () => activeTab() === tab().id;
-          const showBadge = () =>
-            tab().id === "pending" && props.pendingCount > 0;
-          return (
-            <View
-              testID={`next-phone-tab-${tab().id}`}
-              role="tab"
-              accessibilityLabel={text(tab().labelKey)}
-              accessibilityState={{ selected: active() }}
-              onPress={() => props.onSelect(tab().id)}
-              activeStyle={{ backgroundColor: c().selectedSoft }}
-              focusVisibleStyle={focusRing(c(), "inset")}
-              style={{
-                flex: 1,
-                minHeight: control.touch,
-                alignItems: "center",
-                justifyContent: "center",
-                gap: space[2],
-                borderRadius: radius.lg,
-                borderCurve: "continuous",
-                cursor: "pointer",
-              }}
-            >
+      <NextChromeText>
+        <Each of={PHONE_TABS} key={(tab) => tab.id}>
+          {(tab) => {
+            const active = () => activeTab() === tab().id;
+            const showBadge = () =>
+              tab().id === "pending" && props.pendingCount > 0;
+            return (
               <View
+                testID={`next-phone-tab-${tab().id}`}
+                role="tab"
+                accessibilityLabel={text(tab().labelKey)}
+                accessibilityState={{ selected: active() }}
+                onPress={() => props.onSelect(tab().id)}
+                activeStyle={{ backgroundColor: c().selectedSoft }}
+                focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
-                  position: "relative",
-                  paddingHorizontal: space[16],
-                  paddingVertical: space[4],
-                  borderRadius: radius.pill,
-                  backgroundColor: active()
-                    ? el().isDark
-                      ? el().card
-                      : c().selected
-                    : "transparent",
+                  flex: 1,
+                  minHeight: control.touch,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: space[2],
+                  borderRadius: radius.lg,
+                  borderCurve: "continuous",
+                  cursor: "pointer",
                 }}
               >
-                <KubaiIcon name={tab().icon} size={icon.lg} />
-                <If when={showBadge()}>
-                  <View
-                    style={{
-                      position: "absolute",
-                      top: -space[2],
-                      right: space[4],
-                      minWidth: badgeHeight,
-                      height: badgeHeight,
-                      paddingHorizontal: space[4],
-                      borderRadius: radius.pill,
-                      backgroundColor: c().red,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <NextText
-                      variant="caption"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                      tabular
+                <View
+                  style={{
+                    position: "relative",
+                    paddingHorizontal: space[16],
+                    paddingVertical: space[4],
+                    borderRadius: radius.pill,
+                    backgroundColor: active()
+                      ? el().isDark
+                        ? el().card
+                        : c().selected
+                      : "transparent",
+                  }}
+                >
+                  <KubaiIcon name={tab().icon} size={icon.lg} />
+                  <If when={showBadge()}>
+                    <View
                       style={{
-                        fontSize: badgeFontSize,
-                        lineHeight: badgeLineHeight,
+                        position: "absolute",
+                        top: -space[2],
+                        right: space[4],
+                        minWidth: badgeHeight,
+                        height: badgeHeight,
+                        paddingHorizontal: space[4],
+                        borderRadius: radius.pill,
+                        backgroundColor: c().red,
+                        alignItems: "center",
+                        justifyContent: "center",
                       }}
                     >
-                      {props.pendingCount > 99
-                        ? "99+"
-                        : String(props.pendingCount)}
-                    </NextText>
-                  </View>
-                </If>
+                      <NextText
+                        variant="caption"
+                        tone="buttonInk"
+                        weight={weight.strong}
+                        tabular
+                        style={{
+                          fontSize: badgeFontSize,
+                          lineHeight: badgeLineHeight,
+                        }}
+                      >
+                        {props.pendingCount > 99
+                          ? "99+"
+                          : String(props.pendingCount)}
+                      </NextText>
+                    </View>
+                  </If>
+                </View>
+                <NextText
+                  variant="caption"
+                  tone={active() ? "ink" : "muted"}
+                  weight={active() ? weight.strong : weight.medium}
+                  lines={1}
+                >
+                  {text(tab().labelKey)}
+                </NextText>
               </View>
-              <NextText
-                variant="caption"
-                tone={active() ? "ink" : "muted"}
-                weight={active() ? weight.strong : weight.medium}
-                lines={1}
-              >
-                {text(tab().labelKey)}
-              </NextText>
-            </View>
-          );
-        }}
-      </Each>
+            );
+          }}
+        </Each>
+      </NextChromeText>
     </View>
   );
 }

@@ -9,6 +9,7 @@ import {
 import {
   ActionItem,
   ActionMenu,
+  ChromeText,
   colors,
   focusRing,
   Icon,
@@ -222,31 +223,33 @@ function SavedHostRow(props: {
           cursor: props.busy ? "default" : "pointer",
         }}
       >
-        <View
-          style={{
-            width: props.phone ? control.md : space[24],
-            height: props.phone ? control.md : space[24],
-            flexShrink: 0,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Icon
-            name={props.item.local ? "monitor" : "globe"}
-            size={icon.md}
-            tone={props.current ? "ink" : "muted"}
-          />
-        </View>
-        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-          <Label weight={weight.regular} lines={1}>
-            {title()}
-          </Label>
-          <If when={props.phone}>{status()}</If>
-          <Label variant="small" tone="muted" lines={1}>
-            {meta()}
-          </Label>
-        </View>
-        <If when={!props.phone}>{status()}</If>
+        <ChromeText>
+          <View
+            style={{
+              width: props.phone ? control.md : space[24],
+              height: props.phone ? control.md : space[24],
+              flexShrink: 0,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon
+              name={props.item.local ? "monitor" : "globe"}
+              size={icon.md}
+              tone={props.current ? "ink" : "muted"}
+            />
+          </View>
+          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+            <Label weight={weight.regular} lines={1}>
+              {title()}
+            </Label>
+            <If when={props.phone}>{status()}</If>
+            <Label variant="small" tone="muted" lines={1}>
+              {meta()}
+            </Label>
+          </View>
+          <If when={!props.phone}>{status()}</If>
+        </ChromeText>
       </View>
       <View
         style={{

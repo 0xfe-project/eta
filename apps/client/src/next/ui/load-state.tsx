@@ -28,7 +28,7 @@ import {
   weight,
 } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 type NextEmptySize = "page" | "card" | "row" | "menu";
 
@@ -188,29 +188,31 @@ function ActionPill(props: {
         cursor: props.spinning ? "default" : "pointer",
       }}
     >
-      <If
-        when={props.spinning}
-        else={
-          <If when={props.action.icon}>
-            {(name) => (
-              <KubaiIcon
-                name={name()}
-                sm
-                tone={props.primary ? "buttonInk" : "mutedInk"}
-              />
-            )}
-          </If>
-        }
-      >
-        <SpinningRefresh />
-      </If>
-      <NextText
-        variant="small"
-        weight={weight.medium}
-        tone={props.spinning ? "muted" : props.primary ? "buttonInk" : "ink"}
-      >
-        {props.action.label}
-      </NextText>
+      <NextChromeText>
+        <If
+          when={props.spinning}
+          else={
+            <If when={props.action.icon}>
+              {(name) => (
+                <KubaiIcon
+                  name={name()}
+                  sm
+                  tone={props.primary ? "buttonInk" : "mutedInk"}
+                />
+              )}
+            </If>
+          }
+        >
+          <SpinningRefresh />
+        </If>
+        <NextText
+          variant="small"
+          weight={weight.medium}
+          tone={props.spinning ? "muted" : props.primary ? "buttonInk" : "ink"}
+        >
+          {props.action.label}
+        </NextText>
+      </NextChromeText>
     </View>
   );
 }

@@ -60,6 +60,7 @@ import {
   KubaiIcon,
   Modal,
   NextCardSkeleton,
+  NextChromeText,
   NextEmptyState,
   NextPopover,
   NextScroll,
@@ -459,13 +460,15 @@ export function MarketScene(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="caption"
-                        tone={active() ? "ink" : "muted"}
-                        weight={active() ? weight.strong : weight.medium}
-                      >
-                        {tab().label}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="caption"
+                          tone={active() ? "ink" : "muted"}
+                          weight={active() ? weight.strong : weight.medium}
+                        >
+                          {tab().label}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   );
                 }}
@@ -508,18 +511,20 @@ export function MarketScene(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText
-                      variant="caption"
-                      tone={categoryFilter() !== "__all__" ? "ink" : "muted"}
-                      weight={weight.medium}
-                    >
-                      {categoryFilter() === "__all__"
-                        ? isZh()
-                          ? "分类"
-                          : "Category"
-                        : categoryFilter()}
-                    </NextText>
-                    <KubaiIcon name="down" sm tone="muted" />
+                    <NextChromeText>
+                      <NextText
+                        variant="caption"
+                        tone={categoryFilter() !== "__all__" ? "ink" : "muted"}
+                        weight={weight.medium}
+                      >
+                        {categoryFilter() === "__all__"
+                          ? isZh()
+                            ? "分类"
+                            : "Category"
+                          : categoryFilter()}
+                      </NextText>
+                      <KubaiIcon name="down" sm tone="muted" />
+                    </NextChromeText>
                   </View>
                 }
               >
@@ -550,9 +555,11 @@ export function MarketScene(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="caption" weight={weight.medium}>
-                        {isZh() ? "全部分类" : "All categories"}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="caption" weight={weight.medium}>
+                          {isZh() ? "全部分类" : "All categories"}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                     <Each of={categories()} key={(cat) => cat}>
                       {(cat) => (
@@ -578,9 +585,11 @@ export function MarketScene(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="caption" lines={1}>
-                            {cat()}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText variant="caption" lines={1}>
+                              {cat()}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       )}
                     </Each>
@@ -625,9 +634,11 @@ export function MarketScene(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText variant="caption" weight={weight.medium}>
-                      {uiText("retry")}
-                    </NextText>
+                    <NextChromeText>
+                      <NextText variant="caption" weight={weight.medium}>
+                        {uiText("retry")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 }
               />
@@ -692,9 +703,11 @@ export function MarketScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="caption" weight={weight.medium}>
-                    {uiText("openPluginSettings")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="caption" weight={weight.medium}>
+                      {uiText("openPluginSettings")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             )}
@@ -1273,26 +1286,33 @@ export function MarketScene(props: {
                                           }
                                     }
                                   >
-                                    <If when={isAlreadyInstalled()}>
-                                      <KubaiIcon name="check" sm tone="green" />
-                                    </If>
-                                    <NextText
-                                      variant="caption"
-                                      tone={
-                                        isAlreadyInstalled()
-                                          ? "green"
-                                          : isCardHovered()
-                                            ? "buttonInk"
-                                            : "ink"
-                                      }
-                                      weight={
-                                        isCardHovered() && !isAlreadyInstalled()
-                                          ? weight.strong
-                                          : weight.medium
-                                      }
-                                    >
-                                      {ctaLabel()}
-                                    </NextText>
+                                    <NextChromeText>
+                                      <If when={isAlreadyInstalled()}>
+                                        <KubaiIcon
+                                          name="check"
+                                          sm
+                                          tone="green"
+                                        />
+                                      </If>
+                                      <NextText
+                                        variant="caption"
+                                        tone={
+                                          isAlreadyInstalled()
+                                            ? "green"
+                                            : isCardHovered()
+                                              ? "buttonInk"
+                                              : "ink"
+                                        }
+                                        weight={
+                                          isCardHovered() &&
+                                          !isAlreadyInstalled()
+                                            ? weight.strong
+                                            : weight.medium
+                                        }
+                                      >
+                                        {ctaLabel()}
+                                      </NextText>
+                                    </NextChromeText>
                                   </View>
                                 </If>
                               </View>
@@ -1341,11 +1361,13 @@ export function MarketScene(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText variant="small" weight={weight.medium}>
-                      {isZh()
-                        ? `加载更多（剩余 ${filteredItems().length - limit()} 项）`
-                        : `Show more (${filteredItems().length - limit()} remaining)`}
-                    </NextText>
+                    <NextChromeText>
+                      <NextText variant="small" weight={weight.medium}>
+                        {isZh()
+                          ? `加载更多（剩余 ${filteredItems().length - limit()} 项）`
+                          : `Show more (${filteredItems().length - limit()} remaining)`}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </View>
               </If>
@@ -1427,9 +1449,11 @@ export function MarketScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" weight={weight.medium}>
-                    {uiText("cancel")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="small" weight={weight.medium}>
+                      {uiText("cancel")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <View
                   testID="next-market-composio-disconnect-confirm"
@@ -1449,13 +1473,15 @@ export function MarketScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {uiText("composioDisconnect")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {uiText("composioDisconnect")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             }

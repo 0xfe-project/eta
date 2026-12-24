@@ -13,6 +13,7 @@ import { projectsApi } from "../../../api/domains/projects";
 import { useTransport } from "../../../api/transport";
 import {
   Button,
+  ChromeText,
   colors,
   DetailSkeleton,
   dialogWidth,
@@ -502,24 +503,26 @@ function DirectoryEntries(props: {
                   cursor: "pointer",
                 }}
               >
-                <Icon
-                  name={entry().kind === "directory" ? "folder" : "file"}
-                  size={icon.sm}
-                  tone="muted"
-                />
-                <Label
-                  variant="small"
-                  lines={1}
-                  style={{
-                    flex: 1,
-                    opacity: entry().hidden ? opacity.muted : 1,
-                  }}
-                >
-                  {entry().name}
-                </Label>
-                <If when={entry().kind === "directory"}>
-                  <Icon name="right" size={icon.sm} tone="muted" />
-                </If>
+                <ChromeText>
+                  <Icon
+                    name={entry().kind === "directory" ? "folder" : "file"}
+                    size={icon.sm}
+                    tone="muted"
+                  />
+                  <Label
+                    variant="small"
+                    lines={1}
+                    style={{
+                      flex: 1,
+                      opacity: entry().hidden ? opacity.muted : 1,
+                    }}
+                  >
+                    {entry().name}
+                  </Label>
+                  <If when={entry().kind === "directory"}>
+                    <Icon name="right" size={icon.sm} tone="muted" />
+                  </If>
+                </ChromeText>
               </View>
             )}
           </Each>

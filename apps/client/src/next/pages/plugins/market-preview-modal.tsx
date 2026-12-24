@@ -33,6 +33,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextSpinner,
   NextStatusBanner,
   NextText,
@@ -364,25 +365,27 @@ export function PluginTrustPreviewBody(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon
-              name={technicalOpen() ? "down" : "right"}
-              sm
-              tone="muted"
-            />
-            <NextText variant="small" weight={weight.medium}>
-              {isZh() ? "技术清单与服务详情" : "Technical manifest & servers"}
-            </NextText>
-            <NextText
-              variant="caption"
-              tone="faint"
-              mono
-              lines={1}
-              style={{ marginLeft: "auto", flexShrink: 1, minWidth: 0 }}
-            >
-              {props.preview
-                ? `@${shortSha()} · ${executionSummary()}`
-                : `@${shortSha()}`}
-            </NextText>
+            <NextChromeText>
+              <KubaiIcon
+                name={technicalOpen() ? "down" : "right"}
+                sm
+                tone="muted"
+              />
+              <NextText variant="small" weight={weight.medium}>
+                {isZh() ? "技术清单与服务详情" : "Technical manifest & servers"}
+              </NextText>
+              <NextText
+                variant="caption"
+                tone="faint"
+                mono
+                lines={1}
+                style={{ marginLeft: "auto", flexShrink: 1, minWidth: 0 }}
+              >
+                {props.preview
+                  ? `@${shortSha()} · ${executionSummary()}`
+                  : `@${shortSha()}`}
+              </NextText>
+            </NextChromeText>
           </View>
 
           <If when={technicalOpen()}>
@@ -448,14 +451,16 @@ export function PluginTrustPreviewBody(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="caption" tone="ink" mono>
-                            {copiedSha()
-                              ? isZh()
-                                ? "已复制"
-                                : "Copied"
-                              : `@${pinnedSha().slice(0, 12)}`}
-                          </NextText>
-                          <KubaiIcon name="copy" sm tone="muted" />
+                          <NextChromeText>
+                            <NextText variant="caption" tone="ink" mono>
+                              {copiedSha()
+                                ? isZh()
+                                  ? "已复制"
+                                  : "Copied"
+                                : `@${pinnedSha().slice(0, 12)}`}
+                            </NextText>
+                            <KubaiIcon name="copy" sm tone="muted" />
+                          </NextChromeText>
                         </View>
                       </If>
                       <If when={props.preview?.proxy}>
@@ -735,9 +740,11 @@ export function MarketPreviewModal(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="small" weight={weight.medium}>
-                {uiText("close")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" weight={weight.medium}>
+                  {uiText("close")}
+                </NextText>
+              </NextChromeText>
             </View>
 
             <If when={props.installedName}>
@@ -760,13 +767,15 @@ export function MarketPreviewModal(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {isZh() ? "立即配置 →" : "Configure now →"}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {isZh() ? "立即配置 →" : "Configure now →"}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               )}
             </If>
@@ -804,13 +813,15 @@ export function MarketPreviewModal(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText
-                              variant="small"
-                              tone="buttonInk"
-                              weight={weight.strong}
-                            >
-                              {uiText("composioAdd")}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText
+                                variant="small"
+                                tone="buttonInk"
+                                weight={weight.strong}
+                              >
+                                {uiText("composioAdd")}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         }
                       >
@@ -831,13 +842,15 @@ export function MarketPreviewModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText
-                            variant="small"
-                            tone="red"
-                            weight={weight.medium}
-                          >
-                            {uiText("composioRemove")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText
+                              variant="small"
+                              tone="red"
+                              weight={weight.medium}
+                            >
+                              {uiText("composioRemove")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </If>
                     </If>
@@ -864,9 +877,11 @@ export function MarketPreviewModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="small" weight={weight.medium}>
-                            {uiText("composioOpenDashboard")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText variant="small" weight={weight.medium}>
+                              {uiText("composioOpenDashboard")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </If>
 
@@ -888,13 +903,15 @@ export function MarketPreviewModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText
-                            variant="small"
-                            tone="red"
-                            weight={weight.medium}
-                          >
-                            {uiText("composioDisconnect")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText
+                              variant="small"
+                              tone="red"
+                              weight={weight.medium}
+                            >
+                              {uiText("composioDisconnect")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </If>
 
@@ -920,15 +937,17 @@ export function MarketPreviewModal(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText
-                          variant="small"
-                          tone="buttonInk"
-                          weight={weight.strong}
-                        >
-                          {props.composioConnected
-                            ? uiText("composioReconnect")
-                            : uiText("composioConnect")}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText
+                            variant="small"
+                            tone="buttonInk"
+                            weight={weight.strong}
+                          >
+                            {props.composioConnected
+                              ? uiText("composioReconnect")
+                              : uiText("composioConnect")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
                   </>
@@ -972,15 +991,17 @@ export function MarketPreviewModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText
-                            variant="small"
-                            tone="buttonInk"
-                            weight={weight.strong}
-                          >
-                            {pinnedSha()
-                              ? `${uiText("marketInstall")} @ ${pinnedSha()}`
-                              : uiText("marketInstall")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText
+                              variant="small"
+                              tone="buttonInk"
+                              weight={weight.strong}
+                            >
+                              {pinnedSha()
+                                ? `${uiText("marketInstall")} @ ${pinnedSha()}`
+                                : uiText("marketInstall")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </If>
                     }
@@ -1004,13 +1025,15 @@ export function MarketPreviewModal(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="small"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {isZh() ? "打开已安装" : "Open installed"}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText
+                          variant="small"
+                          tone="buttonInk"
+                          weight={weight.strong}
+                        >
+                          {isZh() ? "打开已安装" : "Open installed"}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </If>
                 );

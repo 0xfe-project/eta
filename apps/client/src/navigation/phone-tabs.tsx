@@ -1,7 +1,14 @@
 import type { CaptainOperationView } from "@eta/client-contracts";
 import type { Navigation } from "./routes";
 import { Image, View } from "nsh";
-import { colors, focusRing, Label, row, sizes } from "../components";
+import {
+  ChromeText,
+  colors,
+  focusRing,
+  Label,
+  row,
+  sizes,
+} from "../components";
 import { pickerTarget } from "../components/element-picker";
 import { phoneTabPaths } from "../components/icons";
 import { avatar, border, icon, space, weight } from "../components/tokens";
@@ -72,44 +79,46 @@ export function PhoneTabItem(props: {
         cursor: "pointer",
       }}
     >
-      <If when={page() === "captain"}>
-        <CaptainFace size={avatar.lg} />
-        {menu?.overlay()}
-      </If>
-      <If when={page() !== "captain"}>
-        <Image
-          src={glyph()}
-          fadeDuration={0}
-          style={{ width: icon.lg, height: icon.lg, flexShrink: 0 }}
-        />
-        <Label
-          variant="caption"
-          weight={props.selected ? weight.strong : weight.regular}
-          tone={props.selected ? "ink" : "muted"}
-        >
-          {text(props.tab[1])}
-        </Label>
-      </If>
-      <If when={props.count > 0}>
-        <View
-          style={{
-            position: "absolute",
-            top: 8,
-            left: "50%",
-            marginLeft: space[4],
-            height: badgeHeight,
-            minWidth: badgeHeight,
-            paddingHorizontal: space[4],
-            backgroundColor: c().blue,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Label variant="caption" tone="buttonInk" tabular lines={1}>
-            {props.count > 99 ? "99+" : props.count}
+      <ChromeText>
+        <If when={page() === "captain"}>
+          <CaptainFace size={avatar.lg} />
+          {menu?.overlay()}
+        </If>
+        <If when={page() !== "captain"}>
+          <Image
+            src={glyph()}
+            fadeDuration={0}
+            style={{ width: icon.lg, height: icon.lg, flexShrink: 0 }}
+          />
+          <Label
+            variant="caption"
+            weight={props.selected ? weight.strong : weight.regular}
+            tone={props.selected ? "ink" : "muted"}
+          >
+            {text(props.tab[1])}
           </Label>
-        </View>
-      </If>
+        </If>
+        <If when={props.count > 0}>
+          <View
+            style={{
+              position: "absolute",
+              top: 8,
+              left: "50%",
+              marginLeft: space[4],
+              height: badgeHeight,
+              minWidth: badgeHeight,
+              paddingHorizontal: space[4],
+              backgroundColor: c().blue,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Label variant="caption" tone="buttonInk" tabular lines={1}>
+              {props.count > 99 ? "99+" : props.count}
+            </Label>
+          </View>
+        </If>
+      </ChromeText>
     </View>
   );
 }
@@ -124,32 +133,34 @@ export function PhoneNavigation(props: Navigation) {
       .list<CaptainOperationView>("captain", "operations")
       .filter((op) => op.requiresApproval && op.status === "pending").length;
   return (
-    <View
-      web={{ element: "nav" }}
-      style={{
-        ...row,
-        height: sizes.phoneNav,
-        flexShrink: 0,
-        borderTopWidth: 1,
-        borderColor: c().border,
-        backgroundColor: c().canvas,
-      }}
-    >
-      <Each of={phoneTabs}>
-        {(tab) => (
-          <PhoneTabItem
-            tab={tab()}
-            selected={
-              props.page === tab()[0] ||
-              (tab()[0] === "pending" && props.page === "routines") ||
-              (tab()[0] === "more" &&
-                ["plugins", "usage", "settings"].includes(props.page))
-            }
-            count={tab()[0] === "pending" ? waiting() : 0}
-            onPress={() => props.onNavigate(tab()[0])}
-          />
-        )}
-      </Each>
-    </View>
+    <ChromeText>
+      <View
+        web={{ element: "nav" }}
+        style={{
+          ...row,
+          height: sizes.phoneNav,
+          flexShrink: 0,
+          borderTopWidth: 1,
+          borderColor: c().border,
+          backgroundColor: c().canvas,
+        }}
+      >
+        <Each of={phoneTabs}>
+          {(tab) => (
+            <PhoneTabItem
+              tab={tab()}
+              selected={
+                props.page === tab()[0] ||
+                (tab()[0] === "pending" && props.page === "routines") ||
+                (tab()[0] === "more" &&
+                  ["plugins", "usage", "settings"].includes(props.page))
+              }
+              count={tab()[0] === "pending" ? waiting() : 0}
+              onPress={() => props.onNavigate(tab()[0])}
+            />
+          )}
+        </Each>
+      </View>
+    </ChromeText>
   );
 }

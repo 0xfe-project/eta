@@ -34,7 +34,12 @@ import {
   formatTokens,
   reportedTaskTokens,
 } from "../../../shared/usage-format";
-import { KubaiIcon, nextLinesTooltip, NextText } from "../../ui";
+import {
+  KubaiIcon,
+  NextChromeText,
+  nextLinesTooltip,
+  NextText,
+} from "../../ui";
 
 const metricMinWidth = 88;
 const runColWidth = 96;
@@ -270,17 +275,19 @@ export function NextTaskUsageSection(props: {
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon
-                  name={open() ? "down" : "right"}
-                  sm
-                  tone="mutedInk"
-                />
-                <NextText variant="small" weight={weight.strong}>
-                  {uiText("usageTitle")}
-                </NextText>
-                <NextText variant="caption" tone="muted" mono>
-                  {headerBadge()}
-                </NextText>
+                <NextChromeText>
+                  <KubaiIcon
+                    name={open() ? "down" : "right"}
+                    sm
+                    tone="mutedInk"
+                  />
+                  <NextText variant="small" weight={weight.strong}>
+                    {uiText("usageTitle")}
+                  </NextText>
+                  <NextText variant="caption" tone="muted" mono>
+                    {headerBadge()}
+                  </NextText>
+                </NextChromeText>
               </View>
 
               <If when={isParent()}>
@@ -303,13 +310,15 @@ export function NextTaskUsageSection(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone={includeSubtasks() ? "ink" : "muted"}
-                    weight={weight.medium}
-                  >
-                    {uiText("usageIncludeSubtasks")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      tone={includeSubtasks() ? "ink" : "muted"}
+                      weight={weight.medium}
+                    >
+                      {uiText("usageIncludeSubtasks")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </If>
             </View>
@@ -559,20 +568,22 @@ export function NextTaskUsageSection(props: {
                                   cursor: "pointer",
                                 }}
                               >
-                                <NextText
-                                  variant="caption"
-                                  tone="mutedInk"
-                                  mono
-                                >
-                                  {uiText("usageFoldedRuns", {
-                                    number: num() ?? "?",
-                                    runs: fmtRuns(foldedRuns().length),
-                                    tokens: foldedTokens()
-                                      ? formatTokens(foldedTokens()!.total)
-                                      : uiText("usageNoDataShort"),
-                                  })}
-                                </NextText>
-                                <KubaiIcon name="right" sm tone="faint" />
+                                <NextChromeText>
+                                  <NextText
+                                    variant="caption"
+                                    tone="mutedInk"
+                                    mono
+                                  >
+                                    {uiText("usageFoldedRuns", {
+                                      number: num() ?? "?",
+                                      runs: fmtRuns(foldedRuns().length),
+                                      tokens: foldedTokens()
+                                        ? formatTokens(foldedTokens()!.total)
+                                        : uiText("usageNoDataShort"),
+                                    })}
+                                  </NextText>
+                                  <KubaiIcon name="right" sm tone="faint" />
+                                </NextChromeText>
                               </View>
                             );
                           }}

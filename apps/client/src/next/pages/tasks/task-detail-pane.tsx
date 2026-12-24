@@ -51,6 +51,7 @@ import {
 import {
   ArtifactPreviewModal,
   KubaiIcon,
+  NextChromeText,
   NextDetailSkeleton,
   NextEmptyState,
   NextMarkdown,
@@ -417,9 +418,11 @@ export function NextTaskDetailPane(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText variant="caption" weight={weight.medium}>
-                      {uiText("sendBack")}
-                    </NextText>
+                    <NextChromeText>
+                      <NextText variant="caption" weight={weight.medium}>
+                        {uiText("sendBack")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
 
                   <View
@@ -439,14 +442,16 @@ export function NextTaskDetailPane(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="check" sm tone="buttonInk" />
-                    <NextText
-                      variant="caption"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      Done
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="check" sm tone="buttonInk" />
+                      <NextText
+                        variant="caption"
+                        tone="buttonInk"
+                        weight={weight.strong}
+                      >
+                        Done
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
 
@@ -504,10 +509,12 @@ export function NextTaskDetailPane(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="external" sm />
-                  <NextText variant="caption" tone="mutedInk">
-                    {text("nextOpen")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="external" sm />
+                    <NextText variant="caption" tone="mutedInk">
+                      {text("nextOpen")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -525,9 +532,11 @@ export function NextTaskDetailPane(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="caption" tone="mutedInk">
-                    {text("nextDetails")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="caption" tone="mutedInk">
+                      {text("nextDetails")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <View
@@ -640,9 +649,11 @@ export function NextTaskDetailPane(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="caption" tone="mutedInk" lines={1}>
-                    {text("nextRestore")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="caption" tone="mutedInk" lines={1}>
+                      {text("nextRestore")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </If>
             </View>
@@ -725,27 +736,33 @@ export function NextTaskDetailPane(props: {
                                 cursor: "pointer",
                               }}
                             >
-                              <KubaiIcon name="gitBranch" sm tone="mutedInk" />
-                              <NextText
-                                variant="caption"
-                                tone="ink"
-                                weight={weight.medium}
-                                mono
-                                tabular
-                                style={{ flexShrink: 0 }}
-                              >
-                                {shortRef()}
-                              </NextText>
-                              <If when={pr().title}>
+                              <NextChromeText>
+                                <KubaiIcon
+                                  name="gitBranch"
+                                  sm
+                                  tone="mutedInk"
+                                />
                                 <NextText
                                   variant="caption"
-                                  tone="muted"
-                                  lines={1}
-                                  style={{ flex: 1, minWidth: 0 }}
+                                  tone="ink"
+                                  weight={weight.medium}
+                                  mono
+                                  tabular
+                                  style={{ flexShrink: 0 }}
                                 >
-                                  {pr().title}
+                                  {shortRef()}
                                 </NextText>
-                              </If>
+                                <If when={pr().title}>
+                                  <NextText
+                                    variant="caption"
+                                    tone="muted"
+                                    lines={1}
+                                    style={{ flex: 1, minWidth: 0 }}
+                                  >
+                                    {pr().title}
+                                  </NextText>
+                                </If>
+                              </NextChromeText>
                             </View>
                             <If when={canShare()}>
                               <View
@@ -857,9 +874,11 @@ export function NextTaskDetailPane(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText variant="caption" tone="mutedInk">
-                              {text("nextCancel")}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText variant="caption" tone="mutedInk">
+                                {text("nextCancel")}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                           <View
                             role="button"
@@ -872,13 +891,15 @@ export function NextTaskDetailPane(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText
-                              variant="caption"
-                              tone="buttonInk"
-                              weight={weight.strong}
-                            >
-                              {text("nextSave")}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText
+                                variant="caption"
+                                tone="buttonInk"
+                                weight={weight.strong}
+                              >
+                                {text("nextSave")}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         </View>
                       </View>

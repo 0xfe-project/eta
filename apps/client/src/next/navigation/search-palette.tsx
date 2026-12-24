@@ -64,6 +64,7 @@ import {
 } from "../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   NextScroll,
   NextText,
   TaskGlyph,
@@ -744,26 +745,28 @@ export function NextSearchPalette(
           >
             <KubaiIcon name="search" sm />
             <If when={scope() !== "all"}>
-              <View
-                testID="next-search-scope-pill"
-                role="button"
-                accessibilityLabel={scopeName(scope())}
-                onPress={() => narrow("all")}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  backgroundColor: c().selected,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="caption" weight={weight.medium}>
-                  {scopeName(scope())}
-                </NextText>
-                <KubaiIcon name="close" sm />
-              </View>
+              <NextChromeText>
+                <View
+                  testID="next-search-scope-pill"
+                  role="button"
+                  accessibilityLabel={scopeName(scope())}
+                  onPress={() => narrow("all")}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    paddingVertical: space[2],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.sm,
+                    backgroundColor: c().selected,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="caption" weight={weight.medium}>
+                    {scopeName(scope())}
+                  </NextText>
+                  <KubaiIcon name="close" sm />
+                </View>
+              </NextChromeText>
             </If>
             <Input
               ref={(node) => {
@@ -805,342 +808,346 @@ export function NextSearchPalette(
           </View>
 
           {/* Scope filter chips */}
-          <View
-            style={{
-              ...row,
-              flexWrap: "wrap",
-              gap: space[4],
-              paddingVertical: space[8],
-              paddingHorizontal: space[12],
-              borderBottomWidth: 1,
-              borderColor: c().border,
-              backgroundColor: nextElevation(c()).recessed,
-              flexShrink: 0,
-            }}
-          >
-            <Each of={scopeChips} key={(chip) => chip.scope}>
-              {(chip) => {
-                const active = () => scope() === chip().scope;
-                return (
+          <NextChromeText>
+            <View
+              style={{
+                ...row,
+                flexWrap: "wrap",
+                gap: space[4],
+                paddingVertical: space[8],
+                paddingHorizontal: space[12],
+                borderBottomWidth: 1,
+                borderColor: c().border,
+                backgroundColor: nextElevation(c()).recessed,
+                flexShrink: 0,
+              }}
+            >
+              <Each of={scopeChips} key={(chip) => chip.scope}>
+                {(chip) => {
+                  const active = () => scope() === chip().scope;
+                  return (
+                    <View
+                      testID={`next-search-chip-${chip().scope}`}
+                      role="button"
+                      accessibilityLabel={chip().label()}
+                      accessibilityState={{ selected: active() }}
+                      onPress={() => narrow(chip().scope)}
+                      hoverStyle={
+                        active()
+                          ? undefined
+                          : { backgroundColor: nextElevation(c()).cardHover }
+                      }
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        paddingVertical: space[2],
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.sm,
+                        ...(active()
+                          ? nextElevation(c()).cardStyle
+                          : nextElevation(c()).cardGhostStyle),
+                        cursor: "pointer",
+                      }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone={active() ? "ink" : "muted"}
+                        weight={weight.medium}
+                      >
+                        {chip().label()}
+                      </NextText>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </NextChromeText>
+
+          {/* Results list */}
+          <NextChromeText>
+            <NextScroll
+              testID="next-search-palette-results"
+              style={{
+                maxHeight: maxResultsHeight(),
+                flexShrink: 1,
+                minHeight: 0,
+              }}
+              contentStyle={{ paddingVertical: space[8], gap: space[4] }}
+              scrollbar={false}
+              onScroll={(event) => {
+                if (scope() !== "messages") return;
+                const ahead = event.size.height;
+                if (event.offset.y + ahead * 2 >= event.contentSize.height)
+                  search.next();
+              }}
+            >
+              <If when={empty()}>
+                <View
+                  style={{
+                    alignItems: "center",
+                    gap: space[4],
+                    paddingVertical: space[24],
+                    paddingHorizontal: space[16],
+                  }}
+                >
+                  <NextText variant="small" tone="muted">
+                    {localizedText(
+                      `Nothing matches “${query()}”`,
+                      `没有找到「${query()}」`,
+                    )}
+                  </NextText>
+                </View>
+              </If>
+
+              <Each of={sections()} key={(section) => section.key}>
+                {(section) => (
+                  <View style={{ gap: space[2] }}>
+                    <View
+                      style={{
+                        ...row,
+                        justifyContent: "space-between",
+                        paddingTop: space[8],
+                        paddingBottom: space[2],
+                        paddingHorizontal: space[16],
+                      }}
+                    >
+                      <View style={{ ...row, gap: space[4] }}>
+                        <NextText
+                          variant="caption"
+                          tone="faint"
+                          mono
+                          weight={weight.strong}
+                          tracking="caps"
+                          style={{ textTransform: "uppercase" }}
+                        >
+                          {sectionTitle(section().key)}
+                        </NextText>
+                        <If
+                          when={
+                            section().key !== "recent" &&
+                            section().key !== "actions" &&
+                            section().key !== "try" &&
+                            section().items.length > 0
+                          }
+                        >
+                          <NextText variant="caption" tone="faint" mono>
+                            {`${section().count ?? section().items.length}${section().more ? "+" : ""}`}
+                          </NextText>
+                        </If>
+                      </View>
+                      <If
+                        when={
+                          scope() === "all" &&
+                          sectionScope[section().key] &&
+                          ((section().count ?? 0) >
+                            section().items.filter(
+                              (item) => item.kind !== "all-messages",
+                            ).length ||
+                            section().more)
+                        }
+                      >
+                        <View
+                          role="button"
+                          accessibilityLabel={
+                            section().more
+                              ? localizedText(
+                                  `All ${sectionTitle(section().key)}`,
+                                  `全部${section().key === "artifacts" ? " " : ""}${sectionTitle(section().key)}`,
+                                )
+                              : localizedText(
+                                  `All ${section().count} ${sectionTitle(section().key)}`,
+                                  `全部 ${section().count} 条${sectionTitle(section().key)}`,
+                                )
+                          }
+                          onPress={() => narrow(sectionScope[section().key]!)}
+                          hoverStyle={{ opacity: opacity.muted }}
+                          style={{ cursor: "pointer" }}
+                        >
+                          <NextText variant="caption" tone="mutedInk">
+                            {section().more
+                              ? localizedText("All ›", "全部 ›")
+                              : localizedText(
+                                  `All ${section().count} ›`,
+                                  `全部 ${section().count} 条 ›`,
+                                )}
+                          </NextText>
+                        </View>
+                      </If>
+                    </View>
+
+                    <Each of={section().items} key={(item) => item.id}>
+                      {(item) => (
+                        <PaletteRow
+                          item={item()}
+                          query={query()}
+                          selected={selected()?.id === item().id}
+                          onPress={() => choose(item())}
+                          onHover={() => picked.set(item().id)}
+                          attach={(node) => {
+                            if (node) refs.set(item().id, node);
+                            else refs.delete(item().id);
+                          }}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                )}
+              </Each>
+
+              <If when={wantsMessages() && search.phase() === "short"}>
+                <View
+                  style={{
+                    paddingHorizontal: space[16],
+                    paddingVertical: space[4],
+                  }}
+                >
+                  <NextText variant="caption" tone="muted">
+                    {localizedText(
+                      "Type one more character to search messages (one Chinese character is enough)",
+                      "至少输入 2 个字符再搜消息（单个汉字可以）",
+                    )}
+                  </NextText>
+                </View>
+              </If>
+              <If when={searchingMessages() && search.hits().length === 0}>
+                <View
+                  style={{
+                    paddingHorizontal: space[16],
+                    paddingVertical: space[4],
+                  }}
+                >
+                  <NextText variant="caption" tone="muted">
+                    {uiText("searchSearching")}
+                  </NextText>
+                </View>
+              </If>
+              <If when={wantsMessages() && search.phase() === "failed"}>
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    paddingHorizontal: space[16],
+                    paddingVertical: space[4],
+                  }}
+                >
+                  <NextText variant="caption" tone="muted">
+                    {localizedText(
+                      "Message search is unavailable right now",
+                      "消息搜索暂不可用",
+                    )}
+                  </NextText>
                   <View
-                    testID={`next-search-chip-${chip().scope}`}
                     role="button"
-                    accessibilityLabel={chip().label()}
-                    accessibilityState={{ selected: active() }}
-                    onPress={() => narrow(chip().scope)}
-                    hoverStyle={
-                      active()
-                        ? undefined
-                        : { backgroundColor: nextElevation(c()).cardHover }
-                    }
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      paddingVertical: space[2],
-                      paddingHorizontal: space[8],
-                      borderRadius: radius.sm,
-                      ...(active()
-                        ? nextElevation(c()).cardStyle
-                        : nextElevation(c()).cardGhostStyle),
-                      cursor: "pointer",
-                    }}
+                    accessibilityLabel={localizedText(
+                      "Retry message search",
+                      "重试搜索消息",
+                    )}
+                    onPress={() => search.retry()}
+                    style={{ cursor: "pointer" }}
                   >
                     <NextText
                       variant="caption"
-                      tone={active() ? "ink" : "muted"}
+                      tone="blue"
                       weight={weight.medium}
                     >
-                      {chip().label()}
+                      {uiText("retry")}
                     </NextText>
                   </View>
-                );
-              }}
-            </Each>
-          </View>
-
-          {/* Results list */}
-          <NextScroll
-            testID="next-search-palette-results"
-            style={{
-              maxHeight: maxResultsHeight(),
-              flexShrink: 1,
-              minHeight: 0,
-            }}
-            contentStyle={{ paddingVertical: space[8], gap: space[4] }}
-            scrollbar={false}
-            onScroll={(event) => {
-              if (scope() !== "messages") return;
-              const ahead = event.size.height;
-              if (event.offset.y + ahead * 2 >= event.contentSize.height)
-                search.next();
-            }}
-          >
-            <If when={empty()}>
-              <View
-                style={{
-                  alignItems: "center",
-                  gap: space[4],
-                  paddingVertical: space[24],
-                  paddingHorizontal: space[16],
-                }}
-              >
-                <NextText variant="small" tone="muted">
-                  {localizedText(
-                    `Nothing matches “${query()}”`,
-                    `没有找到「${query()}」`,
-                  )}
-                </NextText>
-              </View>
-            </If>
-
-            <Each of={sections()} key={(section) => section.key}>
-              {(section) => (
-                <View style={{ gap: space[2] }}>
-                  <View
-                    style={{
-                      ...row,
-                      justifyContent: "space-between",
-                      paddingTop: space[8],
-                      paddingBottom: space[2],
-                      paddingHorizontal: space[16],
-                    }}
-                  >
-                    <View style={{ ...row, gap: space[4] }}>
-                      <NextText
-                        variant="caption"
-                        tone="faint"
-                        mono
-                        weight={weight.strong}
-                        tracking="caps"
-                        style={{ textTransform: "uppercase" }}
-                      >
-                        {sectionTitle(section().key)}
-                      </NextText>
-                      <If
-                        when={
-                          section().key !== "recent" &&
-                          section().key !== "actions" &&
-                          section().key !== "try" &&
-                          section().items.length > 0
-                        }
-                      >
-                        <NextText variant="caption" tone="faint" mono>
-                          {`${section().count ?? section().items.length}${section().more ? "+" : ""}`}
-                        </NextText>
-                      </If>
-                    </View>
-                    <If
-                      when={
-                        scope() === "all" &&
-                        sectionScope[section().key] &&
-                        ((section().count ?? 0) >
-                          section().items.filter(
-                            (item) => item.kind !== "all-messages",
-                          ).length ||
-                          section().more)
-                      }
-                    >
-                      <View
-                        role="button"
-                        accessibilityLabel={
-                          section().more
-                            ? localizedText(
-                                `All ${sectionTitle(section().key)}`,
-                                `全部${section().key === "artifacts" ? " " : ""}${sectionTitle(section().key)}`,
-                              )
-                            : localizedText(
-                                `All ${section().count} ${sectionTitle(section().key)}`,
-                                `全部 ${section().count} 条${sectionTitle(section().key)}`,
-                              )
-                        }
-                        onPress={() => narrow(sectionScope[section().key]!)}
-                        hoverStyle={{ opacity: opacity.muted }}
-                        style={{ cursor: "pointer" }}
-                      >
-                        <NextText variant="caption" tone="mutedInk">
-                          {section().more
-                            ? localizedText("All ›", "全部 ›")
-                            : localizedText(
-                                `All ${section().count} ›`,
-                                `全部 ${section().count} 条 ›`,
-                              )}
-                        </NextText>
-                      </View>
-                    </If>
-                  </View>
-
-                  <Each of={section().items} key={(item) => item.id}>
-                    {(item) => (
-                      <PaletteRow
-                        item={item()}
-                        query={query()}
-                        selected={selected()?.id === item().id}
-                        onPress={() => choose(item())}
-                        onHover={() => picked.set(item().id)}
-                        attach={(node) => {
-                          if (node) refs.set(item().id, node);
-                          else refs.delete(item().id);
-                        }}
-                      />
-                    )}
-                  </Each>
                 </View>
-              )}
-            </Each>
-
-            <If when={wantsMessages() && search.phase() === "short"}>
-              <View
-                style={{
-                  paddingHorizontal: space[16],
-                  paddingVertical: space[4],
-                }}
-              >
-                <NextText variant="caption" tone="muted">
-                  {localizedText(
-                    "Type one more character to search messages (one Chinese character is enough)",
-                    "至少输入 2 个字符再搜消息（单个汉字可以）",
-                  )}
-                </NextText>
-              </View>
-            </If>
-            <If when={searchingMessages() && search.hits().length === 0}>
-              <View
-                style={{
-                  paddingHorizontal: space[16],
-                  paddingVertical: space[4],
-                }}
-              >
-                <NextText variant="caption" tone="muted">
-                  {uiText("searchSearching")}
-                </NextText>
-              </View>
-            </If>
-            <If when={wantsMessages() && search.phase() === "failed"}>
-              <View
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  paddingHorizontal: space[16],
-                  paddingVertical: space[4],
-                }}
-              >
-                <NextText variant="caption" tone="muted">
-                  {localizedText(
-                    "Message search is unavailable right now",
-                    "消息搜索暂不可用",
-                  )}
-                </NextText>
+              </If>
+              <If when={wantsMessages() && search.phase() === "long"}>
                 <View
-                  role="button"
-                  accessibilityLabel={localizedText(
-                    "Retry message search",
-                    "重试搜索消息",
-                  )}
-                  onPress={() => search.retry()}
-                  style={{ cursor: "pointer" }}
-                >
-                  <NextText
-                    variant="caption"
-                    tone="blue"
-                    weight={weight.medium}
-                  >
-                    {uiText("retry")}
-                  </NextText>
-                </View>
-              </View>
-            </If>
-            <If when={wantsMessages() && search.phase() === "long"}>
-              <View
-                testID="next-search-note-too-long"
-                style={{
-                  paddingHorizontal: space[16],
-                  paddingVertical: space[4],
-                }}
-              >
-                <NextText variant="caption" tone="muted">
-                  {uiText("searchTooLong")}
-                </NextText>
-              </View>
-            </If>
-            <If
-              when={
-                wantsMessages() && query() !== ""
-                  ? search.indexing()
-                  : undefined
-              }
-            >
-              {(progress) => (
-                <View
-                  testID="next-search-note-indexing"
+                  testID="next-search-note-too-long"
                   style={{
-                    ...row,
-                    gap: space[8],
                     paddingHorizontal: space[16],
-                    paddingVertical: space[8],
+                    paddingVertical: space[4],
                   }}
                 >
+                  <NextText variant="caption" tone="muted">
+                    {uiText("searchTooLong")}
+                  </NextText>
+                </View>
+              </If>
+              <If
+                when={
+                  wantsMessages() && query() !== ""
+                    ? search.indexing()
+                    : undefined
+                }
+              >
+                {(progress) => (
                   <View
+                    testID="next-search-note-indexing"
                     style={{
-                      width: space[64],
-                      height: noteMarkHeight,
-                      backgroundColor: c().border,
+                      ...row,
+                      gap: space[8],
+                      paddingHorizontal: space[16],
+                      paddingVertical: space[8],
                     }}
                   >
                     <View
                       style={{
-                        width: `${Math.min(100, (progress().indexed / Math.max(1, progress().total)) * 100)}%`,
-                        height: "100%",
-                        backgroundColor: c().ink,
+                        width: space[64],
+                        height: noteMarkHeight,
+                        backgroundColor: c().border,
                       }}
-                    />
+                    >
+                      <View
+                        style={{
+                          width: `${Math.min(100, (progress().indexed / Math.max(1, progress().total)) * 100)}%`,
+                          height: "100%",
+                          backgroundColor: c().ink,
+                        }}
+                      />
+                    </View>
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      lines={1}
+                      style={{ flex: 1 }}
+                    >
+                      {`${uiText("searchIndexing")} · ${progress().indexed.toLocaleString()} / ${progress().total.toLocaleString()}`}
+                    </NextText>
                   </View>
+                )}
+              </If>
+              <If when={scope() === "messages" && search.stalled()}>
+                <View
+                  testID="next-search-note-stalled"
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    gap: space[8],
+                    paddingHorizontal: space[16],
+                    paddingVertical: space[4],
+                  }}
+                >
                   <NextText
                     variant="caption"
                     tone="muted"
                     lines={1}
                     style={{ flex: 1 }}
                   >
-                    {`${uiText("searchIndexing")} · ${progress().indexed.toLocaleString()} / ${progress().total.toLocaleString()}`}
+                    {uiText("searchUnfinished", { query: query() })}
                   </NextText>
-                </View>
-              )}
-            </If>
-            <If when={scope() === "messages" && search.stalled()}>
-              <View
-                testID="next-search-note-stalled"
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[8],
-                  paddingHorizontal: space[16],
-                  paddingVertical: space[4],
-                }}
-              >
-                <NextText
-                  variant="caption"
-                  tone="muted"
-                  lines={1}
-                  style={{ flex: 1 }}
-                >
-                  {uiText("searchUnfinished", { query: query() })}
-                </NextText>
-                <View
-                  testID="next-search-keep-searching"
-                  role="button"
-                  accessibilityLabel={uiText("keepSearching")}
-                  onPress={() => search.next()}
-                  style={{ cursor: "pointer", flexShrink: 0 }}
-                >
-                  <NextText
-                    variant="caption"
-                    tone="blue"
-                    weight={weight.medium}
+                  <View
+                    testID="next-search-keep-searching"
+                    role="button"
+                    accessibilityLabel={uiText("keepSearching")}
+                    onPress={() => search.next()}
+                    style={{ cursor: "pointer", flexShrink: 0 }}
                   >
-                    {uiText("keepSearching")}
-                  </NextText>
+                    <NextText
+                      variant="caption"
+                      tone="blue"
+                      weight={weight.medium}
+                    >
+                      {uiText("keepSearching")}
+                    </NextText>
+                  </View>
                 </View>
-              </View>
-            </If>
-          </NextScroll>
+              </If>
+            </NextScroll>
+          </NextChromeText>
 
           {/* Footer keyboard hints */}
           <View

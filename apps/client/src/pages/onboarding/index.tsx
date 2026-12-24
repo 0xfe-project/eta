@@ -8,6 +8,7 @@ import { queryErrorText } from "../../api/eta-query";
 import { useSubmit } from "../../api/use-submit";
 import {
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   grow,
@@ -348,55 +349,59 @@ export function Onboard(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <View
-                      style={{
-                        width: space[24],
-                        height: space[24],
-                        flexShrink: 0,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderWidth: 1,
-                        borderColor: c().strong,
-                      }}
-                    >
-                      <Icon name="plugins" size={icon.md} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                      <Label weight={weight.regular}>
-                        {source().name ?? source().id}
-                      </Label>
-                      <Label variant="small" tone="muted">
-                        {[
-                          ...(source().hasApiKey
-                            ? [uiText("sourceApiKey")]
-                            : []),
-                          uiText("sourceModelCount", {
-                            length: source().models.length,
-                          }),
-                        ].join(" · ")}
-                      </Label>
-                    </View>
-                    <View
-                      style={{
-                        ...row,
-                        width: sourceStateWidth,
-                        height: space[20],
-                        gap: space[4],
-                        flexShrink: 0,
-                      }}
-                    >
-                      <StatusDot
-                        color={source().models.length ? c().green : c().warning}
-                      />
-                      <Label variant="small" tone="mutedInk">
-                        {source().models.length
-                          ? uiText("working2")
-                          : uiText("needsAttention")}
-                      </Label>
-                    </View>
-                    <View style={{ marginTop: space[2] }}>
-                      <Icon name="right" size={icon.md} tone="mutedInk" />
-                    </View>
+                    <ChromeText>
+                      <View
+                        style={{
+                          width: space[24],
+                          height: space[24],
+                          flexShrink: 0,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          borderWidth: 1,
+                          borderColor: c().strong,
+                        }}
+                      >
+                        <Icon name="plugins" size={icon.md} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                        <Label weight={weight.regular}>
+                          {source().name ?? source().id}
+                        </Label>
+                        <Label variant="small" tone="muted">
+                          {[
+                            ...(source().hasApiKey
+                              ? [uiText("sourceApiKey")]
+                              : []),
+                            uiText("sourceModelCount", {
+                              length: source().models.length,
+                            }),
+                          ].join(" · ")}
+                        </Label>
+                      </View>
+                      <View
+                        style={{
+                          ...row,
+                          width: sourceStateWidth,
+                          height: space[20],
+                          gap: space[4],
+                          flexShrink: 0,
+                        }}
+                      >
+                        <StatusDot
+                          color={
+                            source().models.length ? c().green : c().warning
+                          }
+                        />
+                        <Label variant="small" tone="mutedInk">
+                          {source().models.length
+                            ? uiText("working2")
+                            : uiText("needsAttention")}
+                        </Label>
+                      </View>
+                      <View style={{ marginTop: space[2] }}>
+                        <Icon name="right" size={icon.md} tone="mutedInk" />
+                      </View>
+                    </ChromeText>
                   </View>
                 )}
               </Each>

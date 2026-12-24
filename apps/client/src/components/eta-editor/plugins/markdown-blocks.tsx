@@ -14,7 +14,7 @@ import {
   ETA_MARKDOWN_EXTENSIONS,
 } from "../../../shared/markdown-blocks";
 import { mixHex } from "../../../shared/palettes";
-import { Icon, Label } from "../../../ui/text";
+import { ChromeText, Icon, Label } from "../../../ui/text";
 import { SkeletonBar } from "../../loading-skeleton";
 import { canHover } from "../../menu";
 import {
@@ -201,13 +201,15 @@ function createLegacySkin(): MarkdownBlocksSkin {
                     cursor: "pointer",
                   }}
                 >
-                  <Label
-                    variant="small"
-                    tone={selected() ? "ink" : "muted"}
-                    weight={selected() ? weight.strong : weight.regular}
-                  >
-                    {panel().label}
-                  </Label>
+                  <ChromeText>
+                    <Label
+                      variant="small"
+                      tone={selected() ? "ink" : "muted"}
+                      weight={selected() ? weight.strong : weight.regular}
+                    >
+                      {panel().label}
+                    </Label>
+                  </ChromeText>
                 </View>
               );
             }}

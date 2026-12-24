@@ -7,6 +7,7 @@ import { View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { paneWidth } from "../app/pane-width";
 import {
+  ChromeText,
   colors,
   focusRing,
   Icon,
@@ -112,52 +113,54 @@ export function NavItem(props: {
         cursor: "pointer",
       }}
     >
-      <Icon
-        name={props.item[2]}
-        size={
-          wide()
-            ? props.compact
-              ? icon.sm
-              : icon.md
-            : phone()
-              ? icon.lg
-              : icon.md
-        }
-        tone={props.selected || wide() ? "ink" : "muted"}
-        testID={wide() ? `sidebar-nav-icon-${props.item[0]}` : undefined}
-      />
-      <Label
-        variant={wide() ? (props.compact ? "small" : "body") : "caption"}
-        tone={wide() || props.selected ? "ink" : "muted"}
-        weight={phone() && props.selected ? weight.strong : weight.regular}
-        lines={1}
-        style={wide() ? { flex: 1, minWidth: 0 } : undefined}
-      >
-        {text(props.item[1])}
-      </Label>
-      <If when={(props.count ?? 0) > 0}>
-        <Label
-          variant={wide() ? "small" : "caption"}
-          tone={wide() ? "ink" : "buttonInk"}
-          lines={1}
-          style={
+      <ChromeText>
+        <Icon
+          name={props.item[2]}
+          size={
             wide()
-              ? { flexShrink: 0 }
-              : {
-                  position: "absolute",
-                  height: badgeHeight,
-                  minWidth: badgeHeight,
-                  paddingHorizontal: space[4],
-                  textAlign: "center",
-                  top: phone() ? 8 : 4,
-                  left: phone() ? "56%" : "62%",
-                  backgroundColor: phone() ? c().blue : c().button,
-                }
+              ? props.compact
+                ? icon.sm
+                : icon.md
+              : phone()
+                ? icon.lg
+                : icon.md
           }
+          tone={props.selected || wide() ? "ink" : "muted"}
+          testID={wide() ? `sidebar-nav-icon-${props.item[0]}` : undefined}
+        />
+        <Label
+          variant={wide() ? (props.compact ? "small" : "body") : "caption"}
+          tone={wide() || props.selected ? "ink" : "muted"}
+          weight={phone() && props.selected ? weight.strong : weight.regular}
+          lines={1}
+          style={wide() ? { flex: 1, minWidth: 0 } : undefined}
         >
-          {(props.count ?? 0) > 99 ? "99+" : props.count}
+          {text(props.item[1])}
         </Label>
-      </If>
+        <If when={(props.count ?? 0) > 0}>
+          <Label
+            variant={wide() ? "small" : "caption"}
+            tone={wide() ? "ink" : "buttonInk"}
+            lines={1}
+            style={
+              wide()
+                ? { flexShrink: 0 }
+                : {
+                    position: "absolute",
+                    height: badgeHeight,
+                    minWidth: badgeHeight,
+                    paddingHorizontal: space[4],
+                    textAlign: "center",
+                    top: phone() ? 8 : 4,
+                    left: phone() ? "56%" : "62%",
+                    backgroundColor: phone() ? c().blue : c().button,
+                  }
+            }
+          >
+            {(props.count ?? 0) > 99 ? "99+" : props.count}
+          </Label>
+        </If>
+      </ChromeText>
     </View>
   );
 }
@@ -229,156 +232,158 @@ export function DesktopSidebar(
     </View>
   );
   return (
-    <View
-      testID="desktop-sidebar"
-      style={{
-        width: props.collapsed ? railWidth() : paneWidth("sidebar"),
-        height: "100%",
-        flexShrink: 0,
-        borderRightWidth: 1,
-        borderColor: c().border,
-        backgroundColor: navigationFill(c().surface),
-      }}
-    >
-      <If when={embedded() && props.collapsed}>
-        <WindowBar embedded rail height={sizes.header} />
-      </If>
+    <ChromeText>
       <View
+        testID="desktop-sidebar"
         style={{
-          height: sizes.header,
-          borderBottomWidth: border.hair,
-          borderColor: c().border,
+          width: props.collapsed ? railWidth() : paneWidth("sidebar"),
+          height: "100%",
           flexShrink: 0,
+          borderRightWidth: 1,
+          borderColor: c().border,
+          backgroundColor: navigationFill(c().surface),
         }}
       >
+        <If when={embedded() && props.collapsed}>
+          <WindowBar embedded rail height={sizes.header} />
+        </If>
+        <View
+          style={{
+            height: sizes.header,
+            borderBottomWidth: border.hair,
+            borderColor: c().border,
+            flexShrink: 0,
+          }}
+        >
+          <If
+            when={embedded() && !props.collapsed}
+            else={
+              <View
+                style={{
+                  ...row,
+                  flex: 1,
+                  justifyContent: "center",
+                  paddingHorizontal: props.collapsed ? space[4] : space[16],
+                }}
+              >
+                <If when={props.collapsed} else={actions()}>
+                  <RailButton
+                    label={text("expandSidebar")}
+                    icon="sidebar"
+                    size={control.md}
+                    iconSize={icon.md}
+                    expanded={false}
+                    attach={attachToggle}
+                    onPress={toggleSidebar}
+                  />
+                </If>
+              </View>
+            }
+          >
+            <WindowBar embedded height={sizes.header - border.hair}>
+              <View style={{ ...row, flex: 1, paddingRight: space[8] }}>
+                {actions()}
+              </View>
+            </WindowBar>
+          </If>
+        </View>
         <If
-          when={embedded() && !props.collapsed}
+          when={props.collapsed}
           else={
-            <View
-              style={{
-                ...row,
-                flex: 1,
-                justifyContent: "center",
-                paddingHorizontal: props.collapsed ? space[4] : space[16],
-              }}
-            >
-              <If when={props.collapsed} else={actions()}>
-                <RailButton
-                  label={text("expandSidebar")}
-                  icon="sidebar"
-                  size={control.md}
-                  iconSize={icon.md}
-                  expanded={false}
-                  attach={attachToggle}
-                  onPress={toggleSidebar}
-                />
-              </If>
-            </View>
+            <CaptainCard
+              selected={props.page === "captain"}
+              onPress={() => props.onNavigate("captain")}
+            />
           }
         >
-          <WindowBar embedded height={sizes.header - border.hair}>
-            <View style={{ ...row, flex: 1, paddingRight: space[8] }}>
-              {actions()}
-            </View>
-          </WindowBar>
-        </If>
-      </View>
-      <If
-        when={props.collapsed}
-        else={
-          <CaptainCard
+          <RailCaptain
             selected={props.page === "captain"}
             onPress={() => props.onNavigate("captain")}
           />
-        }
-      >
-        <RailCaptain
-          selected={props.page === "captain"}
-          onPress={() => props.onNavigate("captain")}
-        />
-      </If>
-      <View
-        web={{ element: "nav" }}
-        style={{
-          flexShrink: 0,
-          ...(props.collapsed
-            ? {
-                alignItems: "center",
-                paddingVertical: space[8],
-                borderBottomWidth: 1,
-                borderColor: c().border,
-              }
-            : {}),
-        }}
-      >
-        <Each of={sections}>
-          {(item) => (
-            <If
-              when={props.collapsed}
-              else={
-                <NavItem
-                  item={item()}
-                  layout="desktop"
-                  flush="bottom"
-                  compact
+        </If>
+        <View
+          web={{ element: "nav" }}
+          style={{
+            flexShrink: 0,
+            ...(props.collapsed
+              ? {
+                  alignItems: "center",
+                  paddingVertical: space[8],
+                  borderBottomWidth: 1,
+                  borderColor: c().border,
+                }
+              : {}),
+          }}
+        >
+          <Each of={sections}>
+            {(item) => (
+              <If
+                when={props.collapsed}
+                else={
+                  <NavItem
+                    item={item()}
+                    layout="desktop"
+                    flush="bottom"
+                    compact
+                    selected={props.page === item()[0]}
+                    count={waiting(item()[0])}
+                    onPress={() => props.onNavigate(item()[0])}
+                  />
+                }
+              >
+                <RailButton
+                  label={text(item()[1])}
+                  icon={item()[2]}
                   selected={props.page === item()[0]}
                   count={waiting(item()[0])}
                   onPress={() => props.onNavigate(item()[0])}
                 />
-              }
-            >
-              <RailButton
-                label={text(item()[1])}
-                icon={item()[2]}
-                selected={props.page === item()[0]}
-                count={waiting(item()[0])}
-                onPress={() => props.onNavigate(item()[0])}
-              />
-            </If>
-          )}
-        </Each>
-      </View>
-      <ChatList
-        layout="desktop"
-        collapsed={props.collapsed}
-        selected={props.selected}
-        onConversation={props.onConversation}
-        onCreate={props.onCreate}
-        onArchived={props.onArchived}
-      />
-      <If
-        when={props.collapsed}
-        else={
-          <NavItem
-            item={["settings", "settings", "settings"]}
-            layout="desktop"
-            flush="top"
-            selected={props.page === "settings"}
-            onPress={() => props.onNavigate("settings")}
-          />
-        }
-      >
-        <View
-          style={{
-            height: footerHeight,
-            justifyContent: "center",
-            alignItems: "center",
-            flexShrink: 0,
-            borderTopWidth: 1,
-            borderColor: c().border,
-          }}
-        >
-          <RailButton
-            label={text("settings")}
-            icon="settings"
-            selected={props.page === "settings"}
-            onPress={() => props.onNavigate("settings")}
-          />
+              </If>
+            )}
+          </Each>
         </View>
-      </If>
-      <If when={!props.collapsed}>
-        <PaneHandle pane="sidebar" />
-      </If>
-    </View>
+        <ChatList
+          layout="desktop"
+          collapsed={props.collapsed}
+          selected={props.selected}
+          onConversation={props.onConversation}
+          onCreate={props.onCreate}
+          onArchived={props.onArchived}
+        />
+        <If
+          when={props.collapsed}
+          else={
+            <NavItem
+              item={["settings", "settings", "settings"]}
+              layout="desktop"
+              flush="top"
+              selected={props.page === "settings"}
+              onPress={() => props.onNavigate("settings")}
+            />
+          }
+        >
+          <View
+            style={{
+              height: footerHeight,
+              justifyContent: "center",
+              alignItems: "center",
+              flexShrink: 0,
+              borderTopWidth: 1,
+              borderColor: c().border,
+            }}
+          >
+            <RailButton
+              label={text("settings")}
+              icon="settings"
+              selected={props.page === "settings"}
+              onPress={() => props.onNavigate("settings")}
+            />
+          </View>
+        </If>
+        <If when={!props.collapsed}>
+          <PaneHandle pane="sidebar" />
+        </If>
+      </View>
+    </ChromeText>
   );
 }

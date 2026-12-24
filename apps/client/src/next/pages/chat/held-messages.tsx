@@ -25,7 +25,13 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextScroll, NextStatusBanner, NextText } from "../../ui";
+import {
+  KubaiIcon,
+  NextChromeText,
+  NextScroll,
+  NextStatusBanner,
+  NextText,
+} from "../../ui";
 
 const MAX_NAMES = 3;
 const expandedListMaxHeight = 280;
@@ -264,13 +270,15 @@ function HeldMessageCard(props: {
         focusVisibleStyle={focusRing(c())}
         style={chrome().style}
       >
-        <NextText
-          variant="caption"
-          tone={chrome().textTone}
-          weight={chrome().textWeight}
-        >
-          {label}
-        </NextText>
+        <NextChromeText>
+          <NextText
+            variant="caption"
+            tone={chrome().textTone}
+            weight={chrome().textWeight}
+          >
+            {label}
+          </NextText>
+        </NextChromeText>
       </View>
     );
   };
@@ -372,13 +380,15 @@ function OutboxDeliveryCard(props: {
         focusVisibleStyle={focusRing(c())}
         style={chrome().style}
       >
-        <NextText
-          variant="caption"
-          tone={chrome().textTone}
-          weight={chrome().textWeight}
-        >
-          {label}
-        </NextText>
+        <NextChromeText>
+          <NextText
+            variant="caption"
+            tone={chrome().textTone}
+            weight={chrome().textWeight}
+          >
+            {label}
+          </NextText>
+        </NextChromeText>
       </View>
     );
   };
@@ -538,26 +548,28 @@ function CollapseToggle(props: {
       focusVisibleStyle={focusRing(c(), "inset")}
       style={chrome().style}
     >
-      <NextText
-        variant="caption"
-        tone="mutedInk"
-        weight={weight.medium}
-        lines={1}
-        style={{ flex: 1 }}
-      >
-        {label()}
-      </NextText>
-      <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-        <NextText variant="caption" tone="muted" weight={weight.medium}>
-          {action()}
+      <NextChromeText>
+        <NextText
+          variant="caption"
+          tone="mutedInk"
+          weight={weight.medium}
+          lines={1}
+          style={{ flex: 1 }}
+        >
+          {label()}
         </NextText>
-        <KubaiIcon
-          name="down"
-          sm
-          tone="muted"
-          rotateDeg={props.collapsed ? 0 : 180}
-        />
-      </View>
+        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+          <NextText variant="caption" tone="muted" weight={weight.medium}>
+            {action()}
+          </NextText>
+          <KubaiIcon
+            name="down"
+            sm
+            tone="muted"
+            rotateDeg={props.collapsed ? 0 : 180}
+          />
+        </View>
+      </NextChromeText>
     </View>
   );
 }

@@ -25,7 +25,12 @@ import {
   widgetThemeColors,
 } from "../../../shared/widget/widget-core";
 import { widgetDocument } from "../../../shared/widget/widget-document";
-import { KubaiIcon, NextCardSkeleton, NextText } from "../../ui";
+import {
+  KubaiIcon,
+  NextCardSkeleton,
+  NextChromeText,
+  NextText,
+} from "../../ui";
 
 /**
  * Sandboxed HTML/SVG interactive widget card rendered inline inside `NextMessageStream`
@@ -214,10 +219,12 @@ export function NextWidgetCard(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon name="refresh" sm tone="blue" />
-            <NextText variant="caption" tone="ink" weight={weight.medium}>
-              {uiText("retry")}
-            </NextText>
+            <NextChromeText>
+              <KubaiIcon name="refresh" sm tone="blue" />
+              <NextText variant="caption" tone="ink" weight={weight.medium}>
+                {uiText("retry")}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </If>

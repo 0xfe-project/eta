@@ -8,7 +8,7 @@ import { colors, focusRing, row } from "../components/theme";
 import { border, icon, opacity, space } from "../components/tokens";
 import { fromHeldKey } from "../shared/key-repeat";
 import { switchTransition } from "../shared/motion";
-import { Icon } from "./text";
+import { ChromeText, Icon } from "./text";
 
 const trackWidth = { compact: 28, regular: 36 } as const;
 
@@ -81,7 +81,7 @@ export function CheckControl(props: {
         </If>
       }
     >
-      {props.children}
+      <ChromeText>{props.children}</ChromeText>
     </BaseCheckbox>
   );
 }

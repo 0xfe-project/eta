@@ -49,7 +49,7 @@ import {
   row,
 } from "../../../shared/theme";
 import { border, control, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, NextScroll, NextText } from "../../ui";
+import { KubaiIcon, NextChromeText, NextScroll, NextText } from "../../ui";
 import { PushStack } from "../../ui/push-stack";
 import { AgentsSection } from "./crud-agents";
 import { ChannelsSection } from "./crud-channels";
@@ -390,10 +390,12 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
                 cursor: "pointer",
               }}
             >
-              <KubaiIcon name="back" sm />
-              <NextText variant="small" weight={weight.medium}>
-                {text("settings")}
-              </NextText>
+              <NextChromeText>
+                <KubaiIcon name="back" sm />
+                <NextText variant="small" weight={weight.medium}>
+                  {text("settings")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </If>

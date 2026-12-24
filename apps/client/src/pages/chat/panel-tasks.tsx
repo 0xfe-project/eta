@@ -4,6 +4,7 @@ import { signal, View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
+  ChromeText,
   colors,
   Icon,
   Label,
@@ -148,34 +149,36 @@ export function ContextTasks(props: {
               cursor: "pointer",
             }}
           >
-            <TaskGlyph status={entry().task.status} size={icon.sm} />
-            <Label variant="caption" tone="muted">
-              {`#${entry().task.number}`}
-            </Label>
-            <Label variant="small" lines={1} style={{ flex: 1 }}>
-              {entry().task.title}
-            </Label>
-            <If
-              when={entry().parent}
-              else={
-                <>
-                  <TaskStatus task={entry().task} />
-                  <Icon name="right" size={icon.sm} tone="muted" />
-                </>
-              }
-            >
+            <ChromeText>
+              <TaskGlyph status={entry().task.status} size={icon.sm} />
+              <Label variant="caption" tone="muted">
+                {`#${entry().task.number}`}
+              </Label>
+              <Label variant="small" lines={1} style={{ flex: 1 }}>
+                {entry().task.title}
+              </Label>
               <If
-                when={!entry().open && needingYou(entry().task, host.tasks())}
+                when={entry().parent}
+                else={
+                  <>
+                    <TaskStatus task={entry().task} />
+                    <Icon name="right" size={icon.sm} tone="muted" />
+                  </>
+                }
               >
-                <StatusDot color={c().warning} />
+                <If
+                  when={!entry().open && needingYou(entry().task, host.tasks())}
+                >
+                  <StatusDot color={c().warning} />
+                </If>
+                <SubtaskProgress task={entry().task} />
+                <SubtaskToggle
+                  task={entry().task}
+                  open={entry().open}
+                  onToggle={() => setParentOpen(entry().task.id, !entry().open)}
+                />
               </If>
-              <SubtaskProgress task={entry().task} />
-              <SubtaskToggle
-                task={entry().task}
-                open={entry().open}
-                onToggle={() => setParentOpen(entry().task.id, !entry().open)}
-              />
-            </If>
+            </ChromeText>
           </View>
         )}
       </Each>
@@ -372,15 +375,17 @@ export function TasksTab(props: {
                   cursor: "pointer",
                 }}
               >
-                <Icon
-                  name={expanded() ? "down" : "right"}
-                  size={icon.sm}
-                  tone="muted"
-                />
-                <TaskGlyph status={group()[0]} size={icon.sm} />
-                <Label variant="small">
-                  {uiText(group()[1], { count: items().length })}
-                </Label>
+                <ChromeText>
+                  <Icon
+                    name={expanded() ? "down" : "right"}
+                    size={icon.sm}
+                    tone="muted"
+                  />
+                  <TaskGlyph status={group()[0]} size={icon.sm} />
+                  <Label variant="small">
+                    {uiText(group()[1], { count: items().length })}
+                  </Label>
+                </ChromeText>
               </View>
               <If when={expanded()}>
                 <Each of={items()} key={(task) => task.id}>
@@ -506,25 +511,27 @@ function SubtaskRow(props: {
         cursor: "pointer",
       }}
     >
-      <TaskGlyph status={props.task.status} size={icon.sm} />
-      <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
-        {`#${props.task.number}`}
-      </Label>
-      <Label variant="small" lines={1} style={{ flex: 1 }}>
-        {props.task.title}
-      </Label>
-      <If when={props.toggle} else={<TaskStatus task={props.task} />}>
-        {(toggle) => (
-          <>
-            <SubtaskProgress task={props.task} />
-            <SubtaskToggle
-              task={props.task}
-              open={toggle().open}
-              onToggle={toggle().onToggle}
-            />
-          </>
-        )}
-      </If>
+      <ChromeText>
+        <TaskGlyph status={props.task.status} size={icon.sm} />
+        <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
+          {`#${props.task.number}`}
+        </Label>
+        <Label variant="small" lines={1} style={{ flex: 1 }}>
+          {props.task.title}
+        </Label>
+        <If when={props.toggle} else={<TaskStatus task={props.task} />}>
+          {(toggle) => (
+            <>
+              <SubtaskProgress task={props.task} />
+              <SubtaskToggle
+                task={props.task}
+                open={toggle().open}
+                onToggle={toggle().onToggle}
+              />
+            </>
+          )}
+        </If>
+      </ChromeText>
     </View>
   );
 }
@@ -580,131 +587,133 @@ function TaskRow(props: {
         cursor: "pointer",
       }}
     >
-      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-        <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-          <TaskGlyph
-            status={task().status}
-            size={icon.sm}
-            testID={`panel-task-glyph-${task().number}`}
-          />
-          <Label variant="small" lines={1} style={{ flex: 1, minWidth: 0 }}>
-            {task().title}
-          </Label>
-        </View>
-        <View
-          style={{
-            ...row,
-            minWidth: 0,
-            paddingLeft: icon.sm + space[8],
-          }}
-        >
-          <If when={props.timeFirst}>
-            <Label variant="caption" lines={1} style={{ flexShrink: 0 }}>
-              {changed()}
-            </Label>
-            <Label
-              variant="caption"
-              tone="muted"
-              style={{ flexShrink: 0, marginHorizontal: space[4] }}
-            >
-              ·
-            </Label>
-          </If>
-          <Label
-            variant="caption"
-            tone="muted"
-            lines={1}
-            style={{ flexShrink: 1, minWidth: 0 }}
-          >
-            {meta()}
-          </Label>
-          <If when={waiting()}>
-            <Label
-              variant="caption"
-              tone="muted"
-              style={{ flexShrink: 0, marginHorizontal: space[4] }}
-            >
-              ·
-            </Label>
-            <Label variant="caption" tone="warning" style={{ flexShrink: 0 }}>
-              {uiText("subtasksNeedYou", { count: waiting() })}
-            </Label>
-          </If>
-          <If when={usageShown() && cardUsage(task())}>
-            <Label
-              variant="caption"
-              tone="muted"
-              style={{ flexShrink: 0, marginHorizontal: space[4] }}
-            >
-              ·
-            </Label>
-            <UsageLine
-              task={task()}
-              variant="caption"
-              model={layout() === "desktop"}
-              tone="mutedInk"
-              style={{ flexShrink: 1 }}
+      <ChromeText>
+        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+            <TaskGlyph
+              status={task().status}
+              size={icon.sm}
+              testID={`panel-task-glyph-${task().number}`}
             />
-          </If>
-        </View>
-      </View>
-      <If when={!task().subtasks?.total}>
-        <PanelRate task={task()} />
-      </If>
-      <If when={task().subtasks?.total}>
-        <SubtaskProgress task={task()} width={dotSize} />
-      </If>
-      <If when={props.toggle}>
-        {(toggle) => (
-          <SubtaskToggle
-            task={task()}
-            open={toggle().open}
-            onToggle={toggle().onToggle}
-          />
-        )}
-      </If>
-      <If when={!task().subtasks?.total}>
-        <If when={waitingFor()}>
-          {(wait) => (
-            <View
-              style={{
-                ...row,
-                gap: space[4],
-                flexShrink: 1,
-                maxWidth: waitingWidth,
-              }}
-            >
-              <Icon name="lock" size={icon.sm} tone="muted" />
-              <Label variant="small" tone="muted" lines={1}>
-                {wait().title}
-              </Label>
-            </View>
-          )}
-        </If>
-        <If when={task().status === "in_progress"}>
-          <View style={{ ...row, gap: space[4] }}>
-            <StatusDot color={c().blue} />
-            <Label variant="small" tone="blue">
-              {uiText("minutesShort", { count: minutes() })}
+            <Label variant="small" lines={1} style={{ flex: 1, minWidth: 0 }}>
+              {task().title}
             </Label>
           </View>
+          <View
+            style={{
+              ...row,
+              minWidth: 0,
+              paddingLeft: icon.sm + space[8],
+            }}
+          >
+            <If when={props.timeFirst}>
+              <Label variant="caption" lines={1} style={{ flexShrink: 0 }}>
+                {changed()}
+              </Label>
+              <Label
+                variant="caption"
+                tone="muted"
+                style={{ flexShrink: 0, marginHorizontal: space[4] }}
+              >
+                ·
+              </Label>
+            </If>
+            <Label
+              variant="caption"
+              tone="muted"
+              lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            >
+              {meta()}
+            </Label>
+            <If when={waiting()}>
+              <Label
+                variant="caption"
+                tone="muted"
+                style={{ flexShrink: 0, marginHorizontal: space[4] }}
+              >
+                ·
+              </Label>
+              <Label variant="caption" tone="warning" style={{ flexShrink: 0 }}>
+                {uiText("subtasksNeedYou", { count: waiting() })}
+              </Label>
+            </If>
+            <If when={usageShown() && cardUsage(task())}>
+              <Label
+                variant="caption"
+                tone="muted"
+                style={{ flexShrink: 0, marginHorizontal: space[4] }}
+              >
+                ·
+              </Label>
+              <UsageLine
+                task={task()}
+                variant="caption"
+                model={layout() === "desktop"}
+                tone="mutedInk"
+                style={{ flexShrink: 1 }}
+              />
+            </If>
+          </View>
+        </View>
+        <If when={!task().subtasks?.total}>
+          <PanelRate task={task()} />
         </If>
-        <If
-          when={
-            task().status === "in_review" ||
-            task().status === "blocked" ||
-            task().status === "done" ||
-            task().status === "cancelled"
-          }
-        >
-          <TaskStatus task={task()} />
+        <If when={task().subtasks?.total}>
+          <SubtaskProgress task={task()} width={dotSize} />
         </If>
-        <If when={task().status === "todo" && !waitingFor()}>
-          <Label variant="small" tone="muted">
-            {statusName(task().status)}
-          </Label>
+        <If when={props.toggle}>
+          {(toggle) => (
+            <SubtaskToggle
+              task={task()}
+              open={toggle().open}
+              onToggle={toggle().onToggle}
+            />
+          )}
         </If>
-      </If>
+        <If when={!task().subtasks?.total}>
+          <If when={waitingFor()}>
+            {(wait) => (
+              <View
+                style={{
+                  ...row,
+                  gap: space[4],
+                  flexShrink: 1,
+                  maxWidth: waitingWidth,
+                }}
+              >
+                <Icon name="lock" size={icon.sm} tone="muted" />
+                <Label variant="small" tone="muted" lines={1}>
+                  {wait().title}
+                </Label>
+              </View>
+            )}
+          </If>
+          <If when={task().status === "in_progress"}>
+            <View style={{ ...row, gap: space[4] }}>
+              <StatusDot color={c().blue} />
+              <Label variant="small" tone="blue">
+                {uiText("minutesShort", { count: minutes() })}
+              </Label>
+            </View>
+          </If>
+          <If
+            when={
+              task().status === "in_review" ||
+              task().status === "blocked" ||
+              task().status === "done" ||
+              task().status === "cancelled"
+            }
+          >
+            <TaskStatus task={task()} />
+          </If>
+          <If when={task().status === "todo" && !waitingFor()}>
+            <Label variant="small" tone="muted">
+              {statusName(task().status)}
+            </Label>
+          </If>
+        </If>
+      </ChromeText>
     </View>
   );
 }

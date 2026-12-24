@@ -1,7 +1,14 @@
 import type { NearbyHost } from "../../services/nearby-hosts";
 import { signal, View } from "nsh";
 import { normalizeHostOrigin } from "../../app/saved-hosts";
-import { colors, focusRing, Icon, Label, row } from "../../components";
+import {
+  ChromeText,
+  colors,
+  focusRing,
+  Icon,
+  Label,
+  row,
+} from "../../components";
 import { canHover } from "../../components/menu";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
@@ -119,25 +126,27 @@ export function NearbyHostsList(props: {
                     cursor: props.busy ? "default" : "pointer",
                   }}
                 >
-                  <View
-                    style={{
-                      width: props.phone ? control.md : space[24],
-                      height: props.phone ? control.md : space[24],
-                      flexShrink: 0,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Icon name="link" size={icon.md} tone="muted" />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                    <Label weight={weight.regular} lines={1}>
-                      {host().name}
-                    </Label>
-                    <Label variant="small" tone="muted" lines={1}>
-                      {host().origin}
-                    </Label>
-                  </View>
+                  <ChromeText>
+                    <View
+                      style={{
+                        width: props.phone ? control.md : space[24],
+                        height: props.phone ? control.md : space[24],
+                        flexShrink: 0,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Icon name="link" size={icon.md} tone="muted" />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                      <Label weight={weight.regular} lines={1}>
+                        {host().name}
+                      </Label>
+                      <Label variant="small" tone="muted" lines={1}>
+                        {host().origin}
+                      </Label>
+                    </View>
+                  </ChromeText>
                 </View>
               )}
             </Each>

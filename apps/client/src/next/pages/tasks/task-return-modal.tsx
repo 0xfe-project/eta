@@ -24,7 +24,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { Modal, NextStatusBanner, NextText } from "../../ui";
+import { Modal, NextChromeText, NextStatusBanner, NextText } from "../../ui";
 
 const returnModalWidth = 480;
 const returnInputHeight = 112;
@@ -125,9 +125,11 @@ function ReturnModalBody(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="small" tone="ink" weight={weight.medium}>
-                {uiText("cancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="ink" weight={weight.medium}>
+                  {uiText("cancel")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID={props.submitTestID ?? "next-task-return-submit"}
@@ -150,9 +152,15 @@ function ReturnModalBody(props: {
                 cursor: canSubmit() ? "pointer" : "default",
               }}
             >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("sendBack")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText("sendBack")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </View>

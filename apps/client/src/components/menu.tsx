@@ -23,6 +23,7 @@ import {
 } from "../shared/covered-layer";
 import { isActivation } from "../shared/key-repeat";
 import { canHover, touchScreen } from "../shared/pointer";
+import { TextSelectable } from "../shared/text-selectable";
 import { Compact } from "./density";
 import { EmptyState } from "./empty-state";
 import { createMenuRows } from "./menu-rows";
@@ -455,7 +456,9 @@ export function MenuRow(props: {
         focusVisibleStyle={focusRing(c(), "inset")}
         style={{ cursor: "pointer", ...props.style }}
       >
-        {props.children}
+        <TextSelectable.Provider value={false}>
+          {props.children}
+        </TextSelectable.Provider>
       </MenuParts.Item>
     );
   };
@@ -472,7 +475,9 @@ export function MenuRow(props: {
         indicatorStyle={{ width: 0 }}
         onSelect={props.onSelect}
       >
-        {props.children}
+        <TextSelectable.Provider value={false}>
+          {props.children}
+        </TextSelectable.Provider>
       </MenuItem>
     </If>
   );

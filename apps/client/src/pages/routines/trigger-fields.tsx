@@ -9,6 +9,7 @@ import { safeArea, View } from "nsh";
 import { Select } from "nsh/base";
 import {
   Button,
+  ChromeText,
   colors,
   Field,
   focusRing,
@@ -147,14 +148,16 @@ export function PhoneSelect(props: {
             }}
             onSelect={option().onSelect}
           >
-            <Label style={{ flex: 1 }}>{option().label}</Label>
-            <View
-              style={{ width: space[16], height: space[16], flexShrink: 0 }}
-            >
-              <If when={option().checked}>
-                <Icon name="check" size={icon.md} />
-              </If>
-            </View>
+            <ChromeText>
+              <Label style={{ flex: 1 }}>{option().label}</Label>
+              <View
+                style={{ width: space[16], height: space[16], flexShrink: 0 }}
+              >
+                <If when={option().checked}>
+                  <Icon name="check" size={icon.md} />
+                </If>
+              </View>
+            </ChromeText>
           </MenuRow>
         )}
       </Each>
@@ -262,16 +265,18 @@ export function EditorSelect(props: {
               }}
               onSelect={option().onSelect}
             >
-              <Label variant="small" lines={1} style={{ flex: 1 }}>
-                {option().label}
-              </Label>
-              <View
-                style={{ width: space[12], height: space[12], flexShrink: 0 }}
-              >
-                <If when={option().checked}>
-                  <Icon name="check" size={icon.sm} />
-                </If>
-              </View>
+              <ChromeText>
+                <Label variant="small" lines={1} style={{ flex: 1 }}>
+                  {option().label}
+                </Label>
+                <View
+                  style={{ width: space[12], height: space[12], flexShrink: 0 }}
+                >
+                  <If when={option().checked}>
+                    <Icon name="check" size={icon.sm} />
+                  </If>
+                </View>
+              </ChromeText>
             </MenuRow>
           )}
         </Each>
@@ -1383,29 +1388,31 @@ export function TriggerSection(props: {
                                               : c().canvas,
                                           }}
                                         >
-                                          <View
-                                            style={{
-                                              width: space[12],
-                                              height: space[12],
-                                              flexShrink: 0,
-                                            }}
-                                          >
-                                            <If when={selected()}>
-                                              <Icon
-                                                name="check"
-                                                size={icon.sm}
-                                              />
-                                            </If>
-                                          </View>
-                                          <Label variant="small">
-                                            {opt().label}
-                                          </Label>
-                                          <View
-                                            style={{
-                                              width: space[12],
-                                              flexShrink: 0,
-                                            }}
-                                          />
+                                          <ChromeText>
+                                            <View
+                                              style={{
+                                                width: space[12],
+                                                height: space[12],
+                                                flexShrink: 0,
+                                              }}
+                                            >
+                                              <If when={selected()}>
+                                                <Icon
+                                                  name="check"
+                                                  size={icon.sm}
+                                                />
+                                              </If>
+                                            </View>
+                                            <Label variant="small">
+                                              {opt().label}
+                                            </Label>
+                                            <View
+                                              style={{
+                                                width: space[12],
+                                                flexShrink: 0,
+                                              }}
+                                            />
+                                          </ChromeText>
                                         </View>
                                       );
                                     }}

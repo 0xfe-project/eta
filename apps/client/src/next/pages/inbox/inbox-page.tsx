@@ -39,6 +39,7 @@ import {
 import {
   CaptainBloomAvatar,
   KubaiIcon,
+  NextChromeText,
   NextDetailSkeleton,
   NextEmptyState,
   NextListSkeleton,
@@ -125,134 +126,136 @@ function InboxListRow(props: {
           cursor: "pointer",
         }}
       >
-        {/* Line 1: 16px avatar + 6px semantic kind dot + bold title + tabular relativeTime */}
-        <View style={{ ...row, gap: space[4], minWidth: 0 }}>
-          <If
-            when={
-              props.item.variant !== "proposal" &&
-              props.item.variant !== "routine_draft"
-                ? props.item.agentId
-                : null
-            }
-            else={
-              <If
-                when={
-                  props.item.variant === "routine" ||
-                  props.item.variant === "routine_draft"
-                }
-                else={<CaptainBloomAvatar size={avatar.sm} />}
-              >
-                <KubaiIcon
-                  name={
+        <NextChromeText>
+          {/* Line 1: 16px avatar + 6px semantic kind dot + bold title + tabular relativeTime */}
+          <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+            <If
+              when={
+                props.item.variant !== "proposal" &&
+                props.item.variant !== "routine_draft"
+                  ? props.item.agentId
+                  : null
+              }
+              else={
+                <If
+                  when={
+                    props.item.variant === "routine" ||
                     props.item.variant === "routine_draft"
-                      ? "workflow"
-                      : "routines"
                   }
-                  sm
-                />
-              </If>
-            }
-          >
-            {(aid) => (
-              <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
-            )}
-          </If>
-
-          <View
-            style={{
-              width: kindDotSize,
-              height: kindDotSize,
-              borderRadius: radius.sm,
-              backgroundColor: kind().dotColor,
-              flexShrink: 0,
-            }}
-          />
-
-          <NextText
-            variant="small"
-            weight={weight.strong}
-            lines={1}
-            style={{ flex: 1, minWidth: 0 }}
-          >
-            {inboxItemTitle(props.item)}
-          </NextText>
-
-          <View
-            style={{
-              flexShrink: 0,
-              paddingLeft: space[4],
-              opacity: hovered() ? 0 : 1,
-            }}
-          >
-            <NextText variant="caption" tone="faint" mono tabular>
-              {relativeTime(props.item.timestamp)}
-            </NextText>
-          </View>
-        </View>
-
-        {/* Line 2: provenance subtitle + compact deliverable PR chip */}
-        <View
-          style={{
-            ...row,
-            justifyContent: "space-between",
-            gap: space[8],
-            paddingLeft: space[20],
-            minWidth: 0,
-          }}
-        >
-          <NextText
-            variant="caption"
-            tone="muted"
-            lines={1}
-            style={{ flex: 1, minWidth: 0 }}
-          >
-            {props.subtitle}
-          </NextText>
-
-          <If when={prBadge()}>
-            {(pr) => {
-              const glyph = () => checkGlyph(pr().checks);
-              return (
-                <View
-                  testID={`next-inbox-row-pr-${pr().number}`}
-                  style={{
-                    ...row,
-                    gap: space[2],
-                    paddingVertical: space[1],
-                    paddingHorizontal: space[4],
-                    borderRadius: radius.sm,
-                    backgroundColor: props.active
-                      ? nextElevation(c()).recessed
-                      : c().selected,
-                    flexShrink: 0,
-                  }}
+                  else={<CaptainBloomAvatar size={avatar.sm} />}
                 >
-                  <NextText
-                    variant="caption"
-                    tone="mutedInk"
-                    weight={weight.medium}
-                    mono
-                    tabular
-                  >
-                    {`#${pr().number}`}
-                  </NextText>
-                  <If when={glyph()}>
-                    {(g) => (
-                      <NextText
-                        variant="caption"
-                        tone={g().tone}
-                        weight={weight.bold}
-                        mono
-                      >
-                        {g().sym}
-                      </NextText>
-                    )}
-                  </If>
-                </View>
-              );
+                  <KubaiIcon
+                    name={
+                      props.item.variant === "routine_draft"
+                        ? "workflow"
+                        : "routines"
+                    }
+                    sm
+                  />
+                </If>
+              }
+            >
+              {(aid) => (
+                <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
+              )}
+            </If>
+
+            <View
+              style={{
+                width: kindDotSize,
+                height: kindDotSize,
+                borderRadius: radius.sm,
+                backgroundColor: kind().dotColor,
+                flexShrink: 0,
+              }}
+            />
+
+            <NextText
+              variant="small"
+              weight={weight.strong}
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {inboxItemTitle(props.item)}
+            </NextText>
+
+            <View
+              style={{
+                flexShrink: 0,
+                paddingLeft: space[4],
+                opacity: hovered() ? 0 : 1,
+              }}
+            >
+              <NextText variant="caption" tone="faint" mono tabular>
+                {relativeTime(props.item.timestamp)}
+              </NextText>
+            </View>
+          </View>
+
+          {/* Line 2: provenance subtitle + compact deliverable PR chip */}
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              gap: space[8],
+              paddingLeft: space[20],
+              minWidth: 0,
             }}
-          </If>
-        </View>
+          >
+            <NextText
+              variant="caption"
+              tone="muted"
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {props.subtitle}
+            </NextText>
+
+            <If when={prBadge()}>
+              {(pr) => {
+                const glyph = () => checkGlyph(pr().checks);
+                return (
+                  <View
+                    testID={`next-inbox-row-pr-${pr().number}`}
+                    style={{
+                      ...row,
+                      gap: space[2],
+                      paddingVertical: space[1],
+                      paddingHorizontal: space[4],
+                      borderRadius: radius.sm,
+                      backgroundColor: props.active
+                        ? nextElevation(c()).recessed
+                        : c().selected,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="mutedInk"
+                      weight={weight.medium}
+                      mono
+                      tabular
+                    >
+                      {`#${pr().number}`}
+                    </NextText>
+                    <If when={glyph()}>
+                      {(g) => (
+                        <NextText
+                          variant="caption"
+                          tone={g().tone}
+                          weight={weight.bold}
+                          mono
+                        >
+                          {g().sym}
+                        </NextText>
+                      )}
+                    </If>
+                  </View>
+                );
+              }}
+            </If>
+          </View>
+        </NextChromeText>
       </View>
 
       {/* Sibling 24x24px quick-open trigger (never nested inside role="option") */}
@@ -674,10 +677,12 @@ export function NextInboxPage(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon name="back" sm />
-            <NextText variant="small" weight={weight.medium}>
-              {text("pending")}
-            </NextText>
+            <NextChromeText>
+              <KubaiIcon name="back" sm />
+              <NextText variant="small" weight={weight.medium}>
+                {text("pending")}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </If>

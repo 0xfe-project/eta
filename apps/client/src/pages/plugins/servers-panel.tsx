@@ -10,6 +10,7 @@ import { pluginsApi } from "../../api/domains/plugins";
 import { createSubmitLock, useSubmit } from "../../api/use-submit";
 import {
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   Label,
@@ -333,13 +334,15 @@ function TextLink(props: {
       onPress={props.onPress}
       style={{ alignSelf: "flex-end", cursor: "pointer" }}
     >
-      <Label
-        variant="small"
-        tone="mutedInk"
-        style={{ textDecorationLine: "underline" }}
-      >
-        {props.label}
-      </Label>
+      <ChromeText>
+        <Label
+          variant="small"
+          tone="mutedInk"
+          style={{ textDecorationLine: "underline" }}
+        >
+          {props.label}
+        </Label>
+      </ChromeText>
     </View>
   );
 }

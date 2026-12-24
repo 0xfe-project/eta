@@ -10,6 +10,7 @@ import {
   ActionItem,
   ActionMenu,
   Button,
+  ChromeText,
   colors,
   dialogWidth,
   Field,
@@ -280,14 +281,16 @@ function PlanGraph(props: {
                 cursor: "pointer",
               }}
             >
-              <Icon
-                name="plus"
-                size={isTablet(props.variant) ? icon.sm : icon.sm}
-                tone="mutedInk"
-              />
-              <Label variant="caption" tone="mutedInk">
-                {uiText("addAStepAtTheEnd")}
-              </Label>
+              <ChromeText>
+                <Icon
+                  name="plus"
+                  size={isTablet(props.variant) ? icon.sm : icon.sm}
+                  tone="mutedInk"
+                />
+                <Label variant="caption" tone="mutedInk">
+                  {uiText("addAStepAtTheEnd")}
+                </Label>
+              </ChromeText>
             </View>
           )}
         </If>
@@ -392,81 +395,83 @@ function PlanCard(props: {
         ? "blue"
         : "muted";
   return (
-    <View
-      role="button"
-      accessibilityLabel={props.task.title}
-      ref={(view) => props.drag.register(props.task.id, view)}
-      onPress={props.onOpen}
-      hoverStyle={{ backgroundColor: c().selected }}
-      style={{
-        position: "absolute",
-        left: props.left,
-        top: props.top,
-        width: size().cardWidth,
-        height: size().cardHeight,
-        paddingVertical: isTablet(props.variant) ? space[8] : space[8],
-        paddingHorizontal: size().padding,
-        gap: isTablet(props.variant) ? space[2] : space[4],
-        borderWidth: props.critical ? size().criticalBorder : 1,
-        borderColor: props.critical ? c().ink : c().strong,
-        backgroundColor: c().canvas,
-        opacity: props.drag.active() === props.task.id ? opacity.muted : 1,
-        cursor: "pointer",
-      }}
-    >
-      <View style={{ ...row, gap: space[4] }}>
-        <TaskGlyph
-          status={props.task.status}
-          size={isTablet(props.variant) ? icon.sm : icon.sm}
-        />
-        <Label
-          variant={size().titleVariant}
-          weight={
-            size().titleVariant === "caption" ? weight.strong : weight.regular
-          }
-          lines={isTablet(props.variant) ? 2 : 1}
-          style={{ flex: 1, minWidth: 0 }}
-        >
-          {props.task.title}
-        </Label>
-      </View>
-      <View style={{ ...row, gap: space[4], paddingLeft: size().indent }}>
-        <Label variant="caption" tone="muted">
-          {`#${props.task.number} ·`}
-        </Label>
-        <If when={isWaiting(props.task)}>
-          <Icon name="lock" size={icon.sm} tone="muted" />
+    <ChromeText>
+      <View
+        role="button"
+        accessibilityLabel={props.task.title}
+        ref={(view) => props.drag.register(props.task.id, view)}
+        onPress={props.onOpen}
+        hoverStyle={{ backgroundColor: c().selected }}
+        style={{
+          position: "absolute",
+          left: props.left,
+          top: props.top,
+          width: size().cardWidth,
+          height: size().cardHeight,
+          paddingVertical: isTablet(props.variant) ? space[8] : space[8],
+          paddingHorizontal: size().padding,
+          gap: isTablet(props.variant) ? space[2] : space[4],
+          borderWidth: props.critical ? size().criticalBorder : 1,
+          borderColor: props.critical ? c().ink : c().strong,
+          backgroundColor: c().canvas,
+          opacity: props.drag.active() === props.task.id ? opacity.muted : 1,
+          cursor: "pointer",
+        }}
+      >
+        <View style={{ ...row, gap: space[4] }}>
+          <TaskGlyph
+            status={props.task.status}
+            size={isTablet(props.variant) ? icon.sm : icon.sm}
+          />
+          <Label
+            variant={size().titleVariant}
+            weight={
+              size().titleVariant === "caption" ? weight.strong : weight.regular
+            }
+            lines={isTablet(props.variant) ? 2 : 1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {props.task.title}
+          </Label>
+        </View>
+        <View style={{ ...row, gap: space[4], paddingLeft: size().indent }}>
+          <Label variant="caption" tone="muted">
+            {`#${props.task.number} ·`}
+          </Label>
+          <If when={isWaiting(props.task)}>
+            <Icon name="lock" size={icon.sm} tone="muted" />
+          </If>
+          <Label
+            variant="caption"
+            tone={tone()}
+            lines={isTablet(props.variant) ? 2 : 1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {hint()}
+          </Label>
+        </View>
+        <If when={props.desktop}>
+          <View
+            role="button"
+            accessibilityLabel={uiText("taskConnectFrom", {
+              number: props.task.number,
+            })}
+            onPressDown={gesture.onPressDown}
+            onPanStart={gesture.onPanStart}
+            onPanEnd={gesture.onPanEnd}
+            onPress={props.onConnectFrom}
+            style={{
+              position: "absolute",
+              top: 0,
+              right: 0,
+              bottom: 0,
+              width: handleWidth,
+              cursor: "crosshair",
+            }}
+          />
         </If>
-        <Label
-          variant="caption"
-          tone={tone()}
-          lines={isTablet(props.variant) ? 2 : 1}
-          style={{ flex: 1, minWidth: 0 }}
-        >
-          {hint()}
-        </Label>
       </View>
-      <If when={props.desktop}>
-        <View
-          role="button"
-          accessibilityLabel={uiText("taskConnectFrom", {
-            number: props.task.number,
-          })}
-          onPressDown={gesture.onPressDown}
-          onPanStart={gesture.onPanStart}
-          onPanEnd={gesture.onPanEnd}
-          onPress={props.onConnectFrom}
-          style={{
-            position: "absolute",
-            top: 0,
-            right: 0,
-            bottom: 0,
-            width: handleWidth,
-            cursor: "crosshair",
-          }}
-        />
-      </If>
-    </View>
+    </ChromeText>
   );
 }
 
@@ -697,7 +702,9 @@ function ChainPlanFrame(props: {
           onPress={() => props.onOpen(props.chain().terminal.id)}
           style={{ cursor: "pointer" }}
         >
-          <Label weight={weight.strong}>{props.chain().terminal.title}</Label>
+          <ChromeText>
+            <Label weight={weight.strong}>{props.chain().terminal.title}</Label>
+          </ChromeText>
         </View>
         <Label variant="caption" tone="muted" style={{ flex: 1 }}>
           {chainCaption(
@@ -902,7 +909,9 @@ export function TaskPlanBoard(props: {
                     onPress={() => props.onOpen(parent().id)}
                     style={{ cursor: "pointer" }}
                   >
-                    <Label weight={weight.strong}>{parent().title}</Label>
+                    <ChromeText>
+                      <Label weight={weight.strong}>{parent().title}</Label>
+                    </ChromeText>
                   </View>
                   <Label variant="caption" tone="muted" style={{ flex: 1 }}>
                     {stepsCaption(parent().number, plan())}
@@ -921,8 +930,10 @@ export function TaskPlanBoard(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <Icon name="plus" size={icon.sm} />
-                    <Label variant="caption">{uiText("subtask")}</Label>
+                    <ChromeText>
+                      <Icon name="plus" size={icon.sm} />
+                      <Label variant="caption">{uiText("subtask")}</Label>
+                    </ChromeText>
                   </View>
                 </View>
                 <PlanGraph
@@ -980,15 +991,17 @@ export function TaskPlanBoard(props: {
                 cursor: "pointer",
               }}
             >
-              <Icon
-                name={completedExpanded() ? "down" : "right"}
-                size={icon.sm}
-                tone="muted"
-              />
-              <TaskGlyph status="done" size={icon.sm} />
-              <Label variant="small" tone="mutedInk" weight={weight.strong}>
-                {completedLabel()}
-              </Label>
+              <ChromeText>
+                <Icon
+                  name={completedExpanded() ? "down" : "right"}
+                  size={icon.sm}
+                  tone="muted"
+                />
+                <TaskGlyph status="done" size={icon.sm} />
+                <Label variant="small" tone="mutedInk" weight={weight.strong}>
+                  {completedLabel()}
+                </Label>
+              </ChromeText>
             </View>
             <If when={completedExpanded()}>
               <Each of={groups().completedChains} key={(chain) => chain.key}>

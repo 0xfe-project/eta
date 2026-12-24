@@ -28,7 +28,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { NextText } from "../../ui";
+import { NextChromeText, NextText } from "../../ui";
 import { SetToggle } from "../settings/settings-primitives";
 
 interface Draft {
@@ -428,9 +428,11 @@ export function NextPluginEnvEditor(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText variant="caption" tone="muted" mono>
-                          {d().revealed ? "×" : "◉"}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText variant="caption" tone="muted" mono>
+                            {d().revealed ? "×" : "◉"}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
                   </View>
@@ -490,9 +492,11 @@ export function NextPluginEnvEditor(props: {
                     cursor: off() ? "default" : "pointer",
                   }}
                 >
-                  <NextText variant="caption" tone="muted">
-                    ×
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="caption" tone="muted">
+                      ×
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             );
@@ -539,9 +543,11 @@ export function NextPluginEnvEditor(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="muted">
-                {uiText("cancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="muted">
+                  {uiText("cancel")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID={`next-plugin-env-paste-apply:${props.server}`}
@@ -563,13 +569,15 @@ export function NextPluginEnvEditor(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText
-                variant="caption"
-                tone="buttonInk"
-                weight={weight.strong}
-              >
-                {isZh() ? "导入变量" : "Import .env"}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="caption"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {isZh() ? "导入变量" : "Import .env"}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </View>
@@ -633,9 +641,11 @@ export function NextPluginEnvEditor(props: {
               cursor: off() ? "default" : "pointer",
             }}
           >
-            <NextText variant="caption" weight={weight.medium}>
-              {`+ ${uiText("envAdd")}`}
-            </NextText>
+            <NextChromeText>
+              <NextText variant="caption" weight={weight.medium}>
+                {`+ ${uiText("envAdd")}`}
+              </NextText>
+            </NextChromeText>
           </View>
 
           <View
@@ -658,9 +668,11 @@ export function NextPluginEnvEditor(props: {
               cursor: off() ? "default" : "pointer",
             }}
           >
-            <NextText variant="caption" tone="muted" weight={weight.medium}>
-              {isZh() ? "粘贴 .env" : "Paste .env"}
-            </NextText>
+            <NextChromeText>
+              <NextText variant="caption" tone="muted" weight={weight.medium}>
+                {isZh() ? "粘贴 .env" : "Paste .env"}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
 
@@ -681,9 +693,11 @@ export function NextPluginEnvEditor(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="muted">
-                {isZh() ? "放弃" : "Discard"}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="muted">
+                  {isZh() ? "放弃" : "Discard"}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
 
@@ -714,13 +728,19 @@ export function NextPluginEnvEditor(props: {
                 off() || !dirty() || submit.pending() ? "default" : "pointer",
             }}
           >
-            <NextText variant="caption" tone="buttonInk" weight={weight.strong}>
-              {submit.pending()
-                ? isZh()
-                  ? "保存中…"
-                  : "Saving…"
-                : uiText("envSave")}
-            </NextText>
+            <NextChromeText>
+              <NextText
+                variant="caption"
+                tone="buttonInk"
+                weight={weight.strong}
+              >
+                {submit.pending()
+                  ? isZh()
+                    ? "保存中…"
+                    : "Saving…"
+                  : uiText("envSave")}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </View>

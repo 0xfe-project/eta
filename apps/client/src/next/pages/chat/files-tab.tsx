@@ -34,6 +34,7 @@ import { showToast } from "../../../shared/toast-store";
 import { control, opacity, radius, space } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextChromeText,
   NextEmptyState,
   NextFilePreviewModal,
   NextFileTreeRow,
@@ -686,12 +687,14 @@ export function NextFilesTab(props: {
                                 cursor: item.disabled ? "default" : "pointer",
                               }}
                             >
-                              <NextText
-                                variant="small"
-                                tone={item.disabled ? "muted" : "ink"}
-                              >
-                                {item.label}
-                              </NextText>
+                              <NextChromeText>
+                                <NextText
+                                  variant="small"
+                                  tone={item.disabled ? "muted" : "ink"}
+                                >
+                                  {item.label}
+                                </NextText>
+                              </NextChromeText>
                             </View>
                           );
                         }}

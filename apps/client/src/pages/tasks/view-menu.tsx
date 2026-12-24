@@ -2,6 +2,7 @@ import { signal, View } from "nsh";
 import {
   Button,
   Caption,
+  ChromeText,
   colors,
   grow,
   Icon,
@@ -150,38 +151,40 @@ function UsageRow(props: { phone?: boolean; on: boolean }) {
       }}
       onSelect={() => setUsageShown(!props.on)}
     >
-      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-        <Label variant={sheet() ? "body" : "small"}>
-          {uiText("usageShowTokens")}
-        </Label>
-        <Label variant={sheet() ? "small" : "caption"} tone="muted">
-          {uiText(
-            props.phone ? "usageShowTokensPhoneHint" : "usageShowTokensHint",
-          )}
-        </Label>
-      </View>
-      <View
-        style={{
-          ...row,
-          marginTop: space[2],
-          width: control.md,
-          height: space[16],
-          paddingHorizontal: space[2],
-          flexShrink: 0,
-          justifyContent: props.on ? "flex-end" : "flex-start",
-          borderWidth: 1,
-          borderColor: props.on ? c().button : c().strong,
-          backgroundColor: props.on ? c().button : c().canvas,
-        }}
-      >
+      <ChromeText>
+        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <Label variant={sheet() ? "body" : "small"}>
+            {uiText("usageShowTokens")}
+          </Label>
+          <Label variant={sheet() ? "small" : "caption"} tone="muted">
+            {uiText(
+              props.phone ? "usageShowTokensPhoneHint" : "usageShowTokensHint",
+            )}
+          </Label>
+        </View>
         <View
           style={{
-            width: space[12],
-            height: space[12],
-            backgroundColor: props.on ? c().buttonInk : c().muted,
+            ...row,
+            marginTop: space[2],
+            width: control.md,
+            height: space[16],
+            paddingHorizontal: space[2],
+            flexShrink: 0,
+            justifyContent: props.on ? "flex-end" : "flex-start",
+            borderWidth: 1,
+            borderColor: props.on ? c().button : c().strong,
+            backgroundColor: props.on ? c().button : c().canvas,
           }}
-        />
-      </View>
+        >
+          <View
+            style={{
+              width: space[12],
+              height: space[12],
+              backgroundColor: props.on ? c().buttonInk : c().muted,
+            }}
+          />
+        </View>
+      </ChromeText>
     </MenuRow>
   );
 }

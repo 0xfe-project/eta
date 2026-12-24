@@ -16,7 +16,7 @@ import {
   visibleProgressEntries,
 } from "../shared/progress-store";
 import { canHover, touchScreen } from "./menu";
-import { Icon, Label } from "./text";
+import { ChromeText, Icon, Label } from "./text";
 import { colors, focusRing, row } from "./theme";
 import { showToast } from "./toast";
 import {
@@ -232,9 +232,11 @@ function ProgressCard(props: {
                   cursor: "pointer",
                 }}
               >
-                <Label variant="caption" weight={weight.strong}>
-                  {uiText("retry")}
-                </Label>
+                <ChromeText>
+                  <Label variant="caption" weight={weight.strong}>
+                    {uiText("retry")}
+                  </Label>
+                </ChromeText>
               </View>
             </View>
           </If>
@@ -267,9 +269,11 @@ function ProgressCard(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <Label variant="caption" weight={weight.strong}>
-                      {uiText("artifactCopyPath")}
-                    </Label>
+                    <ChromeText>
+                      <Label variant="caption" weight={weight.strong}>
+                        {uiText("artifactCopyPath")}
+                      </Label>
+                    </ChromeText>
                   </View>
                 </View>
               </View>

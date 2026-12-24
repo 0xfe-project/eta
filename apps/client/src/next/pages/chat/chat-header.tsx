@@ -26,6 +26,7 @@ import {
 import {
   CaptainBloomAvatar,
   KubaiIcon,
+  NextChromeText,
   nextHintTooltip,
   NextText,
   WinkfoldAvatar,
@@ -245,28 +246,30 @@ export function NextChatHeader(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon name="workflow" sm />
-            <NextText
-              variant="caption"
-              tone="ink"
-              weight={weight.strong}
-              mono
-              tabular
-            >
-              {String(visibleRoutines().length)}
-            </NextText>
-            <If when={anyRoutineRunning()}>
-              <View
-                testID="next-chat-routines-running-dot"
-                style={{
-                  width: runningDotSize,
-                  height: runningDotSize,
-                  borderRadius: radius.pill,
-                  backgroundColor: c().green,
-                  flexShrink: 0,
-                }}
-              />
-            </If>
+            <NextChromeText>
+              <KubaiIcon name="workflow" sm />
+              <NextText
+                variant="caption"
+                tone="ink"
+                weight={weight.strong}
+                mono
+                tabular
+              >
+                {String(visibleRoutines().length)}
+              </NextText>
+              <If when={anyRoutineRunning()}>
+                <View
+                  testID="next-chat-routines-running-dot"
+                  style={{
+                    width: runningDotSize,
+                    height: runningDotSize,
+                    borderRadius: radius.pill,
+                    backgroundColor: c().green,
+                    flexShrink: 0,
+                  }}
+                />
+              </If>
+            </NextChromeText>
           </View>
 
           <If when={routinesOpen() && routinesPillRef}>

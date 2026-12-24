@@ -1,6 +1,6 @@
 import type { Point } from "nsh";
 import { signal, View } from "nsh";
-import { colors, focusRing, Label, row } from "../components";
+import { ChromeText, colors, focusRing, Label, row } from "../components";
 import { AgentFace } from "../components/agent-face";
 import { touchScreen } from "../components/menu";
 import { Screen } from "../components/theme";
@@ -101,23 +101,25 @@ export function CaptainCard(props: {
         cursor: "pointer",
       }}
     >
-      <View style={{ ...row, gap: space[4] }}>
-        <CaptainFace size={avatar.sm} />
-        <Label variant="subtitle" lines={1} style={{ flex: 1 }}>
-          {text("captain")}
+      <ChromeText>
+        <View style={{ ...row, gap: space[4] }}>
+          <CaptainFace size={avatar.sm} />
+          <Label variant="subtitle" lines={1} style={{ flex: 1 }}>
+            {text("captain")}
+          </Label>
+          <Label variant="caption" tone="muted">
+            {text(host.captain()?.status === "working" ? "working" : "idle")}
+          </Label>
+        </View>
+        <Label variant="caption" tone="muted" lines={1}>
+          {lastReply()
+            ? uiText("captainLastReply", {
+                time: messageTime(lastReply()!, false),
+              })
+            : text("captainNoConversation")}
         </Label>
-        <Label variant="caption" tone="muted">
-          {text(host.captain()?.status === "working" ? "working" : "idle")}
-        </Label>
-      </View>
-      <Label variant="caption" tone="muted" lines={1}>
-        {lastReply()
-          ? uiText("captainLastReply", {
-              time: messageTime(lastReply()!, false),
-            })
-          : text("captainNoConversation")}
-      </Label>
-      {menu.overlay()}
+        {menu.overlay()}
+      </ChromeText>
     </View>
   );
 }
@@ -155,12 +157,14 @@ export function RailCaptain(props: { selected: boolean; onPress: () => void }) {
           cursor: "pointer",
         }}
       >
-        <CaptainContextRing>
-          {/* design-value: sized to sit inside its 44px context ring */}
-          <CaptainFace size={36} />
-        </CaptainContextRing>
-        <Label variant="caption">{text("captain")}</Label>
-        {menu.overlay()}
+        <ChromeText>
+          <CaptainContextRing>
+            {/* design-value: sized to sit inside its 44px context ring */}
+            <CaptainFace size={36} />
+          </CaptainContextRing>
+          <Label variant="caption">{text("captain")}</Label>
+          {menu.overlay()}
+        </ChromeText>
       </View>
     </View>
   );

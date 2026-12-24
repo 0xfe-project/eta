@@ -2,7 +2,14 @@ import type { ConversationSummary } from "@eta/client-contracts";
 import type { JSX, Point } from "nsh";
 import type { Layout } from "../components";
 import { View } from "nsh";
-import { colors, focusRing, Label, row, RowChevron } from "../components";
+import {
+  ChromeText,
+  colors,
+  focusRing,
+  Label,
+  row,
+  RowChevron,
+} from "../components";
 import { AgentFace } from "../components/agent-face";
 import { pickerTarget } from "../components/element-picker";
 import { canHover, touchScreen } from "../components/menu";
@@ -75,91 +82,17 @@ export function GroupRow(props: {
         ...(phone() ? row : {}),
       }}
     >
-      <If when={phone()}>
-        <View
-          style={{
-            ...row,
-            width: facesWidth,
-            paddingLeft: space[2],
-            flexShrink: 0,
-          }}
-        >
-          <Each of={people()}>
-            {(person, index) => (
-              <View style={{ marginLeft: index() ? -space[4] : 0 }}>
-                <AgentFace
-                  id={person().agentId}
-                  size={avatar.sm}
-                  state={memberFaceState(person().status)}
-                />
-              </View>
-            )}
-          </Each>
-        </View>
-        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-          <Label lines={1}>{props.group.name}</Label>
-          <Label variant="caption" tone="muted" lines={1}>
-            {props.group.preview}
-          </Label>
-        </View>
-        <If when={props.group.unread > 0}>
-          <StatusDot color={c().blue} />
-        </If>
-        <Label
-          variant="caption"
-          tone="muted"
-          lines={1}
-          style={{ textAlign: "right", flexShrink: 0 }}
-        >
-          {time()}
-        </Label>
-        <RowChevron />
-      </If>
-      <If when={!phone()}>
-        <View style={{ ...row, gap: space[4] }}>
-          <View style={{ ...row, flexShrink: 0 }}>
-            <Each of={people()}>
-              {(person) => (
-                <AgentFace
-                  id={person().agentId}
-                  size={avatar.sm}
-                  state={memberFaceState(person().status)}
-                />
-              )}
-            </Each>
-          </View>
-          <Label variant="subtitle" lines={1} style={{ flex: 1, minWidth: 0 }}>
-            {props.group.name}
-          </Label>
-          <Label
-            variant="caption"
-            tone="muted"
-            lines={1}
-            style={{ flexShrink: 0 }}
+      <ChromeText>
+        <If when={phone()}>
+          <View
+            style={{
+              ...row,
+              width: facesWidth,
+              paddingLeft: space[2],
+              flexShrink: 0,
+            }}
           >
-            {time()}
-          </Label>
-        </View>
-        <Label variant="caption" tone="muted" lines={1}>
-          {project()?.display ?? ""}
-        </Label>
-      </If>
-    </View>
-  );
-  return (
-    <View style={{ flexShrink: 0 }}>
-      <If when={props.collapsed} else={detailed()}>
-        <RailEntry
-          {...menu}
-          label={props.group.name}
-          selected={props.selected}
-          active={props.group.participants.some(
-            (person) => person.status !== "idle",
-          )}
-          onPress={props.onPress}
-        >
-          <View style={{ ...row, height: avatar.sm }}>
-            <Each of={people()} key={(person) => person.agentId}>
+            <Each of={people()}>
               {(person, index) => (
                 <View style={{ marginLeft: index() ? -space[4] : 0 }}>
                   <AgentFace
@@ -171,9 +104,91 @@ export function GroupRow(props: {
               )}
             </Each>
           </View>
-        </RailEntry>
-      </If>
-      {props.children}
+          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+            <Label lines={1}>{props.group.name}</Label>
+            <Label variant="caption" tone="muted" lines={1}>
+              {props.group.preview}
+            </Label>
+          </View>
+          <If when={props.group.unread > 0}>
+            <StatusDot color={c().blue} />
+          </If>
+          <Label
+            variant="caption"
+            tone="muted"
+            lines={1}
+            style={{ textAlign: "right", flexShrink: 0 }}
+          >
+            {time()}
+          </Label>
+          <RowChevron />
+        </If>
+        <If when={!phone()}>
+          <View style={{ ...row, gap: space[4] }}>
+            <View style={{ ...row, flexShrink: 0 }}>
+              <Each of={people()}>
+                {(person) => (
+                  <AgentFace
+                    id={person().agentId}
+                    size={avatar.sm}
+                    state={memberFaceState(person().status)}
+                  />
+                )}
+              </Each>
+            </View>
+            <Label
+              variant="subtitle"
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {props.group.name}
+            </Label>
+            <Label
+              variant="caption"
+              tone="muted"
+              lines={1}
+              style={{ flexShrink: 0 }}
+            >
+              {time()}
+            </Label>
+          </View>
+          <Label variant="caption" tone="muted" lines={1}>
+            {project()?.display ?? ""}
+          </Label>
+        </If>
+      </ChromeText>
     </View>
+  );
+  return (
+    <ChromeText>
+      <View style={{ flexShrink: 0 }}>
+        <If when={props.collapsed} else={detailed()}>
+          <RailEntry
+            {...menu}
+            label={props.group.name}
+            selected={props.selected}
+            active={props.group.participants.some(
+              (person) => person.status !== "idle",
+            )}
+            onPress={props.onPress}
+          >
+            <View style={{ ...row, height: avatar.sm }}>
+              <Each of={people()} key={(person) => person.agentId}>
+                {(person, index) => (
+                  <View style={{ marginLeft: index() ? -space[4] : 0 }}>
+                    <AgentFace
+                      id={person().agentId}
+                      size={avatar.sm}
+                      state={memberFaceState(person().status)}
+                    />
+                  </View>
+                )}
+              </Each>
+            </View>
+          </RailEntry>
+        </If>
+        {props.children}
+      </View>
+    </ChromeText>
   );
 }

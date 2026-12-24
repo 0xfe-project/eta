@@ -11,6 +11,7 @@ import { paneWidth } from "../../app/pane-width";
 import {
   Button,
   Caption,
+  ChromeText,
   colors,
   Field,
   grow,
@@ -123,22 +124,24 @@ function RunSummary(props: { item: BoardTaskDetail; state: TaskDetailState }) {
                   }}
                   onPress={() => log.set(line().run)}
                 >
-                  <View style={{ flex: 1, gap: space[2] }}>
-                    <Label variant="small" weight={weight.strong}>
-                      {runDoingText(
-                        line().doing,
-                        name(line().run),
-                        props.item,
-                        line().run,
-                      )}
-                    </Label>
-                    <Label variant="caption" tone="muted">
-                      {uiText("executionLogWithCount", {
-                        runCaption: caption(line().run, line().doing),
-                      })}
-                    </Label>
-                  </View>
-                  <Icon name="right" size={icon.md} tone="muted" />
+                  <ChromeText>
+                    <View style={{ flex: 1, gap: space[2] }}>
+                      <Label variant="small" weight={weight.strong}>
+                        {runDoingText(
+                          line().doing,
+                          name(line().run),
+                          props.item,
+                          line().run,
+                        )}
+                      </Label>
+                      <Label variant="caption" tone="muted">
+                        {uiText("executionLogWithCount", {
+                          runCaption: caption(line().run, line().doing),
+                        })}
+                      </Label>
+                    </View>
+                    <Icon name="right" size={icon.md} tone="muted" />
+                  </ChromeText>
                 </View>
                 <If when={activeTaskRun(line().run)}>
                   <Button
@@ -194,38 +197,40 @@ function RunRow(props: {
         cursor: "pointer",
       }}
     >
-      <View style={{ marginHorizontal: space[8] }}>
-        <StatusDot
-          color={
-            active()
-              ? c().blue
-              : props.run.status === "completed"
-                ? c().green
-                : props.run.status === "failed"
-                  ? c().red
-                  : c().muted
-          }
+      <ChromeText>
+        <View style={{ marginHorizontal: space[8] }}>
+          <StatusDot
+            color={
+              active()
+                ? c().blue
+                : props.run.status === "completed"
+                  ? c().green
+                  : props.run.status === "failed"
+                    ? c().red
+                    : c().muted
+            }
+          />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <Label variant="small" lines={1}>
+            {runTitle(
+              props.runs,
+              props.run,
+              (props.run.agentId && host.agent(props.run.agentId)?.name) ||
+                props.executor,
+            )}
+          </Label>
+          <Label variant="caption" lines={1} tone={active() ? "blue" : "muted"}>
+            {[state(), runElapsed(props.run)].filter(Boolean).join(" · ")}
+          </Label>
+        </View>
+        <PhoneRunTokens
+          taskId={props.taskId}
+          runId={props.run.id}
+          session={props.run.sessionId}
         />
-      </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Label variant="small" lines={1}>
-          {runTitle(
-            props.runs,
-            props.run,
-            (props.run.agentId && host.agent(props.run.agentId)?.name) ||
-              props.executor,
-          )}
-        </Label>
-        <Label variant="caption" lines={1} tone={active() ? "blue" : "muted"}>
-          {[state(), runElapsed(props.run)].filter(Boolean).join(" · ")}
-        </Label>
-      </View>
-      <PhoneRunTokens
-        taskId={props.taskId}
-        runId={props.run.id}
-        session={props.run.sessionId}
-      />
-      <Icon name="right" size={icon.md} tone="muted" />
+        <Icon name="right" size={icon.md} tone="muted" />
+      </ChromeText>
     </View>
   );
 }
@@ -301,9 +306,11 @@ export function RunLine(props: {
                     onPress={() => log.set(line().run)}
                     style={{ cursor: "pointer" }}
                   >
-                    <Label variant="caption" tone="muted">
-                      {uiText("executionLog")}
-                    </Label>
+                    <ChromeText>
+                      <Label variant="caption" tone="muted">
+                        {uiText("executionLog")}
+                      </Label>
+                    </ChromeText>
                   </View>
                   <If when={activeTaskRun(line().run)}>
                     <View
@@ -315,10 +322,12 @@ export function RunLine(props: {
                       }}
                       style={{ ...row, gap: space[4], cursor: "pointer" }}
                     >
-                      <Icon name="stop" size={icon.sm} />
-                      <Label variant="caption" weight={weight.strong}>
-                        {uiText("stop")}
-                      </Label>
+                      <ChromeText>
+                        <Icon name="stop" size={icon.sm} />
+                        <Label variant="caption" weight={weight.strong}>
+                          {uiText("stop")}
+                        </Label>
+                      </ChromeText>
                     </View>
                   </If>
                 </View>
@@ -414,12 +423,14 @@ function DesktopOverview(props: {
                     }}
                     style={{ flex: 1, minWidth: 0, cursor: "text" }}
                   >
-                    <Label
-                      variant={parent() ? "title" : "subtitle"}
-                      weight={weight.strong}
-                    >
-                      {item().title}
-                    </Label>
+                    <ChromeText>
+                      <Label
+                        variant={parent() ? "title" : "subtitle"}
+                        weight={weight.strong}
+                      >
+                        {item().title}
+                      </Label>
+                    </ChromeText>
                   </View>
                 }
               >
@@ -506,10 +517,12 @@ function DesktopOverview(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <Icon name="pencil" size={icon.sm} tone="muted" />
-                      <Label variant="caption" tone="muted">
-                        {uiText("editDescription")}
-                      </Label>
+                      <ChromeText>
+                        <Icon name="pencil" size={icon.sm} tone="muted" />
+                        <Label variant="caption" tone="muted">
+                          {uiText("editDescription")}
+                        </Label>
+                      </ChromeText>
                     </View>
                   </If>
                 </View>
@@ -1018,10 +1031,12 @@ export function EditDescriptionLink(props: {
         cursor: "pointer",
       }}
     >
-      <Icon name="pencil" size={props.iconSize ?? icon.sm} tone="muted" />
-      <Label variant="caption" tone="muted">
-        {uiText("editDescription")}
-      </Label>
+      <ChromeText>
+        <Icon name="pencil" size={props.iconSize ?? icon.sm} tone="muted" />
+        <Label variant="caption" tone="muted">
+          {uiText("editDescription")}
+        </Label>
+      </ChromeText>
     </View>
   );
 }
@@ -1049,9 +1064,11 @@ export function TitleInPlace(props: {
           }}
           style={{ flex: 1, minWidth: 0, cursor: "text" }}
         >
-          <Label variant={props.variant} weight={props.weight}>
-            {props.title}
-          </Label>
+          <ChromeText>
+            <Label variant={props.variant} weight={props.weight}>
+              {props.title}
+            </Label>
+          </ChromeText>
         </View>
       }
     >

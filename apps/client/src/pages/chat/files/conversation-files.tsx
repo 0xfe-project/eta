@@ -7,6 +7,7 @@ import { queryKeys } from "../../../api/keys";
 import { useTransport } from "../../../api/transport";
 import {
   Button,
+  ChromeText,
   colors,
   Field,
   focusRing,
@@ -204,9 +205,11 @@ export function ConversationFiles(props: {
             focusVisibleStyle={focusRing(c())}
             style={{ cursor: "pointer", paddingHorizontal: space[4] }}
           >
-            <Label variant="caption" tone="muted">
-              {props.project.name}
-            </Label>
+            <ChromeText>
+              <Label variant="caption" tone="muted">
+                {props.project.name}
+              </Label>
+            </ChromeText>
           </View>
           <Each of={crumbs()} key={(crumb) => crumb.path}>
             {(crumb) => (
@@ -222,13 +225,15 @@ export function ConversationFiles(props: {
                   focusVisibleStyle={focusRing(c())}
                   style={{ cursor: "pointer", paddingHorizontal: space[4] }}
                 >
-                  <Label
-                    variant="caption"
-                    tone={crumb().path === currentPath() ? "ink" : "muted"}
-                    lines={1}
-                  >
-                    {crumb().label}
-                  </Label>
+                  <ChromeText>
+                    <Label
+                      variant="caption"
+                      tone={crumb().path === currentPath() ? "ink" : "muted"}
+                      lines={1}
+                    >
+                      {crumb().label}
+                    </Label>
+                  </ChromeText>
                 </View>
               </View>
             )}
@@ -293,24 +298,26 @@ export function ConversationFiles(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <Icon
-                    name={entry().kind === "directory" ? "folder" : "file"}
-                    size={icon.sm}
-                    tone="muted"
-                  />
-                  <Label
-                    variant="small"
-                    lines={1}
-                    style={{
-                      flex: 1,
-                      opacity: entry().hidden ? opacity.muted : 1,
-                    }}
-                  >
-                    {entry().name}
-                  </Label>
-                  <If when={entry().kind === "directory"}>
-                    <Icon name="right" size={icon.sm} tone="muted" />
-                  </If>
+                  <ChromeText>
+                    <Icon
+                      name={entry().kind === "directory" ? "folder" : "file"}
+                      size={icon.sm}
+                      tone="muted"
+                    />
+                    <Label
+                      variant="small"
+                      lines={1}
+                      style={{
+                        flex: 1,
+                        opacity: entry().hidden ? opacity.muted : 1,
+                      }}
+                    >
+                      {entry().name}
+                    </Label>
+                    <If when={entry().kind === "directory"}>
+                      <Icon name="right" size={icon.sm} tone="muted" />
+                    </If>
+                  </ChromeText>
                 </View>
               )}
             </Each>

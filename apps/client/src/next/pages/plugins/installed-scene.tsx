@@ -75,6 +75,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextDetailSkeleton,
   NextEmptyState,
   NextListSkeleton,
@@ -763,10 +764,12 @@ export function InstalledScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="caption" tone="muted">
-                    {`${isZh() ? "访问" : "Access"}: ${accessInfo().short}`}
-                  </NextText>
-                  <KubaiIcon name="down" sm tone="muted" />
+                  <NextChromeText>
+                    <NextText variant="caption" tone="muted">
+                      {`${isZh() ? "访问" : "Access"}: ${accessInfo().short}`}
+                    </NextText>
+                    <KubaiIcon name="down" sm tone="muted" />
+                  </NextChromeText>
                 </View>
               }
             >
@@ -795,12 +798,14 @@ export function InstalledScene(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText variant="caption" weight={weight.strong}>
-                          {info().title}
-                        </NextText>
-                        <NextText variant="caption" tone="muted">
-                          {info().description}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText variant="caption" weight={weight.strong}>
+                            {info().title}
+                          </NextText>
+                          <NextText variant="caption" tone="muted">
+                            {info().description}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     );
                   }}
@@ -919,9 +924,11 @@ export function InstalledScene(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText variant="caption" tone="muted" mono>
-                            {isRevealed() ? "×" : "◉"}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText variant="caption" tone="muted" mono>
+                              {isRevealed() ? "×" : "◉"}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </If>
                     </View>
@@ -943,9 +950,11 @@ export function InstalledScene(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="caption" tone="muted">
-                        {isZh() ? "清除" : "Clear"}
-                      </NextText>
+                      <NextChromeText>
+                        <NextText variant="caption" tone="muted">
+                          {isZh() ? "清除" : "Clear"}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                   </If>
                 </View>
@@ -1000,13 +1009,17 @@ export function InstalledScene(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText
-                              variant="caption"
-                              tone={picked() ? "ink" : "muted"}
-                              weight={picked() ? weight.strong : weight.medium}
-                            >
-                              {opt().label}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText
+                                variant="caption"
+                                tone={picked() ? "ink" : "muted"}
+                                weight={
+                                  picked() ? weight.strong : weight.medium
+                                }
+                              >
+                                {opt().label}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         );
                       }}
@@ -1080,9 +1093,11 @@ export function InstalledScene(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="small" tone="muted">
-                {isZh() ? "放弃" : "Discard"}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="muted">
+                  {isZh() ? "放弃" : "Discard"}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
           <View
@@ -1110,15 +1125,17 @@ export function InstalledScene(props: {
               cursor: !isDirty() || configure.pending() ? "default" : "pointer",
             }}
           >
-            <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-              {configure.pending()
-                ? isZh()
-                  ? "保存中…"
-                  : "Saving…"
-                : isZh()
-                  ? "保存"
-                  : "Save"}
-            </NextText>
+            <NextChromeText>
+              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
+                {configure.pending()
+                  ? isZh()
+                    ? "保存中…"
+                    : "Saving…"
+                  : isZh()
+                    ? "保存"
+                    : "Save"}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </View>
@@ -1189,12 +1206,14 @@ export function InstalledScene(props: {
                 cursor: "pointer",
               }}
             >
-              <KubaiIcon name="plus" sm tone="muted" />
-              <If when={props.showAddLabel}>
-                <NextText variant="caption" weight={weight.medium}>
-                  {uiText("addFromGit")}
-                </NextText>
-              </If>
+              <NextChromeText>
+                <KubaiIcon name="plus" sm tone="muted" />
+                <If when={props.showAddLabel}>
+                  <NextText variant="caption" weight={weight.medium}>
+                    {uiText("addFromGit")}
+                  </NextText>
+                </If>
+              </NextChromeText>
             </View>
 
             <NextPopover
@@ -1255,18 +1274,20 @@ export function InstalledScene(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <NextText variant="small">
-                      {updateEvery.pending()
-                        ? isZh()
-                          ? "更新中…"
-                          : "Updating…"
-                        : isZh()
-                          ? "全部更新"
-                          : "Update all"}
-                    </NextText>
-                    <NextText variant="caption" tone="faint" mono tabular>
-                      {String(gitPlugins().length)}
-                    </NextText>
+                    <NextChromeText>
+                      <NextText variant="small">
+                        {updateEvery.pending()
+                          ? isZh()
+                            ? "更新中…"
+                            : "Updating…"
+                          : isZh()
+                            ? "全部更新"
+                            : "Update all"}
+                      </NextText>
+                      <NextText variant="caption" tone="faint" mono tabular>
+                        {String(gitPlugins().length)}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
 
@@ -1294,10 +1315,12 @@ export function InstalledScene(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="refresh" sm tone="muted" />
-                    <NextText variant="small">
-                      {isZh() ? "重新检查插件" : "Recheck plugins"}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="refresh" sm tone="muted" />
+                      <NextText variant="small">
+                        {isZh() ? "重新检查插件" : "Recheck plugins"}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
 
@@ -1321,10 +1344,12 @@ export function InstalledScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="globe" sm tone="muted" />
-                  <NextText variant="small">
-                    {isZh() ? "浏览商城" : "Browse Market"}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon name="globe" sm tone="muted" />
+                    <NextText variant="small">
+                      {isZh() ? "浏览商城" : "Browse Market"}
+                    </NextText>
+                  </NextChromeText>
                 </View>
 
                 <If when={props.onManageSources}>
@@ -1357,10 +1382,12 @@ export function InstalledScene(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="settings" sm tone="muted" />
-                    <NextText variant="small">
-                      {isZh() ? "来源设置" : "Manage sources"}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="settings" sm tone="muted" />
+                      <NextText variant="small">
+                        {isZh() ? "来源设置" : "Manage sources"}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </If>
               </View>
@@ -1416,9 +1443,11 @@ export function InstalledScene(props: {
                 onPress={() => query.set("")}
                 style={{ cursor: "pointer", paddingHorizontal: space[2] }}
               >
-                <NextText variant="caption" tone="muted">
-                  ×
-                </NextText>
+                <NextChromeText>
+                  <NextText variant="caption" tone="muted">
+                    ×
+                  </NextText>
+                </NextChromeText>
               </View>
             </If>
           </View>
@@ -1560,66 +1589,70 @@ export function InstalledScene(props: {
                                 cursor: "pointer",
                               }}
                             >
-                              <NextPluginLogo
-                                name={pl().name}
-                                installed
-                                size={
-                                  tabletCard()
-                                    ? tabletRowLogoSize
-                                    : listLogoSize
-                                }
-                              />
-                              <View
-                                style={{
-                                  flex: 1,
-                                  minWidth: 0,
-                                  gap: space[2],
-                                }}
-                              >
+                              <NextChromeText>
+                                <NextPluginLogo
+                                  name={pl().name}
+                                  installed
+                                  size={
+                                    tabletCard()
+                                      ? tabletRowLogoSize
+                                      : listLogoSize
+                                  }
+                                />
                                 <View
                                   style={{
-                                    ...row,
-                                    gap: space[4],
+                                    flex: 1,
                                     minWidth: 0,
+                                    gap: space[2],
                                   }}
                                 >
-                                  <NextText
-                                    variant="small"
-                                    weight={
-                                      isActive() ? weight.strong : weight.medium
-                                    }
-                                    lines={1}
-                                    style={{ flexShrink: 1, minWidth: 0 }}
-                                  >
-                                    {pl().name}
-                                  </NextText>
                                   <View
                                     style={{
-                                      width: statusDotSize,
-                                      height: statusDotSize,
-                                      borderRadius: radius.pill,
-                                      backgroundColor: dotBg(),
-                                      flexShrink: 0,
+                                      ...row,
+                                      gap: space[4],
+                                      minWidth: 0,
                                     }}
-                                  />
+                                  >
+                                    <NextText
+                                      variant="small"
+                                      weight={
+                                        isActive()
+                                          ? weight.strong
+                                          : weight.medium
+                                      }
+                                      lines={1}
+                                      style={{ flexShrink: 1, minWidth: 0 }}
+                                    >
+                                      {pl().name}
+                                    </NextText>
+                                    <View
+                                      style={{
+                                        width: statusDotSize,
+                                        height: statusDotSize,
+                                        borderRadius: radius.pill,
+                                        backgroundColor: dotBg(),
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                  </View>
+                                  <NextText
+                                    variant="caption"
+                                    tone={
+                                      meta().tone === "red"
+                                        ? "red"
+                                        : meta().tone === "warning"
+                                          ? "warningInk"
+                                          : "muted"
+                                    }
+                                    lines={1}
+                                  >
+                                    {meta().reason}
+                                  </NextText>
                                 </View>
-                                <NextText
-                                  variant="caption"
-                                  tone={
-                                    meta().tone === "red"
-                                      ? "red"
-                                      : meta().tone === "warning"
-                                        ? "warningInk"
-                                        : "muted"
-                                  }
-                                  lines={1}
-                                >
-                                  {meta().reason}
-                                </NextText>
-                              </View>
-                              <If when={isStacked()}>
-                                <KubaiIcon name="right" sm tone="faint" />
-                              </If>
+                                <If when={isStacked()}>
+                                  <KubaiIcon name="right" sm tone="faint" />
+                                </If>
+                              </NextChromeText>
                             </View>
                           );
                         }}
@@ -1701,55 +1734,59 @@ export function InstalledScene(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextPluginLogo
-                              name={tk().name}
-                              composio={tk().slug}
-                              size={
-                                tabletCard() ? tabletRowLogoSize : listLogoSize
-                              }
-                            />
-                            <View
-                              style={{ flex: 1, minWidth: 0, gap: space[2] }}
-                            >
+                            <NextChromeText>
+                              <NextPluginLogo
+                                name={tk().name}
+                                composio={tk().slug}
+                                size={
+                                  tabletCard()
+                                    ? tabletRowLogoSize
+                                    : listLogoSize
+                                }
+                              />
                               <View
-                                style={{
-                                  ...row,
-                                  gap: space[4],
-                                  minWidth: 0,
-                                }}
+                                style={{ flex: 1, minWidth: 0, gap: space[2] }}
                               >
-                                <NextText
-                                  variant="small"
-                                  weight={
-                                    isActive() ? weight.strong : weight.medium
-                                  }
-                                  lines={1}
-                                  style={{ flexShrink: 1, minWidth: 0 }}
-                                >
-                                  {tk().name}
-                                </NextText>
                                 <View
                                   style={{
-                                    width: statusDotSize,
-                                    height: statusDotSize,
-                                    borderRadius: radius.pill,
-                                    backgroundColor: dotBg(),
-                                    flexShrink: 0,
+                                    ...row,
+                                    gap: space[4],
+                                    minWidth: 0,
                                   }}
-                                />
+                                >
+                                  <NextText
+                                    variant="small"
+                                    weight={
+                                      isActive() ? weight.strong : weight.medium
+                                    }
+                                    lines={1}
+                                    style={{ flexShrink: 1, minWidth: 0 }}
+                                  >
+                                    {tk().name}
+                                  </NextText>
+                                  <View
+                                    style={{
+                                      width: statusDotSize,
+                                      height: statusDotSize,
+                                      borderRadius: radius.pill,
+                                      backgroundColor: dotBg(),
+                                      flexShrink: 0,
+                                    }}
+                                  />
+                                </View>
+                                <NextText
+                                  variant="caption"
+                                  tone="muted"
+                                  mono
+                                  lines={1}
+                                >
+                                  {`@composio/${tk().slug}`}
+                                </NextText>
                               </View>
-                              <NextText
-                                variant="caption"
-                                tone="muted"
-                                mono
-                                lines={1}
-                              >
-                                {`@composio/${tk().slug}`}
-                              </NextText>
-                            </View>
-                            <If when={isStacked()}>
-                              <KubaiIcon name="right" sm tone="faint" />
-                            </If>
+                              <If when={isStacked()}>
+                                <KubaiIcon name="right" sm tone="faint" />
+                              </If>
+                            </NextChromeText>
                           </View>
                         );
                       }}
@@ -1785,10 +1822,12 @@ export function InstalledScene(props: {
           cursor: "pointer",
         }}
       >
-        <KubaiIcon name="back" sm tone="muted" />
-        <NextText variant="small" tone="muted" weight={weight.medium}>
-          {isZh() ? "返回插件列表" : "Installed plugins"}
-        </NextText>
+        <NextChromeText>
+          <KubaiIcon name="back" sm tone="muted" />
+          <NextText variant="small" tone="muted" weight={weight.medium}>
+            {isZh() ? "返回插件列表" : "Installed plugins"}
+          </NextText>
+        </NextChromeText>
       </View>
     </If>
   );
@@ -1899,9 +1938,14 @@ export function InstalledScene(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText variant="caption" weight={weight.medium}>
-                              {uiText("composioReconnect")}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText
+                                variant="caption"
+                                weight={weight.medium}
+                              >
+                                {uiText("composioReconnect")}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         </If>
                         <If when={view()}>
@@ -1933,15 +1977,17 @@ export function InstalledScene(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText
-                            variant="caption"
-                            tone="red"
-                            weight={weight.medium}
-                          >
-                            {tk().added
-                              ? uiText("composioRemove")
-                              : uiText("composioDisconnect")}
-                          </NextText>
+                          <NextChromeText>
+                            <NextText
+                              variant="caption"
+                              tone="red"
+                              weight={weight.medium}
+                            >
+                              {tk().added
+                                ? uiText("composioRemove")
+                                : uiText("composioDisconnect")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </View>
                     </View>
@@ -2145,11 +2191,13 @@ export function InstalledScene(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText variant="caption" weight={weight.medium}>
-                          {update.pending(pl().name)
-                            ? uiText("updating")
-                            : uiText("update")}
-                        </NextText>
+                        <NextChromeText>
+                          <NextText variant="caption" weight={weight.medium}>
+                            {update.pending(pl().name)
+                              ? uiText("updating")
+                              : uiText("update")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </If>
 
@@ -2218,10 +2266,12 @@ export function InstalledScene(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <KubaiIcon name="play" sm tone="muted" />
-                            <NextText variant="small">
-                              {isZh() ? "测试连接" : "Test connection"}
-                            </NextText>
+                            <NextChromeText>
+                              <KubaiIcon name="play" sm tone="muted" />
+                              <NextText variant="small">
+                                {isZh() ? "测试连接" : "Test connection"}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         </If>
                         <View
@@ -2247,16 +2297,18 @@ export function InstalledScene(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <KubaiIcon name="copy" sm tone="muted" />
-                          <NextText variant="small">
-                            {copiedSource() === pl().name
-                              ? isZh()
-                                ? "已复制来源"
-                                : "Copied source"
-                              : isZh()
-                                ? "复制来源地址"
-                                : "Copy source"}
-                          </NextText>
+                          <NextChromeText>
+                            <KubaiIcon name="copy" sm tone="muted" />
+                            <NextText variant="small">
+                              {copiedSource() === pl().name
+                                ? isZh()
+                                  ? "已复制来源"
+                                  : "Copied source"
+                                : isZh()
+                                  ? "复制来源地址"
+                                  : "Copy source"}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                         <If when={props.onRefresh}>
                           <View
@@ -2276,10 +2328,12 @@ export function InstalledScene(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <KubaiIcon name="refresh" sm tone="muted" />
-                            <NextText variant="small">
-                              {isZh() ? "重新检查环境" : "Recheck machines"}
-                            </NextText>
+                            <NextChromeText>
+                              <KubaiIcon name="refresh" sm tone="muted" />
+                              <NextText variant="small">
+                                {isZh() ? "重新检查环境" : "Recheck machines"}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         </If>
                         <If when={pl().source.kind === "git"}>
@@ -2308,13 +2362,15 @@ export function InstalledScene(props: {
                               cursor: "pointer",
                             }}
                           >
-                            <NextText
-                              variant="small"
-                              tone="red"
-                              weight={weight.medium}
-                            >
-                              {isZh() ? "移除插件…" : "Remove plugin…"}
-                            </NextText>
+                            <NextChromeText>
+                              <NextText
+                                variant="small"
+                                tone="red"
+                                weight={weight.medium}
+                              >
+                                {isZh() ? "移除插件…" : "Remove plugin…"}
+                              </NextText>
+                            </NextChromeText>
                           </View>
                         </If>
                       </View>
@@ -2513,15 +2569,17 @@ export function InstalledScene(props: {
                                   cursor: "pointer",
                                 }}
                               >
-                                <NextText variant="caption" tone="muted">
-                                  {copiedSkill() === skill().name
-                                    ? isZh()
-                                      ? "已复制"
-                                      : "Copied"
-                                    : isZh()
-                                      ? "复制"
-                                      : "Copy"}
-                                </NextText>
+                                <NextChromeText>
+                                  <NextText variant="caption" tone="muted">
+                                    {copiedSkill() === skill().name
+                                      ? isZh()
+                                        ? "已复制"
+                                        : "Copied"
+                                      : isZh()
+                                        ? "复制"
+                                        : "Copy"}
+                                  </NextText>
+                                </NextChromeText>
                               </View>
                               <If when={props.onOpenSkill}>
                                 <View
@@ -2550,12 +2608,16 @@ export function InstalledScene(props: {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  <NextText
-                                    variant="caption"
-                                    weight={weight.medium}
-                                  >
-                                    {isZh() ? "查看技能 →" : "Open in Skills →"}
-                                  </NextText>
+                                  <NextChromeText>
+                                    <NextText
+                                      variant="caption"
+                                      weight={weight.medium}
+                                    >
+                                      {isZh()
+                                        ? "查看技能 →"
+                                        : "Open in Skills →"}
+                                    </NextText>
+                                  </NextChromeText>
                                 </View>
                               </If>
                             </View>
@@ -2636,12 +2698,14 @@ export function InstalledScene(props: {
                                   cursor: "pointer",
                                 }}
                               >
-                                <NextText
-                                  variant="caption"
-                                  weight={weight.medium}
-                                >
-                                  {uiText("pluginImportAgent")}
-                                </NextText>
+                                <NextChromeText>
+                                  <NextText
+                                    variant="caption"
+                                    weight={weight.medium}
+                                  >
+                                    {uiText("pluginImportAgent")}
+                                  </NextText>
+                                </NextChromeText>
                               </View>
                             </If>
                           </View>
@@ -2685,29 +2749,31 @@ export function InstalledScene(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <KubaiIcon
-                            name={advOpen() ? "down" : "right"}
-                            sm
-                            tone="muted"
-                          />
-                          <NextText variant="small" weight={weight.medium}>
-                            {isZh() ? "高级配置" : "Advanced configuration"}
-                          </NextText>
-                          <NextText
-                            variant="caption"
-                            tone="faint"
-                            mono
-                            lines={1}
-                            style={{
-                              marginLeft: "auto",
-                              flexShrink: 1,
-                              minWidth: 0,
-                            }}
-                          >
-                            {isZh()
-                              ? "配置项 · 权限范围"
-                              : "Fields · Access scope"}
-                          </NextText>
+                          <NextChromeText>
+                            <KubaiIcon
+                              name={advOpen() ? "down" : "right"}
+                              sm
+                              tone="muted"
+                            />
+                            <NextText variant="small" weight={weight.medium}>
+                              {isZh() ? "高级配置" : "Advanced configuration"}
+                            </NextText>
+                            <NextText
+                              variant="caption"
+                              tone="faint"
+                              mono
+                              lines={1}
+                              style={{
+                                marginLeft: "auto",
+                                flexShrink: 1,
+                                minWidth: 0,
+                              }}
+                            >
+                              {isZh()
+                                ? "配置项 · 权限范围"
+                                : "Fields · Access scope"}
+                            </NextText>
+                          </NextChromeText>
                         </View>
 
                         <If when={advOpen()}>
@@ -2874,29 +2940,31 @@ export function InstalledScene(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <KubaiIcon
-                            name={diagOpen() ? "down" : "right"}
-                            sm
-                            tone="muted"
-                          />
-                          <NextText variant="small" weight={weight.medium}>
-                            {isZh()
-                              ? "MCP 服务诊断"
-                              : "MCP servers & diagnostics"}
-                          </NextText>
-                          <NextText
-                            variant="caption"
-                            tone="faint"
-                            mono
-                            lines={1}
-                            style={{
-                              marginLeft: "auto",
-                              flexShrink: 1,
-                              minWidth: 0,
-                            }}
-                          >
-                            {serverHint()}
-                          </NextText>
+                          <NextChromeText>
+                            <KubaiIcon
+                              name={diagOpen() ? "down" : "right"}
+                              sm
+                              tone="muted"
+                            />
+                            <NextText variant="small" weight={weight.medium}>
+                              {isZh()
+                                ? "MCP 服务诊断"
+                                : "MCP servers & diagnostics"}
+                            </NextText>
+                            <NextText
+                              variant="caption"
+                              tone="faint"
+                              mono
+                              lines={1}
+                              style={{
+                                marginLeft: "auto",
+                                flexShrink: 1,
+                                minWidth: 0,
+                              }}
+                            >
+                              {serverHint()}
+                            </NextText>
+                          </NextChromeText>
                         </View>
 
                         <If when={diagOpen()}>
@@ -3029,18 +3097,20 @@ export function InstalledScene(props: {
                                       cursor: "pointer",
                                     }}
                                   >
-                                    <NextText
-                                      variant="caption"
-                                      tone="warningInk"
-                                    >
-                                      {warningsExpanded()
-                                        ? isZh()
-                                          ? `收起诊断提示 (${warnings().length})`
-                                          : `Hide warnings (${warnings().length})`
-                                        : isZh()
-                                          ? `查看诊断提示 (${warnings().length})`
-                                          : `View warnings (${warnings().length})`}
-                                    </NextText>
+                                    <NextChromeText>
+                                      <NextText
+                                        variant="caption"
+                                        tone="warningInk"
+                                      >
+                                        {warningsExpanded()
+                                          ? isZh()
+                                            ? `收起诊断提示 (${warnings().length})`
+                                            : `Hide warnings (${warnings().length})`
+                                          : isZh()
+                                            ? `查看诊断提示 (${warnings().length})`
+                                            : `View warnings (${warnings().length})`}
+                                      </NextText>
+                                    </NextChromeText>
                                   </View>
                                   <If when={warningsExpanded()}>
                                     <View style={{ gap: space[4] }}>
@@ -3133,9 +3203,11 @@ export function InstalledScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" weight={weight.medium}>
-                    {uiText("cancel")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="small" weight={weight.medium}>
+                      {uiText("cancel")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <View
                   testID="next-plugin-remove-confirm"
@@ -3155,13 +3227,15 @@ export function InstalledScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {uiText("remove")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {uiText("remove")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             }
@@ -3207,9 +3281,11 @@ export function InstalledScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" weight={weight.medium}>
-                    {uiText("cancel")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText variant="small" weight={weight.medium}>
+                      {uiText("cancel")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
                 <View
                   testID="next-installed-composio-disconnect-confirm"
@@ -3227,13 +3303,15 @@ export function InstalledScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {uiText("composioDisconnect")}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {uiText("composioDisconnect")}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
             }

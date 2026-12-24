@@ -12,7 +12,7 @@ import { localizedText, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { control, radius, space, weight } from "../../shared/tokens";
-import { KubaiIcon, NextPopover, NextText } from "../ui";
+import { KubaiIcon, NextChromeText, NextPopover, NextText } from "../ui";
 
 // design-value: popover width matching sidebar width minus edge padding
 const menuWidth = 272;
@@ -96,181 +96,192 @@ export function NextHostSwitcher(props: {
             cursor: "pointer",
           }}
         >
-          <NextText variant="body" mono weight={weight.bold} tracking="caps">
-            ETA
-          </NextText>
-          <KubaiIcon name="down" sm tone="muted" rotateDeg={open() ? 180 : 0} />
+          <NextChromeText>
+            <NextText variant="body" mono weight={weight.bold} tracking="caps">
+              ETA
+            </NextText>
+            <KubaiIcon
+              name="down"
+              sm
+              tone="muted"
+              rotateDeg={open() ? 180 : 0}
+            />
+          </NextChromeText>
         </View>
       }
     >
-      <View
-        testID="next-host-switcher-menu"
-        role="menu"
-        accessibilityLabel={uiText("savedHosts")}
-        style={{ gap: space[2] }}
-      >
+      <NextChromeText>
         <View
-          style={{
-            ...row,
-            justifyContent: "space-between",
-            paddingVertical: space[4],
-            paddingHorizontal: space[8],
-          }}
+          testID="next-host-switcher-menu"
+          role="menu"
+          accessibilityLabel={uiText("savedHosts")}
+          style={{ gap: space[2] }}
         >
-          <NextText
-            variant="caption"
-            tone="faint"
-            mono
-            weight={weight.strong}
-            tracking="caps"
-            style={{ textTransform: "uppercase" }}
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              paddingVertical: space[4],
+              paddingHorizontal: space[8],
+            }}
           >
-            {uiText("savedHosts")}
-          </NextText>
-          <View style={{ ...row, gap: space[4] }}>
-            <View
-              style={{
-                width: statusDotSize,
-                height: statusDotSize,
-                borderRadius: radius.pill,
-                backgroundColor: connected() ? c().green : c().warning,
-              }}
-            />
             <NextText
               variant="caption"
-              tone={connected() ? "green" : "warning"}
+              tone="faint"
               mono
+              weight={weight.strong}
+              tracking="caps"
+              style={{ textTransform: "uppercase" }}
             >
-              {connected()
-                ? localizedText("Connected", "已连接")
-                : localizedText("Reconnecting", "正在重连")}
+              {uiText("savedHosts")}
             </NextText>
-          </View>
-        </View>
-
-        <Each of={hostEntries()} key={(item) => item.origin}>
-          {(item) => {
-            const current = () => item().origin === activeOrigin();
-            return (
+            <View style={{ ...row, gap: space[4] }}>
               <View
-                testID={`next-host-item-${item().origin}`}
-                role="menuitemradio"
-                accessibilityLabel={hostDisplayName(item())}
-                accessibilityState={{ checked: current() }}
-                onPress={() => choose(item())}
-                hoverStyle={{ backgroundColor: el().cardHover }}
-                focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
-                  ...row,
-                  gap: space[8],
-                  paddingVertical: space[8],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  backgroundColor: current() ? el().cardActive : "transparent",
-                  cursor: "pointer",
+                  width: statusDotSize,
+                  height: statusDotSize,
+                  borderRadius: radius.pill,
+                  backgroundColor: connected() ? c().green : c().warning,
                 }}
+              />
+              <NextText
+                variant="caption"
+                tone={connected() ? "green" : "warning"}
+                mono
               >
-                <KubaiIcon
-                  name={item().local ? "monitor" : "link"}
-                  sm
-                  tone={current() ? "ink" : "muted"}
-                />
-                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                  <NextText
-                    variant="small"
-                    tone="ink"
-                    weight={weight.medium}
-                    lines={1}
-                  >
-                    {hostDisplayName(item())}
-                  </NextText>
-                  <NextText variant="caption" tone="muted" mono lines={1}>
-                    {item().origin}
-                  </NextText>
-                </View>
+                {connected()
+                  ? localizedText("Connected", "已连接")
+                  : localizedText("Reconnecting", "正在重连")}
+              </NextText>
+            </View>
+          </View>
+
+          <Each of={hostEntries()} key={(item) => item.origin}>
+            {(item) => {
+              const current = () => item().origin === activeOrigin();
+              return (
                 <View
+                  testID={`next-host-item-${item().origin}`}
+                  role="menuitemradio"
+                  accessibilityLabel={hostDisplayName(item())}
+                  accessibilityState={{ checked: current() }}
+                  onPress={() => choose(item())}
+                  hoverStyle={{ backgroundColor: el().cardHover }}
+                  focusVisibleStyle={focusRing(c(), "inset")}
                   style={{
                     ...row,
-                    gap: space[4],
-                    flexShrink: 0,
-                    opacity: current() ? 1 : 0,
+                    gap: space[8],
+                    paddingVertical: space[8],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    backgroundColor: current()
+                      ? el().cardActive
+                      : "transparent",
+                    cursor: "pointer",
                   }}
                 >
+                  <KubaiIcon
+                    name={item().local ? "monitor" : "link"}
+                    sm
+                    tone={current() ? "ink" : "muted"}
+                  />
+                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                    <NextText
+                      variant="small"
+                      tone="ink"
+                      weight={weight.medium}
+                      lines={1}
+                    >
+                      {hostDisplayName(item())}
+                    </NextText>
+                    <NextText variant="caption" tone="muted" mono lines={1}>
+                      {item().origin}
+                    </NextText>
+                  </View>
                   <View
                     style={{
-                      width: statusDotSize,
-                      height: statusDotSize,
-                      borderRadius: radius.pill,
-                      backgroundColor: connected() ? c().green : c().warning,
+                      ...row,
+                      gap: space[4],
+                      flexShrink: 0,
+                      opacity: current() ? 1 : 0,
                     }}
-                  />
-                  <KubaiIcon name="check" sm />
+                  >
+                    <View
+                      style={{
+                        width: statusDotSize,
+                        height: statusDotSize,
+                        borderRadius: radius.pill,
+                        backgroundColor: connected() ? c().green : c().warning,
+                      }}
+                    />
+                    <KubaiIcon name="check" sm />
+                  </View>
                 </View>
-              </View>
-            );
-          }}
-        </Each>
-
-        <View
-          style={{
-            borderTopWidth: 1,
-            borderColor: c().border,
-            marginTop: space[2],
-            paddingTop: space[4],
-            gap: space[2],
-          }}
-        >
-          <View
-            testID="next-host-add-btn"
-            role="menuitem"
-            accessibilityLabel={uiText("addHostMenu")}
-            onPress={() => {
-              open.set(false);
-              props.onAddHost();
+              );
             }}
-            hoverStyle={{ backgroundColor: c().selectedSoft }}
-            focusVisibleStyle={focusRing(c(), "inset")}
-            style={{
-              ...row,
-              height: control.md,
-              gap: space[8],
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="plus" sm />
-            <NextText variant="small" tone="ink" weight={weight.medium}>
-              {uiText("addHostMenu")}
-            </NextText>
-          </View>
+          </Each>
 
           <View
-            testID="next-host-manage-btn"
-            role="menuitem"
-            accessibilityLabel={uiText("manageHosts")}
-            onPress={() => {
-              open.set(false);
-              props.onManageHosts();
-            }}
-            hoverStyle={{ backgroundColor: c().selectedSoft }}
-            focusVisibleStyle={focusRing(c(), "inset")}
             style={{
-              ...row,
-              height: control.md,
-              gap: space[8],
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              cursor: "pointer",
+              borderTopWidth: 1,
+              borderColor: c().border,
+              marginTop: space[2],
+              paddingTop: space[4],
+              gap: space[2],
             }}
           >
-            <KubaiIcon name="settings" sm />
-            <NextText variant="small" tone="ink" weight={weight.medium}>
-              {uiText("manageHosts")}
-            </NextText>
+            <View
+              testID="next-host-add-btn"
+              role="menuitem"
+              accessibilityLabel={uiText("addHostMenu")}
+              onPress={() => {
+                open.set(false);
+                props.onAddHost();
+              }}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              focusVisibleStyle={focusRing(c(), "inset")}
+              style={{
+                ...row,
+                height: control.md,
+                gap: space[8],
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="plus" sm />
+              <NextText variant="small" tone="ink" weight={weight.medium}>
+                {uiText("addHostMenu")}
+              </NextText>
+            </View>
+
+            <View
+              testID="next-host-manage-btn"
+              role="menuitem"
+              accessibilityLabel={uiText("manageHosts")}
+              onPress={() => {
+                open.set(false);
+                props.onManageHosts();
+              }}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              focusVisibleStyle={focusRing(c(), "inset")}
+              style={{
+                ...row,
+                height: control.md,
+                gap: space[8],
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="settings" sm />
+              <NextText variant="small" tone="ink" weight={weight.medium}>
+                {uiText("manageHosts")}
+              </NextText>
+            </View>
           </View>
         </View>
-      </View>
+      </NextChromeText>
     </NextPopover>
   );
 }

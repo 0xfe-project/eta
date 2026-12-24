@@ -1,5 +1,5 @@
 import { View } from "nsh";
-import { colors, focusRing, Label, row } from "../../components";
+import { ChromeText, colors, focusRing, Label, row } from "../../components";
 import { opacity, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 
@@ -39,13 +39,15 @@ export function DeliveryLine(
         cursor: "pointer",
       }}
     >
-      <Label
-        variant="caption"
-        tone="ink"
-        style={{ textDecorationLine: "underline" }}
-      >
-        {label}
-      </Label>
+      <ChromeText>
+        <Label
+          variant="caption"
+          tone="ink"
+          style={{ textDecorationLine: "underline" }}
+        >
+          {label}
+        </Label>
+      </ChromeText>
     </View>
   );
   return (

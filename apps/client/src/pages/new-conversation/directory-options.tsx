@@ -14,6 +14,7 @@ import { cleanup, effect, keymap, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   Button,
+  ChromeText,
   colors,
   focusRing,
   grow,
@@ -368,73 +369,75 @@ export function DirectoryOptions(props: {
           opacity: entry().disabled ? opacity.disabled : 1,
         }}
       >
-        <If when={browsing() || phone() || entry().docked}>
-          <Icon name={entry().icon} size={icon.md} tone="muted" />
-        </If>
-        <View
-          style={{
-            ...grow,
-            flexDirection: phone() ? "column" : "row",
-            alignItems: phone() ? "stretch" : "center",
-            gap: phone() ? 0 : space[8],
-          }}
-        >
+        <ChromeText>
+          <If when={browsing() || phone() || entry().docked}>
+            <Icon name={entry().icon} size={icon.md} tone="muted" />
+          </If>
           <View
             style={{
-              ...row,
-              gap: space[8],
-              flexShrink: 0,
-              maxWidth: nameShare,
+              ...grow,
+              flexDirection: phone() ? "column" : "row",
+              alignItems: phone() ? "stretch" : "center",
+              gap: phone() ? 0 : space[8],
             }}
           >
-            <Label variant={entry().docked ? "small" : "body"} lines={1}>
-              {entry().label}
-            </Label>
-            <If when={entry().git}>
-              <Icon
-                name="branch"
-                size={icon.sm}
-                tone="faint"
-                accessibilityLabel={localizedText("Repository", "仓库")}
-              />
-            </If>
-            <If when={entry().project}>
-              <Label variant="caption" tone="blue" lines={1}>
-                {entry().project}
+            <View
+              style={{
+                ...row,
+                gap: space[8],
+                flexShrink: 0,
+                maxWidth: nameShare,
+              }}
+            >
+              <Label variant={entry().docked ? "small" : "body"} lines={1}>
+                {entry().label}
+              </Label>
+              <If when={entry().git}>
+                <Icon
+                  name="branch"
+                  size={icon.sm}
+                  tone="faint"
+                  accessibilityLabel={localizedText("Repository", "仓库")}
+                />
+              </If>
+              <If when={entry().project}>
+                <Label variant="caption" tone="blue" lines={1}>
+                  {entry().project}
+                </Label>
+              </If>
+            </View>
+            <If when={entry().detail && !(phone() && entry().docked)}>
+              <Label
+                tone="muted"
+                variant="small"
+                lines={1}
+                style={{ flexShrink: 1, marginLeft: phone() ? 0 : "auto" }}
+              >
+                {shortened(
+                  entry().detail ?? "",
+                  phone() ? detailLength.phone : detailLength.desktop,
+                )}
               </Label>
             </If>
           </View>
-          <If when={entry().detail && !(phone() && entry().docked)}>
-            <Label
-              tone="muted"
-              variant="small"
-              lines={1}
-              style={{ flexShrink: 1, marginLeft: phone() ? 0 : "auto" }}
-            >
-              {shortened(
-                entry().detail ?? "",
-                phone() ? detailLength.phone : detailLength.desktop,
-              )}
-            </Label>
+          <If when={trailing()}>
+            {(action) => (
+              <Button
+                label={action().label}
+                iconOnly={!!action().icon}
+                icon={action().icon ? "right" : undefined}
+                tone="ghost"
+                size={phone() ? control.touch : control.sm}
+                labelVariant="small"
+                disabled={quiet()}
+                onPress={() => {
+                  error.set(undefined);
+                  action().press();
+                }}
+              />
+            )}
           </If>
-        </View>
-        <If when={trailing()}>
-          {(action) => (
-            <Button
-              label={action().label}
-              iconOnly={!!action().icon}
-              icon={action().icon ? "right" : undefined}
-              tone="ghost"
-              size={phone() ? control.touch : control.sm}
-              labelVariant="small"
-              disabled={quiet()}
-              onPress={() => {
-                error.set(undefined);
-                action().press();
-              }}
-            />
-          )}
-        </If>
+        </ChromeText>
       </View>
     );
   };

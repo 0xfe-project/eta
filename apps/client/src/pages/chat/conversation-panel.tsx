@@ -14,6 +14,7 @@ import { CaptainAvatarControls } from "../../app/captain-avatar";
 import { CaptainModelControls } from "../../app/captain-model";
 import {
   Caption,
+  ChromeText,
   colors,
   Compact,
   focusRing,
@@ -205,46 +206,48 @@ export function ConversationPanel(props: {
                         backgroundColor: selected() ? c().canvas : c().selected,
                       }}
                     >
-                      <Icon
-                        name={tab()[1]}
-                        size={icon.sm}
-                        tone={selected() ? "ink" : "muted"}
-                      />
-                      <If when={selected()}>
-                        <Label
-                          variant="small"
-                          lines={1}
-                          style={{ minWidth: 0, flexShrink: 1 }}
+                      <ChromeText>
+                        <Icon
+                          name={tab()[1]}
+                          size={icon.sm}
+                          tone={selected() ? "ink" : "muted"}
+                        />
+                        <If when={selected()}>
+                          <Label
+                            variant="small"
+                            lines={1}
+                            style={{ minWidth: 0, flexShrink: 1 }}
+                          >
+                            {uiText(tab()[2])}
+                          </Label>
+                        </If>
+                        <If when={tab()[0] === "Pending" && needsAttention()}>
+                          <Label
+                            variant="small"
+                            tone="muted"
+                            lines={1}
+                            style={{ flexShrink: 0 }}
+                          >
+                            {needsAttention() > 999 ? "999+" : needsAttention()}
+                          </Label>
+                        </If>
+                        <If
+                          when={
+                            tab()[0] === "Artifacts" &&
+                            selected() &&
+                            artifactCount()
+                          }
                         >
-                          {uiText(tab()[2])}
-                        </Label>
-                      </If>
-                      <If when={tab()[0] === "Pending" && needsAttention()}>
-                        <Label
-                          variant="small"
-                          tone="muted"
-                          lines={1}
-                          style={{ flexShrink: 0 }}
-                        >
-                          {needsAttention() > 999 ? "999+" : needsAttention()}
-                        </Label>
-                      </If>
-                      <If
-                        when={
-                          tab()[0] === "Artifacts" &&
-                          selected() &&
-                          artifactCount()
-                        }
-                      >
-                        <Label
-                          variant="small"
-                          tone="muted"
-                          lines={1}
-                          style={{ flexShrink: 0 }}
-                        >
-                          {artifactCount() > 999 ? "999+" : artifactCount()}
-                        </Label>
-                      </If>
+                          <Label
+                            variant="small"
+                            tone="muted"
+                            lines={1}
+                            style={{ flexShrink: 0 }}
+                          >
+                            {artifactCount() > 999 ? "999+" : artifactCount()}
+                          </Label>
+                        </If>
+                      </ChromeText>
                     </View>
                   );
                 }}

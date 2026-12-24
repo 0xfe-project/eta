@@ -4,6 +4,7 @@ import { View } from "nsh";
 import { tasksApi } from "../../api/domains/tasks";
 import { useSubmit } from "../../api/use-submit";
 import {
+  ChromeText,
   colors,
   grow,
   Icon,
@@ -371,10 +372,12 @@ function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
                           cursor: "pointer",
                         }}
                       >
-                        <Icon name="refresh" size={icon.sm} />
-                        <Label variant="caption" weight={weight.strong}>
-                          {uiText("rerun")}
-                        </Label>
+                        <ChromeText>
+                          <Icon name="refresh" size={icon.sm} />
+                          <Label variant="caption" weight={weight.strong}>
+                            {uiText("rerun")}
+                          </Label>
+                        </ChromeText>
                       </View>
                     </If>
                   </If>

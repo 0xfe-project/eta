@@ -28,6 +28,7 @@ import {
 import {
   KubaiIcon,
   NextCardSkeleton,
+  NextChromeText,
   NextDetailSkeleton,
   NextEmptyState,
   NextScroll,
@@ -249,16 +250,18 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
                           cursor: "pointer",
                         }}
                       >
-                        <KubaiIcon name="funnel" sm tone="blue" />
-                        <NextText
-                          variant="caption"
-                          tone="blue"
-                          weight={weight.medium}
-                          lines={1}
-                        >
-                          {providerName(providerFilter())}
-                        </NextText>
-                        <KubaiIcon name="close" sm tone="blue" />
+                        <NextChromeText>
+                          <KubaiIcon name="funnel" sm tone="blue" />
+                          <NextText
+                            variant="caption"
+                            tone="blue"
+                            weight={weight.medium}
+                            lines={1}
+                          >
+                            {providerName(providerFilter())}
+                          </NextText>
+                          <KubaiIcon name="close" sm tone="blue" />
+                        </NextChromeText>
                       </View>
                     </If>
                     <If when={loading() && report() !== null}>

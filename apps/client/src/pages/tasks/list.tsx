@@ -1,7 +1,15 @@
 import type { BoardTaskView } from "@eta/client-contracts";
 import type { Layout } from "../../components";
 import { signal, View } from "nsh";
-import { colors, grow, Icon, Label, row, SmoothScroll } from "../../components";
+import {
+  ChromeText,
+  colors,
+  grow,
+  Icon,
+  Label,
+  row,
+  SmoothScroll,
+} from "../../components";
 import { dotSize } from "../../components/status-dot";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
@@ -204,48 +212,50 @@ export function PhoneTaskList(props: {
                           gap: space[12],
                         }}
                       >
-                        <View
-                          style={{ width: control.md, alignItems: "center" }}
-                        >
-                          <TaskGlyph
-                            status={
-                              group().name === "Running"
-                                ? "in_progress"
-                                : entry().status
-                            }
-                            size={icon.md}
-                          />
-                        </View>
-                        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                          <Label lines={1}>{entry().title}</Label>
-                          <Label
-                            variant="caption"
-                            lines={1}
-                            tone={
-                              entry().status === "blocked"
-                                ? "mutedInk"
-                                : "muted"
-                            }
+                        <ChromeText>
+                          <View
+                            style={{ width: control.md, alignItems: "center" }}
                           >
-                            {lead()}
+                            <TaskGlyph
+                              status={
+                                group().name === "Running"
+                                  ? "in_progress"
+                                  : entry().status
+                              }
+                              size={icon.md}
+                            />
+                          </View>
+                          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                            <Label lines={1}>{entry().title}</Label>
                             <Label
                               variant="caption"
+                              lines={1}
                               tone={
-                                stateTone() ??
-                                (entry().status === "blocked"
+                                entry().status === "blocked"
                                   ? "mutedInk"
-                                  : "muted")
+                                  : "muted"
                               }
                             >
-                              {state()}
+                              {lead()}
+                              <Label
+                                variant="caption"
+                                tone={
+                                  stateTone() ??
+                                  (entry().status === "blocked"
+                                    ? "mutedInk"
+                                    : "muted")
+                                }
+                              >
+                                {state()}
+                              </Label>
                             </Label>
-                          </Label>
-                        </View>
-                        <PhoneRowEnd
-                          task={entry()}
-                          time={relativeTime(entry().updatedAt)}
-                        />
-                        <Icon name="right" size={icon.md} tone="muted" />
+                          </View>
+                          <PhoneRowEnd
+                            task={entry()}
+                            time={relativeTime(entry().updatedAt)}
+                          />
+                          <Icon name="right" size={icon.md} tone="muted" />
+                        </ChromeText>
                       </View>
                     );
                   }}
@@ -418,16 +428,18 @@ export function TabletTaskList(props: {
               cursor: "pointer",
             }}
           >
-            <TaskGlyph status={task().status} size={icon.md} />
-            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-              <Label variant="small" lines={1}>
-                {task().title}
-              </Label>
-              <Label variant="caption" lines={1} tone={tone(task())}>
-                {meta(task())}
-              </Label>
-            </View>
-            <PhoneRowEnd task={task()} time={time(task())} />
+            <ChromeText>
+              <TaskGlyph status={task().status} size={icon.md} />
+              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                <Label variant="small" lines={1}>
+                  {task().title}
+                </Label>
+                <Label variant="caption" lines={1} tone={tone(task())}>
+                  {meta(task())}
+                </Label>
+              </View>
+              <PhoneRowEnd task={task()} time={time(task())} />
+            </ChromeText>
           </View>
         )}
       </Each>
@@ -484,107 +496,111 @@ export function TaskTableRow(props: {
         cursor: "pointer",
       }}
     >
-      <View
-        style={{ width: desktop() ? space[24] : phone() ? icon.md : icon.sm }}
-      >
-        <TaskGlyph
-          status={props.item.status}
-          size={phone() ? icon.md : icon.sm}
-        />
-      </View>
-      <Label
-        variant="caption"
-        tone="muted"
-        lines={1}
-        style={{
-          minWidth: desktop() ? columnWidth.number : columnWidth.numberTablet,
-          flexShrink: 0,
-        }}
-      >{`#${props.item.number}`}</Label>
-      <Label variant="small" lines={1} style={{ flex: 1, minWidth: 0 }}>
-        {props.item.title}
-      </Label>
-      <If when={usageShown() && !phone()}>
+      <ChromeText>
         <View
-          style={{
-            width: desktop() ? columnWidth.usage : columnWidth.usageTablet,
-            paddingRight: space[12],
-            flexShrink: 0,
-          }}
+          style={{ width: desktop() ? space[24] : phone() ? icon.md : icon.sm }}
         >
-          <UsageLine
-            task={props.item}
-            model={desktop()}
-            rate
-            variant="caption"
+          <TaskGlyph
+            status={props.item.status}
+            size={phone() ? icon.md : icon.sm}
           />
         </View>
-      </If>
-      <View
-        style={{
-          ...row,
-          gap: space[4],
-          width: phone()
-            ? columnWidth.hintPhone
-            : desktop()
-              ? columnWidth.hint
-              : props.nested
-                ? columnWidth.hintNested
-                : columnWidth.hintTablet,
-          flexShrink: 0,
-          overflow: "hidden",
-        }}
-      >
-        <If
-          when={
-            props.item.status === "in_progress" && !props.item.subtasks?.total
-          }
-        >
-          <View
-            style={{
-              width: dotSize,
-              height: dotSize,
-              backgroundColor: c().blue,
-            }}
-          />
-        </If>
-        <If when={isWaiting(props.item)}>
-          <Icon name="lock" size={icon.sm} tone="mutedInk" />
-        </If>
-        <Label
-          variant="caption"
-          lines={1}
-          tone={hintTone()}
-          style={{ flexShrink: 1, minWidth: 0 }}
-        >
-          {hint()}
-        </Label>
-      </View>
-      <If when={!phone()}>
-        <Label
-          variant="caption"
-          tone="mutedInk"
-          lines={1}
-          style={{
-            width: desktop() ? columnWidth.owner : columnWidth.ownerTablet,
-            flexShrink: 0,
-          }}
-        >
-          {ownerLine(props.item, host.agent)}
-        </Label>
         <Label
           variant="caption"
           tone="muted"
           lines={1}
           style={{
-            width: desktop() ? columnWidth.time : columnWidth.timeTablet,
-            textAlign: "right",
+            minWidth: desktop() ? columnWidth.number : columnWidth.numberTablet,
             flexShrink: 0,
           }}
-        >
-          {phone() ? relativeTime(props.item.updatedAt) : taskTime(props.item)}
+        >{`#${props.item.number}`}</Label>
+        <Label variant="small" lines={1} style={{ flex: 1, minWidth: 0 }}>
+          {props.item.title}
         </Label>
-      </If>
+        <If when={usageShown() && !phone()}>
+          <View
+            style={{
+              width: desktop() ? columnWidth.usage : columnWidth.usageTablet,
+              paddingRight: space[12],
+              flexShrink: 0,
+            }}
+          >
+            <UsageLine
+              task={props.item}
+              model={desktop()}
+              rate
+              variant="caption"
+            />
+          </View>
+        </If>
+        <View
+          style={{
+            ...row,
+            gap: space[4],
+            width: phone()
+              ? columnWidth.hintPhone
+              : desktop()
+                ? columnWidth.hint
+                : props.nested
+                  ? columnWidth.hintNested
+                  : columnWidth.hintTablet,
+            flexShrink: 0,
+            overflow: "hidden",
+          }}
+        >
+          <If
+            when={
+              props.item.status === "in_progress" && !props.item.subtasks?.total
+            }
+          >
+            <View
+              style={{
+                width: dotSize,
+                height: dotSize,
+                backgroundColor: c().blue,
+              }}
+            />
+          </If>
+          <If when={isWaiting(props.item)}>
+            <Icon name="lock" size={icon.sm} tone="mutedInk" />
+          </If>
+          <Label
+            variant="caption"
+            lines={1}
+            tone={hintTone()}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
+            {hint()}
+          </Label>
+        </View>
+        <If when={!phone()}>
+          <Label
+            variant="caption"
+            tone="mutedInk"
+            lines={1}
+            style={{
+              width: desktop() ? columnWidth.owner : columnWidth.ownerTablet,
+              flexShrink: 0,
+            }}
+          >
+            {ownerLine(props.item, host.agent)}
+          </Label>
+          <Label
+            variant="caption"
+            tone="muted"
+            lines={1}
+            style={{
+              width: desktop() ? columnWidth.time : columnWidth.timeTablet,
+              textAlign: "right",
+              flexShrink: 0,
+            }}
+          >
+            {phone()
+              ? relativeTime(props.item.updatedAt)
+              : taskTime(props.item)}
+          </Label>
+        </If>
+      </ChromeText>
     </View>
   );
 }

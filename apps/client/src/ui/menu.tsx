@@ -22,7 +22,7 @@ import {
 } from "../components/tokens";
 import { useText } from "../i18n";
 import { Button } from "./button";
-import { Icon, Label } from "./text";
+import { ChromeText, Icon, Label } from "./text";
 
 /** A menu's width, unless its caller says. */
 const menuWidth = 172;
@@ -119,70 +119,74 @@ export function ActionMenu(props: {
         </If>
       }
       trigger={
-        <View
-          {...picker}
-          accessibilityLabel={props.label}
-          accessibilityState={{ disabled: props.disabled }}
-          hitSlop={touchScreen ? 7 : undefined}
-          hoverStyle={
-            canHover
-              ? (props.triggerHoverStyle ?? { backgroundColor: c().selected })
-              : undefined
-          }
-          focusVisibleStyle={focusRing(c())}
-          style={{
-            ...row,
-            justifyContent: value() ? "space-between" : "center",
-            minWidth: space[32],
-            height: control.lg,
-            paddingHorizontal: space[8],
-            gap: space[8],
-            cursor: props.disabled ? "default" : "pointer",
-            opacity: props.disabled ? opacity.disabled : undefined,
-            borderWidth: value() ? 1 : 0,
-            borderColor: c().strong,
-            ...(pressed()
-              ? {
-                  outlineWidth: 1,
-                  outlineStyle: "solid" as const,
-                  outlineColor: c().strong,
-                  outlineOffset: -1,
+        <ChromeText>
+          <View
+            {...picker}
+            accessibilityLabel={props.label}
+            accessibilityState={{ disabled: props.disabled }}
+            hitSlop={touchScreen ? 7 : undefined}
+            hoverStyle={
+              canHover
+                ? (props.triggerHoverStyle ?? { backgroundColor: c().selected })
+                : undefined
+            }
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              justifyContent: value() ? "space-between" : "center",
+              minWidth: space[32],
+              height: control.lg,
+              paddingHorizontal: space[8],
+              gap: space[8],
+              cursor: props.disabled ? "default" : "pointer",
+              opacity: props.disabled ? opacity.disabled : undefined,
+              borderWidth: value() ? 1 : 0,
+              borderColor: c().strong,
+              ...(pressed()
+                ? {
+                    outlineWidth: 1,
+                    outlineStyle: "solid" as const,
+                    outlineColor: c().strong,
+                    outlineOffset: -1,
+                  }
+                : {}),
+              backgroundColor:
+                !props.disabled && open() && !value()
+                  ? c().selected
+                  : undefined,
+              ...props.triggerStyle,
+            }}
+          >
+            {props.leading}
+            <If when={value()}>
+              <Label
+                variant="small"
+                tone={props.valueTone}
+                lines={props.truncateValue ? 1 : undefined}
+                style={
+                  props.truncateValue || props.leading
+                    ? { flex: 1, minWidth: 0 }
+                    : undefined
                 }
-              : {}),
-            backgroundColor:
-              !props.disabled && open() && !value() ? c().selected : undefined,
-            ...props.triggerStyle,
-          }}
-        >
-          {props.leading}
-          <If when={value()}>
-            <Label
-              variant="small"
-              tone={props.valueTone}
-              lines={props.truncateValue ? 1 : undefined}
-              style={
-                props.truncateValue || props.leading
-                  ? { flex: 1, minWidth: 0 }
-                  : undefined
-              }
-            >
-              {value()}
-            </Label>
-          </If>
-          <If when={!props.noCaret}>
-            <Icon
-              name={value() ? "down" : "more"}
-              size={
-                value()
-                  ? props.valueTone
-                    ? icon.md
-                    : icon.sm
-                  : (props.iconSize ?? icon.md)
-              }
-              tone={props.caretTone ?? props.valueTone}
-            />
-          </If>
-        </View>
+              >
+                {value()}
+              </Label>
+            </If>
+            <If when={!props.noCaret}>
+              <Icon
+                name={value() ? "down" : "more"}
+                size={
+                  value()
+                    ? props.valueTone
+                      ? icon.md
+                      : icon.sm
+                    : (props.iconSize ?? icon.md)
+                }
+                tone={props.caretTone ?? props.valueTone}
+              />
+            </If>
+          </View>
+        </ChromeText>
       }
     >
       {props.children}

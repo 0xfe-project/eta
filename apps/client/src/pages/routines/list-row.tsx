@@ -1,7 +1,7 @@
 import type { RoutineSummary } from "@eta/client-contracts";
 import type { MonoKubaiIconName } from "./mono-kubai-icon";
 import { View } from "nsh";
-import { colors, focusRing, Label, row } from "../../components";
+import { ChromeText, colors, focusRing, Label, row } from "../../components";
 import { border, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import {
@@ -132,168 +132,170 @@ export function RoutineRow(props: {
         cursor: "pointer",
       }}
     >
-      <View
-        style={{
-          ...row,
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: props.phone ? space[8] : space[16],
-        }}
-      >
-        <View style={{ ...row, flex: 1, minWidth: 0, gap: space[12] }}>
-          <MonoKubaiIcon
-            name={leadingGlyphFor(props.item)}
-            size={icon.md}
-            tone="mutedInk"
-          />
-          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-            <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-              <Label
-                weight={weight.strong}
-                lines={1}
-                style={{ flexShrink: 1, minWidth: 0 }}
-              >
-                {props.item.name}
-              </Label>
-              <If when={!activeRun() && props.item.enabled && unread()}>
-                <View
-                  accessibilityElementsHidden
-                  style={{
-                    width: space[8],
-                    height: space[8],
-                    backgroundColor: failed() ? c().red : c().blue,
-                    flexShrink: 0,
-                  }}
-                />
-              </If>
-            </View>
-            <If
-              when={props.item.schedule !== null}
-              else={
-                <If when={trigger()}>
-                  {(entry) => (
-                    <View
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                      }}
-                    >
-                      <Label
-                        variant="small"
-                        tone="muted"
-                        lines={1}
-                        style={{ flexShrink: 1, minWidth: 0 }}
-                      >
-                        {triggerTargetLabel(entry())}
-                      </Label>
-                      <If
-                        when={triggerModeLabel(
-                          entry().mode,
-                          entry().pollingIntervalMinutes,
-                        )}
-                      >
-                        {(modeText) => (
-                          <Badge
-                            label={modeText()}
-                            tone="neutral"
-                            size="caption"
-                          />
-                        )}
-                      </If>
-                      <Badge
-                        label={triggerStatusMeta(entry().status).label}
-                        tone={triggerStatusMeta(entry().status).tone}
-                        size="caption"
-                      />
-                    </View>
-                  )}
-                </If>
-              }
-            >
-              <Label variant="small" tone="muted" lines={1}>
-                {scheduleLabel(props.item.schedule)}
-              </Label>
-            </If>
-          </View>
-        </View>
-
+      <ChromeText>
         <View
           style={{
             ...row,
-            gap: space[8],
-            flexShrink: 0,
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: props.phone ? space[8] : space[16],
           }}
         >
-          <RoutineStatusDot tone={dotTone()} />
-          <Label variant="small" tone={rightTone()} mono tabular lines={1}>
-            {rightStatus()}
-          </Label>
-        </View>
-      </View>
-
-      <If when={trigger()}>
-        {(entry) => (
-          <View
-            style={{
-              gap: space[2],
-              paddingLeft: props.phone
-                ? space[24] + space[4]
-                : space[24] + space[4],
-            }}
-          >
-            <If when={props.item.schedule !== null}>
-              <View
-                style={{
-                  ...row,
-                  gap: space[4],
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                }}
-              >
+          <View style={{ ...row, flex: 1, minWidth: 0, gap: space[12] }}>
+            <MonoKubaiIcon
+              name={leadingGlyphFor(props.item)}
+              size={icon.md}
+              tone="mutedInk"
+            />
+            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+              <View style={{ ...row, gap: space[8], minWidth: 0 }}>
                 <Label
-                  variant="small"
-                  tone="muted"
+                  weight={weight.strong}
                   lines={1}
                   style={{ flexShrink: 1, minWidth: 0 }}
                 >
-                  {triggerTargetLabel(entry())}
+                  {props.item.name}
                 </Label>
-                <If
-                  when={triggerModeLabel(
-                    entry().mode,
-                    entry().pollingIntervalMinutes,
-                  )}
-                >
-                  {(modeText) => (
-                    <Badge label={modeText()} tone="neutral" size="caption" />
-                  )}
+                <If when={!activeRun() && props.item.enabled && unread()}>
+                  <View
+                    accessibilityElementsHidden
+                    style={{
+                      width: space[8],
+                      height: space[8],
+                      backgroundColor: failed() ? c().red : c().blue,
+                      flexShrink: 0,
+                    }}
+                  />
                 </If>
-                <Badge
-                  label={triggerStatusMeta(entry().status).label}
-                  tone={triggerStatusMeta(entry().status).tone}
-                  size="caption"
-                />
               </View>
-            </If>
-            <If when={entry().fallbackReason}>
-              {(reason) => (
-                <Label variant="caption" tone="warningInk" lines={2}>
-                  {uiText("triggerFallbackNotice", { reason: reason() })}
+              <If
+                when={props.item.schedule !== null}
+                else={
+                  <If when={trigger()}>
+                    {(entry) => (
+                      <View
+                        style={{
+                          ...row,
+                          gap: space[4],
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                        }}
+                      >
+                        <Label
+                          variant="small"
+                          tone="muted"
+                          lines={1}
+                          style={{ flexShrink: 1, minWidth: 0 }}
+                        >
+                          {triggerTargetLabel(entry())}
+                        </Label>
+                        <If
+                          when={triggerModeLabel(
+                            entry().mode,
+                            entry().pollingIntervalMinutes,
+                          )}
+                        >
+                          {(modeText) => (
+                            <Badge
+                              label={modeText()}
+                              tone="neutral"
+                              size="caption"
+                            />
+                          )}
+                        </If>
+                        <Badge
+                          label={triggerStatusMeta(entry().status).label}
+                          tone={triggerStatusMeta(entry().status).tone}
+                          size="caption"
+                        />
+                      </View>
+                    )}
+                  </If>
+                }
+              >
+                <Label variant="small" tone="muted" lines={1}>
+                  {scheduleLabel(props.item.schedule)}
                 </Label>
-              )}
-            </If>
-            <If when={entry().status === "error" && entry().lastError}>
-              {(err) => (
-                <Label variant="caption" tone="red" lines={2}>
-                  {err()}
-                </Label>
-              )}
-            </If>
+              </If>
+            </View>
           </View>
-        )}
-      </If>
+
+          <View
+            style={{
+              ...row,
+              gap: space[8],
+              flexShrink: 0,
+            }}
+          >
+            <RoutineStatusDot tone={dotTone()} />
+            <Label variant="small" tone={rightTone()} mono tabular lines={1}>
+              {rightStatus()}
+            </Label>
+          </View>
+        </View>
+
+        <If when={trigger()}>
+          {(entry) => (
+            <View
+              style={{
+                gap: space[2],
+                paddingLeft: props.phone
+                  ? space[24] + space[4]
+                  : space[24] + space[4],
+              }}
+            >
+              <If when={props.item.schedule !== null}>
+                <View
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                  }}
+                >
+                  <Label
+                    variant="small"
+                    tone="muted"
+                    lines={1}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
+                    {triggerTargetLabel(entry())}
+                  </Label>
+                  <If
+                    when={triggerModeLabel(
+                      entry().mode,
+                      entry().pollingIntervalMinutes,
+                    )}
+                  >
+                    {(modeText) => (
+                      <Badge label={modeText()} tone="neutral" size="caption" />
+                    )}
+                  </If>
+                  <Badge
+                    label={triggerStatusMeta(entry().status).label}
+                    tone={triggerStatusMeta(entry().status).tone}
+                    size="caption"
+                  />
+                </View>
+              </If>
+              <If when={entry().fallbackReason}>
+                {(reason) => (
+                  <Label variant="caption" tone="warningInk" lines={2}>
+                    {uiText("triggerFallbackNotice", { reason: reason() })}
+                  </Label>
+                )}
+              </If>
+              <If when={entry().status === "error" && entry().lastError}>
+                {(err) => (
+                  <Label variant="caption" tone="red" lines={2}>
+                    {err()}
+                  </Label>
+                )}
+              </If>
+            </View>
+          )}
+        </If>
+      </ChromeText>
     </View>
   );
 }

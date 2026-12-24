@@ -30,6 +30,7 @@ import {
 import {
   createComposerAccessoryId,
   KubaiIcon,
+  NextChromeText,
   NextComposerAccessory,
   NextText,
 } from "../../ui";
@@ -274,13 +275,15 @@ function NextTaskCommentBody(
                 cursor: "pointer",
               }}
             >
-              <NextText
-                variant="caption"
-                tone={note() ? "ink" : "muted"}
-                weight={weight.medium}
-              >
-                {text("nextNoteOnly")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="caption"
+                  tone={note() ? "ink" : "muted"}
+                  weight={weight.medium}
+                >
+                  {text("nextNoteOnly")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID={props.sendTestID ?? "next-task-detail-send-btn"}
@@ -316,20 +319,22 @@ function NextTaskCommentBody(
                 cursor: canSend() ? "pointer" : "default",
               }}
             >
-              <KubaiIcon
-                name="send"
-                sm
-                tone={canSend() ? "buttonInk" : "muted"}
-              />
-              <If when={!props.compact}>
-                <NextText
-                  variant="caption"
+              <NextChromeText>
+                <KubaiIcon
+                  name="send"
+                  sm
                   tone={canSend() ? "buttonInk" : "muted"}
-                  weight={weight.strong}
-                >
-                  {text("nextSend")}
-                </NextText>
-              </If>
+                />
+                <If when={!props.compact}>
+                  <NextText
+                    variant="caption"
+                    tone={canSend() ? "buttonInk" : "muted"}
+                    weight={weight.strong}
+                  >
+                    {text("nextSend")}
+                  </NextText>
+                </If>
+              </NextChromeText>
             </View>
           </View>
         </View>

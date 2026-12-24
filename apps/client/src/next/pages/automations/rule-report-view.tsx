@@ -33,6 +33,7 @@ import { border, control, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextBottomSheet,
+  NextChromeText,
   NextMarkdown,
   NextScroll,
   NextText,
@@ -233,30 +234,32 @@ export function RuleReportView(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <View
-                      style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
-                    >
-                      <StatusDot tone={entry().dotTone} />
+                    <NextChromeText>
+                      <View
+                        style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
+                      >
+                        <StatusDot tone={entry().dotTone} />
+                        <NextText
+                          variant="small"
+                          tone="ink"
+                          weight={isSelected() ? weight.medium : weight.regular}
+                          mono
+                          tabular
+                          lines={1}
+                        >
+                          {onPicked ? entry().pickerLabel : entry().timeLabel}
+                        </NextText>
+                      </View>
                       <NextText
-                        variant="small"
-                        tone="ink"
-                        weight={isSelected() ? weight.medium : weight.regular}
+                        variant="caption"
+                        tone="muted"
                         mono
                         tabular
                         lines={1}
                       >
-                        {onPicked ? entry().pickerLabel : entry().timeLabel}
+                        {entry().durationLabel}
                       </NextText>
-                    </View>
-                    <NextText
-                      variant="caption"
-                      tone="muted"
-                      mono
-                      tabular
-                      lines={1}
-                    >
-                      {entry().durationLabel}
-                    </NextText>
+                    </NextChromeText>
                   </View>
                 );
               }}
@@ -296,25 +299,27 @@ export function RuleReportView(props: {
             cursor: "pointer",
           }}
         >
-          <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-            <StatusDot tone={activeRunItem()?.dotTone ?? "strong"} />
-            <NextText
-              variant="small"
-              tone="ink"
-              weight={weight.medium}
-              mono
-              tabular
-              lines={1}
-            >
-              {activeRunItem()?.pickerLabel ?? "—"}
-            </NextText>
-          </View>
-          <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-            <NextText variant="caption" tone="muted" mono tabular lines={1}>
-              {activeRunItem()?.durationLabel ?? "—"}
-            </NextText>
-            <KubaiIcon name="down" size={smallChevronSize} tone="muted" />
-          </View>
+          <NextChromeText>
+            <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+              <StatusDot tone={activeRunItem()?.dotTone ?? "strong"} />
+              <NextText
+                variant="small"
+                tone="ink"
+                weight={weight.medium}
+                mono
+                tabular
+                lines={1}
+              >
+                {activeRunItem()?.pickerLabel ?? "—"}
+              </NextText>
+            </View>
+            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+              <NextText variant="caption" tone="muted" mono tabular lines={1}>
+                {activeRunItem()?.durationLabel ?? "—"}
+              </NextText>
+              <KubaiIcon name="down" size={smallChevronSize} tone="muted" />
+            </View>
+          </NextChromeText>
         </View>
       </If>
 
@@ -399,18 +404,20 @@ export function RuleReportView(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon
-                      name={briefExpanded() ? "down" : "right"}
-                      size={smallChevronSize}
-                      tone="muted"
-                    />
-                    <NextText
-                      variant="caption"
-                      tone="muted"
-                      weight={weight.medium}
-                    >
-                      {uiText("briefV", { value1: brief().version })}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon
+                        name={briefExpanded() ? "down" : "right"}
+                        size={smallChevronSize}
+                        tone="muted"
+                      />
+                      <NextText
+                        variant="caption"
+                        tone="muted"
+                        weight={weight.medium}
+                      >
+                        {uiText("briefV", { value1: brief().version })}
+                      </NextText>
+                    </NextChromeText>
                   </View>
 
                   <If when={briefExpanded()}>

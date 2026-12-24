@@ -15,7 +15,7 @@ import { clock, useHost } from "../../../services/host";
 import { registerBackHandler } from "../../../shared/back-handler";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, opacity, radius, space, weight } from "../../../shared/tokens";
-import { NextMarkdown, NextText } from "../../ui";
+import { NextChromeText, NextMarkdown, NextText } from "../../ui";
 
 // design-value: matching legacy insert popoverWidth (288px)
 const popoverWidth = 288;
@@ -155,13 +155,15 @@ function NextInsertBody(props: {
             flexShrink: 0,
           }}
         >
-          <NextText
-            variant="caption"
-            tone={canSend() ? "buttonInk" : "muted"}
-            weight={weight.strong}
-          >
-            {uiText("insert")}
-          </NextText>
+          <NextChromeText>
+            <NextText
+              variant="caption"
+              tone={canSend() ? "buttonInk" : "muted"}
+              weight={weight.strong}
+            >
+              {uiText("insert")}
+            </NextText>
+          </NextChromeText>
         </View>
       </View>
     </View>
@@ -230,15 +232,17 @@ export function NextInsertTrigger(props: {
               cursor: "pointer",
             }}
           >
-            <NextText
-              variant="caption"
-              tracking="caps"
-              tone={props.open ? "ink" : "muted"}
-              weight={weight.medium}
-              style={{ textTransform: "uppercase" }}
-            >
-              {uiText("insert")}
-            </NextText>
+            <NextChromeText>
+              <NextText
+                variant="caption"
+                tracking="caps"
+                tone={props.open ? "ink" : "muted"}
+                weight={weight.medium}
+                style={{ textTransform: "uppercase" }}
+              >
+                {uiText("insert")}
+              </NextText>
+            </NextChromeText>
           </View>
         }
       >

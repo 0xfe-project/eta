@@ -1,6 +1,14 @@
 import type { Theme, UiVersion } from "../../shared/appearance-types";
 import { colorScheme, View } from "nsh";
-import { colors, focusRing, Icon, Label, palette, row } from "../../components";
+import {
+  ChromeText,
+  colors,
+  focusRing,
+  Icon,
+  Label,
+  palette,
+  row,
+} from "../../components";
 import { icon, radius, space, weight } from "../../components/tokens";
 import { uiText, useText } from "../../i18n";
 import { nextShadowFor } from "../../shared/theme";
@@ -450,24 +458,26 @@ function StyleCard(props: {
         cursor: "pointer",
       }}
     >
-      {props.version === "colorful" ? (
-        <ColorfulPreview mode={props.previewMode} />
-      ) : (
-        <MinimalistPreview mode={props.previewMode} />
-      )}
-      <View style={{ gap: space[4] }}>
-        <View
-          style={{ ...row, justifyContent: "space-between", gap: space[8] }}
-        >
-          <Label weight={weight.strong}>{props.title}</Label>
-          <If when={props.selected}>
-            <Icon name="check" size={icon.sm} />
-          </If>
+      <ChromeText>
+        {props.version === "colorful" ? (
+          <ColorfulPreview mode={props.previewMode} />
+        ) : (
+          <MinimalistPreview mode={props.previewMode} />
+        )}
+        <View style={{ gap: space[4] }}>
+          <View
+            style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+          >
+            <Label weight={weight.strong}>{props.title}</Label>
+            <If when={props.selected}>
+              <Icon name="check" size={icon.sm} />
+            </If>
+          </View>
+          <Label variant="small" tone="muted">
+            {props.description}
+          </Label>
         </View>
-        <Label variant="small" tone="muted">
-          {props.description}
-        </Label>
-      </View>
+      </ChromeText>
     </View>
   );
 }
@@ -579,13 +589,15 @@ export function AppearanceStep(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <Label
-                      variant="small"
-                      tone={active() ? "buttonInk" : "mutedInk"}
-                      weight={active() ? weight.strong : weight.regular}
-                    >
-                      {opt().label}
-                    </Label>
+                    <ChromeText>
+                      <Label
+                        variant="small"
+                        tone={active() ? "buttonInk" : "mutedInk"}
+                        weight={active() ? weight.strong : weight.regular}
+                      >
+                        {opt().label}
+                      </Label>
+                    </ChromeText>
                   </View>
                 );
               }}

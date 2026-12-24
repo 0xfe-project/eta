@@ -145,6 +145,7 @@ import {
 import { widgetFrom } from "../../../shared/widget/widget-core";
 import {
   KubaiIcon,
+  NextChromeText,
   NextEmptyState,
   nextHintTooltip,
   NextMarkdown,
@@ -474,258 +475,263 @@ function AttachmentTile(props: {
       focusVisibleStyle={clickable() ? focusRing(c()) : undefined}
       style={tileStyles().style}
     >
-      <If when={props.highlighted ? props.item.draftMessage : undefined}>
-        {(dm) => (
-          <View
-            testID={`next-jump-highlight-d:${dm().id}`}
-            style={{
-              position: "absolute",
-              top: 0,
-              right: 0,
-              bottom: 0,
-              left: 0,
-              pointerEvents: "none",
-            }}
-          />
-        )}
-      </If>
+      <NextChromeText>
+        <If when={props.highlighted ? props.item.draftMessage : undefined}>
+          {(dm) => (
+            <View
+              testID={`next-jump-highlight-d:${dm().id}`}
+              style={{
+                position: "absolute",
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+                pointerEvents: "none",
+              }}
+            />
+          )}
+        </If>
 
-      <View
-        testID={
-          props.item.kind === "draft" ? "next-draft-inspect-btn" : undefined
-        }
-        role={props.item.kind === "draft" ? "button" : undefined}
-        accessibilityLabel={
-          props.item.kind === "draft" ? props.item.title : undefined
-        }
-        accessibilityState={
-          props.item.kind === "draft" ? { disabled: isBusy() } : undefined
-        }
-        onPress={
-          props.item.kind === "draft" && !isBusy()
-            ? () => {
-                if (props.item.draftMessage) {
-                  props.onEditDraft?.(props.item.draftMessage, "preview");
-                }
-              }
-            : undefined
-        }
-        style={{
-          minWidth: 0,
-          gap: space[4],
-          cursor:
-            props.item.kind === "draft"
-              ? isBusy()
-                ? "default"
-                : "pointer"
-              : undefined,
-        }}
-      >
         <View
+          testID={
+            props.item.kind === "draft" ? "next-draft-inspect-btn" : undefined
+          }
+          role={props.item.kind === "draft" ? "button" : undefined}
+          accessibilityLabel={
+            props.item.kind === "draft" ? props.item.title : undefined
+          }
+          accessibilityState={
+            props.item.kind === "draft" ? { disabled: isBusy() } : undefined
+          }
+          onPress={
+            props.item.kind === "draft" && !isBusy()
+              ? () => {
+                  if (props.item.draftMessage) {
+                    props.onEditDraft?.(props.item.draftMessage, "preview");
+                  }
+                }
+              : undefined
+          }
           style={{
-            ...row,
-            justifyContent: "space-between",
-            gap: space[8],
+            minWidth: 0,
+            gap: space[4],
+            cursor:
+              props.item.kind === "draft"
+                ? isBusy()
+                  ? "default"
+                  : "pointer"
+                : undefined,
           }}
         >
-          <View style={{ ...row, gap: space[4], minWidth: 0 }}>
-            <KubaiIcon
-              name={
-                props.item.kind === "file"
-                  ? "file"
-                  : props.item.kind === "task" || props.item.kind === "draft"
-                    ? "tasks"
-                    : "artifact"
-              }
-              sm
-            />
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              gap: space[8],
+            }}
+          >
+            <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+              <KubaiIcon
+                name={
+                  props.item.kind === "file"
+                    ? "file"
+                    : props.item.kind === "task" || props.item.kind === "draft"
+                      ? "tasks"
+                      : "artifact"
+                }
+                sm
+              />
+              <NextText
+                variant="caption"
+                tone="muted"
+                weight={weight.strong}
+                mono
+              >
+                {props.item.typeLabel}
+              </NextText>
+            </View>
+            <If when={props.item.pillText !== ""}>
+              <View
+                style={{
+                  paddingVertical: space[1],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  backgroundColor: pill().bg,
+                  flexShrink: 0,
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone={pill().fg}
+                  weight={weight.medium}
+                >
+                  {props.item.pillText}
+                </NextText>
+              </View>
+            </If>
+          </View>
+
+          <NextText variant="small" weight={weight.strong} lines={2}>
+            {props.item.title}
+          </NextText>
+        </View>
+
+        <If when={props.item.kind !== "gone"}>
+          <View
+            testID="next-att-tile-footer"
+            style={{
+              ...row,
+              height: control.sm,
+              justifyContent: "space-between",
+              gap: space[8],
+            }}
+          >
             <NextText
               variant="caption"
               tone="muted"
-              weight={weight.strong}
-              mono
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
             >
-              {props.item.typeLabel}
+              {props.item.meta}
             </NextText>
-          </View>
-          <If when={props.item.pillText !== ""}>
-            <View
-              style={{
-                paddingVertical: space[1],
-                paddingHorizontal: space[4],
-                borderRadius: radius.sm,
-                backgroundColor: pill().bg,
-                flexShrink: 0,
-              }}
-            >
-              <NextText
-                variant="caption"
-                tone={pill().fg}
-                weight={weight.medium}
-              >
-                {props.item.pillText}
-              </NextText>
-            </View>
-          </If>
-        </View>
 
-        <NextText variant="small" weight={weight.strong} lines={2}>
-          {props.item.title}
-        </NextText>
-      </View>
-
-      <If when={props.item.kind !== "gone"}>
-        <View
-          testID="next-att-tile-footer"
-          style={{
-            ...row,
-            height: control.sm,
-            justifyContent: "space-between",
-            gap: space[8],
-          }}
-        >
-          <NextText
-            variant="caption"
-            tone="muted"
-            lines={1}
-            style={{ flex: 1, minWidth: 0 }}
-          >
-            {props.item.meta}
-          </NextText>
-
-          <If
-            when={props.item.kind === "draft" && props.item.draftPending}
-            else={
-              <If
-                when={isSavingFile()}
-                else={
-                  <KubaiIcon
-                    name={
-                      props.item.kind === "artifact"
-                        ? "external"
-                        : props.item.kind === "file"
-                          ? "download"
-                          : "right"
-                    }
-                    sm
-                  />
-                }
-              >
-                <NextSpinner
-                  size={draftActionSpinnerSize}
-                  tone="muted"
-                  testID="next-att-file-saving"
-                />
-              </If>
-            }
-          >
-            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-              <View
-                testID="next-draft-edit-btn"
-                role="button"
-                accessibilityLabel={text("nextEdit")}
-                accessibilityState={{ disabled: isBusy() }}
-                onPress={
-                  isBusy()
-                    ? undefined
-                    : () => {
-                        if (props.item.draftMessage) {
-                          props.onEditDraft?.(props.item.draftMessage, "edit");
-                        }
+            <If
+              when={props.item.kind === "draft" && props.item.draftPending}
+              else={
+                <If
+                  when={isSavingFile()}
+                  else={
+                    <KubaiIcon
+                      name={
+                        props.item.kind === "artifact"
+                          ? "external"
+                          : props.item.kind === "file"
+                            ? "download"
+                            : "right"
                       }
-                }
-                hoverStyle={
-                  isBusy() ? undefined : { backgroundColor: c().selected }
-                }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[4],
-                  borderRadius: radius.sm,
-                  opacity: isBusy() ? opacity.disabled : 1,
-                  cursor: isBusy() ? "default" : "pointer",
-                }}
-              >
-                <KubaiIcon name="pencil" sm />
-              </View>
-              <View
-                testID="next-draft-reject-btn"
-                role="button"
-                accessibilityLabel={text("nextDiscard")}
-                accessibilityState={{
-                  disabled: isBusy(),
-                  busy: busy() === "discard",
-                }}
-                onPress={isBusy() ? undefined : () => void rejectDraft()}
-                hoverStyle={
-                  isBusy() ? undefined : { backgroundColor: c().selected }
-                }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  opacity:
-                    isBusy() && busy() !== "discard" ? opacity.disabled : 1,
-                  cursor: isBusy() ? "default" : "pointer",
-                }}
-              >
-                <If when={busy() === "discard"}>
+                      sm
+                    />
+                  }
+                >
                   <NextSpinner
                     size={draftActionSpinnerSize}
                     tone="muted"
-                    testID="next-draft-reject-spinner"
+                    testID="next-att-file-saving"
                   />
                 </If>
-                <NextText variant="caption" tone="muted">
-                  {text("nextDiscard")}
-                </NextText>
-              </View>
-              <View
-                testID="next-draft-confirm-btn"
-                role="button"
-                accessibilityLabel={text("nextConfirm")}
-                accessibilityState={{
-                  disabled: isBusy(),
-                  busy: busy() === "confirm",
-                }}
-                onPress={isBusy() ? undefined : () => void confirmDraft()}
-                hoverStyle={isBusy() ? undefined : { opacity: opacity.hover }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  backgroundColor: c().button,
-                  opacity:
-                    isBusy() && busy() !== "confirm" ? opacity.disabled : 1,
-                  cursor: isBusy() ? "default" : "pointer",
-                }}
-              >
-                <If when={busy() === "confirm"}>
-                  <NextSpinner
-                    size={draftActionSpinnerSize}
-                    tone="buttonInk"
-                    testID="next-draft-confirm-spinner"
-                  />
-                </If>
-                <NextText
-                  variant="caption"
-                  tone="buttonInk"
-                  weight={weight.strong}
+              }
+            >
+              <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                <View
+                  testID="next-draft-edit-btn"
+                  role="button"
+                  accessibilityLabel={text("nextEdit")}
+                  accessibilityState={{ disabled: isBusy() }}
+                  onPress={
+                    isBusy()
+                      ? undefined
+                      : () => {
+                          if (props.item.draftMessage) {
+                            props.onEditDraft?.(
+                              props.item.draftMessage,
+                              "edit",
+                            );
+                          }
+                        }
+                  }
+                  hoverStyle={
+                    isBusy() ? undefined : { backgroundColor: c().selected }
+                  }
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    paddingVertical: space[2],
+                    paddingHorizontal: space[4],
+                    borderRadius: radius.sm,
+                    opacity: isBusy() ? opacity.disabled : 1,
+                    cursor: isBusy() ? "default" : "pointer",
+                  }}
                 >
-                  {text("nextConfirm")}
-                </NextText>
+                  <KubaiIcon name="pencil" sm />
+                </View>
+                <View
+                  testID="next-draft-reject-btn"
+                  role="button"
+                  accessibilityLabel={text("nextDiscard")}
+                  accessibilityState={{
+                    disabled: isBusy(),
+                    busy: busy() === "discard",
+                  }}
+                  onPress={isBusy() ? undefined : () => void rejectDraft()}
+                  hoverStyle={
+                    isBusy() ? undefined : { backgroundColor: c().selected }
+                  }
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    paddingVertical: space[2],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.sm,
+                    opacity:
+                      isBusy() && busy() !== "discard" ? opacity.disabled : 1,
+                    cursor: isBusy() ? "default" : "pointer",
+                  }}
+                >
+                  <If when={busy() === "discard"}>
+                    <NextSpinner
+                      size={draftActionSpinnerSize}
+                      tone="muted"
+                      testID="next-draft-reject-spinner"
+                    />
+                  </If>
+                  <NextText variant="caption" tone="muted">
+                    {text("nextDiscard")}
+                  </NextText>
+                </View>
+                <View
+                  testID="next-draft-confirm-btn"
+                  role="button"
+                  accessibilityLabel={text("nextConfirm")}
+                  accessibilityState={{
+                    disabled: isBusy(),
+                    busy: busy() === "confirm",
+                  }}
+                  onPress={isBusy() ? undefined : () => void confirmDraft()}
+                  hoverStyle={isBusy() ? undefined : { opacity: opacity.hover }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    paddingVertical: space[2],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.sm,
+                    backgroundColor: c().button,
+                    opacity:
+                      isBusy() && busy() !== "confirm" ? opacity.disabled : 1,
+                    cursor: isBusy() ? "default" : "pointer",
+                  }}
+                >
+                  <If when={busy() === "confirm"}>
+                    <NextSpinner
+                      size={draftActionSpinnerSize}
+                      tone="buttonInk"
+                      testID="next-draft-confirm-spinner"
+                    />
+                  </If>
+                  <NextText
+                    variant="caption"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {text("nextConfirm")}
+                  </NextText>
+                </View>
               </View>
-            </View>
-          </If>
-        </View>
-      </If>
+            </If>
+          </View>
+        </If>
+      </NextChromeText>
     </View>
   );
 }
@@ -1575,35 +1581,37 @@ function AgentMessageRow(props: {
                 cursor: "pointer",
               }}
             >
-              <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
-                <KubaiIcon name="check" sm />
-                <NextText variant="small" tone="mutedInk" mono>
-                  {uiText("thinkingProcess")}
-                </NextText>
-              </View>
-              <If
-                when={brief()}
-                else={
-                  <>
-                    <View style={{ flex: 1 }} />
-                    <NextText variant="caption" tone="muted" mono tabular>
-                      {finishedCount()}
-                    </NextText>
-                  </>
-                }
-              >
-                <NextProcessTally
-                  count={finishedCount()}
-                  steps={steps()}
-                  align="flex-end"
-                  line={(t) => (
-                    <NextText variant="caption" tone="muted" mono lines={1}>
-                      {t}
-                    </NextText>
-                  )}
-                />
-              </If>
-              <KubaiIcon name="right" sm />
+              <NextChromeText>
+                <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+                  <KubaiIcon name="check" sm />
+                  <NextText variant="small" tone="mutedInk" mono>
+                    {uiText("thinkingProcess")}
+                  </NextText>
+                </View>
+                <If
+                  when={brief()}
+                  else={
+                    <>
+                      <View style={{ flex: 1 }} />
+                      <NextText variant="caption" tone="muted" mono tabular>
+                        {finishedCount()}
+                      </NextText>
+                    </>
+                  }
+                >
+                  <NextProcessTally
+                    count={finishedCount()}
+                    steps={steps()}
+                    align="flex-end"
+                    line={(t) => (
+                      <NextText variant="caption" tone="muted" mono lines={1}>
+                        {t}
+                      </NextText>
+                    )}
+                  />
+                </If>
+                <KubaiIcon name="right" sm />
+              </NextChromeText>
             </View>
           </If>
         }
@@ -1717,14 +1725,16 @@ function AgentMessageRow(props: {
                       : "pointer",
                 }}
               >
-                <NextText
-                  variant="caption"
-                  tone="mutedInk"
-                  weight={weight.strong}
-                  mono
-                >
-                  {uiText("stop")}
-                </NextText>
+                <NextChromeText>
+                  <NextText
+                    variant="caption"
+                    tone="mutedInk"
+                    weight={weight.strong}
+                    mono
+                  >
+                    {uiText("stop")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
 
@@ -1799,18 +1809,20 @@ function AgentMessageRow(props: {
                         cursor: "pointer",
                       }}
                     >
-                      <KubaiIcon
-                        name={rawFailureOpen() ? "down" : "right"}
-                        sm
-                        tone="muted"
-                      />
-                      <NextText
-                        variant="caption"
-                        tone="muted"
-                        weight={weight.medium}
-                      >
-                        {uiText("reviewRawDetails")}
-                      </NextText>
+                      <NextChromeText>
+                        <KubaiIcon
+                          name={rawFailureOpen() ? "down" : "right"}
+                          sm
+                          tone="muted"
+                        />
+                        <NextText
+                          variant="caption"
+                          tone="muted"
+                          weight={weight.medium}
+                        >
+                          {uiText("reviewRawDetails")}
+                        </NextText>
+                      </NextChromeText>
                     </View>
                     <If when={rawFailureOpen()}>
                       <View
@@ -1848,14 +1860,16 @@ function AgentMessageRow(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <KubaiIcon name="refresh" sm tone="blue" />
-                    <NextText
-                      variant="caption"
-                      tone="ink"
-                      weight={weight.medium}
-                    >
-                      {uiText("retry")}
-                    </NextText>
+                    <NextChromeText>
+                      <KubaiIcon name="refresh" sm tone="blue" />
+                      <NextText
+                        variant="caption"
+                        tone="ink"
+                        weight={weight.medium}
+                      >
+                        {uiText("retry")}
+                      </NextText>
+                    </NextChromeText>
                   </View>
                 </View>
               </If>
@@ -2303,38 +2317,40 @@ function SystemNoticeRow(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon name="workflow" sm />
-            <NextText
-              variant="caption"
-              tone="ink"
-              weight={weight.strong}
-              lines={1}
-              style={{ flexShrink: 0 }}
-            >
-              {r().routineName}
-            </NextText>
-            <NextText
-              variant="caption"
-              tone="mutedInk"
-              lines={1}
-              style={{ flexShrink: 1, minWidth: 0 }}
-            >
-              {r().title ?? uiText("autoReportUntitled")}
-            </NextText>
-            <If when={r().durationLabel}>
-              {(dur) => (
-                <NextText
-                  variant="caption"
-                  tone="muted"
-                  mono
-                  tabular
-                  style={{ flexShrink: 0 }}
-                >
-                  {dur()}
-                </NextText>
-              )}
-            </If>
-            <KubaiIcon name="right" sm tone="muted" />
+            <NextChromeText>
+              <KubaiIcon name="workflow" sm />
+              <NextText
+                variant="caption"
+                tone="ink"
+                weight={weight.strong}
+                lines={1}
+                style={{ flexShrink: 0 }}
+              >
+                {r().routineName}
+              </NextText>
+              <NextText
+                variant="caption"
+                tone="mutedInk"
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
+                {r().title ?? uiText("autoReportUntitled")}
+              </NextText>
+              <If when={r().durationLabel}>
+                {(dur) => (
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    mono
+                    tabular
+                    style={{ flexShrink: 0 }}
+                  >
+                    {dur()}
+                  </NextText>
+                )}
+              </If>
+              <KubaiIcon name="right" sm tone="muted" />
+            </NextChromeText>
           </View>
           {rule()}
         </View>
@@ -2382,10 +2398,12 @@ export function NextQuoteSelectionOverlay(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon name="return" sm />
-            <NextText variant="caption" weight={weight.medium}>
-              {uiText("quoteSelection")}
-            </NextText>
+            <NextChromeText>
+              <KubaiIcon name="return" sm />
+              <NextText variant="caption" weight={weight.medium}>
+                {uiText("quoteSelection")}
+              </NextText>
+            </NextChromeText>
           </View>
         </Overlay>
       )}
@@ -3115,12 +3133,18 @@ export function NextMessageStream(props: {
                   cursor: props.loadingOlder ? "default" : "pointer",
                 }}
               >
-                <If when={props.loadingOlder}>
-                  <NextSpinner />
-                </If>
-                <NextText variant="caption" tone="muted" weight={weight.medium}>
-                  {uiText("loadEarlierMessages")}
-                </NextText>
+                <NextChromeText>
+                  <If when={props.loadingOlder}>
+                    <NextSpinner />
+                  </If>
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    weight={weight.medium}
+                  >
+                    {uiText("loadEarlierMessages")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
           </If>
@@ -3148,12 +3172,18 @@ export function NextMessageStream(props: {
                   cursor: props.loadingNewer ? "default" : "pointer",
                 }}
               >
-                <If when={props.loadingNewer}>
-                  <NextSpinner />
-                </If>
-                <NextText variant="caption" tone="muted" weight={weight.medium}>
-                  {uiText("loadLaterMessages")}
-                </NextText>
+                <NextChromeText>
+                  <If when={props.loadingNewer}>
+                    <NextSpinner />
+                  </If>
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    weight={weight.medium}
+                  >
+                    {uiText("loadLaterMessages")}
+                  </NextText>
+                </NextChromeText>
               </View>
             </View>
           </If>
@@ -3469,10 +3499,12 @@ export function NextMessageStream(props: {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon name="arrowDown" sm tone="ink" />
-            <NextText variant="small" tone="ink" weight={weight.medium}>
-              {uiText("jumpToLatest")}
-            </NextText>
+            <NextChromeText>
+              <KubaiIcon name="arrowDown" sm tone="ink" />
+              <NextText variant="small" tone="ink" weight={weight.medium}>
+                {uiText("jumpToLatest")}
+              </NextText>
+            </NextChromeText>
           </View>
         </View>
       </If>

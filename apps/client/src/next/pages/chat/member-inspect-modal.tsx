@@ -51,6 +51,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextDetailSkeleton,
   NextPhonePage,
   NextText,
@@ -349,42 +350,44 @@ export function MemberInspectModal(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <KubaiIcon name={opened() ? "down" : "right"} sm />
-                        <NextText
-                          variant="small"
-                          weight={weight.medium}
-                          mono
-                          style={{ flexShrink: 0 }}
-                        >
-                          {item().name}
-                        </NextText>
-                        <If when={item().brief}>
-                          {(brief) => (
-                            <NextText
-                              variant="caption"
-                              tone="muted"
-                              lines={1}
-                              style={{ flex: 1, minWidth: 0 }}
-                            >
-                              {brief()}
-                            </NextText>
-                          )}
-                        </If>
-                        <If when={!item().brief}>
-                          <View style={{ flex: 1 }} />
-                        </If>
-                        <If when={item().meta}>
-                          {(meta) => (
-                            <NextText
-                              variant="caption"
-                              tone="faint"
-                              mono
-                              style={{ flexShrink: 0 }}
-                            >
-                              {meta()}
-                            </NextText>
-                          )}
-                        </If>
+                        <NextChromeText>
+                          <KubaiIcon name={opened() ? "down" : "right"} sm />
+                          <NextText
+                            variant="small"
+                            weight={weight.medium}
+                            mono
+                            style={{ flexShrink: 0 }}
+                          >
+                            {item().name}
+                          </NextText>
+                          <If when={item().brief}>
+                            {(brief) => (
+                              <NextText
+                                variant="caption"
+                                tone="muted"
+                                lines={1}
+                                style={{ flex: 1, minWidth: 0 }}
+                              >
+                                {brief()}
+                              </NextText>
+                            )}
+                          </If>
+                          <If when={!item().brief}>
+                            <View style={{ flex: 1 }} />
+                          </If>
+                          <If when={item().meta}>
+                            {(meta) => (
+                              <NextText
+                                variant="caption"
+                                tone="faint"
+                                mono
+                                style={{ flexShrink: 0 }}
+                              >
+                                {meta()}
+                              </NextText>
+                            )}
+                          </If>
+                        </NextChromeText>
                       </View>
                       <If when={item().body}>
                         <View
@@ -407,19 +410,21 @@ export function MemberInspectModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <KubaiIcon
-                            name={isCopied() ? "check" : "copy"}
-                            sm
-                            tone={isCopied() ? "green" : "muted"}
-                          />
-                          <NextText
-                            variant="caption"
-                            tone={isCopied() ? "green" : "muted"}
-                          >
-                            {isCopied()
-                              ? uiText("copied")
-                              : uiText("copyAction")}
-                          </NextText>
+                          <NextChromeText>
+                            <KubaiIcon
+                              name={isCopied() ? "check" : "copy"}
+                              sm
+                              tone={isCopied() ? "green" : "muted"}
+                            />
+                            <NextText
+                              variant="caption"
+                              tone={isCopied() ? "green" : "muted"}
+                            >
+                              {isCopied()
+                                ? uiText("copied")
+                                : uiText("copyAction")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </If>
                     </View>
@@ -527,10 +532,12 @@ export function MemberInspectModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <KubaiIcon name="refresh" sm tone="blue" />
-                          <NextText variant="caption" tone="ink">
-                            {uiText("retry")}
-                          </NextText>
+                          <NextChromeText>
+                            <KubaiIcon name="refresh" sm tone="blue" />
+                            <NextText variant="caption" tone="ink">
+                              {uiText("retry")}
+                            </NextText>
+                          </NextChromeText>
                         </View>
                       </If>
                     </View>
@@ -685,16 +692,18 @@ export function MemberInspectModal(props: {
                           cursor: stops.asked(bg().id) ? "default" : "pointer",
                         }}
                       >
-                        <KubaiIcon name="stop" sm tone="red" />
-                        <NextText
-                          variant="caption"
-                          tone="red"
-                          weight={weight.medium}
-                        >
-                          {stops.asked(bg().id)
-                            ? uiText("stopping")
-                            : uiText("stopBackgroundTask")}
-                        </NextText>
+                        <NextChromeText>
+                          <KubaiIcon name="stop" sm tone="red" />
+                          <NextText
+                            variant="caption"
+                            tone="red"
+                            weight={weight.medium}
+                          >
+                            {stops.asked(bg().id)
+                              ? uiText("stopping")
+                              : uiText("stopBackgroundTask")}
+                          </NextText>
+                        </NextChromeText>
                       </View>
                     </View>
                   )}
@@ -804,14 +813,18 @@ export function MemberInspectModal(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon
-                    name={expandAll() ? "down" : "right"}
-                    sm
-                    tone="muted"
-                  />
-                  <NextText variant="caption" tone="muted">
-                    {uiText(expandAll() ? "collapseDetails" : "expandDetails")}
-                  </NextText>
+                  <NextChromeText>
+                    <KubaiIcon
+                      name={expandAll() ? "down" : "right"}
+                      sm
+                      tone="muted"
+                    />
+                    <NextText variant="caption" tone="muted">
+                      {uiText(
+                        expandAll() ? "collapseDetails" : "expandDetails",
+                      )}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </View>
               <NextTranscriptBlocks

@@ -11,6 +11,7 @@ import { logBlocks, savedSteps, savedTools } from "@eta/client-contracts";
 import { cleanup, computed, effect, signal, View } from "nsh";
 import {
   Button,
+  ChromeText,
   colors,
   DetailSkeleton,
   focusRing,
@@ -379,10 +380,12 @@ export function MemberRun(props: {
                 cursor: "pointer",
               }}
             >
-              <Label variant="caption" tone="muted">
-                {uiText(expanded() ? "collapseDetails" : "expandDetails")}
-              </Label>
-              <Icon name="down" size={icon.sm} tone="muted" />
+              <ChromeText>
+                <Label variant="caption" tone="muted">
+                  {uiText(expanded() ? "collapseDetails" : "expandDetails")}
+                </Label>
+                <Icon name="down" size={icon.sm} tone="muted" />
+              </ChromeText>
             </View>
             <CloseButton
               size={control.sm}
@@ -477,23 +480,31 @@ export function MemberRun(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <If
-                            when={props.phone}
-                            else={<StatusDot color={runKinds[kind()].color} />}
-                          >
+                          <ChromeText>
+                            <If
+                              when={props.phone}
+                              else={
+                                <StatusDot color={runKinds[kind()].color} />
+                              }
+                            >
+                              <Label
+                                variant="caption"
+                                style={{ color: runKinds[kind()].color }}
+                              >
+                                ■
+                              </Label>
+                            </If>
+                            <Label variant="caption" tone="muted" mono>
+                              {uiText(runKinds[kind()].label)}
+                            </Label>
                             <Label
                               variant="caption"
-                              style={{ color: runKinds[kind()].color }}
+                              weight={weight.regular}
+                              mono
                             >
-                              ■
+                              {runDuration(duration())}
                             </Label>
-                          </If>
-                          <Label variant="caption" tone="muted" mono>
-                            {uiText(runKinds[kind()].label)}
-                          </Label>
-                          <Label variant="caption" weight={weight.regular} mono>
-                            {runDuration(duration())}
-                          </Label>
+                          </ChromeText>
                         </View>
                       )}
                     </If>

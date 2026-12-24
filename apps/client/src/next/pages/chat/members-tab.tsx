@@ -51,6 +51,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextChromeText,
   NextEmptyState,
   NextListSkeleton,
   NextPopover,
@@ -191,14 +192,16 @@ function MenuActionRow(props: {
         cursor: props.disabled ? "default" : "pointer",
       }}
     >
-      <NextText
-        variant="small"
-        tone={props.tone ?? "ink"}
-        weight={weight.medium}
-        lines={1}
-      >
-        {props.label}
-      </NextText>
+      <NextChromeText>
+        <NextText
+          variant="small"
+          tone={props.tone ?? "ink"}
+          weight={weight.medium}
+          lines={1}
+        >
+          {props.label}
+        </NextText>
+      </NextChromeText>
     </View>
   );
 }
@@ -269,9 +272,11 @@ export function InviteAgentsModal(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="mutedInk">
+                  {text("nextCancel")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID="next-invite-confirm-btn"
@@ -294,9 +299,15 @@ export function InviteAgentsModal(props: {
                   saving() || inviteIds().length === 0 ? "default" : "pointer",
               }}
             >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("invite2")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText("invite2")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </>
@@ -356,31 +367,35 @@ export function InviteAgentsModal(props: {
                     cursor: disabled() ? "default" : "pointer",
                   }}
                 >
-                  <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
-                    <WinkfoldAvatar id={agent().id} size={inviteAvatarSize} />
-                    <NextText
-                      variant="small"
-                      weight={weight.medium}
-                      lines={1}
-                      style={{ flexShrink: 1, minWidth: 0 }}
+                  <NextChromeText>
+                    <View
+                      style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
                     >
-                      {agent().name}
-                    </NextText>
-                    <NextText
-                      variant="caption"
-                      tone="muted"
-                      lines={1}
-                      style={{ flexShrink: 1, minWidth: 0 }}
-                    >
-                      {note() ??
-                        (agent().runtime === "eta"
-                          ? uiText("etaBuiltIn")
-                          : agent().runtime)}
-                    </NextText>
-                  </View>
-                  <View style={{ opacity: checked() ? 1 : 0, flexShrink: 0 }}>
-                    <KubaiIcon name="check" sm />
-                  </View>
+                      <WinkfoldAvatar id={agent().id} size={inviteAvatarSize} />
+                      <NextText
+                        variant="small"
+                        weight={weight.medium}
+                        lines={1}
+                        style={{ flexShrink: 1, minWidth: 0 }}
+                      >
+                        {agent().name}
+                      </NextText>
+                      <NextText
+                        variant="caption"
+                        tone="muted"
+                        lines={1}
+                        style={{ flexShrink: 1, minWidth: 0 }}
+                      >
+                        {note() ??
+                          (agent().runtime === "eta"
+                            ? uiText("etaBuiltIn")
+                            : agent().runtime)}
+                      </NextText>
+                    </View>
+                    <View style={{ opacity: checked() ? 1 : 0, flexShrink: 0 }}>
+                      <KubaiIcon name="check" sm />
+                    </View>
+                  </NextChromeText>
                 </View>
               );
             }}
@@ -439,9 +454,11 @@ function RemoveMemberModal(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="small" tone="mutedInk">
+                  {text("nextCancel")}
+                </NextText>
+              </NextChromeText>
             </View>
             <View
               testID="next-remove-member-confirm-btn"
@@ -464,9 +481,15 @@ function RemoveMemberModal(props: {
                   busy() || props.memberCount <= 1 ? "default" : "pointer",
               }}
             >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("removeMember")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText("removeMember")}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
         </>
@@ -700,27 +723,29 @@ function MemberCard(props: {
                   cursor: "pointer",
                 }}
               >
-                <View
-                  style={{
-                    width: dotSize,
-                    height: dotSize,
-                    borderRadius: radius.pill,
-                    backgroundColor: working()
-                      ? c().blue
-                      : isSteward()
-                        ? c().green
-                        : c().faint,
-                    flexShrink: 0,
-                  }}
-                />
-                <NextText
-                  variant="small"
-                  weight={weight.strong}
-                  lines={1}
-                  style={{ flex: 1, minWidth: 0 }}
-                >
-                  {name()}
-                </NextText>
+                <NextChromeText>
+                  <View
+                    style={{
+                      width: dotSize,
+                      height: dotSize,
+                      borderRadius: radius.pill,
+                      backgroundColor: working()
+                        ? c().blue
+                        : isSteward()
+                          ? c().green
+                          : c().faint,
+                      flexShrink: 0,
+                    }}
+                  />
+                  <NextText
+                    variant="small"
+                    weight={weight.strong}
+                    lines={1}
+                    style={{ flex: 1, minWidth: 0 }}
+                  >
+                    {name()}
+                  </NextText>
+                </NextChromeText>
               </View>
 
               <NextPopover
@@ -918,15 +943,17 @@ function MemberCard(props: {
                     flexShrink: 0,
                   }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone="green"
-                    mono
-                    tabular
-                    lines={1}
-                  >
-                    {`${props.runningTasks.length} ${text("tasks")}`}
-                  </NextText>
+                  <NextChromeText>
+                    <NextText
+                      variant="caption"
+                      tone="green"
+                      mono
+                      tabular
+                      lines={1}
+                    >
+                      {`${props.runningTasks.length} ${text("tasks")}`}
+                    </NextText>
+                  </NextChromeText>
                 </View>
               </If>
             }
@@ -946,14 +973,16 @@ function MemberCard(props: {
                 flexShrink: 0,
               }}
             >
-              <NextText
-                variant="caption"
-                tone="red"
-                weight={weight.medium}
-                lines={1}
-              >
-                {uiText("stop")}
-              </NextText>
+              <NextChromeText>
+                <NextText
+                  variant="caption"
+                  tone="red"
+                  weight={weight.medium}
+                  lines={1}
+                >
+                  {uiText("stop")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
         </View>
@@ -985,9 +1014,11 @@ function MemberCard(props: {
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="mutedInk" mono tabular>
-                {`${stepsDone()}/${steps().length} ${stepsOpen() ? "▾" : "▸"}`}
-              </NextText>
+              <NextChromeText>
+                <NextText variant="caption" tone="mutedInk" mono tabular>
+                  {`${stepsDone()}/${steps().length} ${stepsOpen() ? "▾" : "▸"}`}
+                </NextText>
+              </NextChromeText>
             </View>
           </View>
 
@@ -1239,10 +1270,12 @@ export function NextMembersTab(props: {
                 cursor: "pointer",
               }}
             >
-              <KubaiIcon name="plus" sm />
-              <NextText variant="caption" tone="ink" weight={weight.medium}>
-                {text("nextInviteMember")}
-              </NextText>
+              <NextChromeText>
+                <KubaiIcon name="plus" sm />
+                <NextText variant="caption" tone="ink" weight={weight.medium}>
+                  {text("nextInviteMember")}
+                </NextText>
+              </NextChromeText>
             </View>
           </If>
         </View>

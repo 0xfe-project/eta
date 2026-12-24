@@ -4,7 +4,7 @@ import { fileIconUrl } from "../../shared/file-format";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { opacity, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 // design-value: concept v73 IDE file tree row height 26px, indent 14px, chevron 14px, icon 15px
 const treeRowHeight = 26;
@@ -127,29 +127,31 @@ export function NextFileTreeRow(props: {
         }}
       />
 
-      <NextText
-        variant="small"
-        tone={isSelected() || props.dir ? "ink" : "mutedInk"}
-        weight={
-          isSelected()
-            ? weight.strong
-            : props.dir
-              ? weight.medium
-              : weight.regular
-        }
-        lines={1}
-        style={{ flex: 1, minWidth: 0 }}
-      >
-        {props.name}
-      </NextText>
+      <NextChromeText>
+        <NextText
+          variant="small"
+          tone={isSelected() || props.dir ? "ink" : "mutedInk"}
+          weight={
+            isSelected()
+              ? weight.strong
+              : props.dir
+                ? weight.medium
+                : weight.regular
+          }
+          lines={1}
+          style={{ flex: 1, minWidth: 0 }}
+        >
+          {props.name}
+        </NextText>
 
-      <If when={props.trailing}>
-        {(meta) => (
-          <NextText variant="caption" tone="faint" mono tabular>
-            {meta()}
-          </NextText>
-        )}
-      </If>
+        <If when={props.trailing}>
+          {(meta) => (
+            <NextText variant="caption" tone="faint" mono tabular>
+              {meta()}
+            </NextText>
+          )}
+        </If>
+      </NextChromeText>
     </View>
   );
 }

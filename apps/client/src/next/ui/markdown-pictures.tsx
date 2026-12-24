@@ -34,7 +34,7 @@ import {
 import { border, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
 import { NextLightbox } from "./local-file-viewer";
-import { NextText } from "./text";
+import { NextChromeText, NextText } from "./text";
 
 const cardPictureHeight = 96;
 const fallbackWidth = 240;
@@ -560,24 +560,26 @@ export function NextPictureChip(props: {
           />
         )}
       </If>
-      <NextText
-        variant="small"
-        tone="ink"
-        lines={1}
-        style={{ flexShrink: 1, minWidth: 0 }}
-      >
-        {props.picture.name}
-      </NextText>
-      <If when={props.detail}>
+      <NextChromeText>
         <NextText
           variant="small"
-          tone="faint"
+          tone="ink"
           lines={1}
           style={{ flexShrink: 1, minWidth: 0 }}
         >
-          {props.detail!}
+          {props.picture.name}
         </NextText>
-      </If>
+        <If when={props.detail}>
+          <NextText
+            variant="small"
+            tone="faint"
+            lines={1}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
+            {props.detail!}
+          </NextText>
+        </If>
+      </NextChromeText>
     </View>
   );
 }
