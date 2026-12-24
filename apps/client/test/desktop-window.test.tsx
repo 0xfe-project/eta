@@ -1,9 +1,11 @@
 import { expect, open, test } from "nsh/test";
 import { windowMaterial } from "../src/desktop/material";
+import { palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/desktop-window.tsx";
 const styleKey = "eta.appearance.uiVersion";
 const materialKey = "eta.appearance.windowTransparency";
+const rgba = (hex: string) => `${hex}ff`;
 
 test("window materials are scoped to desktop platform support", () => {
   expect(windowMaterial("windows").backdrop).toBe("popover");
@@ -355,3 +357,67 @@ for (const [width, steps, heading, maximize] of [
     );
   });
 }
+
+for (const [style, entry, settings, sidebar, panel, sections] of [
+  [
+    "Minimalist",
+    "./fixtures/desktop-settings-page.tsx",
+    "label:Settings",
+    "id:desktop-sidebar >> text:GROUPS",
+    "id:conversation-panel >> text:0 members",
+    "id:settings-navigation >> text:APP & SYSTEM",
+  ],
+  [
+    "Colorful",
+    "./fixtures/next-workspace.tsx",
+    "id:next-nav-settings",
+    "id:next-desktop-sidebar >> text:GROUPS & CHATS",
+    "id:next-right-sidebar >> text:3 members",
+    "id:next-settings-nav >> text:App & System",
+  ],
+] as const) {
+  test(`${style} draws secondary text on the window material in a theme's stronger ink`, async () => {
+    const app = await open(entry, {
+      platform: "macos",
+      width: 1280,
+      height: 800,
+      locale: "en-US",
+      storage: { fixturePalette: "rosePine" },
+    });
+    const ink = rgba(palette("light", "rosePine").mutedInk);
+    await app.waitFor(panel);
+    expect(app.spanStyle(sidebar).color).toBe(ink);
+    expect(app.spanStyle(panel).color).toBe(ink);
+    await app.press(settings);
+    await app.waitFor(sections);
+    expect(app.spanStyle(sections).color).toBe(ink);
+  });
+
+  test(`${style} keeps the default palette's secondary text on the window material`, async () => {
+    const app = await open(entry, {
+      platform: "macos",
+      width: 1280,
+      height: 800,
+      locale: "en-US",
+    });
+    await app.waitFor(panel);
+    expect(app.spanStyle(sidebar).color).toBe(rgba(palette("light").muted));
+  });
+}
+
+test("a narrow window's solid section list keeps a theme's secondary text", async () => {
+  const app = await open("./fixtures/desktop-settings-page.tsx", {
+    platform: "macos",
+    width: 760,
+    height: 800,
+    locale: "en-US",
+    storage: { fixturePalette: "rosePine" },
+  });
+  await app.waitFor("label:Settings");
+  await app.press("label:Settings");
+  const heading = "id:settings-navigation >> text:APP & SYSTEM";
+  await app.waitFor(heading);
+  expect(app.spanStyle(heading).color).toBe(
+    rgba(palette("light", "rosePine").muted),
+  );
+});

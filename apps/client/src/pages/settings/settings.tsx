@@ -16,12 +16,14 @@ import {
   grow,
   Header,
   Modal,
+  Palette,
   row,
   SmoothScroll,
 } from "../../components";
 import { EmptyState } from "../../components/empty-state";
 import { ListSkeleton } from "../../components/loading-skeleton";
 import { icon, space } from "../../components/tokens";
+import { materialPalette } from "../../desktop/material";
 import { uiText, useText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
@@ -250,14 +252,20 @@ export function Settings(
     <>
       <View style={{ ...row, ...grow, alignItems: "stretch" }}>
         <If when={!phone() || !section()}>
-          <SettingsNavigation
-            current={section()}
-            phone={phone()}
-            tablet={props.layout === "tablet"}
-            summary={summary}
-            onSelect={(next) => section.set(next)}
-            onBack={phone() ? undefined : props.onClose}
-          />
+          <Palette.Provider
+            value={() =>
+              props.layout === "desktop" ? materialPalette(c()) : c()
+            }
+          >
+            <SettingsNavigation
+              current={section()}
+              phone={phone()}
+              tablet={props.layout === "tablet"}
+              summary={summary}
+              onSelect={(next) => section.set(next)}
+              onBack={phone() ? undefined : props.onClose}
+            />
+          </Palette.Provider>
         </If>
         <If when={section()}>
           {(current) => (

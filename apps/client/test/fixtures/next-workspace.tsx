@@ -5,6 +5,7 @@ import type {
   InteractionView,
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
+import type { PaletteId } from "../../src/shared/palettes";
 import { mount, signal, Storage } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextWorkspace } from "../../src/next/workspace";
@@ -41,7 +42,7 @@ const conv = (
   updatedAt: at,
 });
 
-function Fixture(props: { mode?: string }) {
+function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const host = createHost();
   const savedHosts = createSavedHosts({ syncLegacy: false });
   const theme = signal<Theme>("light");
@@ -110,7 +111,8 @@ function Fixture(props: { mode?: string }) {
   host.address.set({ origin: "http://example.invalid" });
   host.call = async <T,>() => undefined as T;
 
-  const c = () => palette(theme() === "dark" ? "dark" : "light");
+  const c = () =>
+    palette(theme() === "dark" ? "dark" : "light", props.paletteId);
 
   return (
     <Host.Provider value={host}>
@@ -120,7 +122,7 @@ function Fixture(props: { mode?: string }) {
             layout="desktop"
             theme={theme()}
             onTheme={theme.set}
-            paletteId="default"
+            paletteId={props.paletteId}
             onPalette={() => {}}
             flavor="mocha"
             onFlavor={() => {}}
@@ -139,6 +141,14 @@ function Fixture(props: { mode?: string }) {
   );
 }
 
-void Storage.getItem("nextWorkspaceMode").then((mode) =>
-  mount(() => <Fixture mode={mode ?? undefined} />),
+void Promise.all([
+  Storage.getItem("nextWorkspaceMode"),
+  Storage.getItem("fixturePalette"),
+]).then(([mode, id]) =>
+  mount(() => (
+    <Fixture
+      mode={mode ?? undefined}
+      paletteId={(id ?? "default") as PaletteId}
+    />
+  )),
 );
