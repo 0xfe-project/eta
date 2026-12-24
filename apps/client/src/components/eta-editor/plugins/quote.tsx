@@ -18,15 +18,16 @@ import { canHover } from "../../menu";
 import { SmoothScroll } from "../../smooth-scroll";
 import {
   colors,
+  focusRing,
   fontFamily,
   Fonts,
   row,
   textFaces,
   textStyle,
 } from "../../theme";
-import { shadow, space } from "../../tokens";
-import { Chip } from "../chip";
+import { border, opacity, shadow, space } from "../../tokens";
 import { nodeSize } from "../positions";
+import { LineRoom } from "../room";
 import { oneStep } from "../step";
 
 /** `selected` as Markdown quote lines (`> ...`, a blank line as `>`); `""` when it is blank. */
@@ -176,29 +177,95 @@ function QuotePanel(props: { text: string }) {
   );
 }
 
+/** Fallback max width before `LineRoom` reports the composer's inner width. */
+const quoteMaxWidth = 420;
+
 function QuoteView(props: RichNodeViewProps) {
+  const c = colors();
+  const fonts = Fonts();
+  const type = textFaces();
+  const room = LineRoom();
   const open = signal(false);
   const anchor = signal<ViewRef | undefined>(undefined);
   const text = () => String(props.node.attrs.text ?? "");
   const label = () => quoteLabel(text());
+  const remove = () => {
+    open.set(false);
+    props.deleteNode();
+    props.editor.focus();
+  };
   return (
     <>
-      <View ref={(node) => anchor.set(node)} style={row}>
-        <Chip
-          label={label()}
-          selected={props.selected}
-          removeSide="start"
-          removeAlways
+      <View
+        ref={(node) => anchor.set(node)}
+        hoverStyle={{ backgroundColor: c().selected }}
+        style={{
+          ...row,
+          gap: space[8],
+          maxWidth:
+            room() > 0 ? Math.max(0, room() - space[16]) : quoteMaxWidth,
+          overflow: "hidden",
+          borderLeftWidth: border.thick,
+          borderColor: props.selected ? c().ink : c().strong,
+          paddingLeft: space[12],
+          paddingRight: space[4],
+          paddingVertical: space[2],
+          backgroundColor: props.selected ? c().selected : undefined,
+        }}
+      >
+        <View
+          role="button"
           tooltip={canHover ? <QuoteTip text={text()} /> : undefined}
           accessibilityLabel={uiText("showQuote")}
+          activeStyle={canHover ? undefined : { opacity: opacity.hover }}
           onPress={canHover ? undefined : () => open.set(!open())}
-          removeLabel={uiText("removeQuote")}
-          onRemove={() => {
-            open.set(false);
-            props.deleteNode();
-            props.editor.focus();
+          focusVisibleStyle={focusRing(c(), "inset")}
+          style={{
+            ...row,
+            flexShrink: 1,
+            minWidth: 0,
+            cursor: canHover ? "default" : "pointer",
           }}
-        />
+        >
+          <Text
+            style={{
+              flexShrink: 1,
+              minWidth: 0,
+              fontFamily: fontFamily(fonts().interface),
+              ...textStyle(type("small")),
+              color: c().muted,
+              numberOfLines: 1,
+            }}
+          >
+            {label()}
+          </Text>
+        </View>
+        <View
+          role="button"
+          accessibilityLabel={uiText("removeQuote")}
+          activeStyle={{ opacity: opacity.hover }}
+          hoverStyle={{ backgroundColor: c().border }}
+          focusVisibleStyle={focusRing(c(), "inset")}
+          onPress={remove}
+          style={{
+            width: type("small").line,
+            height: type("small").line,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            cursor: "pointer",
+          }}
+        >
+          <Text
+            style={{
+              fontFamily: fontFamily(fonts().interface),
+              ...textStyle(type("small")),
+              color: c().faint,
+            }}
+          >
+            ×
+          </Text>
+        </View>
       </View>
       <If when={!canHover && open() && anchor()}>
         {() => (
