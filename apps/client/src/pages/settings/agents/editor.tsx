@@ -51,7 +51,6 @@ export function AgentEditor(props: AgentEditorProps) {
     canDelete,
     busy,
     creating,
-    name,
     step,
     phoneEditor,
     close,
@@ -439,7 +438,7 @@ export function AgentEditor(props: AgentEditorProps) {
           <Button
             label={uiText("next")}
             tone="primary"
-            disabled={step() === 1 && !name().trim()}
+            disabled={!canSave()}
             size={phoneEditor() ? control.lg : undefined}
             style={phoneEditor() ? { paddingHorizontal: space[16] } : undefined}
             onPress={() => step.set(step() === 1 ? 2 : 3)}

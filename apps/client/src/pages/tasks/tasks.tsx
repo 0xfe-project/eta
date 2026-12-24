@@ -31,6 +31,7 @@ import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { registerBackLayer } from "../../shared/back-layer";
+import { createTaskDisplayPrefs } from "../../shared/task-display-prefs";
 import { taskDropZones } from "./drag";
 import { PhoneTaskList, TabletTaskList } from "./list";
 import { FilterTrigger, TaskMenu, TaskMenuItem, TaskMenuRule } from "./menu";
@@ -81,14 +82,36 @@ export function Tasks(props: {
       });
     }
   });
-  const view = signal<keyof typeof taskViews>("Board");
-  const listGrouping = signal<"Part of" | "Status">("Part of");
+  const display = createTaskDisplayPrefs({
+    view: "board",
+    groupBy: "parent",
+    showDone: false,
+    showArchived: false,
+    showProps: { run: true, usage: true, time: true },
+  });
+  const view = () =>
+    display.view() === "list"
+      ? "List"
+      : display.view() === "board"
+        ? "Board"
+        : "Plan";
+  const setView = (next: keyof typeof taskViews) =>
+    display.changeView(
+      next === "List" ? "list" : next === "Board" ? "board" : "plan",
+    );
+  const listGrouping = () =>
+    display.groupBy() === "parent" ? "Part of" : "Status";
+  const setListGrouping = (next: "Part of" | "Status") =>
+    display.changeGroupBy(next === "Part of" ? "parent" : "status");
   const foldedParents = signal<string[]>([]);
   const query = signal("");
   const archive = signal(false);
   const executor = signal("");
   const filterOpen = signal(false);
-  const expanded = signal<string[]>([]);
+  /** The board's lanes that start folded and were opened. */
+  const openLanes = signal<string[]>([]);
+  /** The list's status groups that were folded away. */
+  const foldedGroups = signal<string[]>([]);
   const part = signal("");
   const partOpen = signal(false);
   const phone = () => props.layout === "phone";
@@ -124,13 +147,13 @@ export function Tasks(props: {
     view() === "List" &&
     !archive() &&
     (props.layout !== "desktop" || listGrouping() === "Part of");
-  const collapse = (status: string) => {
-    expanded.update((items) =>
+  const toggle = (statuses: Signal<string[]>, status: string) =>
+    statuses.update((items) =>
       items.includes(status)
         ? items.filter((entry) => entry !== status)
         : [...items, status],
     );
-  };
+  const foldGroup = (status: string) => toggle(foldedGroups, status);
   const load = useLoadState({ targets: () => ["tasks"] });
   /** Clear what hid every task: the search, the filters, or both. */
   const noMatchActions = (): EmptyAction[] =>
@@ -365,7 +388,7 @@ export function Tasks(props: {
                           mode() === "Part of" ? "groupByPartOf" : "status",
                         )}
                         checked={listGrouping() === mode()}
-                        onSelect={() => listGrouping.set(mode())}
+                        onSelect={() => setListGrouping(mode())}
                       />
                     )}
                   </Each>
@@ -380,7 +403,7 @@ export function Tasks(props: {
                   value={view()}
                   strong={tablet()}
                   paddingHorizontal={tablet() ? 8 : undefined}
-                  onChange={view.set}
+                  onChange={setView}
                 />
               </If>
               <Button
@@ -463,18 +486,18 @@ export function Tasks(props: {
                       items={filtered()}
                       groupByParent={groupByParent()}
                       foldedParents={foldedParents}
-                      expanded={expanded()}
-                      onFoldStatus={collapse}
+                      foldedGroups={foldedGroups()}
+                      onFoldGroup={foldGroup}
                       onOpen={props.onOpen}
                     />
                   }
                 >
                   <TaskWorkspaceBoard
                     items={filtered()}
-                    expanded={expanded()}
+                    openLanes={openLanes()}
                     drag={boardDrag}
                     layout={props.layout}
-                    onFoldStatus={collapse}
+                    onToggleLane={(status) => toggle(openLanes, status)}
                     onOpen={props.onOpen}
                   />
                 </If>
@@ -494,9 +517,9 @@ export function Tasks(props: {
           )}
           query={query()}
           onQuery={query.set}
-          expanded={expanded()}
+          foldedGroups={foldedGroups()}
           foldedParents={foldedParents}
-          onFoldStatus={collapse}
+          onFoldGroup={foldGroup}
           onBack={() => {
             query.set("");
             archive.set(false);
@@ -601,10 +624,10 @@ function ArchivedTasks(props: {
   count: number;
   items: BoardTaskView[];
   query: string;
-  expanded: string[];
+  foldedGroups: string[];
   foldedParents: Signal<string[]>;
   onQuery: (value: string) => void;
-  onFoldStatus: (status: string) => void;
+  onFoldGroup: (status: string) => void;
   onBack: () => void;
   onOpen: (id: string) => void;
 }) {
@@ -728,8 +751,8 @@ function ArchivedTasks(props: {
             items={props.items}
             groupByParent={false}
             foldedParents={props.foldedParents}
-            expanded={props.expanded}
-            onFoldStatus={props.onFoldStatus}
+            foldedGroups={props.foldedGroups}
+            onFoldGroup={props.onFoldGroup}
             onOpen={props.onOpen}
           />
         </If>

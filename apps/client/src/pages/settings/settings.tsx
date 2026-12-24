@@ -253,6 +253,7 @@ export function Settings(
           <SettingsNavigation
             current={section()}
             phone={phone()}
+            tablet={props.layout === "tablet"}
             summary={summary}
             onSelect={(next) => section.set(next)}
             onBack={phone() ? undefined : props.onClose}
@@ -260,7 +261,10 @@ export function Settings(
         </If>
         <If when={section()}>
           {(current) => (
-            <View testID="settings-section" style={grow}>
+            <View
+              testID="settings-section"
+              style={{ ...grow, backgroundColor: c().canvas }}
+            >
               <View
                 style={
                   props.layout === "desktop"
@@ -686,10 +690,7 @@ export function Settings(
     <If
       when={phone()}
       else={
-        <View
-          testID="settings-page"
-          style={{ ...grow, backgroundColor: c().canvas }}
-        >
+        <View testID="settings-page" style={grow}>
           {content()}
         </View>
       }

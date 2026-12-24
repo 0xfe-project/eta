@@ -985,7 +985,8 @@ describe("the catalog", () => {
           id: "model-b",
           name: "Model B",
           default: false,
-          efforts: ["low", "high"],
+          efforts: [],
+          effortsUnknown: true,
         },
       ],
     });
@@ -1024,11 +1025,12 @@ describe("the catalog", () => {
     ).toMatchObject({ ok: false, status: "error" });
   });
 
-  it("probes per-model thought_level options via session/set_config_option and restores the default model", async () => {
+  it("lists ACP models with zero set_config_option loop and suppresses non-reasoning models via models.dev", async () => {
     const dynamic = fakeAgent("trae", {
       env: {
         FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
           "model-plain": null,
+          "gpt-4.1-mini": null,
           "deepseek-flash": {
             configId: "reasoning_effort",
             default: "max",
@@ -1042,44 +1044,95 @@ describe("the catalog", () => {
         }),
       },
     });
+    const cfg = configFile([dynamic.config]);
+    const cachePath = join(
+      await mkdtemp(join(tmpdir(), "eta-acp-cache-")),
+      "acp-thought-levels.json",
+    );
+    const modelCapabilities = (modelId: string) =>
+      modelId === "gpt-4.1-mini" ? { reasoning: false } : undefined;
     const runtimes = createAcpRuntimes({
-      configPath: configFile([dynamic.config]),
+      configPath: cfg,
+      thoughtLevelsCachePath: cachePath,
+      modelCapabilities,
     });
     const [info] = await runtimes.catalog.list();
-    expect(info).toMatchObject({
-      id: "acp.trae",
-      status: "available",
-      models: [
-        { id: "model-plain", name: "model-plain", default: true, efforts: [] },
-        {
-          id: "deepseek-flash",
-          name: "deepseek-flash",
-          default: false,
-          efforts: ["low", "medium", "high", "max"],
-        },
-        {
-          id: "model-lite",
-          name: "model-lite",
-          default: false,
-          efforts: ["none", "low", "high"],
-        },
-      ],
+    expect(info?.models).toEqual([
+      { id: "model-plain", name: "model-plain", default: true, efforts: [] },
+      { id: "gpt-4.1-mini", name: "gpt-4.1-mini", default: false, efforts: [] },
+      {
+        id: "deepseek-flash",
+        name: "deepseek-flash",
+        default: false,
+        efforts: [],
+        effortsUnknown: true,
+      },
+      {
+        id: "model-lite",
+        name: "model-lite",
+        default: false,
+        efforts: [],
+        effortsUnknown: true,
+      },
+    ]);
+    // Zero brute-force probing on catalog list.
+    expect(
+      dynamic
+        .log()
+        .filter((entry) => entry.method === "session/set_config_option"),
+    ).toEqual([]);
+
+    // Lazy single-model probe touches ONLY deepseek-flash, then restores model-plain in finally.
+    const probed = await runtimes.catalog.probeModel("trae", "deepseek-flash");
+    expect(probed.model).toEqual({
+      id: "deepseek-flash",
+      name: "deepseek-flash",
+      default: false,
+      efforts: ["low", "medium", "high", "max"],
     });
-    // Non-current models were probed, then the scratch session restored its initial model.
+    expect(
+      probed.models.find((item) => item.id === "model-lite")?.effortsUnknown,
+    ).toBe(true);
     expect(
       dynamic
         .log()
         .filter((entry) => entry.method === "session/set_config_option")
         .map((entry) => `${String(entry.configId)}=${String(entry.value)}`),
-    ).toEqual([
-      "model=deepseek-flash",
-      "model=model-lite",
-      "model=model-plain",
-    ]);
+    ).toEqual(["model=deepseek-flash", "model=model-plain"]);
+
+    // Second call hits cache with zero extra process/calls.
+    const startsBefore = dynamic
+      .log()
+      .filter((entry) => entry.method === "started").length;
+    const cached = await runtimes.catalog.probeModel("trae", "deepseek-flash");
+    expect(cached.model).toEqual(probed.model);
+    expect(
+      dynamic.log().filter((entry) => entry.method === "started"),
+    ).toHaveLength(startsBefore);
+
+    // Persisted cache survives a brand-new AcpRuntimes instance.
+    const restarted = createAcpRuntimes({
+      configPath: cfg,
+      thoughtLevelsCachePath: cachePath,
+      modelCapabilities,
+    });
+    const [reloadedInfo] = await restarted.catalog.list();
+    expect(
+      reloadedInfo?.models.find((item) => item.id === "deepseek-flash"),
+    ).toEqual({
+      id: "deepseek-flash",
+      name: "deepseek-flash",
+      default: false,
+      efforts: ["low", "medium", "high", "max"],
+    });
+    expect(
+      reloadedInfo?.models.find((item) => item.id === "model-lite")
+        ?.effortsUnknown,
+    ).toBe(true);
   });
 
-  it("keeps probing remaining models on per-model errors and marks unprobed models effortsUnknown", async () => {
-    const partialFail = fakeAgent("partial", {
+  it("restores the initial model in finally on error and timeout, and skips restore if peer disconnects", async () => {
+    const failing = fakeAgent("failing", {
       env: {
         FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
           "model-plain": null,
@@ -1088,90 +1141,85 @@ describe("the catalog", () => {
             default: "high",
             values: ["low", "high"],
           },
-          "model-ok": {
-            configId: "reasoning_effort",
-            default: "medium",
-            values: ["low", "medium", "high"],
-          },
         }),
         FAKE_ACP_SET_MODEL_FAIL: "model-gated",
       },
     });
-    const ignored = fakeAgent("ignored", {
+    const delayed = fakeAgent("delayed", {
       env: {
         FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
           "model-plain": null,
-          "model-sticky": {
+          "model-slow": {
             configId: "reasoning_effort",
             default: "high",
             values: ["low", "high"],
           },
         }),
-        FAKE_ACP_SET_MODEL_IGNORE: "model-sticky",
+        FAKE_ACP_SET_MODEL_DELAY_MS: "model-slow:1200",
       },
     });
-    const unsupported = fakeAgent("unsupported", {
+    const crashing = fakeAgent("crashing", {
       env: {
         FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
-          "model-plain": {
-            configId: "effort",
-            default: "low",
+          "model-plain": null,
+          "model-crash": {
+            configId: "reasoning_effort",
+            default: "high",
             values: ["low", "high"],
           },
-          "model-other": null,
         }),
-        FAKE_ACP_SET_MODEL_FAIL: "unsupported",
+        FAKE_ACP_EXIT_ON_SET_MODEL: "model-crash",
       },
     });
+
     const runtimes = createAcpRuntimes({
-      configPath: configFile([
-        partialFail.config,
-        ignored.config,
-        unsupported.config,
-      ]),
+      configPath: configFile([failing.config, delayed.config, crashing.config]),
+      thoughtLevelsCachePath: join(
+        await mkdtemp(join(tmpdir(), "eta-acp-err-cache-")),
+        "err-cache.json",
+      ),
+      timeoutMs: 600,
     });
-    const list = await runtimes.catalog.list();
-    expect(list[0]!.models).toEqual([
-      { id: "model-plain", name: "model-plain", default: true, efforts: [] },
-      {
-        id: "model-gated",
-        name: "model-gated",
-        default: false,
-        efforts: [],
-        effortsUnknown: true,
-      },
-      {
-        id: "model-ok",
-        name: "model-ok",
-        default: false,
-        efforts: ["low", "medium", "high"],
-      },
+
+    // Error during switch still restores initial model in finally and keeps effortsUnknown.
+    const failRes = await runtimes.catalog.probeModel("failing", "model-gated");
+    expect(failRes.model?.effortsUnknown).toBe(true);
+    expect(
+      failing
+        .log()
+        .filter((entry) =>
+          String(entry.method).startsWith("session/set_config_option"),
+        )
+        .map((entry) => `${String(entry.method)}:${String(entry.value)}`),
+    ).toEqual([
+      "session/set_config_option_fail:model-gated",
+      "session/set_config_option:model-plain",
     ]);
-    expect(list[1]!.models).toEqual([
-      { id: "model-plain", name: "model-plain", default: true, efforts: [] },
-      {
-        id: "model-sticky",
-        name: "model-sticky",
-        default: false,
-        efforts: [],
-        effortsUnknown: true,
-      },
-    ]);
-    expect(list[2]!.models).toEqual([
-      {
-        id: "model-plain",
-        name: "model-plain",
-        default: true,
-        efforts: ["low", "high"],
-      },
-      {
-        id: "model-other",
-        name: "model-other",
-        default: false,
-        efforts: [],
-        effortsUnknown: true,
-      },
-    ]);
+
+    // Timeout after peer mutation still restores initial model in finally.
+    const slowRes = await runtimes.catalog.probeModel("delayed", "model-slow");
+    expect(slowRes.model?.effortsUnknown).toBe(true);
+    expect(
+      delayed
+        .log()
+        .filter((entry) => entry.method === "session/set_config_option")
+        .map((entry) => String(entry.value)),
+    ).toEqual(["model-slow", "model-plain"]);
+
+    // Peer exit skips restore cleanly without throwing.
+    const crashRes = await runtimes.catalog.probeModel(
+      "crashing",
+      "model-crash",
+    );
+    expect(crashRes.model?.effortsUnknown).toBe(true);
+    expect(
+      crashing
+        .log()
+        .filter((entry) =>
+          String(entry.method).startsWith("session/set_config_option"),
+        )
+        .map((entry) => `${String(entry.method)}:${String(entry.value)}`),
+    ).toEqual(["session/set_config_option_exit:model-crash"]);
   });
 });
 
@@ -1197,16 +1245,14 @@ describe("dynamic per-model thought_level at runtime", () => {
     }),
   };
 
-  it("applies thought_level on the first turn after switching from a model without one, without clobbering catalog", async () => {
+  it("applies thought_level on the first turn after switching, learns opportunistically, and resets default", async () => {
     const { manager, agent, runtimes } = setup({ env: dynamicEnv });
-    // Populate catalog first so we can confirm live session `learn` does not clobber other models.
     await runtimes.catalog.list();
     const managed = await manager.create({
       cwd: CWD,
       runtime: "acp.fake",
       model: "acp.fake:deepseek-flash",
     });
-    // Simulate a cold-start or clamped thinkingLevel where thinkingAsked still holds the request.
     managed.session.kernel.config.update({
       thinkingLevel: "off",
       thinkingAsked: "medium",
@@ -1227,7 +1273,7 @@ describe("dynamic per-model thought_level at runtime", () => {
         )
         .map((entry) => `${String(entry.configId)}=${String(entry.value)}`),
     ).toEqual(["model=deepseek-flash", "reasoning_effort=medium"]);
-    // Catalog still holds every model's own efforts and original default.
+    // Live session opportunistically learned deepseek-flash without flipping default or touching unprobed models.
     expect(runtimes.catalog.models("fake")).toEqual([
       { id: "model-plain", name: "model-plain", default: true, efforts: [] },
       {
@@ -1240,17 +1286,18 @@ describe("dynamic per-model thought_level at runtime", () => {
         id: "model-lite",
         name: "model-lite",
         default: false,
-        efforts: ["none", "low", "high"],
+        efforts: [],
+        effortsUnknown: true,
       },
       {
         id: "model-defaultable",
         name: "model-defaultable",
         default: false,
-        efforts: ["low", "high", "default"],
+        efforts: [],
+        effortsUnknown: true,
       },
     ]);
 
-    // Switching back to a model without `thought_level` must not send the previous configId.
     managed.session.kernel.config.update({
       model: { provider: "acp.fake", modelId: "model-plain" },
     });
@@ -1260,8 +1307,6 @@ describe("dynamic per-model thought_level at runtime", () => {
       effort: "",
     });
 
-    // Switching to a model with `none` leaves its default when thinkingAsked is null, and sends
-    // `none` only when `off` was explicitly asked.
     managed.session.kernel.config.update({
       model: { provider: "acp.fake", modelId: "model-lite" },
       thinkingLevel: "off",
@@ -1283,8 +1328,6 @@ describe("dynamic per-model thought_level at runtime", () => {
       effort: "none",
     });
 
-    // When an agent exposes an explicit `"default"` choice, returning to `thinkingAsked: null`
-    // resets back to `"default"` instead of leaving the previous turn's effort sticky.
     managed.session.kernel.config.update({
       model: { provider: "acp.fake", modelId: "model-defaultable" },
       thinkingLevel: "high",

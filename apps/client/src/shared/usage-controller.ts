@@ -19,6 +19,7 @@ import { usageApi } from "../api/domains/usage";
 import { queryKeys } from "../api/keys";
 import { useTransport } from "../api/transport";
 import { follow } from "../services/host";
+import { useLoadState } from "../services/load-status";
 import {
   EMPTY_USAGE_TOTALS,
   fallbackReportFromSections,
@@ -68,7 +69,9 @@ export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
   const subscriptionsQuery = useQuery(() =>
     usageApi.queries.subscriptions(transport),
   );
-  const modelPricesQuery = useQuery(() => usageApi.queries.modelPrices());
+  const modelPricesQuery = useQuery(() =>
+    usageApi.queries.modelPrices(transport),
+  );
   const refreshMutation = useMutation(() =>
     usageApi.mutations.refresh(transport, getClient()),
   );
@@ -114,28 +117,37 @@ export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
     return undefined;
   };
 
+  const online = () => host.state().status === "open";
+  /** The report of the chosen window and provider; `null` until there is something to report. */
   const report = (): UsageQueryResult | null => {
     const data = reportQuery.data();
     const canQuery = host.can("usage.query");
-    if (canQuery && data !== undefined) return data;
-    if (!canQuery || host.state().status !== "open") {
-      const sections = host.state().targets.usage?.sections as
-        | Partial<UsageSections>
-        | undefined;
+    // While the next report is on its way the last one stays; offline it would stay for good,
+    // under the name of a window it is not of.
+    const current = online() || !reportQuery.isPlaceholderData();
+    if (canQuery && data !== undefined && current) return data;
+    const sections = host.state().targets.usage?.sections as
+      | Partial<UsageSections>
+      | undefined;
+    if (sections && (!canQuery || !online()))
       return fallbackReportFromSections(
         activeWindow(),
         providerFilter(),
         sections,
         Date.now(),
       );
-    }
     return null;
   };
+  const unread = useLoadState({
+    targets: () => ["usage"],
+    ready: () => report() !== null,
+  });
 
   const loading = (): boolean =>
     host.can("usage.query") && reportQuery.isFetching();
 
   const error = (): string | null => {
+    if (!online() && unread.failure()) return unread.why();
     if (!host.can("usage.query") || !reportQuery.isError()) return null;
     const err = reportQuery.error();
     return err instanceof Error ? err.message : String(err);
@@ -180,6 +192,7 @@ export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
   }
 
   function retry() {
+    if (!online()) unread.retry();
     void reportQuery.refetch();
   }
 
@@ -193,9 +206,11 @@ export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
     activeReport,
     estimatedCosts,
     loading,
-    subscriptionsLoading: subscriptionsQuery.isPending,
     error,
     subscriptions,
+    subscriptionsFailed: () =>
+      subscriptionsQuery.isError() && subscriptionsQuery.data() === undefined,
+    retrySubscriptions: () => void subscriptionsQuery.refetch(),
     refreshing: refreshMutation.isPending,
     providerName,
     knownProviders,

@@ -106,6 +106,21 @@ interface AgentDraft {
   thinkingLevel?: ThinkingLevel | null;
 }
 
+/**
+ * Whether an agent can be saved with this model: one on eta's own loop runs on the model it names,
+ * an external runtime has a default of its own. One made before models were required keeps saving.
+ */
+export function agentModelChosen(
+  draft: Pick<AgentDraft, "runtime" | "model">,
+  saved: Pick<AgentView, "runtime" | "model"> | undefined,
+): boolean {
+  return (
+    draft.runtime !== "eta" ||
+    Boolean(draft.model.trim()) ||
+    Boolean(saved?.runtime === "eta" && !saved.model)
+  );
+}
+
 /** Build either full create fields or minimal update patch for an agent. */
 export function buildAgentPatch(
   saved: undefined,

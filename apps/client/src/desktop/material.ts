@@ -1,4 +1,5 @@
 import type { ViewStyle } from "nsh";
+import type { light } from "../shared/theme";
 import { platform, signal, Storage } from "nsh";
 import { isAvailable } from "nsh/desktop";
 import { border, shadow } from "../shared/tokens";
@@ -42,10 +43,19 @@ function tint(color: string, alpha: string) {
   return /^#[\da-f]{6}$/i.test(color) ? `${color}${alpha}` : color;
 }
 
+// AppKit keeps text legible on the sidebar material with vibrant label colors.
+// Eta's text has fixed colors, so on macOS a half fill does that instead: muted
+// text stays above 4.5:1 with pure white or pure black behind the window.
+const fillAlpha =
+  platform.os === "macos" ? "80" : platform.os === "linux" ? "e6" : "d6";
+
 export function navigationFill(color: string) {
-  return transparentNavigation()
-    ? tint(color, platform.os === "linux" ? "e6" : "d6")
-    : color;
+  return transparentNavigation() ? tint(color, fillAlpha) : color;
+}
+
+/** The palette on the window material, where faint text needs the contrast of muted text. */
+export function materialPalette(c: typeof light): typeof light {
+  return transparentNavigation() ? { ...c, faint: c.muted } : c;
 }
 
 /** A denser tint than the sidebar keeps text legible over other content. */

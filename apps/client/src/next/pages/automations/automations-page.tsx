@@ -1026,7 +1026,7 @@ export function AutomationsPage(props: {
           flexShrink: 0,
         }}
       >
-        <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+        <View style={{ ...row, gap: space[8], minWidth: 0, flexShrink: 1 }}>
           <NextText
             variant="body"
             tone="ink"
@@ -1036,7 +1036,14 @@ export function AutomationsPage(props: {
           >
             {uiText("autoTitle")}
           </NextText>
-          <NextText variant="caption" tone="faint" mono tabular lines={1}>
+          <NextText
+            variant="caption"
+            tone="faint"
+            mono
+            tabular
+            lines={1}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
             {uiText("autoActiveCount", {
               count: partitioned().active.length,
             })}

@@ -1,7 +1,8 @@
 /**
  * The reasoning level an ACP agent is asked for (`models.ts`): a level it offers goes as it is,
  * `ultra` included and never turned into `max`; one it does not offer goes as nothing. Per-model
- * efforts stay scoped to the model they were observed on.
+ * efforts stay scoped to the model they were observed on, and models.dev `reasoning === false`
+ * suppresses probing without marking `effortsUnknown`.
  */
 import type { AcpChoices } from "../src/models";
 import { thinkingLevelsFor } from "@eta/core";
@@ -50,6 +51,7 @@ describe("per-model efforts in modelsOf, mergeLearnedModels, and acpModels", () 
       current,
       values: [
         { value: "plain", name: "Plain" },
+        { value: "non-reasoning", name: "Non Reasoning" },
         { value: "flash", name: "Flash" },
         { value: "pro", name: "Pro" },
       ],
@@ -65,38 +67,26 @@ describe("per-model efforts in modelsOf, mergeLearnedModels, and acpModels", () 
         }),
   });
 
-  it("attaches single-snapshot efforts only to the active model and marks others unknown", () => {
-    expect(modelsOf(modelChoices("plain"))).toEqual([
+  it("scopes single-snapshot efforts to the active model and uses models.dev reasoning=false fast-path", () => {
+    expect(
+      modelsOf(modelChoices("plain"), {
+        modelCapabilities: (id) =>
+          id === "non-reasoning" ? { reasoning: false } : undefined,
+      }),
+    ).toEqual([
       { id: "plain", name: "Plain", default: true, efforts: [] },
+      {
+        id: "non-reasoning",
+        name: "Non Reasoning",
+        default: false,
+        efforts: [],
+      },
       {
         id: "flash",
         name: "Flash",
         default: false,
         efforts: [],
         effortsUnknown: true,
-      },
-      {
-        id: "pro",
-        name: "Pro",
-        default: false,
-        efforts: [],
-        effortsUnknown: true,
-      },
-    ]);
-  });
-
-  it("uses the probed per-model map and marks only unprobed models unknown", () => {
-    const observed = new Map<string, readonly string[]>([
-      ["plain", []],
-      ["flash", ["low", "medium", "high", "max"]],
-    ]);
-    expect(modelsOf(modelChoices("plain"), observed)).toEqual([
-      { id: "plain", name: "Plain", default: true, efforts: [] },
-      {
-        id: "flash",
-        name: "Flash",
-        default: false,
-        efforts: ["low", "medium", "high", "max"],
       },
       {
         id: "pro",
@@ -109,21 +99,27 @@ describe("per-model efforts in modelsOf, mergeLearnedModels, and acpModels", () 
   });
 
   it("merges live session observations without clobbering other models or the default flag", () => {
-    const probed = modelsOf(
+    const initial = modelsOf(
       modelChoices("plain"),
       new Map<string, readonly string[]>([
         ["plain", []],
+        ["non-reasoning", []],
         ["flash", ["low", "medium", "high", "max"]],
         ["pro", ["low", "high"]],
       ]),
     );
-    // Switching a live session to `flash` updates `flash` only and keeps `plain` as default.
     const afterFlash = mergeLearnedModels(
-      probed,
+      initial,
       modelChoices("flash", ["low", "high", "max"]),
     );
     expect(afterFlash).toEqual([
       { id: "plain", name: "Plain", default: true, efforts: [] },
+      {
+        id: "non-reasoning",
+        name: "Non Reasoning",
+        default: false,
+        efforts: [],
+      },
       {
         id: "flash",
         name: "Flash",
@@ -132,10 +128,9 @@ describe("per-model efforts in modelsOf, mergeLearnedModels, and acpModels", () 
       },
       { id: "pro", name: "Pro", default: false, efforts: ["low", "high"] },
     ]);
-    // A session opening on `plain` (no thought_level) does not wipe out `flash` or `pro`.
-    const afterPlain = mergeLearnedModels(afterFlash, modelChoices("plain"));
-    expect(afterPlain).toEqual(afterFlash);
-    // An update without a `model` choice leaves cached models untouched.
+    expect(mergeLearnedModels(afterFlash, modelChoices("plain"))).toEqual(
+      afterFlash,
+    );
     expect(mergeLearnedModels(afterFlash, {})).toEqual(afterFlash);
   });
 

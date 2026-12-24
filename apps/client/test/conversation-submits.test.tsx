@@ -617,3 +617,18 @@ test("next members tab: invite, remove, restart, compaction and steward submit t
   await resolve(app);
   await app.waitUntil(() => app.count("id:next-remove-member-modal") === 0);
 });
+
+test("colorful new folder: the name can be typed at once and Enter makes the folder", async () => {
+  const app = await start("n-new");
+  await app.type("id:next-newconv-search", "/work/");
+  await app.waitFor("id:next-newconv-mkdir-toggle");
+  await app.press("id:next-newconv-mkdir-toggle");
+  for (const letter of "fresh") await app.keyboard.press(letter);
+  expect(app.value("id:next-newconv-mkdir-input")).toBe("fresh");
+  await app.submit("id:next-newconv-mkdir-input");
+  await sent(app, "places.mkdir", 1);
+  expect(argsOf(app, "places.mkdir")[0]).toMatchObject({
+    parent: "/work",
+    name: "fresh",
+  });
+});

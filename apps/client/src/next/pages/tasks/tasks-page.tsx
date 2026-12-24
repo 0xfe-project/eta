@@ -1,10 +1,5 @@
 import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
-import type {
-  TaskDisplayProps,
-  TaskFilterTab,
-  TaskGroupBy,
-  TaskViewMode,
-} from "../../../shared/task-facts";
+import type { TaskFilterTab } from "../../../shared/task-facts";
 import { effect, signal, View, windowSize } from "nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useSubmit } from "../../../api/use-submit";
@@ -17,6 +12,7 @@ import {
   createLeavingSnapshot,
   createPushTransition,
 } from "../../../shared/push-transition";
+import { createTaskDisplayPrefs } from "../../../shared/task-display-prefs";
 import {
   buildBoardColumns,
   filterBoardTasks,
@@ -57,6 +53,8 @@ export function NextTasksPage(props: {
   initialTaskId?: string;
   /** A new task the search palette starts from its query: opens the create form on it. */
   createTaskDraft?: { title: string };
+  /** The open conversation: where a new task starts. */
+  conversationId?: string;
   onOpenTaskInChat: (conversationId: string | null, taskId: string) => void;
   /** The user closed the detail. The workspace must forget the remembered id. */
   onDetailClosed?: () => void;
@@ -66,18 +64,21 @@ export function NextTasksPage(props: {
   const text = useText();
   const tasksLoad = useLoadState({ targets: () => ["tasks"] });
 
-  const view = signal<TaskViewMode>("list");
+  const display = createTaskDisplayPrefs({
+    view: "list",
+    groupBy: "status",
+    showDone: false,
+    showArchived: false,
+    showProps: { run: true, usage: true, time: true },
+  });
+  const view = display.view;
   const filter = signal<TaskFilterTab>("all");
   const agentFilter = signal("");
   const query = signal("");
-  const groupBy = signal<TaskGroupBy>("status");
-  const showDone = signal(false);
-  const showArchived = signal(false);
-  const showProps = signal<TaskDisplayProps>({
-    run: true,
-    usage: true,
-    time: true,
-  });
+  const groupBy = display.groupBy;
+  const showDone = display.showDone;
+  const showArchived = display.showArchived;
+  const showProps = display.showProps;
   const displayOpen = signal(false);
   const foldedGroups = signal<string[]>([]);
   const selectedTaskId = signal(props.initialTaskId ?? "");
@@ -171,11 +172,6 @@ export function NextTasksPage(props: {
     foldedGroups.set(
       cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key],
     );
-  }
-
-  function toggleProp(key: keyof TaskDisplayProps) {
-    const cur = showProps();
-    showProps.set({ ...cur, [key]: !cur[key] });
   }
 
   const selectTask = (id: string) => {
@@ -300,7 +296,7 @@ export function NextTasksPage(props: {
     <NextTasksHeader
       tasks={allTasks()}
       view={view()}
-      onViewChange={view.set}
+      onViewChange={display.changeView}
       filter={filter()}
       onFilterChange={filter.set}
       agentFilter={agentFilter()}
@@ -308,13 +304,13 @@ export function NextTasksPage(props: {
       query={query()}
       onQueryChange={query.set}
       groupBy={groupBy()}
-      onGroupByChange={groupBy.set}
+      onGroupByChange={display.changeGroupBy}
       showDone={showDone()}
-      onShowDoneChange={showDone.set}
+      onShowDoneChange={display.changeShowDone}
       showArchived={showArchived()}
-      onShowArchivedChange={showArchived.set}
+      onShowArchivedChange={display.changeShowArchived}
       showProps={showProps()}
-      onToggleProp={toggleProp}
+      onToggleProp={display.toggleShowProp}
       displayOpen={displayOpen()}
       onDisplayOpenChange={displayOpen.set}
       onCreateTask={() => createModalOpts.set({ status: "todo" })}
@@ -405,9 +401,6 @@ export function NextTasksPage(props: {
             >
               {renderTasksHeader()}
               <View
-                onPress={() => {
-                  if (displayOpen()) displayOpen.set(false);
-                }}
                 style={{
                   ...row,
                   ...grow,
@@ -427,9 +420,6 @@ export function NextTasksPage(props: {
         {renderTasksHeader()}
         {/* Workspace: List or Board + Right Task Detail Pane */}
         <View
-          onPress={() => {
-            if (displayOpen()) displayOpen.set(false);
-          }}
           style={{
             ...row,
             ...grow,
@@ -496,7 +486,9 @@ export function NextTasksPage(props: {
             initialStatus={opts().status}
             initialTitle={opts().title}
             initialParentId={opts().parentId}
-            initialConversationId={opts().conversationId}
+            initialConversationId={
+              opts().conversationId ?? props.conversationId
+            }
             initialDependsOn={opts().dependsOn}
             onClose={() => createModalOpts.set(null)}
             onCreated={(id) => {

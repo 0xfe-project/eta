@@ -4,7 +4,9 @@ import {
   formatWatchDuration,
   groupWatchesByTurnMessageId,
   replyWatchesTriggerText,
-  watchRowCountdownText,
+  watchHasTimingDetails,
+  watchRowInlineStatus,
+  watchTimingDetails,
 } from "../src/shared/active-watches";
 
 const baseWatch: ConversationWatchView = {
@@ -36,28 +38,124 @@ test("formats durations cleanly across seconds, minutes, hours, and due-now", ()
   expect(formatWatchDuration(6_480_000)).toBe("1h 48m");
 });
 
-test("formats timer vs polling countdown text", () => {
-  expect(watchRowCountdownText(baseWatch, 1_000_000)).toBe("1h 48m left");
+test("shows inline countdown only for timer mode and progressive status for polling/event watches", () => {
+  expect(watchHasTimingDetails(baseWatch)).toBe(false);
+  expect(watchRowInlineStatus(baseWatch, 1_000_000)).toEqual({
+    text: "1h 48m left",
+    tone: "muted",
+    mono: true,
+  });
   expect(
-    watchRowCountdownText(
+    watchRowInlineStatus(
       { ...baseWatch, nextCheckAt: 1_000_000 + 252_000 },
       1_000_000,
     ),
-  ).toBe("4m 12s left");
+  ).toEqual({
+    text: "4m 12s left",
+    tone: "muted",
+    mono: true,
+  });
+  expect(watchRowInlineStatus(baseWatch, 1_000_000 + 6_500_000)).toEqual({
+    text: "due now",
+    tone: "muted",
+    mono: true,
+  });
+  expect(watchTimingDetails(baseWatch, 1_000_000)).toEqual([]);
+
+  const pollingWatch: ConversationWatchView = {
+    ...baseWatch,
+    mode: "declarative",
+    currentState: "ci",
+    phaseLabel: "CI running",
+    intervalMs: 60_000,
+    consecutiveFailures: 0,
+    lastError: null,
+    nextCheckAt: 1_000_000 + 45_000,
+    deadlineAt: 1_000_000 + 6_480_000,
+  };
+  expect(watchHasTimingDetails(pollingWatch)).toBe(true);
+  expect(watchRowInlineStatus(pollingWatch, 1_000_000)).toEqual({
+    text: "CI running",
+    tone: "muted",
+    mono: false,
+  });
+  expect(watchTimingDetails(pollingWatch, 1_000_000)).toEqual([
+    {
+      text: "Every 1m · Next check in 45s",
+      tone: "muted",
+      mono: true,
+    },
+    {
+      text: "Expires in 1h 48m",
+      tone: "muted",
+      mono: true,
+    },
+  ]);
+
+  const eventWatch: ConversationWatchView = {
+    ...baseWatch,
+    mode: "event",
+    currentState: "waiting",
+    phaseLabel: null,
+    intervalMs: null,
+  };
+  expect(watchRowInlineStatus(eventWatch, 1_000_000)).toEqual({
+    text: "waiting",
+    tone: "muted",
+    mono: false,
+  });
   expect(
-    watchRowCountdownText(
-      {
-        ...baseWatch,
-        mode: "declarative",
-        nextCheckAt: 1_000_000 + 30_000,
-        deadlineAt: 1_000_000 + 6_480_000,
-      },
-      1_000_000,
-    ),
-  ).toBe("1h 48m left");
-  expect(watchRowCountdownText(baseWatch, 1_000_000 + 6_500_000)).toBe(
-    "due now",
-  );
+    watchRowInlineStatus({ ...eventWatch, currentState: undefined }, 1_000_000),
+  ).toEqual({
+    text: "Waiting",
+    tone: "muted",
+    mono: false,
+  });
+  expect(watchTimingDetails(eventWatch, 1_000_000)).toEqual([
+    {
+      text: "Wakes on event · Expires in 1h 48m",
+      tone: "muted",
+      mono: true,
+    },
+  ]);
+
+  const failingWatch: ConversationWatchView = {
+    ...pollingWatch,
+    phaseLabel: "Health probe",
+    intervalMs: 30_000,
+    consecutiveFailures: 2,
+    lastError: "HTTP 502 Bad Gateway",
+    nextCheckAt: 1_000_000 + 120_000,
+    deadlineAt: 1_000_000 + 3_600_000,
+  };
+  expect(watchRowInlineStatus(failingWatch, 1_000_000)).toEqual({
+    text: "Backing off",
+    tone: "warningInk",
+    mono: false,
+  });
+  expect(watchTimingDetails(failingWatch, 1_000_000)).toEqual([
+    {
+      text: "Health probe · 2 failed checks · backing off",
+      tone: "red",
+      mono: true,
+    },
+    {
+      text: "HTTP 502 Bad Gateway",
+      tone: "red",
+      mono: true,
+      lines: 2,
+    },
+    {
+      text: "Next check in 2m",
+      tone: "muted",
+      mono: true,
+    },
+    {
+      text: "Expires in 1h",
+      tone: "muted",
+      mono: true,
+    },
+  ]);
 });
 
 test("formats reply trigger labels and groups watches by turnMessageId newest-first", () => {

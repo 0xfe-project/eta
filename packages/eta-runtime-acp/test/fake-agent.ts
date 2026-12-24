@@ -14,8 +14,8 @@
  *   to simulate per-model dynamic `thought_level` options (first key is the initial model).
  * - `FAKE_ACP_SET_MODEL_FAIL`: `"unsupported"` (-32601 on `set_config_option`) or comma-separated
  *   model ids that fail `set_config_option`.
- * - `FAKE_ACP_SET_MODEL_IGNORE`: comma-separated model ids whose `set_config_option` returns
- *   success without switching `currentValue`.
+ * - `FAKE_ACP_SET_MODEL_DELAY_MS`: comma-separated `modelId:ms` delays before `set_config_option` answers.
+ * - `FAKE_ACP_EXIT_ON_SET_MODEL`: comma-separated model ids that disconnect the peer process immediately.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { Buffer } from "node:buffer";
@@ -264,12 +264,20 @@ const setModelFailIds = new Set(
         .map((item) => item.trim())
         .filter((item) => item !== ""),
 );
-const setModelIgnoreIds = new Set(
-  (process.env.FAKE_ACP_SET_MODEL_IGNORE ?? "")
+const setModelExitIds = new Set(
+  (process.env.FAKE_ACP_EXIT_ON_SET_MODEL ?? "")
     .split(",")
     .map((item) => item.trim())
     .filter((item) => item !== ""),
 );
+const setModelDelays = new Map<string, number>();
+for (const part of (process.env.FAKE_ACP_SET_MODEL_DELAY_MS ?? "").split(",")) {
+  const [id, rawMs] = part.split(":");
+  const ms = Number(rawMs);
+  if (id && id.trim() !== "" && Number.isFinite(ms) && ms > 0) {
+    setModelDelays.set(id.trim(), ms);
+  }
+}
 
 const defaultDynamicModel =
   dynamicModelEfforts === undefined
@@ -424,20 +432,48 @@ const app = acp
     log({ method: "session/close", sessionId: params.sessionId });
     return {};
   })
-  .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
+  .onRequest(methods.agent.session.setConfigOption, async ({ params }) => {
     const stored = load(params.sessionId);
     if (setModelUnsupported) {
       throw new acp.RequestError(-32601, "Method not found");
     }
     if (params.configId === "model") {
       const nextModel = String(params.value);
-      if (setModelFailIds.has(nextModel)) {
-        throw new acp.RequestError(-32602, `model ${nextModel} is unavailable`);
+      if (setModelExitIds.has(nextModel)) {
+        log({
+          method: "session/set_config_option_exit",
+          sessionId: params.sessionId,
+          configId: params.configId,
+          value: nextModel,
+        });
+        process.exit(1);
       }
-      if (!setModelIgnoreIds.has(nextModel)) {
+      const delayMs = setModelDelays.get(nextModel);
+      if (delayMs !== undefined) {
+        log({
+          method: "session/set_config_option",
+          sessionId: params.sessionId,
+          configId: params.configId,
+          value: nextModel,
+          delayedMs: delayMs,
+        });
         stored.model = nextModel;
         stored.effort = defaultEffortOf(nextModel);
+        save(params.sessionId, stored);
+        await sleep(delayMs);
+        return { configOptions: configOptions(stored) };
       }
+      if (setModelFailIds.has(nextModel)) {
+        log({
+          method: "session/set_config_option_fail",
+          sessionId: params.sessionId,
+          configId: params.configId,
+          value: nextModel,
+        });
+        throw new acp.RequestError(-32602, `model ${nextModel} is unavailable`);
+      }
+      stored.model = nextModel;
+      stored.effort = defaultEffortOf(nextModel);
     } else {
       const spec = effortSpecOf(stored.model);
       const expectedConfigId = spec?.configId ?? "effort";

@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -9,6 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -18,7 +19,14 @@ import { buildEtaStorageInitEntries } from "./video-helpers.ts";
 
 type ThemeMode = "light" | "dark";
 type UiMode = "legacy" | "next";
-type SeedPreset = "none" | "basic" | "rich" | "inbox" | "markdown-blocks";
+type SeedPreset =
+  | "none"
+  | "basic"
+  | "rich"
+  | "inbox"
+  | "markdown-blocks"
+  | "reply-watches"
+  | "plugins";
 
 interface ViewportSpec {
   width: number;
@@ -32,6 +40,7 @@ interface ShotSpec {
   viewport: ViewportSpec;
   theme: ThemeMode;
   ui: UiMode;
+  touch?: boolean;
 }
 
 interface ShotActionSpec {
@@ -153,6 +162,7 @@ interface PlaywrightBrowser {
     colorScheme: ThemeMode;
     reducedMotion: "reduce";
     locale: string;
+    hasTouch?: boolean;
   }) => Promise<PlaywrightContext>;
   close: () => Promise<void>;
 }
@@ -224,15 +234,15 @@ function usageText(): string {
     "                       Presets: desktop, wide, tablet, phone, WxH, or width",
     "  --themes <csv>       Themes: light, dark, or light,dark (default: light,dark)",
     "  --shots <csv>        Explicit shot list overriding --routes:",
-    "                       name:route[@WxH][@light|dark][@legacy|next]",
-    "                       Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light",
+    "                       name:route[@WxH][@light|dark][@legacy|next][@touch]",
+    "                       Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light@touch",
     "  --ui <legacy|next>   Default UI shell version (default: legacy)",
     '  --locale <bcp47>     Browser context locale (default: "en-US")',
     "  --click <spec>       Repeatable click before capture: [shotName:]selector",
     "  --fill <spec>        Repeatable fill before capture: [shotName:]selector=value",
     "  --type <spec>        Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
     "  --scale <number>     Device scale factor (default: 2)",
-    "  --seed <preset>      Seed preset: none | basic | rich | inbox | markdown-blocks (default: basic)",
+    "  --seed <preset>      Seed preset: none | basic | rich | inbox | markdown-blocks | reply-watches | plugins (default: basic)",
     "  --html               Generate self-contained <out>/index.html for publish_artifact",
     '  --title <text>       HTML gallery title (default: "Eta UI Captures")',
     "  --full-page          Capture full scrollable page instead of viewport",
@@ -306,12 +316,14 @@ function parseSeedPreset(raw: string): SeedPreset {
     token === "basic" ||
     token === "rich" ||
     token === "inbox" ||
-    token === "markdown-blocks"
+    token === "markdown-blocks" ||
+    token === "reply-watches" ||
+    token === "plugins"
   ) {
     return token;
   }
   failCli(
-    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, or markdown-blocks)`,
+    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, markdown-blocks, reply-watches, or plugins)`,
   );
 }
 
@@ -397,6 +409,7 @@ function buildShots(options: {
       let explicitViewport: ViewportSpec | undefined;
       let explicitTheme: ThemeMode | undefined;
       let explicitUi: UiMode | undefined;
+      let explicitTouch = false;
 
       for (const modifier of parts.slice(1)) {
         const lower = modifier.toLowerCase();
@@ -404,6 +417,8 @@ function buildShots(options: {
           explicitTheme = lower;
         } else if (lower === "legacy" || lower === "next") {
           explicitUi = lower;
+        } else if (lower === "touch") {
+          explicitTouch = true;
         } else {
           explicitViewport = parseViewport(modifier);
         }
@@ -420,7 +435,14 @@ function buildShots(options: {
           const name = multi
             ? `${baseName}-${viewport.label}-${theme}`
             : baseName;
-          result.push({ name, route, viewport, theme, ui });
+          result.push({
+            name,
+            route,
+            viewport,
+            theme,
+            ui,
+            touch: explicitTouch || undefined,
+          });
         }
       }
     }
@@ -1015,13 +1037,411 @@ async function connectWireRpc(
   };
 }
 
+async function findFreePort(): Promise<number> {
+  return new Promise((resolvePort, rejectPort) => {
+    const srv = createServer();
+    srv.unref();
+    srv.once("error", rejectPort);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (addr && typeof addr === "object") {
+        const port = addr.port;
+        srv.close(() => resolvePort(port));
+      } else {
+        srv.close(() => rejectPort(new Error("could not allocate free port")));
+      }
+    });
+  });
+}
+
+async function seedPluginsShowcase(
+  wire: WireRpcClient,
+  shotHome: string,
+): Promise<() => void> {
+  const pluginsRoot = join(shotHome, ".eta", "plugins");
+  const reposRoot = join(shotHome, "market-repos");
+  const pgRepoDir = join(reposRoot, "postgres-ro");
+  const PLUGIN_SCHEMA =
+    "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+  const MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
+
+  // 0. Local git repository for postgres-ro served over git:// so MarketPreviewModal resolves cleanly
+  mkdirSync(join(pgRepoDir, "skills", "explain-query"), { recursive: true });
+  writeFileSync(
+    join(pgRepoDir, "plugin.json"),
+    JSON.stringify({
+      $schema: PLUGIN_SCHEMA,
+      name: "postgres-ro",
+      version: "1.2.1",
+      description:
+        "Read-only schema inspection, slow query explain plans, and index tips.",
+      extensions: {
+        "tech.0xfe.eta": {
+          config: {
+            database_url: {
+              type: "string",
+              title: "DATABASE_URL",
+              description: "Read-only PostgreSQL connection string.",
+              required: true,
+              secret: true,
+            },
+          },
+          requires: ["node"],
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    join(pgRepoDir, "mcp.json"),
+    JSON.stringify({
+      $schema: MCP_SCHEMA,
+      mcpServers: {
+        postgres: {
+          type: "stdio",
+          command: "node",
+          args: ["index.js"],
+          env: { PG_READONLY: "1" },
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    join(pgRepoDir, "skills", "explain-query", "SKILL.md"),
+    "---\nname: explain-query\ndescription: Run EXPLAIN ANALYZE on slow SQL statements.\n---\n\nInspect query plan.\n",
+  );
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Eta Shot",
+    GIT_AUTHOR_EMAIL: "shot@example.com",
+    GIT_COMMITTER_NAME: "Eta Shot",
+    GIT_COMMITTER_EMAIL: "shot@example.com",
+  };
+  spawnSync("git", ["init", "-q", "-b", "main"], {
+    cwd: pgRepoDir,
+    env: gitEnv,
+  });
+  spawnSync("git", ["add", "."], { cwd: pgRepoDir, env: gitEnv });
+  spawnSync("git", ["commit", "-qm", "feat: initial postgres-ro plugin"], {
+    cwd: pgRepoDir,
+    env: gitEnv,
+  });
+  const gitPort = await findFreePort();
+  const gitDaemon = spawn(
+    "git",
+    [
+      "daemon",
+      "--reuseaddr",
+      "--export-all",
+      "--listen=127.0.0.1",
+      `--port=${gitPort}`,
+      `--base-path=${reposRoot}`,
+      reposRoot,
+    ],
+    { stdio: "ignore" },
+  );
+  const pgRepoUrl = `git://127.0.0.1:${gitPort}/postgres-ro`;
+  // Give git-daemon a moment to bind the loopback port
+  const gitDeadline = Date.now() + 2_000;
+  while (Date.now() < gitDeadline) {
+    const probe = spawnSync("git", ["ls-remote", pgRepoUrl, "HEAD"], {
+      timeout: 500,
+    });
+    if (probe.status === 0) break;
+    await Bun.sleep(50);
+  }
+
+  // 1. Healthy active plugin served over git:// and installed via plugins.add so Market shows real "✓ Installed" + capability metadata
+  const ghRepoDir = join(reposRoot, "github-mcp");
+  mkdirSync(join(ghRepoDir, "skills", "pr-review"), { recursive: true });
+  writeFileSync(
+    join(ghRepoDir, "plugin.json"),
+    JSON.stringify({
+      $schema: PLUGIN_SCHEMA,
+      name: "github-mcp",
+      version: "2.3.1",
+      description:
+        "Read and review repositories, pull requests, Actions runs, and issues.",
+      extensions: {
+        "tech.0xfe.eta": {
+          config: {
+            github_host: {
+              type: "string",
+              title: "GitHub Host",
+              description: "Hostname for github.com or Enterprise Server.",
+              default: "github.com",
+            },
+            auto_label: {
+              type: "boolean",
+              title: "Auto-label PRs",
+              description: "Apply size labels automatically on open PRs.",
+              default: true,
+            },
+          },
+          requires: ["node"],
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    join(ghRepoDir, "mcp.json"),
+    JSON.stringify({
+      $schema: MCP_SCHEMA,
+      mcpServers: {
+        github: {
+          type: "stdio",
+          command: "node",
+          args: ["server.js"],
+          env: { GITHUB_HOST: "github.com" },
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    join(ghRepoDir, "skills", "pr-review", "SKILL.md"),
+    "---\nname: pr-review\ndescription: Review pull request diffs for bugs and style drift.\n---\n\nInspect the diff carefully.\n",
+  );
+  spawnSync("git", ["init", "-q", "-b", "main"], {
+    cwd: ghRepoDir,
+    env: gitEnv,
+  });
+  spawnSync("git", ["add", "."], { cwd: ghRepoDir, env: gitEnv });
+  spawnSync("git", ["commit", "-qm", "feat: initial github-mcp plugin"], {
+    cwd: ghRepoDir,
+    env: gitEnv,
+  });
+  const ghSha = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: ghRepoDir,
+    encoding: "utf8",
+  }).stdout.trim();
+  const ghRepoUrl = `git://127.0.0.1:${gitPort}/github-mcp`;
+  const ghDeadline = Date.now() + 2_000;
+  while (Date.now() < ghDeadline) {
+    const probe = spawnSync("git", ["ls-remote", ghRepoUrl, "HEAD"], {
+      timeout: 500,
+    });
+    if (probe.status === 0) break;
+    await Bun.sleep(50);
+  }
+
+  // 2. Needs-config plugin with missing required secret credential
+  const linearDir = join(pluginsRoot, "linear-sync");
+  mkdirSync(linearDir, { recursive: true });
+  writeFileSync(
+    join(linearDir, "plugin.json"),
+    JSON.stringify({
+      $schema: PLUGIN_SCHEMA,
+      name: "linear-sync",
+      version: "1.3.2",
+      description:
+        "Sync sprint cycles, issue triage, and engineering roadmaps with Linear.",
+      extensions: {
+        "tech.0xfe.eta": {
+          config: {
+            linear_api_key: {
+              type: "string",
+              title: "LINEAR_API_KEY",
+              description: "Personal or workspace API key from Linear.",
+              required: true,
+              secret: true,
+            },
+            team_key: {
+              type: "string",
+              title: "Default team key",
+              default: "ETA",
+            },
+          },
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    join(linearDir, "mcp.json"),
+    JSON.stringify({
+      $schema: MCP_SCHEMA,
+      mcpServers: {
+        linear: {
+          type: "streamable-http",
+          url: "https://mcp.linear.app/mcp",
+        },
+      },
+    }),
+  );
+
+  // 3. Healthy plugin with bundled skill and bundled agent
+  const figmaDir = join(pluginsRoot, "figma-design");
+  mkdirSync(join(figmaDir, "skills", "inspect-frame"), { recursive: true });
+  mkdirSync(join(figmaDir, "agents"), { recursive: true });
+  writeFileSync(
+    join(figmaDir, "plugin.json"),
+    JSON.stringify({
+      $schema: PLUGIN_SCHEMA,
+      name: "figma-design",
+      version: "1.1.0",
+      description:
+        "Inspect Figma frames, design tokens, variables, and component specs.",
+      agents: "./agents/",
+    }),
+  );
+  writeFileSync(
+    join(figmaDir, "skills", "inspect-frame", "SKILL.md"),
+    "---\nname: inspect-frame\ndescription: Extract spacing, radii, and palette values from a Figma node.\n---\n\nInspect node properties.\n",
+  );
+  writeFileSync(
+    join(figmaDir, "agents", "design-auditor.md"),
+    "---\nname: Design Auditor\ndescription: Audits UI implementation parity against approved Figma frames.\n---\n\nCompare UI captures to design specs.\n",
+  );
+
+  // 4. Local ephemeral catalog server serving two clean marketplace.json catalogs
+  const officialCatalog = {
+    name: "Official",
+    plugins: [
+      {
+        name: "postgres-ro",
+        description:
+          "Read-only schema inspection, slow query explain plans, and index tips.",
+        author: "0xfe-project",
+        version: "1.2.1",
+        source: { source: "url", url: pgRepoUrl },
+      },
+      {
+        name: "github-mcp",
+        description:
+          "Read and review repositories, pull requests, Actions runs, and issues.",
+        author: "0xfe-project",
+        version: "2.3.1",
+        source: { source: "url", url: ghRepoUrl },
+      },
+      {
+        name: "context7-docs",
+        description:
+          "Look up up-to-date library docs, API references, and migration guides.",
+        author: "0xfe-project",
+        version: "1.4.0",
+        source: { source: "github", repo: "0xfe-project/eta-plugin-context7" },
+      },
+      {
+        name: "notion-sync",
+        description:
+          "Search workspace pages, meeting notes, and structured project wikis.",
+        author: "0xfe-project",
+        version: "1.1.2",
+        source: { source: "github", repo: "0xfe-project/eta-plugin-notion" },
+      },
+      {
+        name: "linear-sync",
+        description:
+          "Sync sprint cycles, issue triage, and engineering roadmaps with Linear.",
+        author: "0xfe-project",
+        version: "1.3.2",
+        source: { source: "github", repo: "0xfe-project/eta-plugin-linear" },
+      },
+    ],
+  };
+
+  const communityCatalog = {
+    name: "Community",
+    plugins: [
+      {
+        name: "sentry-triage",
+        description:
+          "Pull stack traces, group regressions, and draft incident summaries.",
+        author: "community",
+        version: "0.9.4",
+        source: { source: "github", repo: "eta-community/sentry-triage" },
+      },
+      {
+        name: "slack-digest",
+        description:
+          "Search channel threads and post async standup or release digests.",
+        author: "community",
+        version: "1.0.8",
+        source: { source: "github", repo: "eta-community/slack-digest" },
+      },
+      {
+        name: "cloudflare-edge",
+        description:
+          "Inspect Workers logs, KV namespaces, D1 tables, and Pages previews.",
+        author: "community",
+        version: "1.1.3",
+        source: { source: "github", repo: "eta-community/cloudflare-edge" },
+      },
+      {
+        name: "stripe-billing",
+        description:
+          "Look up invoices, subscriptions, webhook events, and dispute status.",
+        author: "community",
+        version: "0.7.2",
+        source: { source: "github", repo: "eta-community/stripe-billing" },
+      },
+      {
+        name: "bad--entry",
+        description: "Invalid entry name to demonstrate Skipped diagnostics.",
+        source: { source: "github", repo: "eta-community/bad-entry" },
+      },
+    ],
+  };
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/official.json") {
+        return Response.json(officialCatalog);
+      }
+      if (url.pathname === "/community.json") {
+        return Response.json(communityCatalog);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  const existing = await wire.call<{
+    sources: Array<{ url: string; kind?: string }>;
+  }>("plugins", "marketSettings", {});
+  for (const src of existing.sources) {
+    if (src.kind === "composio") {
+      await wire.call("plugins", "marketSetSourceEnabled", {
+        url: src.url,
+        enabled: false,
+      });
+    } else {
+      await wire.call("plugins", "marketRemoveSource", { url: src.url });
+    }
+  }
+  await wire.call("plugins", "marketAddSource", {
+    name: "Official",
+    url: `http://127.0.0.1:${server.port}/official.json`,
+  });
+  await wire.call("plugins", "marketAddSource", {
+    name: "Community",
+    url: `http://127.0.0.1:${server.port}/community.json`,
+  });
+  await wire.call("plugins", "add", {
+    repo: ghRepoUrl,
+    path: "",
+    sha: ghSha,
+  });
+  await wire.call("plugins", "recheck", {});
+  await wire.call("plugins", "marketCatalog", {});
+
+  return () => {
+    server.stop(true);
+    try {
+      gitDaemon.kill("SIGTERM");
+    } catch {
+      // Already stopped.
+    }
+  };
+}
+
 async function seedHostData(
   wire: WireRpcClient,
   shotHome: string,
   preset: SeedPreset,
-): Promise<SeedSummary> {
+): Promise<{ summary: SeedSummary; close?: () => void }> {
   const summary: SeedSummary = { agentIds: [], taskIds: [] };
-  if (preset === "none") return summary;
+  if (preset === "none") return { summary };
 
   const demoProjectPath = join(shotHome, "workspace", "demo-project");
   const skillsDir = join(demoProjectPath, ".agents", "skills");
@@ -1344,7 +1764,220 @@ async function seedHostData(
     } finally {
       db.close();
     }
-    return summary;
+    return { summary };
+  }
+
+  if (preset === "reply-watches") {
+    const { conversation } = await wire.call<{ conversation: { id: string } }>(
+      "conversations",
+      "create",
+      {
+        projectId: project.id,
+        agentIds: [ada.id, lin.id],
+        stewardId: null,
+        name: "Reply Triggers",
+      },
+    );
+    summary.conversationId = conversation.id;
+    const db = new Database(join(shotHome, ".eta", "eta.sqlite"));
+    try {
+      db.exec("PRAGMA busy_timeout = 5000;");
+      const baseNow = Date.now();
+      const takeSeqStmt = db.query<{ last_seq: number }, [number, string]>(
+        "UPDATE conversation SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
+      );
+      const msgStmt = db.query(
+        `INSERT INTO message
+           (id, conversation_id, seq, kind, author, agent_id, text, thinking, status, revision,
+            mentions, root_message_id, reply_to_id, data, created_at, updated_at)
+         VALUES (?, ?, ?, 'message', ?, ?, ?, '', 'done', 1, '[]', ?, ?, '{}', ?, ?)`,
+      );
+      const watchStmt = db.query(
+        `INSERT INTO task_watch
+           (id, owner_kind, owner_id, task_id, agent_id, turn_message_id, dedupe_key, notify_on_timeout,
+            run_id, machine_id, mode, status, summary, handoff, spec_json, current_state,
+            phase_label, vars_json, history_json, last_effects_json, last_result_json,
+            last_error, consecutive_failures, consecutive_timeouts, next_check_at, expires_at,
+            created_at, updated_at, finished_at)
+         VALUES (?, 'conversation', ?, NULL, ?, 'msg-shot-reply-watches', NULL, 0, NULL, NULL, ?, 'active', ?, '', ?, ?, ?, '{}', '[]', '[]', NULL, ?, ?, 0, ?, ?, ?, ?, NULL)`,
+      );
+      const insertAll = db.transaction(() => {
+        const userSeq = takeSeqStmt.get(baseNow - 10_000, conversation.id);
+        if (!userSeq) {
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        }
+        msgStmt.run(
+          "msg-shot-user-watches",
+          conversation.id,
+          userSeq.last_seq,
+          "user",
+          null,
+          "Watch PR #1694 CI, staging health, steward reply, and reminder timer.",
+          null,
+          null,
+          baseNow - 10_000,
+          baseNow - 10_000,
+        );
+        const replySeq = takeSeqStmt.get(baseNow - 5_000, conversation.id);
+        if (!replySeq) {
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        }
+        msgStmt.run(
+          "msg-shot-reply-watches",
+          conversation.id,
+          replySeq.last_seq,
+          "agent",
+          ada.id,
+          "Armed four background triggers on this reply — polling CI & health checks, waiting on a reply event, and holding a 4-minute reminder timer.",
+          "msg-shot-user-watches",
+          "msg-shot-user-watches",
+          baseNow - 5_000,
+          baseNow - 5_000,
+        );
+
+        const timerSpec = {
+          mode: "timer",
+          kind: "timer",
+          wakeAt: baseNow + 252_000,
+          delayMs: 252_000,
+          handoff: "",
+        };
+        watchStmt.run(
+          "w-shot-timer",
+          conversation.id,
+          ada.id,
+          "timer",
+          "Recheck canary metrics",
+          JSON.stringify(timerSpec),
+          "waiting",
+          "wake at soon",
+          null,
+          0,
+          baseNow + 252_000,
+          baseNow + 252_000,
+          baseNow - 1_000,
+          baseNow - 1_000,
+        );
+
+        const ciSpec = {
+          mode: "declarative",
+          probe: {
+            adapter: "github_pr",
+            repo: "0xfe-project/eta",
+            number: 1694,
+          },
+          initial: "ci",
+          states: {
+            ci: {
+              label: "CI running",
+              intervalMs: 60_000,
+              on: [
+                {
+                  when: { eq: [{ path: "data.summary.pending" }, 0] },
+                  to: "green",
+                },
+              ],
+            },
+            green: { label: "CI passed", wake: true },
+          },
+          handoff: "",
+          timeoutMs: 7_200_000,
+          onTimeout: "wake",
+          maxProbeFailures: 3,
+        };
+        watchStmt.run(
+          "w-shot-ci",
+          conversation.id,
+          ada.id,
+          "declarative",
+          "PR #1694 3-platform CI",
+          JSON.stringify(ciSpec),
+          "ci",
+          "CI running",
+          null,
+          0,
+          baseNow + 42_000,
+          baseNow + 6_480_000,
+          baseNow - 2_000,
+          baseNow - 2_000,
+        );
+
+        const backoffSpec = {
+          mode: "declarative",
+          probe: {
+            adapter: "http",
+            url: "https://staging.example.test/health",
+          },
+          initial: "down",
+          states: {
+            down: {
+              label: "Health probe",
+              intervalMs: 30_000,
+              on: [
+                {
+                  when: { eq: [{ path: "data.status" }, 200] },
+                  to: "up",
+                },
+              ],
+            },
+            up: { label: "Healthy", wake: true },
+          },
+          handoff: "",
+          timeoutMs: 3_600_000,
+          onTimeout: "wake",
+          maxProbeFailures: 5,
+        };
+        watchStmt.run(
+          "w-shot-backoff",
+          conversation.id,
+          ada.id,
+          "declarative",
+          "Staging health endpoint",
+          JSON.stringify(backoffSpec),
+          "down",
+          "Health probe",
+          "HTTP 502 Bad Gateway from staging.example.test",
+          2,
+          baseNow + 120_000,
+          baseNow + 3_600_000,
+          baseNow - 3_000,
+          baseNow - 3_000,
+        );
+
+        const eventSpec = {
+          mode: "event",
+          condition: {
+            kind: "reply",
+            from: null,
+            since: null,
+            group: { conversationId: conversation.id, afterSeq: 1 },
+          },
+          handoff: "",
+          timeoutMs: 7_200_000,
+          onTimeout: "wake",
+        };
+        watchStmt.run(
+          "w-shot-event",
+          conversation.id,
+          ada.id,
+          "event",
+          "Steward sign-off reply",
+          JSON.stringify(eventSpec),
+          "waiting",
+          "Waiting for reply",
+          null,
+          0,
+          baseNow + 7_200_000,
+          baseNow + 7_200_000,
+          baseNow - 4_000,
+          baseNow - 4_000,
+        );
+      });
+      insertAll();
+    } finally {
+      db.close();
+    }
+    return { summary };
   }
 
   const { conversation } = await wire.call<{ conversation: { id: string } }>(
@@ -1643,7 +2276,11 @@ async function seedHostData(
     }
   }
 
-  return summary;
+  const close =
+    preset === "plugins"
+      ? await seedPluginsShowcase(wire, shotHome)
+      : undefined;
+  return { summary, close };
 }
 
 function resolveTargetUrl(
@@ -2034,12 +2671,15 @@ async function main(): Promise<void> {
   let child: ChildProcess | undefined;
   let wire: WireRpcClient | undefined;
   let browser: PlaywrightBrowser | undefined;
+  let closeSeed: (() => void) | undefined;
 
   const cleanupAll = async (): Promise<void> => {
     await browser?.close().catch(() => {});
     browser = undefined;
     wire?.close();
     wire = undefined;
+    closeSeed?.();
+    closeSeed = undefined;
     await stopChildProcess(child);
     child = undefined;
     if (!config.keepHome) {
@@ -2068,7 +2708,9 @@ async function main(): Promise<void> {
     child = host.child;
 
     wire = await connectWireRpc(host.port, config.timeoutMs);
-    const seeded = await seedHostData(wire, shotHome, config.seed);
+    const seedResult = await seedHostData(wire, shotHome, config.seed);
+    const seeded = seedResult.summary;
+    closeSeed = seedResult.close;
 
     browser = await launchChromium(chromium);
 
@@ -2083,6 +2725,7 @@ async function main(): Promise<void> {
         colorScheme: shot.theme,
         reducedMotion: "reduce",
         locale: config.locale,
+        ...(shot.touch ? { hasTouch: true } : {}),
       });
       try {
         await context.addInitScript(
@@ -2119,7 +2762,9 @@ async function main(): Promise<void> {
             ? config.seed === "markdown-blocks"
               ? (resolvedConv && seeded.expectedTexts?.[resolvedConv]) ||
                 "Latency by Region"
-              : "Pure Graphite"
+              : config.seed === "reply-watches"
+                ? "Armed four background triggers"
+                : "Pure Graphite"
             : undefined;
         await waitForAppReady(
           page,
@@ -2136,6 +2781,18 @@ async function main(): Promise<void> {
             .locator(action.selector)
             .first()
             .click({ timeout: config.timeoutMs });
+          await page.waitForTimeout(350);
+        }
+        if (config.clicks.some((a) => !a.shot || a.shot === shot.name)) {
+          try {
+            await page.waitForFunction(
+              `!(document.body?.innerText ?? "").includes("Resolving commit")`,
+              undefined,
+              { timeout: 4_000 },
+            );
+          } catch {
+            // Continue even if a non-preview state stays busy.
+          }
           await page.waitForTimeout(250);
         }
         for (const action of config.fills) {

@@ -5,13 +5,16 @@ import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
 import {
   replyWatchesTriggerText,
-  watchRowCountdownText,
+  watchHasTimingDetails,
+  watchRowInlineStatus,
+  watchTimingDetails,
 } from "../../../shared/active-watches";
 import { canHover, touchScreen } from "../../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   border,
   control,
+  icon,
   opacity,
   radius,
   space,
@@ -31,6 +34,10 @@ const popoverWidth = 320;
 const popoverMaxWidth = "92%";
 // design-value: cap list scroll area to ~7 rows on 4px grid
 const listMaxHeight = 224;
+// design-value: cap inline phase status width on 4px grid so watch summary stays legible
+const statusMaxWidth = 96;
+// design-value: align disclosed detail lines under summary text on 4px grid
+const detailIndent = 28;
 // design-value: expand 24px touch target to 44px on touch screens
 const touchStopHitSlop = (control.touch - control.sm) / 2;
 
@@ -45,7 +52,9 @@ function watchModeIcon(
 function NextReplyWatchRow(props: {
   watch: ConversationWatchView;
   now: number;
+  expanded: boolean;
   busy: boolean;
+  onToggle: (watchId: string) => void;
   onStop: (watchId: string) => void;
 }) {
   const c = colors();
@@ -54,6 +63,10 @@ function NextReplyWatchRow(props: {
   const stopHovered = signal(false);
   const stopFocused = signal(false);
 
+  const disclosable = () => watchHasTimingDetails(props.watch);
+  const status = () => watchRowInlineStatus(props.watch, props.now);
+  const details = () => watchTimingDetails(props.watch, props.now);
+  const failing = () => (props.watch.consecutiveFailures ?? 0) > 0;
   const stopRevealed = () =>
     !canHover ||
     touchScreen ||
@@ -61,6 +74,53 @@ function NextReplyWatchRow(props: {
     stopHovered() ||
     stopFocused() ||
     props.busy;
+
+  const stopButton = () => (
+    <View
+      testID={`next-reply-watch-stop-${props.watch.id}`}
+      role="button"
+      focusable
+      accessibilityLabel={uiText("watchStopLabel", {
+        summary: props.watch.summary,
+      })}
+      accessibilityState={{ disabled: props.busy }}
+      tooltip={nextHintTooltip(uiText("watchCancel"), {
+        placement: "top",
+        align: "end",
+      })}
+      hitSlop={touchScreen ? touchStopHitSlop : undefined}
+      onPress={() => {
+        if (!props.busy) props.onStop(props.watch.id);
+      }}
+      onMouseEnter={() => {
+        if (canHover) stopHovered.set(true);
+      }}
+      onMouseLeave={() => stopHovered.set(false)}
+      onFocus={() => stopFocused.set(true)}
+      onBlur={() => stopFocused.set(false)}
+      hoverStyle={
+        props.busy || !canHover
+          ? undefined
+          : {
+              backgroundColor: el().isDark ? el().card : c().canvas,
+            }
+      }
+      activeStyle={{ opacity: opacity.hover }}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        width: control.sm,
+        height: control.sm,
+        borderRadius: radius.md,
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        opacity: props.busy ? opacity.disabled : stopRevealed() ? 1 : 0,
+        cursor: props.busy ? "default" : "pointer",
+      }}
+    >
+      <KubaiIcon name="stop" sm tone={stopHovered() ? "red" : "mutedInk"} />
+    </View>
+  );
 
   return (
     <View
@@ -70,82 +130,136 @@ function NextReplyWatchRow(props: {
       }}
       onMouseLeave={() => rowHovered.set(false)}
       style={{
-        ...row,
-        height: control.lg,
-        paddingHorizontal: space[8],
-        gap: space[8],
         borderRadius: radius.md,
-        backgroundColor: rowHovered()
-          ? el().isDark
-            ? el().cardHover
-            : c().selected
-          : "transparent",
+        backgroundColor: props.expanded
+          ? el().recessed
+          : rowHovered()
+            ? el().isDark
+              ? el().cardHover
+              : c().selected
+            : "transparent",
       }}
     >
-      <KubaiIcon name={watchModeIcon(props.watch.mode)} sm tone="muted" />
-      <NextText
-        variant="small"
-        tone="ink"
-        weight={weight.regular}
-        lines={1}
-        style={{ flex: 1, minWidth: 0 }}
-      >
-        {props.watch.summary}
-      </NextText>
-      <NextText
-        variant="caption"
-        tone="muted"
-        mono
-        tabular
-        lines={1}
-        style={{ flexShrink: 0 }}
-      >
-        {watchRowCountdownText(props.watch, props.now)}
-      </NextText>
-      <View
-        testID={`next-reply-watch-stop-${props.watch.id}`}
-        role="button"
-        focusable
-        accessibilityLabel={uiText("watchStopLabel", {
-          summary: props.watch.summary,
-        })}
-        accessibilityState={{ disabled: props.busy }}
-        tooltip={nextHintTooltip(uiText("watchCancel"), {
-          placement: "top",
-          align: "end",
-        })}
-        hitSlop={touchScreen ? touchStopHitSlop : undefined}
-        onPress={() => {
-          if (!props.busy) props.onStop(props.watch.id);
-        }}
-        onMouseEnter={() => {
-          if (canHover) stopHovered.set(true);
-        }}
-        onMouseLeave={() => stopHovered.set(false)}
-        onFocus={() => stopFocused.set(true)}
-        onBlur={() => stopFocused.set(false)}
-        hoverStyle={
-          props.busy || !canHover
-            ? undefined
-            : {
-                backgroundColor: el().isDark ? el().card : c().canvas,
-              }
+      <If
+        when={disclosable()}
+        else={
+          <View
+            style={{
+              ...row,
+              height: control.lg,
+              paddingHorizontal: space[8],
+              gap: space[8],
+            }}
+          >
+            <KubaiIcon name={watchModeIcon(props.watch.mode)} sm tone="muted" />
+            <NextText
+              variant="small"
+              tone="ink"
+              weight={weight.regular}
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {props.watch.summary}
+            </NextText>
+            <NextText
+              variant="caption"
+              tone={status().tone}
+              mono={status().mono}
+              tabular={status().mono}
+              lines={1}
+              style={{ flexShrink: 0 }}
+            >
+              {status().text}
+            </NextText>
+            {stopButton()}
+          </View>
         }
-        activeStyle={{ opacity: opacity.hover }}
-        focusVisibleStyle={focusRing(c())}
-        style={{
-          width: control.sm,
-          height: control.sm,
-          borderRadius: radius.md,
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-          opacity: props.busy ? opacity.disabled : stopRevealed() ? 1 : 0,
-          cursor: props.busy ? "default" : "pointer",
-        }}
       >
-        <KubaiIcon name="stop" sm tone={stopHovered() ? "red" : "mutedInk"} />
-      </View>
+        <View
+          style={{
+            ...row,
+            height: control.lg,
+            paddingHorizontal: space[8],
+            gap: space[8],
+          }}
+        >
+          <View
+            testID={`next-reply-watch-toggle-${props.watch.id}`}
+            role="button"
+            focusable
+            accessibilityLabel={uiText("watchDetailsLabel", {
+              summary: props.watch.summary,
+            })}
+            accessibilityState={{ expanded: props.expanded }}
+            onPress={() => props.onToggle(props.watch.id)}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              flex: 1,
+              minWidth: 0,
+              height: control.lg,
+              gap: space[8],
+              borderRadius: radius.sm,
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon
+              name={watchModeIcon(props.watch.mode)}
+              sm
+              tone={failing() ? "warning" : "muted"}
+            />
+            <NextText
+              variant="small"
+              tone="ink"
+              weight={weight.regular}
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {props.watch.summary}
+            </NextText>
+            <NextText
+              variant="caption"
+              tone={status().tone}
+              lines={1}
+              style={{ flexShrink: 0, maxWidth: statusMaxWidth }}
+            >
+              {status().text}
+            </NextText>
+            <KubaiIcon
+              name="down"
+              size={icon.sm}
+              tone="muted"
+              rotateDeg={props.expanded ? 0 : -90}
+            />
+          </View>
+          {stopButton()}
+        </View>
+        <If when={props.expanded}>
+          <View
+            testID={`next-reply-watch-details-${props.watch.id}`}
+            style={{
+              paddingLeft: detailIndent,
+              paddingRight: space[8],
+              paddingBottom: space[8],
+              gap: space[2],
+            }}
+          >
+            <Each of={details()}>
+              {(line) => (
+                <NextText
+                  variant="caption"
+                  tone={line().tone}
+                  mono={line().mono}
+                  tabular={line().mono}
+                  lines={line().lines ?? 1}
+                >
+                  {line().text}
+                </NextText>
+              )}
+            </Each>
+          </View>
+        </If>
+      </If>
     </View>
   );
 }
@@ -163,12 +277,22 @@ export function NextReplyWatches(props: {
   const c = colors();
   const open = signal(false);
   const triggerHovered = signal(false);
+  const expandedIds = signal<ReadonlySet<string>>(new Set());
   const now = signal(Date.now());
   const stop = useSubmit(conversationsApi.mutations.cancelWatch, {
     errorPolicy: "banner",
     lock: "each",
     key: (vars) => vars.watchId,
   });
+
+  function toggleExpanded(watchId: string) {
+    expandedIds.update((prev) => {
+      const next = new Set(prev);
+      if (next.has(watchId)) next.delete(watchId);
+      else next.add(watchId);
+      return next;
+    });
+  }
 
   let previousMessageId = props.messageId;
   effect(() => {
@@ -179,18 +303,23 @@ export function NextReplyWatches(props: {
       untracked(() => {
         open.set(false);
         triggerHovered.set(false);
+        expandedIds.set(new Set());
       });
     } else if (empty) {
       untracked(() => {
         if (open()) open.set(false);
+        if (expandedIds().size > 0) expandedIds.set(new Set());
       });
     }
   });
 
-  // Only tick countdowns while the popover is actually open and populated.
+  // Only tick every second while open and either a timer wake countdown or an expanded detail tray is visible.
   effect(() => {
     if (!open() || props.watches.length === 0) return;
+    const hasTimer = props.watches.some((w) => w.mode === "timer");
+    const hasExpanded = expandedIds().size > 0;
     now.set(Date.now());
+    if (!hasTimer && !hasExpanded) return;
     const timer = setInterval(() => now.set(Date.now()), 1000);
     return () => clearInterval(timer);
   });
@@ -206,7 +335,10 @@ export function NextReplyWatches(props: {
           placement="top"
           align="start"
           offset={space[8]}
-          onOpenChange={(next) => open.set(next)}
+          onOpenChange={(next) => {
+            open.set(next);
+            if (!next) expandedIds.set(new Set());
+          }}
           popupStyle={{
             width: popoverWidth,
             maxWidth: popoverMaxWidth,
@@ -272,7 +404,9 @@ export function NextReplyWatches(props: {
                   <NextReplyWatchRow
                     watch={watch()}
                     now={now()}
+                    expanded={expandedIds().has(watch().id)}
                     busy={stop.pending(watch().id)}
+                    onToggle={toggleExpanded}
                     onStop={(watchId) =>
                       void stop.run({
                         conversationId: props.conversationId,

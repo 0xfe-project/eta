@@ -11,7 +11,7 @@ import {
   createNextDescription,
   NextDescriptionBox,
 } from "../../../app/task-description-input";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { agentAllowedInProject } from "../../../services/agent-machine";
 import { useHost } from "../../../services/host";
 import { eligibleTaskExecutors } from "../../../shared/task-facts";
@@ -61,6 +61,7 @@ export function CreateTaskModal(props: {
   /** The title it starts with: the words a search found nothing for. */
   initialTitle?: string;
   initialParentId?: string;
+  /** The conversation it starts in; under a parent task it is the parent's until one is picked. */
   initialConversationId?: string;
   initialDependsOn?: string[];
   testID?: string;
@@ -73,8 +74,11 @@ export function CreateTaskModal(props: {
   const text = useText();
 
   const title = signal(props.initialTitle ?? "");
-  const conversationId = signal(props.initialConversationId ?? "");
+  const pickedConversation = signal<string | undefined>(undefined);
   const parentId = signal(props.initialParentId ?? "");
+  const conversationId = () =>
+    pickedConversation() ??
+    (parentId() ? "" : (props.initialConversationId ?? ""));
   const selectedAgent = signal("");
   const status = signal<"todo" | "backlog">(
     props.initialStatus === "backlog" ? "backlog" : "todo",
@@ -170,15 +174,21 @@ export function CreateTaskModal(props: {
     );
   }
 
+  // The host reads the project a task works in from its conversation or its parent.
+  const hasPlace = () => Boolean(parentId() || effectiveConversation());
   const canSubmit = () =>
     Boolean(
-      title().trim() && executorId() && !saving() && !description.tooLong(),
+      title().trim() &&
+        hasPlace() &&
+        executorId() &&
+        !saving() &&
+        !description.tooLong(),
     );
 
   async function submit() {
     const t = title().trim();
     const assignee = executorId();
-    if (!t || !assignee || saving()) return;
+    if (!t || !assignee || !hasPlace() || saving()) return;
     const deps = dependsOn().map((task) => ({ task }));
     await create.run(
       {
@@ -224,7 +234,9 @@ export function CreateTaskModal(props: {
       onClose={props.onClose}
       footer={
         <>
-          <View />
+          <NextText variant="caption" tone="muted" style={{ flex: 1 }}>
+            {hasPlace() ? "" : uiText("taskNeedsPlace")}
+          </NextText>
           <View style={{ ...row, gap: space[8] }}>
             <View
               testID="next-create-cancel"
@@ -484,7 +496,7 @@ export function CreateTaskModal(props: {
                   <View
                     role="button"
                     onPress={() => {
-                      conversationId.set("");
+                      pickedConversation.set("");
                       openPicker.set(null);
                     }}
                     hoverStyle={{ backgroundColor: c().selectedSoft }}
@@ -519,7 +531,7 @@ export function CreateTaskModal(props: {
                         <View
                           role="button"
                           onPress={() => {
-                            conversationId.set(grp().id);
+                            pickedConversation.set(grp().id);
                             openPicker.set(null);
                           }}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}

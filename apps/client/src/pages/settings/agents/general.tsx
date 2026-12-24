@@ -61,6 +61,7 @@ export function AgentGeneral(props: {
     chooseModel,
     thinking,
     thinkingCleared,
+    probingThinking,
     levels,
     chooseThinking,
     missingModel,
@@ -364,6 +365,7 @@ export function AgentGeneral(props: {
       </EditorRow>
       <If
         when={
+          probingThinking() ||
           levels().basis !== "none" ||
           thinking() !== null ||
           Boolean(thinkingCleared())
@@ -373,28 +375,42 @@ export function AgentGeneral(props: {
           label={uiText("thinkingLevel")}
           stack={stacked()}
           phone={phoneEditor()}
-          hint={thinkingHint()}
+          hint={probingThinking() ? undefined : thinkingHint()}
         >
-          <ActionMenu
-            label={uiText("thinkingLevel")}
-            value={thinking() ?? uiText("modelDefault")}
-            triggerStyle={selectStyle()}
-          >
-            <ActionItem
-              label={uiText("modelDefault")}
-              checked={!thinking()}
-              onSelect={() => chooseThinking(null)}
-            />
-            <Each of={levels().levels}>
-              {(option) => (
+          <If
+            when={probingThinking()}
+            else={
+              <ActionMenu
+                label={uiText("thinkingLevel")}
+                value={thinking() ?? uiText("modelDefault")}
+                triggerStyle={selectStyle()}
+              >
                 <ActionItem
-                  label={option()}
-                  checked={thinking() === option()}
-                  onSelect={() => chooseThinking(option())}
+                  label={uiText("modelDefault")}
+                  checked={!thinking()}
+                  onSelect={() => chooseThinking(null)}
                 />
-              )}
-            </Each>
-          </ActionMenu>
+                <Each of={levels().levels}>
+                  {(option) => (
+                    <ActionItem
+                      label={option()}
+                      checked={thinking() === option()}
+                      onSelect={() => chooseThinking(option())}
+                    />
+                  )}
+                </Each>
+              </ActionMenu>
+            }
+          >
+            <ActionMenu
+              label={uiText("thinkingLevel")}
+              value={uiText("loadingThinkingLevels")}
+              valueTone="muted"
+              leading={<Spinner size={icon.sm} tone="muted" />}
+              disabled
+              triggerStyle={selectStyle()}
+            />
+          </If>
         </EditorRow>
       </If>
       <If when={!creating && !isExternalRuntime(runtime())}>

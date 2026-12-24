@@ -30,6 +30,7 @@ import {
   commentFilesKey,
   taskMentionMembers,
 } from "../shared/comment-route";
+import { isTouchIme } from "../shared/pointer";
 import { EditorSurfaceSkin } from "./editor-skin";
 
 export { commentFilesKey, openCommentFiles };
@@ -135,10 +136,14 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
     });
   }
 
+  const enterSends = !isTouchIme();
   const editor = chatText.createEditor({
     doc: untracked(() => store.doc()),
     plugins: [
-      submitKeys({ onSubmit: () => void submit() }),
+      submitKeys({
+        enter: enterSends ? "send" : "newline",
+        onSubmit: () => void submit(),
+      }),
       mention({
         members,
         skills,
@@ -304,6 +309,7 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
 
   return {
     editor,
+    enterSends,
     submit,
     disabled,
     posting,

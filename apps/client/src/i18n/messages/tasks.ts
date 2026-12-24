@@ -163,6 +163,10 @@ export const tasksMessages = {
   ],
   mentionInDescription: ["Named in the description", "在描述里点名"],
   newTaskIn: ["In", "所在"],
+  taskNeedsPlace: [
+    "Pick a conversation or a parent task",
+    "选一个对话或父任务",
+  ],
   newTaskAdd: ["Add", "添加"],
   newTaskCreate: ["Create", "创建"],
   newTaskStart: ["Start", "开始"],

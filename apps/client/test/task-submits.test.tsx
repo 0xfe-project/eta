@@ -146,7 +146,7 @@ test("legacy board: a move asks first, sends nothing when refused, and lands at 
   const app = await start("board-legacy");
   const drag = async () => {
     const card = app.layout("label:Submit task")!;
-    const column = app.layout("label:In progress")!;
+    const column = app.layout("text:In progress")!;
     await app.drag("label:Submit task", {
       x: column.x + column.width / 2 - (card.x + card.width / 2),
       y: column.y + 80 - (card.y + card.height / 2),
@@ -184,6 +184,44 @@ test("next board: a dragged card moves only once the host says so", async () => 
   });
   await sent(app, "tasks.update", 1);
   expect(row(app).startsWith("todo|")).toBe(true);
+});
+
+test("legacy tasks saves its view and list grouping across reload", async () => {
+  const opts = {
+    platform: "macos",
+    width: 1280,
+    height: 900,
+    locale: "en-US",
+  } as const;
+  const app = await open("./fixtures/task-submits.tsx", opts);
+  await app.press("label:show board-legacy");
+  await app.waitFor("label:refuse");
+  await app.waitFor("text:In progress");
+
+  await app.press("label:List");
+  await app.waitFor("text:Group: Part of");
+  await app.press("label:Group tasks by");
+  await app.waitFor("label:Status");
+  await app.press("label:Status");
+  await app.waitFor("text:Group: Status");
+  await app.waitUntil(() => Boolean(app.storage()["eta.tasks.display.v1"]));
+  expect(JSON.parse(app.storage()["eta.tasks.display.v1"]!)).toMatchObject({
+    view: "list",
+    groupBy: "status",
+  });
+
+  const saved = app.storage();
+  app.dispose();
+
+  const reopened = await open("./fixtures/task-submits.tsx", {
+    ...opts,
+    storage: saved,
+  });
+  await reopened.press("label:show board-legacy");
+  await reopened.waitFor("label:refuse");
+  await reopened.waitFor("text:Group: Status");
+  expect(reopened.shows("text:In progress")).toBe(false);
+  reopened.dispose();
 });
 
 test("next detail: status and title show at once, the description when the host has it", async () => {

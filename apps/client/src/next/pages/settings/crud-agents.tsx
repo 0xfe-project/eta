@@ -27,16 +27,20 @@ import {
   externalModelPickerState,
   externalRuntimeInfo,
   LOGIN_COMMANDS,
+  mergeProbedRuntimeModels,
+  normalizeRuntimeMachineId,
   preferredMachineId,
   reasonText,
   runtimeLabelFor,
   runtimeListFor,
   runtimeReasonOf,
+  unprobedAcpModelId,
 } from "../../../shared/agent-runtimes";
 import { createAvatarLook } from "../../../shared/avatar-look";
 import { avatarName, drawDistinctAvatarSeed } from "../../../shared/etavatar";
 import {
   acpMachines,
+  agentModelChosen,
   buildAgentPatch,
 } from "../../../shared/settings-builders";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
@@ -156,6 +160,9 @@ export function AgentsSection(props: {
   const error = signal("");
   const listError = signal("");
   const manualProbing = signal(false);
+  const probingThinkingKey = signal<string | null>(null);
+  const switchedModelSinceOpen = signal(false);
+  const attemptedModelProbes = new Set<string>();
 
   // The market's "back to new agent" lands here: each bump past the one seen at mount
   // reopens the create form, the way the classic tree's showSettings("Agents", "new") did.
@@ -189,6 +196,7 @@ export function AgentsSection(props: {
 
   async function reprobe() {
     if (probing() || !host.can("agents.runtimes")) return;
+    attemptedModelProbes.clear();
     manualProbing.set(true);
     try {
       await agentsApi.reprobeRuntimes(
@@ -268,9 +276,70 @@ export function AgentsSection(props: {
 
   const thinkingSpec = () =>
     agentThinking(runtime(), model(), { runtimes: installed() });
+  const pendingProbeModelId = () =>
+    modalOpen() && host.can("agents.probeModel")
+      ? unprobedAcpModelId(runtime(), model(), installed())
+      : undefined;
+  const currentProbeKey = () => {
+    const mid = pendingProbeModelId();
+    if (!mid) return null;
+    const norm =
+      normalizeRuntimeMachineId(machineId(), machines()) ?? "primary";
+    return `${norm}:${runtime()}:${mid}`;
+  };
+  const probingThinking = () => {
+    const key = probingThinkingKey();
+    return key !== null && key === currentProbeKey();
+  };
+
+  effect(() => {
+    const key = currentProbeKey();
+    if (!key || attemptedModelProbes.has(key)) return;
+    attemptedModelProbes.add(key);
+    const shouldSettle = untracked(switchedModelSinceOpen);
+    const rt = untracked(runtime);
+    const mid = untracked(pendingProbeModelId)!;
+    const mach = untracked(machineId);
+    const machs = untracked(machines);
+    const norm = normalizeRuntimeMachineId(mach, machs) ?? "primary";
+    probingThinkingKey.set(key);
+    void agentsApi
+      .probeRuntimeModel(queryClient(), transport, {
+        runtime: rt,
+        modelId: mid,
+        machineId: mach,
+        machines: machs,
+      })
+      .then((result) => {
+        if (!shouldSettle || !modalOpen() || runtime() !== rt) return;
+        const curNorm =
+          normalizeRuntimeMachineId(machineId(), machines()) ?? "primary";
+        if (curNorm !== norm) return;
+        const merged = mergeProbedRuntimeModels(installed() ?? [], rt, result);
+        const raw = model().trim();
+        const bare = raw.startsWith(`${rt}:`) ? raw.slice(rt.length + 1) : raw;
+        const activeId =
+          bare === ""
+            ? externalRuntimeInfo(merged, rt)?.models.find(
+                (item) => item.default,
+              )?.id
+            : bare;
+        if (activeId !== mid) return;
+        const nextSpec = agentThinking(rt, model(), { runtimes: merged });
+        thinkingLevel.set(keptLevel(nextSpec, thinkingLevel()));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (probingThinkingKey() === key) probingThinkingKey.set(null);
+      });
+  });
+
   const showThinking = () =>
-    thinkingSpec().basis !== "none" || thinkingLevel() !== null;
+    probingThinking() ||
+    thinkingSpec().basis !== "none" ||
+    thinkingLevel() !== null;
   const thinkingWarning = () => {
+    if (probingThinking()) return undefined;
     const level = thinkingLevel();
     return level !== null &&
       levelSupport(thinkingSpec(), level) === "unsupported"
@@ -313,6 +382,9 @@ export function AgentsSection(props: {
     setupPlugin.set("");
     error.set("");
     avatarPending.set(undefined);
+    attemptedModelProbes.clear();
+    switchedModelSinceOpen.set(false);
+    probingThinkingKey.set(null);
     if (ag) {
       editingId.set(ag.id);
       name.set(ag.name);
@@ -373,7 +445,10 @@ export function AgentsSection(props: {
   const canSave = () => {
     if (busy() || !name().trim()) return false;
     if (isExternalRuntime(runtime()) && !machineId()) return false;
-    return true;
+    return agentModelChosen(
+      { runtime: runtime(), model: model() },
+      editingAgent(),
+    );
   };
 
   function saveAgent() {
@@ -698,6 +773,7 @@ export function AgentsSection(props: {
                         if (next === runtime()) return;
                         runtime.set(next);
                         model.set("");
+                        switchedModelSinceOpen.set(true);
                         if (isExternalRuntime(next)) {
                           persona.set("");
                           if (!machineId()) {
@@ -717,7 +793,39 @@ export function AgentsSection(props: {
                   <SetFormField
                     label={lang() === "zh" ? "默认模型" : "Default Model"}
                     trailing={
-                      <If when={modelsLoadFailed()}>
+                      <If
+                        when={modelsLoadFailed()}
+                        else={
+                          <If
+                            when={
+                              runtime() === "eta" &&
+                              configuredModels().length === 0 &&
+                              props.onOpenModels
+                            }
+                          >
+                            <View
+                              role="link"
+                              accessibilityLabel={localizedText(
+                                "Go to model services",
+                                "前往模型服务",
+                              )}
+                              onPress={props.onOpenModels}
+                              style={{ cursor: "pointer" }}
+                            >
+                              <NextText
+                                variant="caption"
+                                tone="mutedInk"
+                                style={{ textDecorationLine: "underline" }}
+                              >
+                                {localizedText(
+                                  "Go to model services",
+                                  "前往模型服务",
+                                )}
+                              </NextText>
+                            </View>
+                          </If>
+                        }
+                      >
                         <SetButton
                           testID="next-agent-model-retry"
                           label={uiText("runtimeRetry")}
@@ -750,6 +858,7 @@ export function AgentsSection(props: {
                               style={controlLine}
                               onChange={(v) => {
                                 model.set(v);
+                                switchedModelSinceOpen.set(true);
                                 thinkingLevel.set(
                                   keptLevel(
                                     agentThinking(runtime(), v, {
@@ -780,6 +889,7 @@ export function AgentsSection(props: {
                             options={externalModelOptions()}
                             onChange={(v) => {
                               model.set(v);
+                              switchedModelSinceOpen.set(true);
                               thinkingLevel.set(
                                 keptLevel(thinkingSpec(), thinkingLevel()),
                               );
@@ -788,34 +898,6 @@ export function AgentsSection(props: {
                         </If>
                       }
                     >
-                      <If
-                        when={
-                          runtime() === "eta" &&
-                          configuredModels().length === 0 &&
-                          props.onOpenModels
-                        }
-                      >
-                        <View
-                          role="link"
-                          accessibilityLabel={localizedText(
-                            "Go to model services",
-                            "前往模型服务",
-                          )}
-                          onPress={props.onOpenModels}
-                          style={{ cursor: "pointer", alignSelf: "flex-start" }}
-                        >
-                          <NextText
-                            variant="caption"
-                            tone="mutedInk"
-                            style={{ textDecorationLine: "underline" }}
-                          >
-                            {localizedText(
-                              "Go to model services",
-                              "前往模型服务",
-                            )}
-                          </NextText>
-                        </View>
-                      </If>
                       <If
                         when={configuredModels().length > 0}
                         else={
@@ -844,9 +926,9 @@ export function AgentsSection(props: {
                           testID="next-agent-model-select"
                           label={lang() === "zh" ? "默认模型" : "Default Model"}
                           value={model()}
+                          placeholder={uiText("selectModel")}
                           fullWidth
                           options={[
-                            { value: "", label: uiText("modelDefault") },
                             ...configuredModels().map((m) => ({
                               value: m.id,
                               label: m.label,
@@ -887,15 +969,21 @@ export function AgentsSection(props: {
                       <SetSelect
                         testID="next-agent-thinking-select"
                         label={uiText("thinkingLevel")}
-                        value={thinkingLevel() ?? ""}
+                        value={probingThinking() ? "" : (thinkingLevel() ?? "")}
+                        placeholder={uiText("loadingThinkingLevels")}
+                        busy={probingThinking()}
                         fullWidth
-                        options={[
-                          { value: "", label: uiText("modelDefault") },
-                          ...thinkingSpec().levels.map((lvl) => ({
-                            value: lvl,
-                            label: lvl,
-                          })),
-                        ]}
+                        options={
+                          probingThinking()
+                            ? []
+                            : [
+                                { value: "", label: uiText("modelDefault") },
+                                ...thinkingSpec().levels.map((lvl) => ({
+                                  value: lvl,
+                                  label: lvl,
+                                })),
+                              ]
+                        }
                         onChange={(v) =>
                           thinkingLevel.set(v ? (v as ThinkingLevel) : null)
                         }

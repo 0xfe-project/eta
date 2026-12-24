@@ -45,11 +45,11 @@ function alive(pid: number): boolean {
 }
 
 /** A host whose eta models must never be asked. */
-async function host(): Promise<World> {
+async function host(dataDir?: string): Promise<World> {
   const { models } = scriptedModels(() => {
     throw new Error("an eta model was asked");
   });
-  return await world({ models });
+  return await world(dataDir === undefined ? { models } : { dataDir, models });
 }
 
 const primaryOf = (w: World): string =>
@@ -165,12 +165,46 @@ describe("an ACP agent, from the settings page to a reply", () => {
     ).toEqual(["model-b"]);
   });
 
-  it("discovers per-model ACP thought levels, validates/clears them on agents, and applies them on the first turn", async () => {
-    const w = await host();
+  it("uses local models.dev cache for zero-probe suppression and pricing, and lazily probes a single ACP model", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "eta-acp-models-dev-"));
+    mkdirSync(join(dataDir, "cache"), { recursive: true });
+    writeFileSync(
+      join(dataDir, "cache", "models-dev.json"),
+      JSON.stringify({
+        version: 1,
+        etag: '"seeded"',
+        fetchedAt: Date.now(),
+        payload: {
+          openai: {
+            id: "openai",
+            models: {
+              "gpt-4.1-mini": {
+                id: "gpt-4.1-mini",
+                reasoning: false,
+                cost: { input: 0.4, output: 1.6 },
+              },
+            },
+          },
+          deepseek: {
+            id: "deepseek",
+            models: {
+              "deepseek-flash": {
+                id: "deepseek-flash",
+                reasoning: true,
+                cost: { input: 0.2, output: 0.8 },
+              },
+            },
+          },
+        },
+      }),
+      "utf8",
+    );
+    const w = await host(dataDir);
     const trae = fakeAgent("trae", {
       env: {
         FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
           "model-plain": null,
+          "gpt-4.1-mini": null,
           "deepseek-flash": {
             configId: "reasoning_effort",
             default: "max",
@@ -186,24 +220,59 @@ describe("an ACP agent, from the settings page to a reply", () => {
     const info = runtimes.find((item) => item.id === "acp.trae");
     expect(info?.models).toEqual([
       { id: "model-plain", name: "model-plain", default: true, efforts: [] },
+      { id: "gpt-4.1-mini", name: "gpt-4.1-mini", default: false, efforts: [] },
       {
         id: "deepseek-flash",
         name: "deepseek-flash",
         default: false,
-        efforts: ["low", "medium", "high", "max"],
+        efforts: [],
+        effortsUnknown: true,
       },
     ]);
+    // Zero brute-force set_config_option loop during listing.
+    expect(
+      trae
+        .log()
+        .filter((entry) => entry.method === "session/set_config_option"),
+    ).toEqual([]);
 
-    // A model without `thought_level` refuses explicit thinking levels.
+    // Non-reasoning models from models.dev reject explicit thinking levels without probing.
     await expect(
-      w.agent("Plain", {
+      w.agent("Mini", {
         runtime: "acp.trae",
-        model: "acp.trae:model-plain",
+        model: "acp.trae:gpt-4.1-mini",
         thinkingLevel: "medium",
       }),
     ).rejects.toThrow(/takes no thinking level/);
 
-    // A model with `thought_level` accepts its declared levels and applies them on the first turn.
+    // Lazy single-model probe discovers deepseek-flash efforts, restores model-plain, and persists cache.
+    const probed = (await w.client.call("agents", "probeModel", {
+      runtime: "acp.trae",
+      modelId: "deepseek-flash",
+    })) as { model: AgentRuntimeInfo["models"][number] | null };
+    expect(probed.model).toEqual({
+      id: "deepseek-flash",
+      name: "deepseek-flash",
+      default: false,
+      efforts: ["low", "medium", "high", "max"],
+    });
+    expect(
+      trae
+        .log()
+        .filter((entry) => entry.method === "session/set_config_option")
+        .map((entry) => String(entry.value)),
+    ).toEqual(["deepseek-flash", "model-plain"]);
+    const persisted = JSON.parse(
+      readFileSync(join(dataDir, "cache", "acp-thought-levels.json"), "utf8"),
+    ) as { agents: Record<string, { efforts: Record<string, string[]> }> };
+    expect(persisted.agents.trae?.efforts["deepseek-flash"]).toEqual([
+      "low",
+      "medium",
+      "high",
+      "max",
+    ]);
+
+    // First turn switches model first and applies dynamic thought_level.
     const agent = await w.agent("Flash", {
       runtime: "acp.trae",
       model: "acp.trae:deepseek-flash",
@@ -219,13 +288,24 @@ describe("an ACP agent, from the settings page to a reply", () => {
       effort: "medium",
     });
 
-    // Moving to a model without `thought_level` clears the saved thinking level cleanly.
+    // Moving to a model without thought_level clears the saved thinking level cleanly.
     const moved = (await w.client.call("agents", "update", {
       agentId: agent.id,
       model: "acp.trae:model-plain",
     })) as { agent: AgentView; thinkingCleared?: string };
     expect(moved.agent.thinkingLevel).toBeNull();
     expect(moved.thinkingCleared).toBe("medium");
+
+    // Usage endpoint serves pricing directly from Host's local models.dev cache.
+    const prices = (await w.client.call("usage", "modelPrices", {})) as {
+      hasCatalog: boolean;
+      byProviderModel: Record<string, { input: number; output: number }>;
+    };
+    expect(prices.hasCatalog).toBe(true);
+    expect(prices.byProviderModel["openai/gpt-4.1-mini"]).toMatchObject({
+      input: 0.4,
+      output: 1.6,
+    });
   });
 
   it("releases only the selected room, rejects built-in agents, and loads with updated config", async () => {

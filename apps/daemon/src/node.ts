@@ -50,7 +50,7 @@ import { LINK_LIMITS, LINK_PROTOCOL } from "@eta/client-contracts";
 import { kernelOn } from "@eta/core";
 import { createRefreshDedupingFetch } from "@eta/mcp";
 import { Places } from "@eta/places";
-import { AcpAdmin, createAcpRuntimes } from "@eta/runtime-acp";
+import { AcpAdmin, acpAgentId, createAcpRuntimes } from "@eta/runtime-acp";
 import { createOarRuntimes } from "@eta/runtime-oar";
 import {
   composeRuntimes,
@@ -160,6 +160,7 @@ export class DaemonNode {
   readonly #runtimes: ListedRuntimes;
   /** This machine's `~/.eta/acp.json`, as the primary's settings page edits it. */
   readonly #acp: AcpAdmin | undefined;
+  readonly #acpRuntimes: AcpRuntimes | undefined;
   /** MCP for the sessions on eta's own loop (`~/.eta/mcp.json`, `<cwd>/.mcp.json`); OAuth credentials are the primary's. */
   readonly #mcp: McpHost;
   /** This machine's directories, answered here (`@eta/places`), as the primary answers its own. */
@@ -211,6 +212,7 @@ export class DaemonNode {
             warn,
           })
         : undefined);
+    this.#acpRuntimes = acp;
     this.#acp = acp === undefined ? undefined : new AcpAdmin({ acp });
     this.#runtimes =
       options.runtimes ??
@@ -483,6 +485,14 @@ export class DaemonNode {
     peer.handle("runtimes", async (raw) => {
       const { fresh } = (raw ?? {}) as DaemonServiceParams["runtimes"];
       return { runtimes: await this.#runtimes.catalog.list(fresh === true) };
+    });
+    peer.handle("probeRuntimeModel", async (raw) => {
+      const { runtime, modelId } =
+        raw as DaemonServiceParams["probeRuntimeModel"];
+      const id = acpAgentId(runtime);
+      if (id === undefined || this.#acpRuntimes === undefined)
+        return { model: null, models: [] };
+      return await this.#acpRuntimes.catalog.probeModel(id, modelId);
     });
     peer.handle("runtimeAccount", async (raw) => {
       const { runtime } = raw as DaemonServiceParams["runtimeAccount"];

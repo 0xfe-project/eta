@@ -26,11 +26,15 @@ import type { UpdatesSectionProps } from "./section-updates";
 import type { SettingsBadge } from "./settings-nav";
 import { cleanup, effect, signal, View, windowSize } from "nsh";
 import { useSavedHosts } from "../../../app/saved-hosts";
+import { materialPalette } from "../../../desktop/material";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { clientUpdate } from "../../../services/client-update";
 import { follow, useHost } from "../../../services/host";
 import { needsAttention } from "../../../shared/channel-model";
-import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import {
+  NEXT_DESKTOP_WIDTH,
+  NEXT_PHONE_WIDTH,
+} from "../../../shared/next-responsive";
 import {
   findSettingsSection,
   searchSettingsRows,
@@ -40,6 +44,7 @@ import {
   focusRing,
   grow,
   nextElevation,
+  Palette,
   row,
 } from "../../../shared/theme";
 import { border, control, radius, space, weight } from "../../../shared/tokens";
@@ -97,6 +102,7 @@ export interface NextSettingsPageProps {
   onConnect: () => void;
   onSwitchHost?: (address: HostAddress) => void;
   onNavigatePlugins?: () => void;
+  onNavigateMarket?: () => void;
   onTemplates?: () => void;
   /** The agents editor's "browse market": the plugins page opens on the market, and comes back. */
   onOpenMarketFromAgent?: () => void;
@@ -116,6 +122,10 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
     props.initialSection ?? "appearance",
   );
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const isTablet = () => {
+    const w = windowSize().width;
+    return w >= NEXT_PHONE_WIDTH && w < NEXT_DESKTOP_WIDTH;
+  };
   const phoneDetailOpen = signal(false);
   const diagnosticsTab = signal<DiagnosticsTabId>("overview");
   const query = signal("");
@@ -395,7 +405,11 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
               maxWidth: settingsColMaxWidth + space[64],
               alignSelf: "center",
               paddingTop: isPhone() ? space[16] : settingsCanvasPadTop,
-              paddingHorizontal: isPhone() ? space[16] : space[32],
+              paddingHorizontal: isPhone()
+                ? space[16]
+                : isTablet()
+                  ? space[24]
+                  : space[32],
               paddingBottom: space[64],
               gap: space[24],
             }}
@@ -445,6 +459,7 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
             <If when={activeSection() === "plugins"}>
               <PluginsSettingsSection
                 onNavigatePlugins={props.onNavigatePlugins}
+                onNavigateMarket={props.onNavigateMarket}
               />
             </If>
             <If when={activeSection() === "channels"}>
@@ -502,7 +517,6 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
         ...row,
         ...grow,
         alignItems: "stretch",
-        backgroundColor: c().canvas,
       }}
     >
       <If when={isPhone()}>
@@ -516,7 +530,9 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
         />
       </If>
       <If when={!isPhone()}>
-        {renderNav()}
+        <Palette.Provider value={() => materialPalette(c())}>
+          {renderNav()}
+        </Palette.Provider>
         {renderDetail()}
       </If>
     </View>

@@ -19,6 +19,7 @@ function SkeletonBlock(props: {
     <View
       style={{
         width: props.width,
+        maxWidth: "100%",
         height: props.height,
         flexShrink: 0,
         borderRadius: props.round ? props.height / 2 : 0,
@@ -242,7 +243,7 @@ export function WorkspaceSkeleton(props: {
                   height={leadingWidth}
                   round
                 />
-                <View style={{ ...grow, gap: space[4] }}>
+                <View style={{ ...grow, minWidth: 0, gap: space[4] }}>
                   <SkeletonBlock width={widths()[0]} height={lineHeight} />
                   <SkeletonBlock width={widths()[1]} height={lineHeight} />
                 </View>
@@ -252,7 +253,7 @@ export function WorkspaceSkeleton(props: {
           </Each>
         </View>
       </If>
-      <View style={grow}>
+      <View style={{ ...grow, minWidth: 0, overflow: "hidden" }}>
         <View
           style={{
             ...bar(),

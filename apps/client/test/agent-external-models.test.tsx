@@ -184,7 +184,7 @@ test("Next Edit: empty models list falls back to manual text input", async () =>
   expect(app.texts().join("\n")).toContain('"model":"opencode:custom-oc"');
 });
 
-test("Next Create: ACP per-model thinking selector hides when unsupported and updates on model switch", async () => {
+test("Next Create: lazy single-model ACP probe shows loading state, skips non-reasoning models, and hides selector on basis=none", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 820,
@@ -199,14 +199,27 @@ test("Next Create: ACP per-model thinking selector hides when unsupported and up
   await app.press("label:TRAE CLI");
   await app.waitFor("id:next-agent-model-select");
 
-  // Default model (Plain Default) has no thought_level: thinking selector stays hidden.
+  // Default model (Plain Default) has no thought_level: thinking selector hidden and zero probe.
   expect(app.count("id:next-agent-thinking-select")).toBe(0);
+  expect(app.texts().join("\n")).toContain("PROBES:");
+  expect(app.texts().join("\n")).not.toContain("PROBES:plain-default");
 
-  // Switching to DeepSeek Flash exposes its declared levels (low/medium/high/max).
+  // Switching to models.dev-suppressed model triggers zero probe and stays hidden.
+  await app.press("id:next-agent-model-select");
+  await app.waitFor("label:GPT-4.1 Mini");
+  await app.press("label:GPT-4.1 Mini");
+  expect(app.count("id:next-agent-thinking-select")).toBe(0);
+  expect(app.texts().join("\n")).not.toContain("gpt-4.1-mini");
+
+  // Switching to unprobed DeepSeek Flash shows loading state, then reveals exact levels.
   await app.press("id:next-agent-model-select");
   await app.waitFor("label:DeepSeek Flash");
   await app.press("label:DeepSeek Flash");
-  await app.waitFor("id:next-agent-thinking-select");
+  await app.waitFor("text:INFLIGHT:deepseek-flash");
+  await app.waitFor("id:next-agent-thinking-select-spinner");
+  await app.keyboard.press("f8");
+  await app.waitFor("text:PROBES:deepseek-flash");
+  await app.waitFor("text:Model default");
   await app.press("id:next-agent-thinking-select");
   await app.waitFor("label:max");
   expect(app.count("label:low")).toBeGreaterThan(0);
@@ -215,22 +228,32 @@ test("Next Create: ACP per-model thinking selector hides when unsupported and up
   expect(app.count("label:max")).toBeGreaterThan(0);
   await app.press("label:max");
 
-  // Switching to Kimi Pro clears unsupported `max` and updates options to low/high.
+  // Switching to Kimi Pro probes only Kimi Pro, clears unsupported `max`, and exposes low/high.
   await app.press("id:next-agent-model-select");
   await app.waitFor("label:Kimi Pro");
   await app.press("label:Kimi Pro");
+  await app.waitFor("text:INFLIGHT:kimi-pro");
+  await app.waitFor("id:next-agent-thinking-select-spinner");
+  await app.keyboard.press("f8");
+  await app.waitFor("text:PROBES:deepseek-flash,kimi-pro");
+  await app.waitFor("text:Model default");
   await app.press("id:next-agent-thinking-select");
   await app.waitFor("label:high");
   expect(app.count("label:max")).toBe(0);
   await app.press("label:high");
 
-  // Switching back to Plain Default clears `high` and hides the thinking selector again.
+  // Switching to an unknown model that probes to [] clears `high` and hides the selector.
   await app.press("id:next-agent-model-select");
-  await app.waitFor("label:Plain Default");
-  await app.press("label:Plain Default");
+  await app.waitFor("label:No Think Unknown");
+  await app.press("label:No Think Unknown");
+  await app.waitFor("text:INFLIGHT:no-think-unknown");
+  await app.waitFor("id:next-agent-thinking-select-spinner");
+  await app.keyboard.press("f8");
+  await app.waitFor("text:PROBES:deepseek-flash,kimi-pro,no-think-unknown");
+  await app.waitUntil(() => app.count("id:next-agent-thinking-select") === 0);
   expect(app.count("id:next-agent-thinking-select")).toBe(0);
 
-  // Pick DeepSeek Flash + medium and save.
+  // Pick DeepSeek Flash (cached — no second probe!) + medium and save.
   await app.press("id:next-agent-model-select");
   await app.waitFor("label:DeepSeek Flash");
   await app.press("label:DeepSeek Flash");
@@ -238,6 +261,9 @@ test("Next Create: ACP per-model thinking selector hides when unsupported and up
   await app.press("id:next-agent-thinking-select");
   await app.waitFor("label:medium");
   await app.press("label:medium");
+  expect(app.texts().join("\n")).toContain(
+    "PROBES:deepseek-flash,kimi-pro,no-think-unknown",
+  );
   await app.press("id:next-agent-modal-save");
   await app.waitFor("text:SAVED");
   const calls = app.texts().join("\n");
@@ -246,7 +272,7 @@ test("Next Create: ACP per-model thinking selector hides when unsupported and up
   expect(calls).toContain('"thinkingLevel":"medium"');
 });
 
-test("Legacy Create: ACP per-model thinking selector hides when unsupported and updates on model switch", async () => {
+test("Legacy Create: lazy single-model ACP probe hides selector on basis=none and updates after probe", async () => {
   const app = await open(fixture, {
     width: 1024,
     height: 768,
@@ -259,14 +285,15 @@ test("Legacy Create: ACP per-model thinking selector hides when unsupported and 
   await app.press("label:TRAE CLI");
   await app.waitFor("label:Model");
 
-  // Default model (Plain Default) has no thought_level: Thinking level row is hidden.
   expect(app.count("label:Thinking level")).toBe(0);
-
-  // Switching to DeepSeek Flash reveals Thinking level with its exact efforts.
   await app.press("label:Model");
   await app.waitFor("label:DeepSeek Flash");
   await app.press("label:DeepSeek Flash");
-  await app.waitFor("label:Thinking level");
+  await app.waitFor("text:INFLIGHT:deepseek-flash");
+  await app.waitFor("text:Loading thinking levels…");
+  await app.keyboard.press("f8");
+  await app.waitFor("text:PROBES:deepseek-flash");
+  await app.waitFor("text:Model default");
   await app.press("label:Thinking level");
   await app.waitFor("label:max");
   await app.press("label:medium");

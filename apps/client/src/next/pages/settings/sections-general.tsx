@@ -1342,6 +1342,15 @@ function RuntimeDetailPanel(props: {
           </Each>
         </If>
       </RuntimePart>
+      <If when={props.runtime().detail}>
+        {(detail) => (
+          <RuntimePart title={uiText("runtimeDiagnostics")}>
+            <NextText variant="caption" tone="muted">
+              {detail()}
+            </NextText>
+          </RuntimePart>
+        )}
+      </If>
     </View>
   );
 }
@@ -1373,8 +1382,9 @@ function NextRuntimeRow(props: {
         title={rt().label || rt().id}
         description={[
           rt().version,
-          rt().detail,
-          rt().models?.length ? `${rt().models.length} models` : undefined,
+          rt().models?.length
+            ? uiText("sourceModelCount", { count: rt().models.length })
+            : undefined,
         ]
           .filter(Boolean)
           .join(" · ")}

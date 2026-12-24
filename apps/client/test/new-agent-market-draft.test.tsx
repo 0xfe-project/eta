@@ -91,6 +91,9 @@ test("desktop: explicit Cancel clears the preserved New Agent draft", async () =
   await openNewAgent(app);
 
   await app.type("label:Name", "Draft Bot");
+  await app.press("label:Model");
+  await app.waitFor("label:Flash");
+  await app.press("label:Flash");
   await app.press("label:Next");
   await app.waitFor("text:2/3");
   await app.type("label:Instructions", "Keep me until cancelled.");
@@ -138,6 +141,9 @@ test("phone: back button from Plugins Market returns to New Agent step 3 with dr
   expect(app.texts()).not.toContain("From a template");
 
   await app.type("label:Name", "Mobile Agent");
+  await app.press("label:Model");
+  await app.waitFor("label:Flash");
+  await app.press("label:Flash");
   await app.press("label:Next");
   await app.waitFor("text:2/3");
   await app.type("label:Instructions", "Phone draft instructions.");

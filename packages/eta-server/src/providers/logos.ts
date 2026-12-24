@@ -14,6 +14,7 @@ import type {
   ProviderLogoRequest,
   ProviderLogosResult,
 } from "@eta/client-contracts";
+import type { ModelsDevReader } from "./metadata";
 import { fetchModelsDev, officialModelsDevId } from "./metadata";
 
 const LOGO_URL = "https://models.dev/logos";
@@ -35,6 +36,7 @@ function normalize(url: string): string | undefined {
 
 export class ProviderLogos {
   readonly #send: typeof fetch;
+  readonly #readCatalog: ModelsDevReader | undefined;
   /** Each catalog entry's endpoint, normalised, to the entry's id. */
   #endpoints: { at: number; map: Promise<Map<string, string>> } | undefined;
   readonly #svgs = new Map<
@@ -42,8 +44,9 @@ export class ProviderLogos {
     { svg: string | undefined; at: number } | Promise<string | undefined>
   >();
 
-  constructor(send: typeof fetch = fetch) {
+  constructor(send: typeof fetch = fetch, readCatalog?: ModelsDevReader) {
     this.#send = send;
+    this.#readCatalog = readCatalog;
   }
 
   async logos(
@@ -81,7 +84,11 @@ export class ProviderLogos {
     const cached = this.#endpoints;
     if (cached !== undefined && Date.now() - cached.at < CATALOG_TTL_MS)
       return cached.map;
-    const map = fetchModelsDev(this.#send).then((body) => {
+    const load =
+      this.#readCatalog !== undefined
+        ? this.#readCatalog()
+        : fetchModelsDev(this.#send);
+    const map = load.then((body) => {
       const endpoints = new Map<string, string>();
       for (const [id, entry] of Object.entries(body)) {
         const api = (entry as { api?: unknown } | null)?.api;

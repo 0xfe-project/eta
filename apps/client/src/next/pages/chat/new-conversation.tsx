@@ -591,6 +591,8 @@ export function NextNewConversation(props: {
                         accessibilityLabel={uiText("newConvCreateFolder")}
                         value={mkdirName()}
                         onChange={({ value }) => mkdirName.set(value)}
+                        onSubmit={() => void submitInlineMkdir()}
+                        autoFocus
                         placeholder={uiText("newConvFolderNamePlaceholder")}
                         style={{
                           flex: 1,

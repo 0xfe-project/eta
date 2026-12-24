@@ -12,7 +12,7 @@ import {
   isExternalRuntime,
   keptLevel,
 } from "@eta/client-contracts";
-import { cleanup, effect, signal } from "nsh";
+import { cleanup, effect, signal, untracked } from "nsh";
 import { agentsApi } from "../../../api/domains/agents";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { colors, textFaces } from "../../../components";
@@ -22,18 +22,23 @@ import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import {
+  askProbeRuntimeModel,
   askRuntimes,
   externalModelPickerState,
   externalRuntimeInfo,
+  mergeProbedRuntimeModels,
+  normalizeRuntimeMachineId,
   preferredMachineId,
   runtimeLabelFor,
   runtimeListFor,
+  unprobedAcpModelId,
 } from "../../../shared/agent-runtimes";
 import {
   clearNewAgentDraft,
   readNewAgentDraft,
   writeNewAgentDraft,
 } from "../../../shared/new-agent-draft";
+import { agentModelChosen } from "../../../shared/settings-builders";
 import { createAvatarDraw } from "./avatar";
 
 export interface AgentEditorProps {
@@ -100,6 +105,9 @@ export function createAgentForm(props: AgentEditorProps) {
   /** A retry under way, and why the last one failed. */
   const probing = signal(false);
   const probeError = signal<string | undefined>(undefined);
+  const probingThinkingKey = signal<string | null>(null);
+  const switchedModelSinceOpen = signal(false);
+  const attemptedModelProbes = new Set<string>();
   const models = useModels();
   if (creating) {
     effect(() => {
@@ -159,11 +167,7 @@ export function createAgentForm(props: AgentEditorProps) {
   const canSave = () => {
     if (busy() || !name().trim()) return false;
     if (isExternalRuntime(runtime()) && machineId() === null) return false;
-    return (
-      runtime() !== "eta" ||
-      Boolean(model().trim()) ||
-      Boolean(saved?.runtime === "eta" && !saved.model)
-    );
+    return agentModelChosen({ runtime: runtime(), model: model() }, saved);
   };
   follow(() => "machines");
   follow(() => "plugins");
@@ -237,6 +241,7 @@ export function createAgentForm(props: AgentEditorProps) {
   /** Ask the machine's runtimes again, past the host's cache (`agents.runtimes { fresh: true }`). */
   async function reprobe() {
     if (probing()) return;
+    attemptedModelProbes.clear();
     const machine = machineId();
     probing.set(true);
     probeError.set(undefined);
@@ -276,6 +281,59 @@ export function createAgentForm(props: AgentEditorProps) {
     thinkingCleared.set(kept === level ? undefined : (level ?? undefined));
     thinking.set(kept);
   }
+  const pendingProbeModelId = () =>
+    host.can("agents.probeModel")
+      ? unprobedAcpModelId(runtime(), model(), installed())
+      : undefined;
+  const currentProbeKey = () => {
+    const mid = pendingProbeModelId();
+    if (!mid) return null;
+    const norm =
+      normalizeRuntimeMachineId(machineId(), machines()) ?? "primary";
+    return `${norm}:${runtime()}:${mid}`;
+  };
+  const probingThinking = () => {
+    const key = probingThinkingKey();
+    return key !== null && key === currentProbeKey();
+  };
+  effect(() => {
+    const key = currentProbeKey();
+    if (!key || attemptedModelProbes.has(key)) return;
+    attemptedModelProbes.add(key);
+    const shouldSettle = untracked(switchedModelSinceOpen);
+    const rt = untracked(runtime);
+    const mid = untracked(pendingProbeModelId)!;
+    const mach = untracked(machineId);
+    const norm = normalizeRuntimeMachineId(mach, untracked(machines));
+    probingThinkingKey.set(key);
+    void askProbeRuntimeModel(host, {
+      runtime: rt,
+      modelId: mid,
+      machineId: norm,
+    })
+      .then((result) => {
+        if (normalizeRuntimeMachineId(machineId(), machines()) !== norm) return;
+        const current = installed();
+        if (Array.isArray(current)) {
+          installed.set(mergeProbedRuntimeModels(current, rt, result));
+        }
+        if (!shouldSettle || runtime() !== rt) return;
+        const raw = model().trim();
+        const bare = raw.startsWith(`${rt}:`) ? raw.slice(rt.length + 1) : raw;
+        const activeId =
+          bare === ""
+            ? externalRuntimeInfo(installed(), rt)?.models.find(
+                (item) => item.default,
+              )?.id
+            : bare;
+        if (activeId === mid) settleThinking();
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (probingThinkingKey() === key) probingThinkingKey.set(null);
+      });
+  });
+
   function chooseRuntime(next: AgentRuntime) {
     if (runtime() === next) return;
     runtime.set(next);
@@ -287,11 +345,13 @@ export function createAgentForm(props: AgentEditorProps) {
       }
     }
     model.set("");
+    switchedModelSinceOpen.set(true);
     settleThinking();
   }
   function chooseModel(next: string) {
     if (model() === next) return;
     model.set(next);
+    switchedModelSinceOpen.set(true);
     settleThinking();
   }
   function chooseThinking(next: ThinkingLevel | null) {
@@ -356,6 +416,7 @@ export function createAgentForm(props: AgentEditorProps) {
     machineId,
     thinking,
     thinkingCleared,
+    probingThinking,
     levels,
     chooseThinking,
     saved,

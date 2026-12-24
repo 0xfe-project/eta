@@ -62,6 +62,24 @@ test("NextReplyWatches attaches below the originating reply, opens upward popove
   expect(popoverText).toContain("Background trigger 3");
   expect(popoverText).toContain("Background trigger 2");
   expect(popoverText).toContain("Background trigger 1");
+  // Default collapsed rows show inline countdown ONLY for timer mode; non-timer rows show phase status.
+  expect(popoverText).toContain("left");
+  expect(popoverText).toContain("CI running");
+  expect(popoverText).toContain("Waiting for reply");
+  expect(popoverText).not.toContain("Next check in");
+  expect(popoverText).not.toContain("Expires in");
+  expect(app.shows("id:next-reply-watch-toggle-w-2")).toBe(false);
+  expect(app.shows("id:next-reply-watch-details-w-1")).toBe(false);
+
+  // Expanding a polling watch discloses cadence, next check, and expiry timing; toggling again collapses it.
+  await app.press("id:next-reply-watch-toggle-w-1");
+  await app.waitFor("id:next-reply-watch-details-w-1");
+  const expandedText = app.texts().join(" ");
+  expect(expandedText).toContain("Every 1m");
+  expect(expandedText).toContain("Next check in");
+  expect(expandedText).toContain("Expires in");
+  await app.press("id:next-reply-watch-toggle-w-1");
+  await app.waitUntil(() => !app.shows("id:next-reply-watch-details-w-1"));
 
   const row3 = await app.layout("id:next-reply-watch-row-w-3");
   const row1 = await app.layout("id:next-reply-watch-row-w-1");
@@ -82,6 +100,21 @@ test("NextReplyWatches attaches below the originating reply, opens upward popove
   await app.waitUntil(() => !app.shows("id:next-reply-watches-reply-1"));
   expect(app.shows("id:next-reply-watches-popover-reply-1")).toBe(false);
   expect(app.shows("id:next-active-watches-strip")).toBe(false);
+
+  // 6. Probe error / backoff details stay disclosed behind row expansion.
+  await app.press("id:set-watches-error");
+  await app.waitFor("id:next-reply-watches-trigger-reply-1");
+  await app.press("id:next-reply-watches-trigger-reply-1");
+  await app.waitFor("id:next-reply-watches-popover-reply-1");
+  const collapsedErrText = app.texts().join(" ");
+  expect(collapsedErrText).toContain("Backing off");
+  expect(collapsedErrText).not.toContain("HTTP 502 Bad Gateway");
+  await app.press("id:next-reply-watch-toggle-w-1");
+  await app.waitFor("id:next-reply-watch-details-w-1");
+  const expandedErrText = app.texts().join(" ");
+  expect(expandedErrText).toContain("2 failed checks · backing off");
+  expect(expandedErrText).toContain("HTTP 502 Bad Gateway");
+  expect(expandedErrText).toContain("Next check in");
 });
 
 test("NextReplyWatches adapts cleanly on Tablet and Phone viewports", async () => {

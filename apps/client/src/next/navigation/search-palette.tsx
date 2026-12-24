@@ -941,6 +941,17 @@ export function NextSearchPalette(
                     >
                       <View
                         role="button"
+                        accessibilityLabel={
+                          section().more
+                            ? localizedText(
+                                `All ${sectionTitle(section().key)}`,
+                                `全部${section().key === "artifacts" ? " " : ""}${sectionTitle(section().key)}`,
+                              )
+                            : localizedText(
+                                `All ${section().count} ${sectionTitle(section().key)}`,
+                                `全部 ${section().count} 条${sectionTitle(section().key)}`,
+                              )
+                        }
                         onPress={() => narrow(sectionScope[section().key]!)}
                         hoverStyle={{ opacity: opacity.muted }}
                         style={{ cursor: "pointer" }}
@@ -1020,6 +1031,10 @@ export function NextSearchPalette(
                 </NextText>
                 <View
                   role="button"
+                  accessibilityLabel={localizedText(
+                    "Retry message search",
+                    "重试搜索消息",
+                  )}
                   onPress={() => search.retry()}
                   style={{ cursor: "pointer" }}
                 >

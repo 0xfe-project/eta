@@ -29,4 +29,7 @@ bun run --cwd apps/eta test test/task-graph.test.ts
 - Board view hides header status tabs and excludes `done` unless Show Done is enabled; Plan view always keeps `done` prerequisites visible.
 - Dropping a card onto its own lane or cancelling drag must issue zero `tasks.update` calls.
 - Moving a task to a workable status (`todo`/`in_progress`) may trigger run/workspace confirmation and queue a `task_run`.
+- The host refuses a task it cannot read a project for, so both new task forms start in the open conversation and keep Create off, saying why, until there is a conversation or a parent task. Under a parent task the Colorful form leaves the conversation to the parent until one is picked.
+- Minimalist's Board and its List by status fold independently: only Backlog and Cancelled fold on the board, and folding either never touches the other view.
 - Entering Tasks from the sidebar, phone tab, or command palette (`go-tasks`, new task) does not open a detail. A detail opens only from a list, board, or plan row, or when search or inbox passes a task id. Closing the detail forgets that id, so the next visit stays closed.
+- Task display preferences (view, grouping, Show Done, Show Archived, and the Run state / Usage / Updated fields) persist on this device in `eta.tasks.display.v1` across reloads and shared by Next and Legacy; search, status tabs, agent filter, open detail and group folds stay transient.

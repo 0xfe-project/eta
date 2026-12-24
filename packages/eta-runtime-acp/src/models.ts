@@ -60,50 +60,94 @@ export function choicesOf(
   return choices;
 }
 
+/** Optional capability lookup (e.g. Host-side `models.dev` cache) to rule out non-reasoning models. */
+export type AcpModelCapabilityLookup = (
+  modelId: string,
+) => { reasoning?: boolean | undefined } | undefined;
+
+export interface ModelsOfOptions {
+  observed?: ReadonlyMap<string, readonly string[]> | undefined;
+  modelCapabilities?: AcpModelCapabilityLookup | undefined;
+}
+
 /** The reasoning-level values offered in `choices`, or empty when none are listed. */
 export function effortValuesOf(choices: AcpChoices): string[] {
   return choices.effort?.values.map((item) => item.value) ?? [];
 }
 
+function resolveModelsOfOptions(
+  options?: ReadonlyMap<string, readonly string[]> | ModelsOfOptions,
+): ModelsOfOptions {
+  if (options === undefined) return {};
+  if (
+    typeof (options as ReadonlyMap<string, readonly string[]>).get ===
+    "function"
+  ) {
+    return { observed: options as ReadonlyMap<string, readonly string[]> };
+  }
+  return options as ModelsOfOptions;
+}
+
+function unprobedModelEntry(
+  id: string,
+  name: string,
+  isDefault: boolean,
+  modelCapabilities?: AcpModelCapabilityLookup,
+): AgentRuntimeModel {
+  // When `models.dev` explicitly states `reasoning === false`, suppress lazy probing and mark none.
+  if (modelCapabilities?.(id)?.reasoning === false) {
+    return { id, name, default: isDefault, efforts: [] };
+  }
+  return { id, name, default: isDefault, efforts: [], effortsUnknown: true };
+}
+
 /**
  * The choices as a runtime's model list, attaching each model's own observed reasoning levels.
  *
- * When `observed` is given (from probing each model), models present in it carry their exact
- * levels (empty when that model has no `thought_level` option) and models absent from it are
- * marked `effortsUnknown`. When omitted, only `choices.model.current` has observed levels.
+ * When `observed` is given (from persisted/learned cache), models present in it carry their exact
+ * levels (empty when that model has no `thought_level` option). Models absent from it check
+ * `modelCapabilities` (`reasoning === false` -> `efforts: []`, no probe) and otherwise stay marked
+ * `effortsUnknown: true` until lazily probed on selection or learned from a live session.
  */
 export function modelsOf(
   choices: AcpChoices,
-  observed?: ReadonlyMap<string, readonly string[]>,
+  options?: ReadonlyMap<string, readonly string[]> | ModelsOfOptions,
 ): AgentRuntimeModel[] {
   const modelChoice = choices.model;
   if (modelChoice === undefined) return [];
-  const known =
-    observed ??
-    (modelChoice.current === ""
-      ? new Map<string, readonly string[]>()
-      : new Map<string, readonly string[]>([
-          [modelChoice.current, effortValuesOf(choices)],
-        ]));
+  const { observed, modelCapabilities } = resolveModelsOfOptions(options);
+  const known = new Map<string, readonly string[]>(observed ?? []);
+  if (modelChoice.current !== "" && !known.has(modelChoice.current)) {
+    known.set(modelChoice.current, effortValuesOf(choices));
+  }
   return modelChoice.values.map((item) => {
+    const isDefault = item.value === modelChoice.current;
     const efforts = known.get(item.value);
-    return {
-      id: item.value,
-      name: item.name,
-      default: item.value === modelChoice.current,
-      efforts: efforts === undefined ? [] : [...efforts],
-      ...(efforts === undefined ? { effortsUnknown: true } : {}),
-    };
+    if (efforts !== undefined) {
+      return {
+        id: item.value,
+        name: item.name,
+        default: isDefault,
+        efforts: [...efforts],
+      };
+    }
+    return unprobedModelEntry(
+      item.value,
+      item.name,
+      isDefault,
+      modelCapabilities,
+    );
   });
 }
 
 /**
  * Merge a live session's `choices` into previously cached models without clobbering other models'
- * probed reasoning levels or flipping the catalog's default model.
+ * learned reasoning levels or flipping the catalog's default model.
  */
 export function mergeLearnedModels(
   previous: readonly AgentRuntimeModel[],
   choices: AcpChoices,
+  options?: ModelsOfOptions,
 ): AgentRuntimeModel[] {
   const modelChoice = choices.model;
   if (modelChoice === undefined) return [...previous];
@@ -126,6 +170,15 @@ export function mergeLearnedModels(
         efforts: [...currentEfforts],
       };
     }
+    const observed = options?.observed?.get(item.value);
+    if (observed !== undefined) {
+      return {
+        id: item.value,
+        name: item.name,
+        default: isDefault,
+        efforts: [...observed],
+      };
+    }
     const prior = prevById.get(item.value);
     if (prior !== undefined) {
       return {
@@ -136,13 +189,12 @@ export function mergeLearnedModels(
         ...(prior.effortsUnknown === true ? { effortsUnknown: true } : {}),
       };
     }
-    return {
-      id: item.value,
-      name: item.name,
-      default: isDefault,
-      efforts: [],
-      effortsUnknown: true,
-    };
+    return unprobedModelEntry(
+      item.value,
+      item.name,
+      isDefault,
+      options?.modelCapabilities,
+    );
   });
 }
 
@@ -163,8 +215,8 @@ export function effortFor(
 }
 
 /**
- * The levels a listed model takes: undefined when not listed or when the probe could not learn
- * them, so the model layer does not clamp them away.
+ * The levels a listed model takes: undefined when not listed or when the levels are still unknown,
+ * so the model layer does not clamp them away.
  */
 function listedEfforts(
   model: AgentRuntimeModel | undefined,
