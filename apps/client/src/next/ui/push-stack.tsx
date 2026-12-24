@@ -31,6 +31,8 @@ export interface PushStackProps {
   open: boolean;
   /** Whether push/pop transitions animate (e.g. `isPhone()`). Default `true`. */
   animated?: boolean;
+  /** The pushed page paints its own ground, so the window material can show through it. */
+  clear?: boolean;
   /** Horizontal slide distance in px (defaults to viewport width). */
   travel?: number;
   /** Underlying parallax ratio (default `0.18`). */
@@ -280,7 +282,7 @@ function CompositorPushStack(props: PushStackProps) {
           testID={props.pushedTestID}
           style={{
             ...fill,
-            backgroundColor: c().canvas,
+            backgroundColor: props.clear ? undefined : c().canvas,
             pointerEvents: tx.leaving() || tx.scrubbing() ? "none" : "auto",
             ...tx.topStyle(),
           }}

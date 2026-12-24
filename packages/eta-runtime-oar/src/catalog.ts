@@ -402,12 +402,14 @@ export class RuntimeCatalog {
       const snapshot = await runtime.installation?.();
       if (snapshot === undefined || snapshot.kind !== "available") {
         // Installed but not usable here (a version oar does not run, say): say why, not "missing".
-        const detail =
-          snapshot?.kind === "unsupported"
-            ? `cannot run here: ${snapshot.reason}`
-            : "is not installed";
         return {
-          info: { ...base, status: "missing", detail },
+          info: {
+            ...base,
+            status: "missing",
+            ...(snapshot?.kind === "unsupported"
+              ? { detail: `cannot run here: ${snapshot.reason}` }
+              : {}),
+          },
           installation: undefined,
           at,
         };
@@ -430,13 +432,11 @@ export class RuntimeCatalog {
         ...base,
         status: unauthenticated ? "unauthenticated" : "available",
         ...(version === undefined ? {} : { version }),
-        ...(listed?.kind === "unauthenticated"
-          ? { detail: listed.detail ?? "is not signed in" }
-          : signedOut
-            ? { detail: "is not signed in" }
-            : listed?.kind === "unsupported"
-              ? { detail: listed.reason }
-              : {}),
+        ...(listed?.kind === "unauthenticated" && listed.detail !== undefined
+          ? { detail: listed.detail }
+          : listed?.kind === "unsupported"
+            ? { detail: listed.reason }
+            : {}),
         models:
           listed?.kind === "ok"
             ? listed.models

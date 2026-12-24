@@ -66,15 +66,15 @@ const START_GRACE_MS = 30_000;
 const OUTPUT_LINES = 50;
 
 /** How the host comes back. */
-type Restart =
-  | { kind: "service" }
-  | {
-      kind: "respawn";
-      argv: string[];
-      cwd: string;
-      /** The host to wait for. */
-      pid: number;
-    };
+type Restart = { kind: "service" } | ({ kind: "respawn" } & HandStarted);
+
+/** A host nothing runs, as it was started. */
+export interface HandStarted {
+  argv: string[];
+  cwd: string;
+  /** The host to wait for. */
+  pid: number;
+}
 
 interface Stored extends MaintenanceStatus {
   restart: Restart;
@@ -84,7 +84,8 @@ interface Stored extends MaintenanceStatus {
 
 const statusPath = (dataDir: string): string =>
   join(dataDir, "maintenance-status.json");
-const outputPath = (dataDir: string): string =>
+/** What a host the worker started says. */
+export const outputPath = (dataDir: string): string =>
   join(dataDir, "host-output.log");
 
 function write(dataDir: string, status: Stored): void {
@@ -106,7 +107,7 @@ function readStored(dataDir: string): Stored | undefined {
   }
 }
 
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -138,7 +139,7 @@ export function readMaintenance(
 }
 
 /** Environment a host took out of its own at start, to start it again with. */
-const startEnv: Record<string, string> = {};
+export const startEnv: Record<string, string> = {};
 
 /** Keep a value the host took out of its environment, for a start the worker makes. */
 export function keepForRestart(name: string, value: string | undefined): void {
@@ -175,6 +176,47 @@ export interface MaintenanceStart {
   argv?: string[];
   /** Ends this host the way a stop does. */
   stopHost?: () => void;
+}
+
+/** A worker of this file apart from this process, with its environment. */
+export function startWorker(dataDir: string, words: string[]): void {
+  const log = openSync(outputPath(dataDir), "a", 0o600);
+  try {
+    const [program, ...rest] = [...hostArgv(), ...words];
+    spawn(program!, rest, {
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", log, log],
+      env: { ...process.env, ...startEnv },
+    }).unref();
+  } finally {
+    closeSync(log);
+  }
+}
+
+/** Waits for the host that is stopping itself, and ends it when it does not. */
+export async function waitForExit(pid: number): Promise<void> {
+  if (await waitFor(() => !alive(pid), STOP_MS)) return;
+  process.kill(pid, "SIGTERM");
+  if (!(await waitFor(() => !alive(pid), STOP_MS)))
+    throw new Error(`the host (pid ${pid}) did not stop`);
+}
+
+/** Starts it again with the words, folder and environment it had. */
+export function startAgain(dataDir: string, host: HandStarted): void {
+  const log = openSync(outputPath(dataDir), "a", 0o600);
+  try {
+    const [program, ...rest] = host.argv;
+    spawn(program!, rest, {
+      cwd: host.cwd,
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", log, log],
+      env: process.env,
+    }).unref();
+  } finally {
+    closeSync(log);
+  }
 }
 
 /** Hand the work to a worker; its id. The host stops soon after, when no service does it. */
@@ -231,18 +273,7 @@ export async function startMaintenance(
     });
     return id;
   }
-  const log = openSync(outputPath(dataDir), "a", 0o600);
-  try {
-    const child = spawn(hostArgv()[0]!, [...hostArgv().slice(1), ...worker], {
-      detached: true,
-      windowsHide: true,
-      stdio: ["ignore", log, log],
-      env: { ...process.env, ...startEnv },
-    });
-    child.unref();
-  } finally {
-    closeSync(log);
-  }
+  startWorker(dataDir, worker);
   // After the answer has gone out.
   setTimeout(
     options.stopHost ?? (() => process.emit("SIGTERM", "SIGTERM")),
@@ -257,7 +288,7 @@ const message = (error: unknown): string =>
 /** A `systemctl` that dies is not a service that failed, and leaving here leaves the host down. */
 const twice = (step: () => Promise<void>): Promise<void> => step().catch(step);
 
-async function waitFor(
+export async function waitFor(
   check: () => boolean | Promise<boolean>,
   ms: number,
 ): Promise<boolean> {
@@ -342,13 +373,7 @@ export async function maintainCommand(
 
     phase("stopping");
     if (service !== undefined) await twice(service.stop);
-    else if (restart.kind === "respawn") {
-      if (!(await waitFor(() => !alive(restart.pid), STOP_MS))) {
-        process.kill(restart.pid, "SIGTERM");
-        if (!(await waitFor(() => !alive(restart.pid), STOP_MS)))
-          throw new Error(`the host (pid ${restart.pid}) did not stop`);
-      }
-    }
+    else if (restart.kind === "respawn") await waitForExit(restart.pid);
 
     phase("working");
     const done = await run(dataDir, status.action).catch((error: unknown) => ({
@@ -364,21 +389,7 @@ export async function maintainCommand(
     // Whatever happened: a failed command left the data as it was, and the host is wanted back.
     phase("starting");
     if (service !== undefined) await twice(service.start);
-    else if (restart.kind === "respawn") {
-      const log = openSync(outputPath(dataDir), "a", 0o600);
-      try {
-        const [program, ...rest] = restart.argv;
-        spawn(program!, rest, {
-          cwd: restart.cwd,
-          detached: true,
-          windowsHide: true,
-          stdio: ["ignore", log, log],
-          env: process.env,
-        }).unref();
-      } finally {
-        closeSync(log);
-      }
-    }
+    else if (restart.kind === "respawn") startAgain(dataDir, restart);
     const up = await waitFor(
       async () => (await findRunningHost({ dataDir })) !== undefined,
       START_MS,

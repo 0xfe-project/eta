@@ -269,6 +269,61 @@ test("entering Tasks does not restore a task detail opened earlier", async () =>
   expect(app.shows("id:next-task-detail-pane")).toBe(false);
 });
 
+test("NextTasksPage saves display prefs across reload and resets browse state", async () => {
+  const opts = {
+    reducedMotion: true,
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  } as const;
+  const app = await open(fixture, opts);
+  await app.press("id:next-nav-tasks");
+  await app.waitFor("id:next-tasks-page");
+  await app.waitFor("id:next-tasks-row-task-811");
+
+  // Search and the active status tab are for this visit only.
+  await app.type("id:next-tasks-search", "Rebase");
+  await app.press("id:next-tasks-tab-in_progress");
+
+  await app.press("id:next-tasks-display-btn");
+  await app.waitFor("id:next-tasks-display-popover");
+  await app.press("id:next-display-show-done");
+  await app.press("id:next-display-show-archived");
+  await app.press("id:next-display-group-seg >> label:父任务");
+  await app.press("id:next-display-prop-usage");
+  await app.press("id:next-display-view-board");
+  await app.waitFor("id:next-tasks-board");
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:next-tasks-display-popover", { state: "gone" });
+
+  await app.waitUntil(() => Boolean(app.storage()["eta.tasks.display.v1"]));
+  expect(JSON.parse(app.storage()["eta.tasks.display.v1"]!)).toMatchObject({
+    view: "board",
+    groupBy: "parent",
+    showDone: true,
+    showArchived: true,
+    showProps: { run: true, usage: false, time: true },
+  });
+
+  const saved = app.storage();
+  app.dispose();
+
+  const reopened = await open(fixture, { ...opts, storage: saved });
+  await reopened.press("id:next-nav-tasks");
+  await reopened.waitFor("id:next-tasks-page");
+  await reopened.waitFor("id:next-tasks-board");
+  // The old search "Rebase" and status tab are gone, so the done task is shown.
+  await reopened.waitFor("id:next-board-card-task-806");
+  expect(reopened.texts()).not.toContain("18.4k");
+
+  await reopened.press("id:next-tasks-display-btn");
+  await reopened.waitFor("id:next-tasks-display-popover");
+  expect(
+    String(reopened.accessibility("id:next-display-prop-usage")?.checked),
+  ).toBe("false");
+  reopened.dispose();
+});
+
 test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task for task-origin questions", async () => {
   const app = await open(fixture, {
     reducedMotion: true,
@@ -311,4 +366,19 @@ test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task
   await app.waitFor("id:next-tasks-page");
   await app.waitFor("id:next-task-detail-pane");
   expect(app.texts()).toContain("Rebase and merge #1322");
+});
+
+test("in a narrow window the buttons under a blocked task stay on the screen", async () => {
+  const app = await open(fixture, {
+    reducedMotion: true,
+    width: 768,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.press("id:next-nav-pending");
+  await app.waitFor("text:Windows signing verification failed");
+  await app.press("text:Windows signing verification failed");
+  await app.waitFor("id:next-inbox-rerun");
+  const rerun = app.layout("id:next-inbox-rerun")!;
+  expect(rerun.x + rerun.width).toBeLessThan(769);
 });

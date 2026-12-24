@@ -23,6 +23,7 @@ bun run --cwd apps/client test test/next-agent-avatar.test.tsx
 bun run --cwd apps/client test test/agent-avatar.test.tsx
 ```
 
+- Run `bun run --cwd apps/eta test test/providers.test.ts` and `bun run --cwd packages/eta-server test test/providers-wire-characterization.test.ts`. A local Chat Completions endpoint returns a synthetic `extra_content.google.thought_signature` on a tool call. Verify the same call carries it after execution and after reopening the host (`sessions/<id>/journal.jsonl`), not on unsigned calls or after switching provider, model or endpoint. Use fixtures, not real signatures, in logs and reports.
 - Add/edit/remove a model provider, confirm `$HOME/.eta/config.json` writes (and stale revision rejection), then restart host to verify reload read-back.
 - Create/edit/delete an agent, verify `agent` in `eta.sqlite` across reload, test invalid field validation, and add/test/remove an external ACP agent.
 - Jump from New Agent to Plugins Market and confirm returning preserves the unsaved draft.
@@ -51,5 +52,7 @@ bun run --cwd apps/client test test/agent-avatar.test.tsx
 - Model providers live in `$HOME/.eta/config.json`, while agents, channels, and plugins live in `eta.sqlite`; never leak raw keys in evidence.
 - Built-in `eta-platform` is always active for existing and new agents, omitted from user Plugins UI toggles, and rejects disable/delete/mutate calls.
 - Stdio-only / non-`systemPrompt` external ACP peers, restricted runtimes, and **all remote Daemon sessions** (`eta`, OAR, ACP) run in Tier 2 and receive the on-demand `eta_plugin` fallback tool executed centrally on the Primary Host (dynamic compact index refreshed via `list_changed`, zero plugin files or secrets copied to remote Daemons, pathless `etaPlatform` in `<platform>`), while Tier-1 local `eta` and capable local OAR runtimes omit `eta_plugin`.
+- An agent on eta's own loop has no default model: both agent forms ask for one before they can be saved (`agentModelChosen`), and Minimalist's wizard asks on its first step. External runtimes keep their own default.
+- A runtime's row in Runtimes says its version, models and state; what its probe answered is under Diagnostics when the row is opened.
 - External ACP model lists load asynchronously per runtime and must keep the agent modal's model picker aligned and still.
 - `RuntimesSection` must not re-probe continuously in an effect loop.

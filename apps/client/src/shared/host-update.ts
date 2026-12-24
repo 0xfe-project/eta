@@ -1,9 +1,17 @@
-import type { UpgradeArgs, UpgradeResults } from "@eta/client-contracts";
+import type {
+  UpgradeArgs,
+  UpgradeBusy,
+  UpgradeResults,
+} from "@eta/client-contracts";
 import { cleanup, effect, signal } from "nsh";
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
 import { problemText } from "../services/problem-text";
 import { recentResult } from "./update-progress";
+
+const SWITCH_POLL_MS = 2000;
+/** Longer than the Host gives the new one to start and the old one to come back. */
+const SWITCH_MS = 6 * 60 * 1000;
 
 function describeError(error: unknown) {
   return problemText(error);
@@ -207,6 +215,64 @@ export function useHostUpdate(
     draft.set("");
   }
 
+  const needsWindowsService = () => check()?.blocked === "no-windows-service";
+  const canRunInBackground = () =>
+    needsWindowsService() && host.can("upgrade.runInBackground");
+  /** Asked for and not known to have ended: the Host goes away in between. */
+  const asked = signal(false);
+  const switchProblem = signal("");
+  /** What a switch would stop, once pressing the button has found some. */
+  const switchStops = signal<UpgradeBusy[]>([]);
+  const switching = () => asked() || check()?.background?.state === "running";
+  const switchError = () =>
+    switching()
+      ? ""
+      : switchProblem() ||
+        (check()?.background?.state === "failed"
+          ? (check()?.background?.error ?? "")
+          : "");
+
+  async function runInBackground(force = false) {
+    if (!connected() || switching()) return;
+    switchProblem.set("");
+    switchStops.set([]);
+    asked.set(true);
+    try {
+      if (!force) {
+        await host.checkUpgrade();
+        const busy = check()?.busy ?? [];
+        if (busy.length > 0) {
+          switchStops.set(busy);
+          asked.set(false);
+          return;
+        }
+      }
+      await host.call("upgrade", "runInBackground", { force });
+    } catch (problem) {
+      switchProblem.set(describeError(problem));
+      asked.set(false);
+    }
+  }
+
+  // The Host says how it went once it is back, whichever way it runs then.
+  effect(() => {
+    if (!switching()) return;
+    const until = Date.now() + SWITCH_MS;
+    const timer = setInterval(() => {
+      if (Date.now() > until) asked.set(false);
+      if (!canRead() || pending()) return;
+      void host
+        .checkUpgrade()
+        .then(() => {
+          const failed = check()?.background?.state === "failed";
+          if (failed || !needsWindowsService()) asked.set(false);
+        })
+        // Between two hosts nothing answers.
+        .catch(() => undefined);
+    }, SWITCH_POLL_MS);
+    cleanup(() => clearInterval(timer));
+  });
+
   const canUpdate = () =>
     host.can("upgrade.start") && editable() && !check()?.blocked && offer();
 
@@ -235,6 +301,11 @@ export function useHostUpdate(
     version,
     offer,
     canUpdate,
+    canRunInBackground,
+    runInBackground,
+    switching,
+    switchStops,
+    switchError,
     token,
     source,
     refresh,

@@ -342,6 +342,7 @@ export function NextArtifactsTab(props: {
               <View
                 testID="next-artifacts-task-only-toggle"
                 role="button"
+                accessibilityLabel={text("nextTaskLinkedOnly")}
                 accessibilityState={{ checked: filters().withTask }}
                 onPress={() =>
                   filters.set(

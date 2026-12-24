@@ -20,6 +20,9 @@ async function settings(
     switchChannel?: boolean;
     fresh?: boolean;
     offline?: boolean;
+    blocked?: string;
+    background?: "works" | "busy" | "fails";
+    locale?: "en-US" | "zh-CN";
     modules?: OpenOptions["modules"];
     ready?: string;
   } = {},
@@ -27,7 +30,7 @@ async function settings(
   const app = await open(fixture, {
     width: options.size?.width ?? 1440,
     height: options.size?.height ?? 900,
-    locale: "en-US",
+    locale: options.locale ?? "en-US",
     platform: options.platform ?? "web",
     storage: {
       page,
@@ -39,6 +42,8 @@ async function settings(
       switchChannel: String(!!options.switchChannel),
       fresh: String(!!options.fresh),
       offline: String(!!options.offline),
+      blocked: options.blocked ?? "",
+      background: options.background ?? "",
     },
     modules: options.modules,
     clock: {},
@@ -460,4 +465,75 @@ test("the whole 'Where updates come from' row opens and closes the source settin
   await app.press(row);
   expect(app.accessibility(row)?.expanded).toBe(false);
   expect(app.shows("text:Updates from")).toBe(false);
+});
+
+const SWITCHING =
+  "The Host is restarting in the background. This page reconnects by itself.";
+
+test("one press has a Windows Host run in the background, and then it can be updated", async () => {
+  const app = await settings("update", "", {
+    blocked: "no-windows-service",
+    background: "works",
+  });
+  expect(app.texts()).toContain(
+    "To update this Host from Settings, let it run in the background.",
+  );
+  await app.press("label:Run in the background");
+  await app.waitFor(`text:${SWITCHING}`);
+  await app.press("label:Gone");
+  await app.clock!.runFor(4000);
+  expect(app.texts()).toContain(SWITCHING);
+  await app.press("label:Back");
+  await app.clock!.runFor(4000);
+  await app.waitUntil(() => !app.shows("id:update-background"));
+  expect(app.accessibility("label:Update to 0.9.1")?.disabled).toBe(false);
+});
+
+test("a switch that would stop work names it and asks", async () => {
+  const app = await settings("update", "", {
+    blocked: "no-windows-service",
+    background: "busy",
+  });
+  await app.press("label:Run in the background");
+  await app.waitFor("text:• Task #1 Write the release notes");
+  expect(app.texts().join()).not.toContain("runInBackground");
+  await app.press("label:Stop them and switch");
+  await app.waitUntil(() =>
+    app.texts().join().includes("runInBackground force=true"),
+  );
+});
+
+test("a switch that fails says why and can be tried again", async () => {
+  const app = await settings("update", "", {
+    blocked: "no-windows-service",
+    background: "fails",
+  });
+  await app.press("label:Run in the background");
+  await app.waitFor(`text:${SWITCHING}`);
+  await app.clock!.runFor(4000);
+  await app.waitFor(
+    "text:The Host could not switch and runs as before: it did not answer",
+  );
+  expect(app.shows("label:Run in the background")).toBe(true);
+});
+
+test("the switch is in Chinese too", async () => {
+  const app = await settings("update", "", {
+    blocked: "no-windows-service",
+    background: "works",
+    locale: "zh-CN",
+  });
+  expect(app.texts()).toContain("要从设置中更新此主机，需要让它在后台运行。");
+  expect(app.shows("label:在后台运行")).toBe(true);
+});
+
+test("a Host that needs a service elsewhere than Windows has no switch", async () => {
+  const app = await settings("update", "", {
+    blocked: "no-service",
+    background: "works",
+  });
+  expect(app.texts()).toContain(
+    "This Host must run as a service to update from Settings.",
+  );
+  expect(app.shows("id:update-background")).toBe(false);
 });

@@ -19,6 +19,11 @@
  * which a `threadsafe` callback cannot.
  *
  * The upgrade's worker runs the same way, once: `Once` in the config.
+ *
+ * A scheduled task runs the same loop as `eta-host.exe task-run --config <file>`
+ * (`service-windows-task.ts`). Nothing tells a task to stop but by ending it on the spot, so there
+ * the loop listens on a pipe of its own, whose name is in the state file: a line on it is a stop,
+ * and that it answers at all says the loop is up.
  */
 import type { Subprocess } from "bun";
 import { randomBytes } from "node:crypto";
@@ -32,7 +37,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { homedir } from "node:os";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -52,6 +57,9 @@ import {
 
 /** The first argument that makes the file a service, not a host. */
 export const SERVICE_COMMAND = "service-run";
+
+/** The same for a scheduled task. */
+export const TASK_COMMAND = "task-run";
 
 /** As long as systemd's default gives a host before it kills it. */
 const DEFAULT_STOP_SECONDS = 90;
@@ -75,6 +83,8 @@ interface ShellConfig {
   /** Run once: the upgrade's worker. Otherwise kept up. */
   once: boolean;
   stopSeconds?: number;
+  /** The folder the program starts in; the user's home without it. */
+  cwd?: string;
   /** A file to delete once the run is over: the copy of the executable a worker ran from. */
   remove?: string;
 }
@@ -86,6 +96,9 @@ interface ShellState {
   restarts: number;
   exitCode: number;
   error?: string;
+  /** This process, and the pipe that stops it: a scheduled task's. */
+  shell?: number;
+  control?: string;
 }
 
 /** The Worker: a file would need bundling as a second entry, and this is the one call it makes. */
@@ -123,6 +136,7 @@ function openLog(path: string): number {
 
 class Shell {
   readonly #config: ShellConfig;
+  readonly #control: string | undefined;
   readonly #job = createKillJob();
   readonly #pipe = `\\\\.\\pipe\\eta-stop-${randomBytes(16).toString("hex")}`;
   #report: (state: number, checkpoint: number) => void = () => undefined;
@@ -132,8 +146,9 @@ class Shell {
   #stopping = false;
   #onExit: (() => void) | undefined;
 
-  constructor(config: ShellConfig) {
+  constructor(config: ShellConfig, control?: string) {
     this.#config = config;
+    this.#control = control;
   }
 
   #note(line: string): void {
@@ -143,12 +158,18 @@ class Shell {
     );
   }
 
-  #save(state: Omit<ShellState, "restarts">): void {
+  #save(state: Omit<ShellState, "restarts" | "shell" | "control">): void {
     const path = this.#config.state;
     const part = `${path}.part`;
     writeFileSync(
       part,
-      JSON.stringify({ ...state, restarts: this.#restarts }),
+      JSON.stringify({
+        ...state,
+        restarts: this.#restarts,
+        ...(this.#control === undefined
+          ? {}
+          : { shell: process.pid, control: this.#control }),
+      }),
       { mode: 0o600 },
     );
     for (let tries = 1; ; tries += 1) {
@@ -169,7 +190,7 @@ class Shell {
   }
 
   #spawn(): void {
-    const { argv, env, log } = this.#config;
+    const { argv, cwd, env, log } = this.#config;
     this.#save({ state: "starting", pid: 0, exitCode: 0 });
     let child: Subprocess;
     const output = openLog(log);
@@ -182,7 +203,7 @@ class Shell {
           ),
       );
       child = Bun.spawn(argv, {
-        cwd: homedir(),
+        cwd: cwd ?? homedir(),
         env: {
           ...Object.fromEntries(inherited),
           ...env,
@@ -308,6 +329,30 @@ class Shell {
   }
 }
 
+function readConfig(path: string): ShellConfig {
+  const config = JSON.parse(readFileSync(path, "utf8")) as ShellConfig;
+  // A run's config may carry a token, and was written for that run alone.
+  if (config.once) rmSync(path, { force: true });
+  return config;
+}
+
+/** Runs what the config says until a line on the pipe in the state file says to stop. */
+export function runTaskShell(args: readonly string[]): void {
+  const { values } = parseArgs({
+    args: [...args],
+    options: { config: { type: "string" } },
+  });
+  if (values.config === undefined)
+    throw new Error(`usage: ${TASK_COMMAND} --config <file>`);
+  const control = `\\\\.\\pipe\\eta-task-${randomBytes(16).toString("hex")}`;
+  const shell = new Shell(readConfig(values.config), control);
+  const server = createServer((socket) => {
+    socket.on("data", () => void shell.stop());
+    socket.on("error", () => undefined);
+  });
+  server.listen(control, () => shell.start(() => undefined));
+}
+
 /** Becomes the service called `name` and runs what the config at `path` says, until told to stop. */
 export function runServiceShell(args: readonly string[]): void {
   const { values } = parseArgs({
@@ -319,10 +364,7 @@ export function runServiceShell(args: readonly string[]): void {
     throw new Error(
       `usage: ${SERVICE_COMMAND} --name <service> --config <file>`,
     );
-  const config = JSON.parse(readFileSync(path, "utf8")) as ShellConfig;
-  // A run's config may carry a token, and was written for that run alone.
-  if (config.once) rmSync(path, { force: true });
-  const shell = new Shell(config);
+  const shell = new Shell(readConfig(path));
 
   const worker = new Worker(
     URL.createObjectURL(

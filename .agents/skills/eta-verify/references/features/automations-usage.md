@@ -44,3 +44,4 @@ bun run --cwd apps/eta test test/migrations-message-routine-rows.test.ts test/ro
 - `routines.cancelRun` only cancels runs actively executing in `RoutineRunner`; synthetic DB-only `routine_run` rows return `cancelled: false`.
 - `rss` and `web-monitor` `validate()` perform static config/URL/selector/JSONPath checks only (no live HTTP fetch), preserving post-save `provision()` error state for temporarily unreachable or private-network URLs.
 - `usage.query` and `usage.subscriptions` run `unordered` so slow CLI checks do not block requests; unreported zero tokens render `—`, not `0`.
+- Both Usage pages tell usage that is still loading and usage that could not be read (with Retry) apart from a window without usage.

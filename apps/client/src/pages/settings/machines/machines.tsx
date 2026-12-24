@@ -48,6 +48,7 @@ import { useMachineUpdate } from "./machine-update";
 import { PhonePairing } from "./phone-pairing";
 import {
   alternateTailscalePort,
+  lanFirewallNotice,
   lanUrls,
   mergeLanAccessResult,
   mergeTailscaleServeResult,
@@ -611,20 +612,31 @@ function LanAccessRow(props: {
     errorPolicy: "inline",
   });
   const toggling = () => submit.pending();
+  const turningOn = signal(false);
+  const refused = signal(false);
   const lan = () => props.addresses.lan;
+  const firewall = () =>
+    lanFirewallNotice(lan(), { asking: turningOn(), refused: refused() });
   const url = () => lanUrls(props.addresses)[0];
   const error = () => queryErrorText(submit.error()) || lan()?.error || "";
 
-  const toggle = (enabled: boolean) =>
+  const toggle = (enabled: boolean) => {
+    if (toggling()) return;
+    turningOn.set(enabled);
+    refused.set(false);
     void submit.run(
       { enabled },
       {
-        onSuccess: (result) =>
+        onSuccess: (result) => {
+          refused.set(enabled && !result.lan.enabled);
           props.onChange((current) =>
             mergeLanAccessResult(current ?? props.addresses, result),
-          ),
+          );
+        },
+        onSettled: () => turningOn.set(false),
       },
     );
+  };
 
   return (
     <View
@@ -688,6 +700,26 @@ function LanAccessRow(props: {
             <Label variant="small" tone="warningInk">
               {error()}
             </Label>
+          </If>
+          <If when={firewall()}>
+            {(notice) => (
+              <View
+                testID="lan-firewall"
+                style={{ gap: space[8], alignItems: "flex-start" }}
+              >
+                <Label variant="small" tone="warningInk">
+                  {notice().text}
+                </Label>
+                <If when={notice().canAllow}>
+                  <Button
+                    label={uiText("lanFirewallAllow")}
+                    size={props.phone ? control.md : control.sm}
+                    disabled={toggling()}
+                    onPress={() => void toggle(true)}
+                  />
+                </If>
+              </View>
+            )}
           </If>
         </View>
         <View style={{ ...row, gap: space[8], height: space[24] }}>

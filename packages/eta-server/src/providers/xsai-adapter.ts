@@ -42,6 +42,7 @@ import type {
   MessagesProviderOptions,
   MessagesThinkingConfig,
 } from "@xsai/text-messages";
+import { createHash } from "node:crypto";
 import {
   createAssistantMessageEventStream,
   emptyUsage,
@@ -78,10 +79,74 @@ function sourceUrlFor(api: Api, baseUrl: string): string {
   }
 }
 
+// Never store a provider URL (which can contain credentials) in the journal.
+function signatureSource(url: string): string {
+  return createHash("sha256").update(url).digest("hex");
+}
+
+interface ChatToolCall {
+  id?: string;
+  extra_content?: { google?: { thought_signature?: string } };
+}
+
+// Raw Chat chunks precede their normalized events. xsai groups tool deltas by
+// wire index and ends the calls in first-seen order, including unsigned calls.
+// Its content index also counts text and reasoning, so it is NOT the wire index.
+function collectChatSignatures(
+  detail: unknown,
+  slots: Map<number, string | undefined>,
+): void {
+  const chunk = detail as {
+    choices?: {
+      index: number;
+      delta?: {
+        tool_calls?: (ChatToolCall & { index: number })[];
+      };
+    }[];
+  };
+  for (const choice of chunk.choices ?? []) {
+    if (choice.index !== 0) continue;
+    for (const call of choice.delta?.tool_calls ?? []) {
+      const signature = call.extra_content?.google?.thought_signature;
+      if (typeof signature === "string" && signature.length > 0) {
+        slots.set(call.index, signature);
+      } else if (!slots.has(call.index)) {
+        slots.set(call.index, undefined);
+      }
+    }
+  }
+}
+
+// xsai serializes only the standard function fields. Restore the extension
+// by position AND id: gateways may reuse an id (e.g. call_0) in later turns.
+function restoreChatSignatures(
+  body: Record<string, unknown>,
+  calls: (ToolCall | undefined)[],
+): void {
+  const messages = body.messages as {
+    role: string;
+    tool_calls?: ChatToolCall[];
+  }[];
+  let position = 0;
+  for (const message of messages) {
+    if (message.role !== "assistant") continue;
+    for (const call of message.tool_calls ?? []) {
+      const saved = calls[position++];
+      if (!saved?.thoughtSignature || saved.id !== call.id) continue;
+      const extra = (call.extra_content ??= {});
+      const google = (extra.google ??= {});
+      google.thought_signature ??= saved.thoughtSignature;
+    }
+  }
+}
+
 /** Convert eta's `Context` into xsai's `Message[]` input. */
-function toXsaiMessages(context: Context, model: Model<Api>): XsaiMessage[] {
+function toXsaiMessages(context: Context, model: Model<Api>) {
+  const signedCalls: (ToolCall | undefined)[] = [];
   const out: XsaiMessage[] = [];
   const source = sourceUrlFor(model.api, model.baseUrl);
+  let endpoint: string | undefined;
+  const signatureEndpoint = () => (endpoint ??= signatureSource(source));
   if (context.systemPrompt !== undefined && context.systemPrompt.length > 0) {
     out.push({ role: "system", content: context.systemPrompt });
   }
@@ -132,6 +197,8 @@ function toXsaiMessages(context: Context, model: Model<Api>): XsaiMessage[] {
     }
     if (msg.role === "assistant") {
       const parts: AssistantMessageContent[] = [];
+      const sameOrigin =
+        msg.api === model.api && msg.provider === model.provider;
       for (const block of msg.content) {
         if (block.type === "text") {
           parts.push({ type: "text", text: block.text });
@@ -161,6 +228,15 @@ function toXsaiMessages(context: Context, model: Model<Api>): XsaiMessage[] {
             });
           }
         } else if (block.type === "toolCall") {
+          if (model.api === "openai-completions") {
+            const replay =
+              sameOrigin &&
+              msg.model === model.id &&
+              block.thoughtSignature &&
+              (block.thoughtSignatureSource === undefined ||
+                block.thoughtSignatureSource === signatureEndpoint());
+            signedCalls.push(replay ? block : undefined);
+          }
           parts.push({
             type: "tool-call",
             callId: block.id,
@@ -170,8 +246,6 @@ function toXsaiMessages(context: Context, model: Model<Api>): XsaiMessage[] {
         }
       }
       if (parts.length > 0) {
-        const sameOrigin =
-          msg.api === model.api && msg.provider === model.provider;
         out.push({
           role: "assistant",
           content: parts,
@@ -181,7 +255,7 @@ function toXsaiMessages(context: Context, model: Model<Api>): XsaiMessage[] {
     }
   }
   flushToolResults();
-  return out;
+  return { input: out, signedCalls, signatureEndpoint };
 }
 
 function toXsaiTools(context: Context): XsaiTool[] | undefined {
@@ -341,6 +415,7 @@ function applyOpenRouterCacheControl(
  * - delete headers suppressed via `null` (`HttpOptions.headers` is `Record<string, string>`)
  * - strip `tools[].function.strict` (`@xsai/text-chat` always emits `strict: false`)
  * - inject OpenRouter Claude `cache_control` markers over Chat Completions
+ * - replay signed Chat tool calls omitted by `@xsai/text-chat`
  * - merge passthrough `samplingParams`
  */
 function createAdapterFetch(
@@ -348,7 +423,9 @@ function createAdapterFetch(
   model: Model<Api>,
   options: StreamOptions | undefined,
   suppressedHeaders: Set<string>,
+  signedCalls: (ToolCall | undefined)[],
 ): FetchFunction {
+  const replaySignatures = signedCalls.some(Boolean);
   const stripStrict =
     model.api === "openai-completions" &&
     model.compat?.supportsStrictMode === false;
@@ -361,7 +438,10 @@ function createAdapterFetch(
       ? { ...model.samplingParams, ...options?.samplingParams }
       : undefined;
   const needsBodyRewrite =
-    stripStrict || openRouterCache || samplingParams !== undefined;
+    stripStrict ||
+    openRouterCache ||
+    replaySignatures ||
+    samplingParams !== undefined;
 
   if (!needsBodyRewrite && suppressedHeaders.size === 0) return baseFetch;
 
@@ -384,6 +464,7 @@ function createAdapterFetch(
         if (openRouterCache) {
           applyOpenRouterCacheControl(parsed, options?.cacheRetention);
         }
+        if (replaySignatures) restoreChatSignatures(parsed, signedCalls);
         if (samplingParams !== undefined) {
           Object.assign(parsed, samplingParams);
         }
@@ -504,11 +585,16 @@ function runXsaiStream(
       const { reasoningEffort, providerOptions } =
         resolveReasoningAndProviderOptions(model, options, maxOutputTokens);
 
+      const { input, signedCalls, signatureEndpoint } = toXsaiMessages(
+        context,
+        model,
+      );
       const adapterFetch = createAdapterFetch(
         options?.fetch ?? globalThis.fetch,
         model,
         options,
         suppressed,
+        signedCalls,
       );
 
       const httpOptions: HttpOptions = {
@@ -524,7 +610,8 @@ function runXsaiStream(
       const languageModel = buildLanguageModel(model.api, httpOptions);
       const tools = toXsaiTools(context);
       const modelOptions: LanguageModelOptions = {
-        input: toXsaiMessages(context, model),
+        input,
+        includeRawEvents: model.api === "openai-completions",
         maxOutputTokens,
         ...(tools === undefined ? {} : { tools }),
         ...(options?.toolChoice === undefined
@@ -549,9 +636,15 @@ function runXsaiStream(
       const indexMap = new Map<number, number>();
       const kindMap = new Map<number, "text" | "thinking" | "toolCall">();
       const toolArgBuffers = new Map<number, string>();
+      const signatures = new Map<number, string | undefined>();
+      const orderedSignatures = signatures.values();
       let terminated = false;
 
       for await (const event of eventStream as unknown as AsyncIterable<TextEvent>) {
+        if (event.type === "raw") {
+          collectChatSignatures(event.detail, signatures);
+          continue;
+        }
         if (event.type === "step.start") {
           ensureStarted();
           continue;
@@ -666,6 +759,11 @@ function runXsaiStream(
               block.arguments = parseToolArguments(
                 toolArgBuffers.get(event.index) ?? "",
               );
+            }
+            const signature = orderedSignatures.next().value;
+            if (signature !== undefined) {
+              block.thoughtSignature = signature;
+              block.thoughtSignatureSource = signatureEndpoint();
             }
             out.push({
               type: "toolcall_end",

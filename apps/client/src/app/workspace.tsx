@@ -38,6 +38,7 @@ import { colors, fill, grow, keyboardShown, row, sizes } from "../components";
 import { useModels } from "../components/model-select";
 import { fadeIn, motion, passing, pushed } from "../components/motion";
 import { SystemNotifications } from "../components/system-notifications";
+import { control } from "../components/tokens";
 import { desktopWindow } from "../desktop/material";
 import { WindowBar } from "../desktop/window";
 import { ChatList } from "../navigation/chat-list";
@@ -69,6 +70,7 @@ import {
 } from "../pages/onboarding/record";
 import { Plugins } from "../pages/plugins/plugins";
 import { Routines } from "../pages/routines/routines";
+import { settingsColumn } from "../pages/settings/navigation";
 import { Settings } from "../pages/settings/settings";
 import { NewTask } from "../pages/tasks/new-task";
 import { TaskRunConfirm } from "../pages/tasks/run-confirm";
@@ -762,7 +764,13 @@ export function Workspace(props: {
           (props.layout !== "desktop" || settings() || host.disconnected())
         }
       >
-        <WindowBar />
+        <WindowBar
+          column={
+            props.layout === "desktop" && settings() && !host.disconnected()
+              ? settingsColumn(c())
+              : undefined
+          }
+        />
       </If>
       <SystemNotifications
         captain={() => captain()}
@@ -1003,6 +1011,7 @@ export function Workspace(props: {
                 ...settingsPush.style(),
                 pointerEvents: settingsPush.leaving() ? "none" : "auto",
                 zIndex: paneOrder.settings,
+                top: desktopWindow ? control.touch : 0,
                 left: props.layout === "tablet" ? sizes.rail : 0,
                 bottom: phoneTabs() ? sizes.phoneNav : 0,
               }}
@@ -1097,13 +1106,23 @@ export function Workspace(props: {
         {() => {
           return (
             <View
+              testID="task-layer"
               style={{
                 ...fill,
                 zIndex: paneOrder.task,
+                top:
+                  desktopWindow && props.layout !== "desktop"
+                    ? control.touch
+                    : 0,
+                backgroundColor: c().canvas,
                 ...taskPush.style(),
                 pointerEvents: taskPush.leaving() ? "none" : "auto",
               }}
             >
+              {/* A wide window's bar is in the sidebar, which the task covers. */}
+              <If when={desktopWindow && props.layout === "desktop"}>
+                <WindowBar />
+              </If>
               <Each of={[task() || leavingTask]}>
                 {(id) => (
                   <TaskDetail

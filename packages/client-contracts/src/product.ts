@@ -186,7 +186,7 @@ export interface ConversationSummary {
   readSeq: number;
   /** Rows past `readSeq` that the user did not write. */
   unread: number;
-  /** The newest row's text, trimmed to a line. */
+  /** What was last said, as one line of plain words; a failed reply is not something said. */
   preview: string;
   lastMessageAt: number | null;
   createdAt: number;
@@ -602,6 +602,17 @@ export type MachineRouteKind =
   | "lan"
   | "loopback";
 
+/**
+ * What a Windows host's firewall does with other devices: `open` lets them in; `blocked` does not,
+ * and turning LAN access on asks on the computer's screen to change that; `no-desktop` does not,
+ * and the host runs as a service, which cannot ask; `public-network` keeps this network closed.
+ */
+export type LanFirewallState =
+  | "open"
+  | "blocked"
+  | "no-desktop"
+  | "public-network";
+
 /** Whether a host on this computer alone also listens on the local network (`machines.setLanAccess`). */
 export interface LanAccessView {
   /** False for a host started on an address beyond this computer: there is nothing to switch. */
@@ -611,6 +622,8 @@ export interface LanAccessView {
   port: number | null;
   /** Why the port could not be opened, when it could not. */
   error?: string;
+  /** Windows hosts only, once their firewall was read. */
+  firewall?: LanFirewallState;
 }
 
 /** One address that points at this host. */
@@ -803,6 +816,7 @@ export const UPGRADE_ACTIONS = [
   "setUpstream",
   "setToken",
   "setPrerelease",
+  "runInBackground",
 ] as const;
 export type UpgradeAction = (typeof UPGRADE_ACTIONS)[number];
 
@@ -877,6 +891,14 @@ export type UpgradeBlock =
   | "no-windows-service"
   | "other-file";
 
+/** The last switch of a Windows host to the background, while it runs or once it has failed. */
+export interface UpgradeBackgroundView {
+  state: "running" | "done" | "failed";
+  /** Why it failed; the host then runs as it did before. */
+  error: string | null;
+  at: number;
+}
+
 /** Who says where releases come from: the host's environment, the user's setting, or the build. */
 export type UpgradeUpstreamSource = "env" | "setting" | "build";
 
@@ -923,6 +945,8 @@ export interface UpgradeCheckView {
    */
   heldOnPrerelease: boolean;
   blocked: UpgradeBlock | null;
+  /** Null when there is nothing to tell; absent on a host older than it. */
+  background?: UpgradeBackgroundView | null;
   /** What a restart would stop right now. */
   busy: UpgradeBusy[];
   upstream: UpgradeUpstreamView;
@@ -943,6 +967,11 @@ export interface UpgradeArgs {
   setToken: { token?: string };
   /** Let upgrades go to pre-releases, or only to full releases. */
   setPrerelease: { prerelease: boolean };
+  /**
+   * On Windows, have the Task Scheduler run this host from now on, at once and at every sign-in. It
+   * restarts for it: `force` does so over working agents.
+   */
+  runInBackground: { force?: boolean };
 }
 
 export interface UpgradeResults {
@@ -952,6 +981,7 @@ export interface UpgradeResults {
   setUpstream: UpgradeUpstreamView;
   setToken: { saved: string | null };
   setPrerelease: { prerelease: boolean };
+  runInBackground: Record<string, never>;
 }
 
 /* ------------------------------------------------------------------ projects */

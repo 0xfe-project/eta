@@ -468,3 +468,24 @@ test("Advanced section auto-expands for custom upstream and NextSettingsPage sid
   await pageApp.press("id:ctrl-set-page-client-offer");
   await pageApp.waitFor("text:1.3.0");
 });
+
+test("one press has a Windows Host run in the background, and then it can be updated", async () => {
+  const app = await openFixture(
+    { hostScenario: "blocked-windows-service", hostBackground: "true" },
+    "en-US",
+    { clock: {} },
+  );
+  await app.waitFor("id:next-updates-background");
+  expect(app.texts()).toContain(
+    "To update this Host from Settings, let it run in the background.",
+  );
+  await app.press("id:next-updates-background-btn");
+  await app.clock!.runFor(4000);
+  await app.waitFor("id:next-updates-install-host-btn");
+  expect(app.shows("id:next-updates-host-blocked-banner")).toBe(false);
+  expect(
+    readRpc(app).filter((call) => call.action === "runInBackground"),
+  ).toEqual([
+    { target: "upgrade", action: "runInBackground", args: { force: false } },
+  ]);
+});

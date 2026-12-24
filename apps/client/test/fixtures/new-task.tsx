@@ -20,6 +20,24 @@ function Fixture() {
           ],
         },
       },
+      conversations: {
+        version: 1,
+        revisions: {},
+        sections: {
+          list: [
+            {
+              id: "group",
+              projectId: "project",
+              kind: "group",
+              name: "Launch",
+              archived: false,
+              participants: [{ agentId: "ada" }, { agentId: "lin" }],
+              createdAt: 0,
+              updatedAt: 0,
+            },
+          ],
+        },
+      },
     },
   }));
   const calls = signal<string[]>([]);
@@ -34,7 +52,12 @@ function Fixture() {
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
         <Text>{`Calls: ${calls().join(", ")}`}</Text>
-        <NewTask phone={false} onOpen={() => {}} onClose={() => {}} />
+        <NewTask
+          phone={false}
+          conversation="group"
+          onOpen={() => {}}
+          onClose={() => {}}
+        />
       </View>
     </Host.Provider>
   );

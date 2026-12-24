@@ -1,4 +1,4 @@
-import type { InputStyle } from "nsh";
+import type { InputStyle, ViewStyle } from "nsh";
 import type {
   SettingsSearchMatch,
   SettingsSectionId,
@@ -6,6 +6,7 @@ import type {
 import type { light, TextFace } from "../../../shared/theme";
 import { View } from "nsh";
 import { Input } from "nsh/base";
+import { navigationFill } from "../../../desktop/material";
 import { formatLocale, useText } from "../../../i18n";
 import {
   filterSettingsGroups,
@@ -29,6 +30,18 @@ import { SetPill } from "./settings-primitives";
 
 // design-value: concept v73 .set-nav width is 236px
 const settingsNavWidth = 236;
+
+/** The section list's column beside a section, as the workspace's sidebar looks. */
+export function nextSettingsColumn(c: typeof light): ViewStyle {
+  const el = nextElevation(c);
+  return {
+    width: settingsNavWidth,
+    flexShrink: 0,
+    borderRightWidth: el.isDark ? border.hair : 0,
+    borderColor: el.railBorder,
+    backgroundColor: navigationFill(el.recessed),
+  };
+}
 const searchBoxHeight = 32;
 
 export interface SettingsBadge {
@@ -81,13 +94,9 @@ export function SettingsNav(props: {
     <View
       testID="next-settings-nav"
       style={{
-        width: props.phone ? undefined : settingsNavWidth,
-        flex: props.phone ? 1 : undefined,
-        flexShrink: props.phone ? undefined : 0,
-        backgroundColor: props.phone ? c().canvas : nextElevation(c()).recessed,
-        borderRightWidth:
-          !props.phone && nextElevation(c()).isDark ? border.hair : 0,
-        borderColor: nextElevation(c()).railBorder,
+        ...(props.phone
+          ? { flex: 1, backgroundColor: c().canvas }
+          : nextSettingsColumn(c())),
         paddingVertical: space[12],
         paddingHorizontal: props.phone ? space[16] : space[8],
         gap: space[12],

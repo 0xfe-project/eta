@@ -1,6 +1,7 @@
 export {
   alternateTailscalePort,
   isLoopbackUrl,
+  lanFirewallNotice,
   lanUrls,
   mergeLanAccessResult,
   mergeTailscaleServeResult,

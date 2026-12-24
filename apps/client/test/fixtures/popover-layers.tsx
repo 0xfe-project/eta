@@ -125,7 +125,7 @@ function Fixture(props: Options) {
           label="Back twice"
           onPress={() => {
             dispatchBackPress();
-            setTimeout(dispatchBackPress, 50);
+            queueMicrotask(dispatchBackPress);
           }}
         />
       </View>

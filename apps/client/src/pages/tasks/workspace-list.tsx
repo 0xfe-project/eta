@@ -30,8 +30,8 @@ export function TaskWorkspaceList(props: {
   items: BoardTaskView[];
   groupByParent: boolean;
   foldedParents: Signal<string[]>;
-  expanded: string[];
-  onFoldStatus: (status: string) => void;
+  foldedGroups: string[];
+  onFoldGroup: (status: string) => void;
   onOpen: (id: string) => void;
 }) {
   const host = useHost();
@@ -265,10 +265,10 @@ export function TaskWorkspaceList(props: {
                 <Button
                   label={`${statusName(status())} ${column(status()).length}`}
                   tone="ghost"
-                  end={props.expanded.includes(status()) ? "right" : "down"}
-                  onPress={() => props.onFoldStatus(status())}
+                  end={props.foldedGroups.includes(status()) ? "right" : "down"}
+                  onPress={() => props.onFoldGroup(status())}
                 />
-                <If when={!props.expanded.includes(status())}>
+                <If when={!props.foldedGroups.includes(status())}>
                   <Each of={column(status())} key={(task) => task.id}>
                     {(task) => (
                       <TaskTableRow

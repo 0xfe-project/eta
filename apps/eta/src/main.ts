@@ -61,9 +61,11 @@ import { COMPILED, embeddedFiles } from "./resources";
 import { restoreCommand } from "./restore-command";
 import { findRunningHost, recordRunning } from "./running";
 import { listenForStop } from "./stop";
+import { backgroundCommand } from "./upgrade/background";
 import { upgradeCommand } from "./upgrade/command";
 import { takeDesktopShell } from "./upgrade/desktop";
 import {
+  backgroundManager,
   HOST_UNIT,
   hostManager,
   runByInstalledService,
@@ -100,6 +102,8 @@ if (command === "diagnose")
 // The page's restore and reset, with the host stopped and started around it. Not in the usage.
 if (command === "maintain")
   process.exit(await maintainCommand(rest, { dataDir: subcommandDataDir }));
+// The page's switch to a scheduled task on Windows. Not in the usage.
+if (command === "background") process.exit(await backgroundCommand(rest));
 if (command === "running") {
   const running = await findRunningHost({ dataDir: subcommandDataDir });
   if (running && rest[0] === "--connection") {
@@ -194,11 +198,22 @@ if (serviceCommand !== undefined) {
   }
   try {
     if (serviceCommand === "uninstall-service") {
-      const definition = await hostManager().uninstall(self);
+      let manager = hostManager();
+      if (process.platform === "win32") {
+        const background = backgroundManager();
+        if ((await background.installed()) !== undefined) manager = background;
+      }
+      const definition = await manager.uninstall(self);
       console.log(`Removed ${definition.name}.`);
     } else {
       const manager = hostManager({ ...HOST_UNIT, env: installedEnv() });
       const definition = await manager.install(self);
+      // One of the two runs the host.
+      if (process.platform === "win32") {
+        const background = backgroundManager();
+        if ((await background.installed()) !== undefined)
+          await background.uninstall(self);
+      }
       const serviceHasTunnel =
         values.tunnel === true ||
         (values["tunnel-token"] !== undefined &&

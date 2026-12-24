@@ -131,6 +131,11 @@ function makeCheck(scenario: string): UpgradeCheckView {
         ...baseCheck,
         blocked: "no-service",
       };
+    case "blocked-windows-service":
+      return {
+        ...baseCheck,
+        blocked: "no-windows-service",
+      };
     case "blocked-source":
       return {
         ...baseCheck,
@@ -182,6 +187,7 @@ interface FixtureConfig {
   hostDefer: boolean;
   hostFailCheck: boolean;
   hostScenario: string;
+  hostBackground: boolean;
   deferStart: boolean;
   deferPrerelease: boolean;
   hideControls: boolean;
@@ -249,6 +255,7 @@ function Fixture(props: FixtureConfig) {
     "upgrade.setPrerelease",
     "upgrade.setUpstream",
     "upgrade.setToken",
+    ...(props.hostBackground ? ["upgrade.runInBackground"] : []),
   ];
 
   const list = <T,>(items: T[]) => ({
@@ -362,6 +369,10 @@ function Fixture(props: FixtureConfig) {
         },
       });
       return { saved: token ? "github.com" : null };
+    }
+    if (target === "upgrade" && action === "runInBackground") {
+      currentHostScenario.set("available");
+      return {};
     }
     if (target === "upgrade" && action === "cancel") {
       return { cancelled: true };
@@ -667,6 +678,7 @@ void Promise.all([
   Storage.getItem("hostDefer"),
   Storage.getItem("hostFailCheck"),
   Storage.getItem("hostScenario"),
+  Storage.getItem("hostBackground"),
   Storage.getItem("deferStart"),
   Storage.getItem("deferPrerelease"),
   Storage.getItem("hideControls"),
@@ -689,6 +701,7 @@ void Promise.all([
     hDefer,
     hFailCheck,
     hScenario,
+    hBackground,
     dStart,
     dPrerelease,
     hideControls,
@@ -727,6 +740,7 @@ void Promise.all([
         hostDefer={readOpt("hostDefer", hDefer) === "true"}
         hostFailCheck={readOpt("hostFailCheck", hFailCheck) === "true"}
         hostScenario={readOpt("hostScenario", hScenario) ?? "uptodate"}
+        hostBackground={readOpt("hostBackground", hBackground) === "true"}
         deferStart={readOpt("deferStart", dStart) === "true"}
         deferPrerelease={readOpt("deferPrerelease", dPrerelease) === "true"}
         hideControls={readOpt("hideControls", hideControls) === "true"}

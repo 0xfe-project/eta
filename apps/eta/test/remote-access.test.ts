@@ -2,7 +2,7 @@
  * Remote access, host identity probe (`/.well-known/eta/host`), smart multi-route discovery,
  * `machines.setTailscaleServe`, persistence across restarts, and the Token Gate security invariant.
  */
-import type { MachineResults } from "@eta/client-contracts";
+import type { LanFirewallState, MachineResults } from "@eta/client-contracts";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname } from "node:os";
@@ -1270,5 +1270,68 @@ describe("advertising LAN access", () => {
     await client.call("machines", "setLanAccess", { enabled: false });
     client.close();
     expect(stopped).toBe(1);
+  });
+});
+
+describe("the Windows firewall in front of LAN access", () => {
+  const behind = (answers: LanFirewallState[], held = false) => {
+    const answered = Promise.withResolvers<void>();
+    if (!held) answered.resolve();
+    const calls: string[] = [];
+    let current = answers[0]!;
+    const db = openDatabase(":memory:");
+    applyMigrations(db, loadMigrations());
+    const access = new RemoteAccess({
+      settings: new SettingStore(db),
+      hostname: "127.0.0.1",
+      port: () => 8787,
+      hostId: () => "host-1",
+      listen: ({ port }) => {
+        calls.push("listen");
+        return { port, stop: () => {} };
+      },
+      firewall: {
+        state: async () => current,
+        allow: async () => {
+          calls.push("ask");
+          await answered.promise;
+          return (current = answers[1]!);
+        },
+      },
+      changed: () => {},
+      warn: () => {},
+    });
+    return { access, calls, answer: answered.resolve };
+  };
+
+  it("asks before the port opens, and opens it after a yes", async () => {
+    const { access, calls } = behind(["blocked", "open"]);
+    const { lan } = await access.setLanAccess({ enabled: true });
+    expect(calls).toEqual(["ask", "listen"]);
+    expect(lan).toMatchObject({ enabled: true, firewall: "open" });
+  });
+
+  it("stays off after a no", async () => {
+    const { access, calls } = behind(["blocked", "blocked"]);
+    const { lan } = await access.setLanAccess({ enabled: true });
+    expect(calls).toEqual(["ask"]);
+    expect(lan).toMatchObject({ enabled: false, firewall: "blocked" });
+  });
+
+  it("stays off when it was turned off while Windows was asking", async () => {
+    const { access, calls, answer } = behind(["blocked", "open"], true);
+    const on = access.setLanAccess({ enabled: true });
+    await expect.poll(() => calls).toEqual(["ask"]);
+    await access.setLanAccess({ enabled: false });
+    answer();
+    expect((await on).lan).toMatchObject({ enabled: false });
+    expect(calls).toEqual(["ask"]);
+  });
+
+  it("turns on without asking where it cannot ask, and says why nothing gets in", async () => {
+    const { access, calls } = behind(["no-desktop"]);
+    const { lan } = await access.setLanAccess({ enabled: true });
+    expect(calls).toEqual(["listen"]);
+    expect(lan).toMatchObject({ enabled: true, firewall: "no-desktop" });
   });
 });

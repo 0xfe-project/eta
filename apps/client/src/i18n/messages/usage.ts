@@ -125,6 +125,10 @@ export const usageMessages = {
     "Reading the CLIs' quotas on each machine…",
     "正在读取各机器上 CLI 的额度…",
   ],
+  usageQuotaLoadError: [
+    "Could not read subscription quotas.",
+    "无法读取订阅配额。",
+  ],
   usageQuotaEmptyTitle: [
     "No subscription quota to show",
     "没有可显示的订阅额度",

@@ -1,5 +1,6 @@
 import type {
   LanAccessView,
+  LanFirewallState,
   MachineResults,
   MachineRouteView,
   TailscaleServeDiagnostic,
@@ -22,6 +23,7 @@ import type { Access } from "../access";
 import type { SettingStore } from "../settings/store";
 import type { Advertise, Advertisement } from "./advertise";
 import type { Tailscale } from "./tailscale";
+import type { WindowsFirewall } from "./windows-firewall";
 import net from "node:net";
 import { hostname, networkInterfaces } from "node:os";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
@@ -265,6 +267,8 @@ export interface RemoteAccessOptions {
     | undefined;
   /** Say on the local network that the LAN listener is here (`_eta._tcp`). */
   advertise?: Advertise | undefined;
+  /** The firewall that may keep other devices from the LAN listener (Windows). */
+  firewall?: WindowsFirewall | undefined;
   changed: () => void;
   warn: (message: string) => void;
 }
@@ -285,10 +289,14 @@ export class RemoteAccess {
     | ((options: { hostname: string; port: number }) => WireListener)
     | undefined;
   readonly #advertise: Advertise | undefined;
+  readonly #firewall: WindowsFirewall | undefined;
   #lan: LanAccessPreference;
   #lanListener: WireListener | undefined;
   #advertisement: Advertisement | undefined;
   #lanError: string | undefined;
+  #firewallState: LanFirewallState | undefined;
+  /** Counts the turns of the LAN switch, so one that waited for an answer knows of a later one. */
+  #lanTurns = 0;
 
   #enabled: boolean;
   #servePort: number;
@@ -318,6 +326,7 @@ export class RemoteAccess {
     this.#cloudVmFixed = options.onCloudVm;
     this.#listen = options.listen;
     this.#advertise = options.advertise;
+    this.#firewall = options.firewall;
     this.#lan = readLanAccessPreference(options.settings);
 
     const pref = readTailscaleServePreference(options.settings);
@@ -364,12 +373,32 @@ export class RemoteAccess {
     return this.#listen !== undefined && isLoopbackHost(this.#hostname);
   }
 
+  /** Read what the firewall does, or ask it; unknown when that fails, which holds nothing back. */
+  async #readFirewall(
+    read: (firewall: WindowsFirewall) => Promise<LanFirewallState> = (
+      firewall,
+    ) => firewall.state(),
+  ): Promise<void> {
+    if (this.#firewall === undefined || !this.#lanAvailable()) return;
+    try {
+      this.#firewallState = await read(this.#firewall);
+    } catch (error) {
+      this.#firewallState = undefined;
+      this.#warn(
+        `[eta] LAN access: could not read the Windows firewall: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
   #lanView(): LanAccessView {
     return {
       available: this.#lanAvailable(),
       enabled: this.#lan.enabled,
       port: this.#lanListener?.port ?? this.#lan.port,
       ...(this.#lanError === undefined ? {} : { error: this.#lanError }),
+      ...(this.#firewallState === undefined
+        ? {}
+        : { firewall: this.#firewallState }),
     };
   }
 
@@ -409,8 +438,21 @@ export class RemoteAccess {
         `this host listens on ${this.#hostname}, set where it was started`,
       );
     this.#lanError = undefined;
+    this.#lanTurns += 1;
+    const turn = this.#lanTurns;
     if (input.enabled) {
-      if (this.#lanListener === undefined) {
+      await this.#readFirewall();
+      // Before the port opens: Windows shows a prompt of its own for a program that listens
+      // without a rule.
+      if (this.#firewallState === "blocked")
+        await this.#readFirewall((firewall) => firewall.allow());
+      // Turned again while Windows asked: that turn decides, and this one only says how it stands.
+      if (turn !== this.#lanTurns) return await this.#lanResult();
+      if (
+        this.#lanListener === undefined &&
+        !this.#closed &&
+        this.#firewallState !== "blocked"
+      ) {
         this.#access?.setDynamicGate(true);
         try {
           this.#openedLan(
@@ -430,6 +472,10 @@ export class RemoteAccess {
     this.#settings.set(LAN_ACCESS_SETTING_KEY, this.#lan);
     this.#syncGate();
     this.#changed();
+    return await this.#lanResult();
+  }
+
+  async #lanResult(): Promise<MachineResults["setLanAccess"]> {
     const status = await this.#tailscale?.status().catch(() => undefined);
     const addr = await this.#buildAddresses(status);
     return {
@@ -696,7 +742,10 @@ export class RemoteAccess {
   /** Discover all routes, current Tailscale HTTPS status, and the access token when gated. */
   async addresses(): Promise<MachineResults["addresses"]> {
     // Let unexpected `tailscale.status()` rejections propagate (e.g. broken mock in TUI tests).
-    const status = await this.#tailscale?.status();
+    const [status] = await Promise.all([
+      this.#tailscale?.status(),
+      this.#readFirewall(),
+    ]);
     return {
       ...(await this.#buildAddresses(status)),
       ...this.#activeAccessToken(),

@@ -8,7 +8,8 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { connect, until } from "./support/client";
-import { testHost } from "./support/host";
+import { tempDir, testHost } from "./support/host";
+import { world } from "./support/world";
 
 type StateFrame = Extract<ServerFrame, { type: "state" }>;
 
@@ -125,4 +126,99 @@ describe("model providers", () => {
     expect(configOf(client.frames)).not.toHaveProperty("defaultModel");
     client.close();
   });
+});
+
+it("replays a signed Chat tool call after execution and a host restart", async () => {
+  const dataDir = await tempDir();
+  interface ChatRequest {
+    messages: { tool_calls?: unknown[] }[];
+    tools?: { function: { name: string } }[];
+  }
+  const calls: ChatRequest[] = [];
+  const signed = {
+    id: "call_board",
+    type: "function",
+    function: { name: "list_tasks", arguments: "{}" },
+    extra_content: { google: { thought_signature: "fixture+/==" } },
+  };
+  const endpoint = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as ChatRequest;
+      // Other host work (e.g. memory extraction) can use the same provider.
+      const chat = body.tools?.some(
+        (tool) => tool.function.name === "list_tasks",
+      );
+      if (chat) calls.push(body);
+      const first = chat && calls.length === 1;
+      const delta = first
+        ? { tool_calls: [{ index: 0, ...signed }] }
+        : { content: "All done." };
+      const choices = [
+        { index: 0, delta, finish_reason: first ? "tool_calls" : "stop" },
+      ];
+      return new Response(
+        `data: ${JSON.stringify({ choices })}\n\ndata: [DONE]\n\n`,
+        {
+          headers: { "content-type": "text/event-stream" },
+        },
+      );
+    },
+  });
+  // Use the configured provider, not the test host's scripted model layer.
+  const start = () => world({ dataDir, models: undefined, captain: false });
+  try {
+    const first = await start();
+    first.client.subscribe("providers");
+    await until(() => configOf(first.client.frames) !== undefined);
+    await first.client.call("providers", "save", {
+      revision: configOf(first.client.frames)!.revision,
+      provider: {
+        id: "relay",
+        kind: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${endpoint.port}/v1`,
+        models: [{ id: "alias" }],
+      },
+    });
+    const agent = await first.agent("Ada", { model: "relay:alias" });
+    const project = await first.project();
+    const group = await first.group(project.id, [agent.id]);
+    const ask = async (w: typeof first) => {
+      await w.watch(group.id);
+      const sent = await w.send(group.id, "Check the board");
+      const row = await w.settled(group.id, sent.replies[0]!.id);
+      expect(row.text).toContain("All done.");
+    };
+    await ask(first);
+    expect(calls[1]?.messages).toContainEqual(
+      expect.objectContaining({
+        role: "tool",
+        tool_call_id: signed.id,
+        content: expect.stringContaining("The board has no such tasks."),
+      }),
+    );
+    const sessionId = first.client.section<{ sessionId: string }[]>(
+      `conversations.${group.id}`,
+      "members",
+    )![0]!.sessionId;
+    first.client.close();
+    await first.host.close();
+    const journal = await readFile(
+      join(dataDir, "sessions", sessionId, "journal.jsonl"),
+      "utf8",
+    );
+    expect(journal).toContain('"thoughtSignature":"fixture+/=="');
+    const second = await start();
+    await ask(second);
+    second.client.close();
+    expect(calls).toHaveLength(3);
+    for (const turn of calls.slice(1)) {
+      expect(turn.messages.flatMap((m) => m.tool_calls ?? [])).toEqual([
+        signed,
+      ]);
+    }
+  } finally {
+    await endpoint.stop(true);
+  }
 });

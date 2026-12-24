@@ -2,12 +2,12 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/machines-access.tsx";
 
-const machines = (ui: string, gated: boolean) =>
+const machines = (ui: string, gated: boolean, firewall = "") =>
   open(fixture, {
     width: 1280,
     height: 800,
     locale: "en-US",
-    storage: { ui, gated: gated ? "1" : "" },
+    storage: { ui, gated: gated ? "1" : "", firewall },
   });
 
 test("Minimalist: the token is hidden until shown", async () => {
@@ -91,3 +91,44 @@ test("Colorful: turning LAN access on shows the LAN address and the token, off h
   );
   expect(app.shows("text:http://192.168.1.42:8787")).toBe(false);
 });
+
+for (const [name, ui, toggle, notice] of [
+  ["Minimalist", "", "label:LAN access", "id:lan-firewall"],
+  ["Colorful", "colorful", "id:next-lan-access-toggle", "id:next-lan-firewall"],
+] as const) {
+  test(`${name}: turning LAN access on waits for the Windows prompt, and opens after a yes`, async () => {
+    const app = await machines(ui, false, "off");
+    await app.waitFor(toggle);
+    await app.press(toggle);
+    await app.waitFor(
+      "text:Windows is asking on that computer's screen. Choose Yes there to let other devices connect.",
+    );
+    await app.press("text:Windows: Yes");
+    await app.waitFor("text:http://192.168.1.42:8787");
+    expect(app.shows(notice)).toBe(false);
+  });
+
+  test(`${name}: LAN access stays off after a no, and says so`, async () => {
+    const app = await machines(ui, false, "off");
+    await app.waitFor(toggle);
+    await app.press(toggle);
+    await app.waitFor("text:Windows: No");
+    await app.press("text:Windows: No");
+    await app.waitFor(
+      "text:LAN access stays off, because Windows was not allowed to let other devices connect. Turn it on to be asked again.",
+    );
+    expect(app.shows("text:http://192.168.1.42:8787")).toBe(false);
+  });
+
+  test(`${name}: LAN access that is on but blocked can be allowed`, async () => {
+    const app = await machines(ui, false, "on");
+    await app.waitFor(
+      "text:Windows Firewall keeps other devices from connecting.",
+    );
+    await app.press("label:Allow");
+    await app.waitFor("text:Windows: Yes");
+    await app.press("text:Windows: Yes");
+    await app.waitUntil(() => !app.shows(notice));
+    expect(app.shows("text:http://192.168.1.42:8787")).toBe(true);
+  });
+}

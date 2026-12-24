@@ -1,4 +1,4 @@
-import { mount, Text, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 import { createAppearancePreferences } from "../../src/app/appearance-preferences";
 import {
   desktopWindow,
@@ -11,11 +11,15 @@ import { light } from "../../src/shared/theme";
 
 function Fixture() {
   const prefs = createAppearancePreferences();
+  const count = signal(0);
   return (
     <View style={{ flex: 1 }}>
       <If when={desktopWindow}>
         <WindowBar />
       </If>
+      <View testID="count" onPress={() => count.update((value) => value + 1)}>
+        <Text>{`count:${count()}`}</Text>
+      </View>
       <View
         testID="style"
         onPress={() =>

@@ -575,7 +575,6 @@ describe("the catalog's reading of Grok Build's sign-in", () => {
   it("is not signed in when it says it is logged out", async () => {
     expect(await statusOf(grok("logged_out"))).toMatchObject({
       status: "unauthenticated",
-      detail: "is not signed in",
       models: [{ id: "grok-4.6" }],
     });
   });
@@ -1464,7 +1463,6 @@ describe("new built-in OAR runtime quirks (qoder, codebuddy, devin, dsh, factory
 
     expect(await statusOf(factory("logged_out"))).toMatchObject({
       status: "unauthenticated",
-      detail: "is not signed in",
       models: [{ id: "claude-opus-4-6" }],
     });
     expect((await statusOf(factory("logged_in")))?.status).toBe("available");
@@ -1658,7 +1656,6 @@ describe("new built-in OAR runtime quirks (qoder, codebuddy, devin, dsh, factory
       id: "muse",
       label: "Muse Code",
       status: "unauthenticated",
-      detail: "is not signed in",
       models: [{ id: "llama-m", default: true }],
     });
   });

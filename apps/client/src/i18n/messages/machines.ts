@@ -67,6 +67,27 @@ export const machinesMessages = {
     "Lets phones and computers on the same network connect, with the access token.",
     "让同一网络里的手机和电脑用访问令牌连接。",
   ],
+  lanFirewallAllow: ["Allow", "放行"],
+  lanFirewallAsking: [
+    "Windows is asking on that computer's screen. Choose Yes there to let other devices connect.",
+    "Windows 正在那台电脑的屏幕上询问，请在那里选择“是”，允许其他设备连接。",
+  ],
+  lanFirewallRefused: [
+    "LAN access stays off, because Windows was not allowed to let other devices connect. Turn it on to be asked again.",
+    "Windows 未获准放行其他设备，局域网访问仍为关闭。重新打开开关会再次询问。",
+  ],
+  lanFirewallBlocked: [
+    "Windows Firewall keeps other devices from connecting.",
+    "Windows 防火墙挡住了其他设备的连接。",
+  ],
+  lanFirewallNoDesktop: [
+    "Windows Firewall keeps other devices from connecting. On that computer, allow eta-host in Windows Security → Firewall & network protection → Allow an app through firewall.",
+    "Windows 防火墙挡住了其他设备的连接。请在那台电脑的“Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙”里放行 eta-host。",
+  ],
+  lanFirewallPublicNetwork: [
+    "Windows treats this network as public and keeps other devices from connecting. On that computer, set the network to Private in Settings → Network & internet.",
+    "Windows 把当前网络当作公用网络，不让其他设备连接。请在那台电脑的“设置 → 网络和 Internet”里把它改为专用网络。",
+  ],
   accessTokenHide: ["Hide", "隐藏"],
   accessTokenOff: [
     "Only this computer can connect, so there is no token.",

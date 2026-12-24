@@ -70,14 +70,20 @@ export function logProblem(problem: unknown): void {
   if (raw) console.warn("[eta]", raw);
 }
 
+/** The raw texts `problemReason` has logged: it is read on every draw, and each is logged once. */
+const loggedReasons = new Set<string>();
+
 /**
  * Only what adds to a reason already shown ("The run failed."): the host's own words, or the
  * connection or a timeout; nothing for a raw code, which goes to the console instead.
  */
 export function problemReason(problem: unknown): string {
   if (!problemHasDetail(problem)) return problemText(problem);
-  logProblem(problem);
   const raw = problemDetail(problem);
+  if (!loggedReasons.has(raw)) {
+    loggedReasons.add(raw);
+    logProblem(problem);
+  }
   return readable(raw) || offlineProblem(problem) || timeoutProblem(problem)
     ? problemText(problem)
     : "";

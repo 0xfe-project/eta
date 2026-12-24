@@ -34,6 +34,7 @@ import {
   readNewAgentDraft,
   writeNewAgentDraft,
 } from "../../../shared/new-agent-draft";
+import { agentModelChosen } from "../../../shared/settings-builders";
 import { createAvatarDraw } from "./avatar";
 
 export interface AgentEditorProps {
@@ -159,11 +160,7 @@ export function createAgentForm(props: AgentEditorProps) {
   const canSave = () => {
     if (busy() || !name().trim()) return false;
     if (isExternalRuntime(runtime()) && machineId() === null) return false;
-    return (
-      runtime() !== "eta" ||
-      Boolean(model().trim()) ||
-      Boolean(saved?.runtime === "eta" && !saved.model)
-    );
+    return agentModelChosen({ runtime: runtime(), model: model() }, saved);
   };
   follow(() => "machines");
   follow(() => "plugins");

@@ -59,6 +59,25 @@ describe("skill file management in isolated homes", () => {
     await mkdir(join(home, ".agents/skills"), { recursive: true });
     expect(await call("list", {})).toMatchObject({ exists: true, entries: [] });
   });
+  it("leaves Finder and package tooling entries out of the skill list and file tree", async () => {
+    const root = join(home, ".agents/skills");
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, ".DS_Store"), "finder metadata");
+    await mkdir(join(root, ".git"));
+    await mkdir(join(root, "node_modules"));
+    await call("create", { skill: "demo", text: raw });
+    await writeFile(join(root, "demo", ".DS_Store"), "finder metadata");
+
+    expect((await call("list", {})).entries.map((entry) => entry.path)).toEqual(
+      ["demo"],
+    );
+    const { detail } = await call("open", { skill: "demo" });
+    expect(
+      (await call("directory", { detail, path: "" })).entries.map(
+        (entry) => entry.path,
+      ),
+    ).toEqual(["SKILL.md"]);
+  });
   it("keeps raw frontmatter, saves only with current identity/content version", async () => {
     const { detail } = await setup();
     const first = await call("read", { detail, path: "SKILL.md" });
