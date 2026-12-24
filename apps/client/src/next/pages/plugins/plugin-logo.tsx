@@ -7,7 +7,7 @@ import { effect, Image, signal, untracked, View } from "nsh";
 import { useHost } from "../../../services/host";
 import { avatarFill, avatarInitial } from "../../../shared/plugins-logic";
 import { colors, nextElevation } from "../../../shared/theme";
-import { radius, weight } from "../../../shared/tokens";
+import { border, radius, weight } from "../../../shared/tokens";
 import { NextText } from "../../ui";
 
 interface LogoCache {
@@ -158,6 +158,7 @@ export function NextPluginLogo(props: {
   composio?: string | null;
   installed?: boolean;
   size?: number;
+  tone?: "colorful" | "neutral";
 }) {
   const host = useHost();
   const c = colors();
@@ -210,6 +211,7 @@ export function NextPluginLogo(props: {
 
   const picture = () => state()();
   const el = () => nextElevation(c());
+  const isNeutral = () => props.tone === "neutral";
   const tintFill = () => `${avatarFill(props.name)}18`;
 
   return (
@@ -221,8 +223,12 @@ export function NextPluginLogo(props: {
         height: size(),
         borderRadius: size() <= 28 ? radius.md : radius.lg,
         overflow: "hidden",
-        backgroundColor: picture() ? c().selectedSoft : tintFill(),
-        borderWidth: 1,
+        backgroundColor: isNeutral()
+          ? el().recessed
+          : picture()
+            ? c().selectedSoft
+            : tintFill(),
+        borderWidth: border.hair,
         borderColor: el().isDark ? el().surfaceBorder : c().border,
         alignItems: "center",
         justifyContent: "center",
@@ -234,9 +240,10 @@ export function NextPluginLogo(props: {
         else={
           <NextText
             variant={size() >= 40 ? "body" : "small"}
-            weight={weight.bold}
+            weight={isNeutral() ? weight.strong : weight.bold}
             mono
-            style={{ color: avatarFill(props.name) }}
+            tone={isNeutral() ? "mutedInk" : undefined}
+            style={isNeutral() ? undefined : { color: avatarFill(props.name) }}
           >
             {avatarInitial(props.name)}
           </NextText>

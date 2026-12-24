@@ -1,6 +1,10 @@
 import type { MarketSource } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { signal, View, windowSize } from "nsh";
 import { uiText } from "../../../i18n";
+import {
+  NEXT_DESKTOP_WIDTH,
+  NEXT_PHONE_WIDTH,
+} from "../../../shared/next-responsive";
 import { usePluginMarketSettings } from "../../../shared/plugin-market-settings";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
@@ -23,8 +27,11 @@ const confirmModalWidth = 420;
 
 export function PluginsSettingsSection(props: {
   onNavigatePlugins?: () => void;
+  onNavigateMarket?: () => void;
 }) {
   const ctrl = usePluginMarketSettings();
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const isCompact = () => windowSize().width < NEXT_DESKTOP_WIDTH;
   const addOpen = signal(false);
   const keyModalOpen = signal(false);
   const proxyExpandedOverride = signal(false);
@@ -103,20 +110,74 @@ export function PluginsSettingsSection(props: {
 
   return (
     <View testID="next-settings-plugins" style={{ gap: space[24] }}>
-      <SetSectionIntro
-        description={uiText("pluginsSourcesHint")}
-        action={
-          props.onNavigatePlugins ? (
-            <SetButton
-              testID="next-plugins-open-page-btn"
-              label={uiText("pluginsOpenPage")}
-              tone="quiet"
-              icon="external"
-              onPress={props.onNavigatePlugins}
-            />
-          ) : undefined
+      <If
+        when={
+          isPhone() &&
+          Boolean(props.onNavigatePlugins || props.onNavigateMarket)
         }
-      />
+        else={
+          <SetSectionIntro
+            description={uiText("pluginsSourcesHint")}
+            action={
+              props.onNavigatePlugins || props.onNavigateMarket ? (
+                <View
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    flexWrap: "wrap",
+                    justifyContent: "flex-end",
+                  }}
+                >
+                  {props.onNavigatePlugins ? (
+                    <SetButton
+                      testID="next-plugins-open-page-btn"
+                      label={uiText("pluginsOpenPage")}
+                      tone="secondary"
+                      icon="external"
+                      onPress={props.onNavigatePlugins}
+                    />
+                  ) : null}
+                  {props.onNavigateMarket ? (
+                    <SetButton
+                      testID="next-plugins-open-market-btn"
+                      label={uiText("pluginMarket")}
+                      tone="quiet"
+                      icon="globe"
+                      onPress={props.onNavigateMarket}
+                    />
+                  ) : null}
+                </View>
+              ) : undefined
+            }
+          />
+        }
+      >
+        <View style={{ gap: space[12] }}>
+          <NextText variant="small" tone="muted">
+            {uiText("pluginsSourcesHint")}
+          </NextText>
+          <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+            {props.onNavigatePlugins ? (
+              <SetButton
+                testID="next-plugins-open-page-btn"
+                label={uiText("pluginsOpenPage")}
+                tone="secondary"
+                icon="external"
+                onPress={props.onNavigatePlugins}
+              />
+            ) : null}
+            {props.onNavigateMarket ? (
+              <SetButton
+                testID="next-plugins-open-market-btn"
+                label={uiText("pluginMarket")}
+                tone="quiet"
+                icon="globe"
+                onPress={props.onNavigateMarket}
+              />
+            ) : null}
+          </View>
+        </View>
+      </If>
 
       <SetSection
         searchRowId="plugins-list"
@@ -126,7 +187,7 @@ export function PluginsSettingsSection(props: {
           <SetButton
             testID="next-plugins-add-source-btn"
             label={uiText("pluginsAddSource")}
-            tone="primary"
+            tone="secondary"
             icon="plus"
             disabled={ctrl.loadStatus() !== "ready" || ctrl.isBusy()}
             onPress={openAddModal}
@@ -186,6 +247,15 @@ export function PluginsSettingsSection(props: {
                 <SetRow
                   testID={`next-plugins-source-row-${idx()}`}
                   divider={idx() > 0}
+                  style={
+                    isCompact()
+                      ? {
+                          flexWrap: "wrap",
+                          rowGap: space[8],
+                          alignItems: "center",
+                        }
+                      : undefined
+                  }
                   title={sourceTitle()}
                   titleBadge={
                     <View style={{ ...row, gap: space[4], flexWrap: "wrap" }}>
@@ -220,7 +290,14 @@ export function PluginsSettingsSection(props: {
                   }
                   descriptionMono={!isComposio()}
                   trailing={
-                    <View style={{ ...row, gap: space[8] }}>
+                    <View
+                      style={{
+                        ...row,
+                        gap: space[8],
+                        flexWrap: "wrap",
+                        justifyContent: isCompact() ? "flex-start" : "flex-end",
+                      }}
+                    >
                       <If when={ctrl.pendingAction() === toggleAction()}>
                         <NextSpinner
                           testID={`next-plugins-toggle-spinner-${idx()}`}
