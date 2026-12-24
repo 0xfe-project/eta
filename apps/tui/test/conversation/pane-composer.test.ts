@@ -1,5 +1,5 @@
 /** The input box of the conversation view: its keys, pastes, history, drafts and menu. */
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WireError } from "../../src/connection/wire";
 import { applyKeybindings } from "../../src/ui/keys";
 import { testConfig } from "../ui-support/config";
@@ -298,11 +298,11 @@ describe("the input box", () => {
     });
     expect(asked).toBe(0);
     await p.press("@");
+    await vi.waitFor(() => expect(asked).toBe(1), 5_000);
     await p.settle();
     await p.press(KEYS.backspace);
     await p.press("@");
-    await p.settle();
-    expect(p.text()).toContain("@src/main.ts");
+    await p.shows("@src/main.ts");
     await p.press("s");
     await p.settle();
     expect(asked).toBe(2);
@@ -590,8 +590,7 @@ describe("a conversation whose project is not known yet", () => {
     });
     await p.settle();
     await typed(p, "@src");
-    await p.settle(100);
-    expect(p.text()).toContain("@src/main.ts");
+    await p.shows("@src/main.ts");
   });
 });
 

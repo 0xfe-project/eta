@@ -19,7 +19,7 @@ import { WireError } from "../../src/connection/wire";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
-import { flush, KEYS, plain, realDelay } from "../ui-support/render";
+import { flush, KEYS, plain, realDelay, shown } from "../ui-support/render";
 
 vi.hoisted(() => {
   globalThis.process.env.FORCE_COLOR = "3";
@@ -392,6 +392,16 @@ describe("the project's files", () => {
     op === "projects.files"
       ? { files: ["src/app.ts", "README.md"] }
       : undefined;
+  const askedTimes = async (
+    wire: Parameters<typeof asked>[0],
+    times: number,
+  ) => {
+    await vi.waitFor(
+      () => expect(asked(wire, "projects.files")).toHaveLength(times),
+      5_000,
+    );
+    await flush();
+  };
 
   it("offers them after an @ and asks the host once per conversation", async () => {
     const { r, wire } = await show(
@@ -399,9 +409,7 @@ describe("the project's files", () => {
       { tabs: 2 },
     );
     await r.type("@app");
-    await realDelay(60);
-    await flush();
-    expect(plain(r)).toContain("src/app.ts");
+    await shown(() => plain(r), "src/app.ts");
     expect(asked(wire, "projects.files")).toEqual([
       { op: "projects.files", args: { projectId: "p1" } },
     ]);
@@ -410,9 +418,7 @@ describe("the project's files", () => {
     await r.press(KEYS.altRight);
     await r.press(KEYS.altLeft);
     await r.type("@READ");
-    await realDelay(60);
-    await flush();
-    expect(plain(r)).toContain("README.md");
+    await shown(() => plain(r), "README.md");
     expect(asked(wire, "projects.files")).toHaveLength(1);
   });
 
@@ -427,17 +433,14 @@ describe("the project's files", () => {
       },
     });
     await r.type("@app");
-    await realDelay(60);
-    await flush();
+    await askedTimes(wire, 1);
     expect(plain(r)).not.toContain("src/app.ts");
     fails = false;
     await r.press(KEYS.escape);
     for (let i = 0; i < 4; i += 1) await r.press(KEYS.backspace);
     await r.type("@app");
-    await realDelay(60);
-    await flush();
+    await shown(() => plain(r), "src/app.ts");
     expect(asked(wire, "projects.files")).toHaveLength(2);
-    expect(plain(r)).toContain("src/app.ts");
   });
 
   it("asks nothing more after a failure while the menu stays open and messages come", async () => {
@@ -451,9 +454,7 @@ describe("the project's files", () => {
       },
     });
     await r.type("@app");
-    await realDelay(60);
-    await flush();
-    expect(asked(wire, "projects.files")).toHaveLength(1);
+    await askedTimes(wire, 1);
     for (const seq of [2, 3, 4]) {
       arrive(wire, row(seq));
       await realDelay(60);
@@ -466,10 +467,8 @@ describe("the project's files", () => {
     await r.press(KEYS.escape);
     for (let i = 0; i < 4; i += 1) await r.press(KEYS.backspace);
     await r.type("@app");
-    await realDelay(60);
-    await flush();
+    await shown(() => plain(r), "src/app.ts");
     expect(asked(wire, "projects.files")).toHaveLength(2);
-    expect(plain(r)).toContain("src/app.ts");
   });
 });
 

@@ -22,7 +22,7 @@ import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { createAboveInput } from "../../src/ui/shell/above-input";
 import { testConfig } from "../ui-support/config";
 import { noDrafts } from "../ui-support/no-drafts";
-import { realDelay } from "../ui-support/render";
+import { realDelay, shown } from "../ui-support/render";
 import { viewScreen } from "../ui-support/view";
 
 export const ID = "c0nversation-one";
@@ -211,6 +211,8 @@ export interface Pane extends ViewScreen {
   ctx: ShellContext;
   /** Lets data, menus and idle drawing settle, then draws. */
   settle: (ms?: number) => Promise<void>;
+  /** Waits until the screen has `words`. */
+  shows: (words: string) => Promise<void>;
 }
 
 export interface PaneOptions extends Conversation {
@@ -285,6 +287,11 @@ export async function pane(options: PaneOptions): Promise<Pane> {
     await realDelay(ms);
     screen.draw();
   };
+  const shows = (words: string) =>
+    shown(() => {
+      screen.draw();
+      return screen.text();
+    }, words);
   main = view;
   screen.show(view);
   await settle();
@@ -300,5 +307,6 @@ export async function pane(options: PaneOptions): Promise<Pane> {
     panels: () => panels,
     ctx,
     settle,
+    shows,
   };
 }
