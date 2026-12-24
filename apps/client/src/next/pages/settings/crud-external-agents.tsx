@@ -511,33 +511,35 @@ export function ExternalAgentsSection() {
               </SetFormField>
             </View>
 
-            <View style={{ ...row, gap: space[12], alignItems: "flex-start" }}>
-              <SetFormField
+            <SetFormField
+              label={uiText("externalAgentCommand")}
+              error={fieldError("command")}
+            >
+              <SetInput
+                testID="next-acp-command-input"
                 label={uiText("externalAgentCommand")}
-                error={fieldError("command")}
-                style={{ flex: 1 }}
-              >
-                <SetInput
-                  testID="next-acp-command-input"
-                  label={uiText("externalAgentCommand")}
-                  value={draft().command}
-                  placeholder="claude"
-                  mono
-                  invalid={Boolean(fieldError("command"))}
-                  onChange={(v) => change("command", v)}
-                />
-              </SetFormField>
-              <SetFormField label={uiText("acpArgs")} style={{ flex: 1 }}>
-                <SetInput
-                  testID="next-acp-args-input"
-                  label={uiText("acpArgs")}
-                  value={draft().args}
-                  placeholder="--acp"
-                  mono
-                  onChange={(v) => change("args", v)}
-                />
-              </SetFormField>
-            </View>
+                value={draft().command}
+                placeholder="claude"
+                mono
+                invalid={Boolean(fieldError("command"))}
+                onChange={(v) => change("command", v)}
+              />
+            </SetFormField>
+
+            <SetFormField
+              label={uiText("acpArgs")}
+              hint={uiText("acpArgsHint")}
+            >
+              <SetInput
+                testID="next-acp-args-input"
+                label={uiText("acpArgs")}
+                value={draft().args}
+                placeholder={"-y\n@example/agent\n--acp"}
+                mono
+                multiline
+                onChange={(v) => change("args", v)}
+              />
+            </SetFormField>
 
             <SetFormField
               label={

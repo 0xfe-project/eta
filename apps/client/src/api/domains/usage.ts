@@ -26,12 +26,38 @@ async function fetchModelPrices(
   return parseModelsDevPrices(payload);
 }
 
+function isTransport(
+  value: ApiTransport | typeof fetch | undefined,
+): value is ApiTransport {
+  return value !== undefined && typeof value !== "function";
+}
+
 export const usageApi = {
   queries: {
-    modelPrices: (fetchFn: typeof fetch = globalThis.fetch) =>
+    modelPrices: (
+      transportOrFetch?: ApiTransport | typeof fetch,
+      fetchFn: typeof fetch = globalThis.fetch,
+    ) =>
       queryOptions({
         queryKey: queryKeys.usage.modelPrices(),
-        queryFn: () => fetchModelPrices(fetchFn),
+        queryFn: async () => {
+          if (typeof transportOrFetch === "function") {
+            return await fetchModelPrices(transportOrFetch);
+          }
+          if (
+            isTransport(transportOrFetch) &&
+            transportOrFetch.host.can("usage.modelPrices")
+          ) {
+            const res = await transportOrFetch.trpc.usage.modelPrices.query({});
+            if (res.hasCatalog) {
+              return {
+                byProviderModel: new Map(Object.entries(res.byProviderModel)),
+                byModel: new Map(Object.entries(res.byModel)),
+              } satisfies ModelPriceCatalog;
+            }
+          }
+          return await fetchModelPrices(fetchFn);
+        },
         staleTime: MODEL_PRICES_STALE_TIME_MS,
         gcTime: MODEL_PRICES_STALE_TIME_MS,
         networkMode: "always",
