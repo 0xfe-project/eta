@@ -11,11 +11,11 @@ Match verification depth, model selection, and visual proof to the actual blast 
 
 Coordinators should declare the tier explicitly in `draft_task` (and executors should follow it instead of defaulting to maximum-cost verification on every edit).
 
-| Tier       | Scope & Examples                                                                                  | Required Checks                                                                                                                                                                                                 | Visual / Runtime Proof                                                                                                                                                                                                                          | Target Time       |
-| ---------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| **Tier S** | <= 3 files; pure UI/copy/token/style tweak, icon, i18n string, or docs/skill edit                 | `bun install --frozen-lockfile --ignore-scripts`, `bun --bun dprint check`, **mandatory `bun run knip` (~3s)**, targeted `typecheck` & `lint`, and `turbo run test:changed` or targeted `nsh test` files (~10s) | Skip Playwright and `package:web` unless explicitly requested; skip full 1,781-test client suite                                                                                                                                                | **3-6 min**       |
-| **Tier M** | Multi-file UI feature, new component/panel, state refactor confined to client                     | Targeted tests while iterating; run full client suite (`bun run --cwd apps/client test`) **at most once** before push, plus `dprint`, `typecheck`, `lint`, and **mandatory `bun run knip` (~3s)**               | **After** screenshots only via `.agents/skills/eta-screenshot/scripts/capture-ui.ts --html` (no bespoke Playwright scripts, no before-branch double `package:web` unless proving a regression baseline, **no orphan `previews/` git branches**) | **10-15 min**     |
-| **Tier L** | Host/runtime, wire/tRPC protocol, SQLite migration, auth/access, upgrade, or cross-package change | Full `bun run check:affected` (or `bun run check`), host + client + affected package tests, and full CI                                                                                                         | Full `eta-verify` workflow: isolated `HOME`, persisted SQLite/files/reload read-back, feature-map doc sync                                                                                                                                      | Full verification |
+| Tier       | Scope & Examples                                                                                  | Required Checks                                                                                                                                                                                                 | Visual / Runtime Proof                                                                                                                                                                                                                                                                                                                             | Target Time       |
+| ---------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| **Tier S** | <= 3 files; pure UI/copy/token/style tweak, icon, i18n string, or docs/skill edit                 | `bun install --frozen-lockfile --ignore-scripts`, `bun --bun dprint check`, **mandatory `bun run knip` (~3s)**, targeted `typecheck` & `lint`, and `turbo run test:changed` or targeted `nsh test` files (~10s) | Skip Playwright and `package:web` **only** for non-visual changes (docs, skills, pure logic/unit tests). Any visible UI change in `apps/client` MUST attach real inline PR screenshots via `bun run ui:snap -- ... --attach-pr <number>` (a task artifact alone does not replace PR body screenshots); still skip the full 1,781-test client suite | **3-6 min**       |
+| **Tier M** | Multi-file UI feature, new component/panel, state refactor confined to client                     | Targeted tests while iterating; run full client suite (`bun run --cwd apps/client test`) **at most once** before push, plus `dprint`, `typecheck`, `lint`, and **mandatory `bun run knip` (~3s)**               | **After** screenshots via `bun run ui:snap -- ... --html --attach-pr <number>` (reuses fresh `apps/client/dist/Eta`; no bespoke Playwright scripts, no before-branch double rebuild unless proving a regression baseline, **no orphan `previews/` git branches**)                                                                                  | **10-15 min**     |
+| **Tier L** | Host/runtime, wire/tRPC protocol, SQLite migration, auth/access, upgrade, or cross-package change | Full `bun run check:affected` (or `bun run check`), host + client + affected package tests, and full CI                                                                                                         | Full `eta-verify` workflow: isolated `HOME`, persisted SQLite/files/reload read-back, feature-map doc sync                                                                                                                                                                                                                                         | Full verification |
 
 ### Exact Commands by Tier
 
@@ -40,9 +40,19 @@ bun run knip # Mandatory before pushing any PR (catches unused exports like //#k
 bun run --cwd apps/client typecheck && bun run --cwd apps/client lint
 # Or for root scripts/skills/docs:
 bun run lint:repo
+
+# 5. If the change touches visible UI in apps/client, attach inline PR screenshots:
+bun run ui:snap -- \
+  --out /tmp/eta-shots/task-<num> \
+  --routes chat \
+  --widths 1280x800,390x844 \
+  --themes light,dark \
+  --seed basic \
+  --html \
+  --attach-pr <pr-number>
 ```
 
-Do **not** run the full 1,781-test client suite, `package:web`, or Playwright on a Tier S change unless the task explicitly asks for it.
+Do **not** run the full 1,781-test client suite on a Tier S change unless the task explicitly asks for it. Skip `bun run ui:snap` / Playwright **only** for non-visual changes (docs, skills, pure logic/unit tests). Any PR modifying visible UI in `apps/client` must include inline PR body screenshots via `--attach-pr` (publishing a task artifact alone does not replace PR screenshots).
 
 #### Tier M (10-15 min)
 
@@ -60,25 +70,21 @@ bun run --cwd apps/client test
 bun --bun dprint check
 bun run knip # Mandatory before pushing any PR (~3s locally vs 20m 3-platform CI failure on unused exports like //#knip)
 
-# 4. Capture After screenshots in one command (uses shared NSH_HOME + sccache)
-export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"
-AR_BIN="$(command -v llvm-ar || { ls /usr/bin/llvm-ar-[0-9]* /usr/lib/llvm-*/bin/llvm-ar 2>/dev/null || true; } | sort -V | tail -n1)"
-RUSTC_WRAPPER="$(command -v sccache || true)" AR_wasm32_unknown_unknown="$AR_BIN" \
-  bun run --cwd apps/client package:web
-
-bun .agents/skills/eta-screenshot/scripts/capture-ui.ts \
+# 4. Build (incremental), capture After screenshots, and attach inline to the PR in one command
+bun run ui:snap -- \
   --out /tmp/eta-shots/task-<num> \
   --routes chat,tasks \
   --widths 1280x800,390x844 \
   --themes light,dark \
   --seed rich \
-  --html
+  --html \
+  --attach-pr <pr-number>
 ```
 
-- Deliver task/group review images directly via `publish_artifact` on `/tmp/eta-shots/task-<num>` (never copy PNGs into the git worktree).
-- Deliver PR screenshots via native `gh pr edit <number> -R 0xfe-project/eta --body-file /tmp/pr-body.md --attach ...` (see `eta-pr`).
+- `bun run ui:snap` auto-activates `.nsh_version` via `nshvm`, wires `NSH_HOME`, `sccache`, and Linux `llvm-ar`, skips `package:web` when `apps/client/dist/Eta` is fresh (`--rebuild` to force, `--no-build` to skip), and merges/uploads `## Screenshots` via native `gh pr edit --attach` (see `eta-pr`).
+- Deliver task/group review images directly via `publish_artifact` on `/tmp/eta-shots/task-<num>` (never copy PNGs into the git worktree). Publishing a task artifact alone does **not** replace inline PR body screenshots.
 - **Never** create `previews/*` orphan git branches or temp preview worktrees.
-- **Never** write one-off Playwright scripts in `/tmp` or the repo — use `capture-ui.ts` (or extend its flags if a preset is missing).
+- **Never** write one-off Playwright scripts in `/tmp` or the repo — use `bun run ui:snap` / `capture-ui.ts` (or extend its flags if a preset is missing).
 
 #### Tier L (Full `eta-verify`)
 
@@ -91,7 +97,7 @@ bun .agents/skills/eta-screenshot/scripts/capture-ui.ts \
 When drafting a task from a conversation (`draft_task`):
 
 1. **Declare the Tier and exact verification list**:
-   State `Tier: S | M | L` at the top of the description and name the exact checks expected (and what to skip, e.g., `Skip full client suite and Playwright`), so the executor does not over-verify by habit.
+   State `Tier: S | M | L` at the top of the description and name the exact checks expected (and what to skip, e.g., `Skip full client suite; skip ui:snap (non-visual docs edit)` — never exempt visible UI PRs from `bun run ui:snap -- ... --attach-pr <number>`), so the executor does not over-verify by habit.
 2. **Route model by Tier**:
    - Dispatch **Tier S** and **small Tier M** UI/copy/style/localized tasks to lightweight, fast models (for example `hydrogen` or `neon`).
    - Reserve heavy orchestrator/reasoning models for **Tier L** and complex multi-file **Tier M** tasks. Sending small UI edits to heavy models adds 2-3x tool calls and repeated file reads for no quality gain.

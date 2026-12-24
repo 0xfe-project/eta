@@ -16,6 +16,7 @@
     "setup": "bun install",
     "dev": "bun scripts/dev.ts",
     "dev:client": "bun scripts/dev.ts",
+    "ui:snap": "bun .agents/skills/eta-screenshot/scripts/capture-ui.ts --build",
     "client:package": "bun run --cwd apps/client package",
     "client:update-manifest": "bun scripts/nsh-client.ts update-manifest",
     "client:publish:ios": "bun run --cwd apps/client publish:ios",
