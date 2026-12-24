@@ -264,3 +264,48 @@ for (const [style, entry, left, parent, center, right] of [
     expect(fill(center)?.slice(-2)).toBe("ff");
   });
 }
+
+test("Settings in a narrow window leaves the window controls uncovered", async () => {
+  const app = await open("./fixtures/desktop-settings-page.tsx", {
+    platform: "windows",
+    width: 760,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.waitFor("id:window-maximize");
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-navigation");
+  const maximize = app.layout("id:window-maximize")!;
+  expect(app.layout("id:settings-navigation")!.y).toBeGreaterThanOrEqual(
+    maximize.y + maximize.height,
+  );
+});
+
+for (const [width, steps, heading, maximize] of [
+  [500, [], "text:Tasks", "id:window-maximize"],
+  [
+    1280,
+    ["text:Open task"],
+    "label:Back",
+    "id:task-layer >> id:window-maximize",
+  ],
+] as const) {
+  test(`a task opened from Pending starts below the window controls at ${width}`, async () => {
+    const app = await open("./fixtures/pending-nav.tsx", {
+      platform: "windows",
+      width,
+      height: 800,
+      locale: "en-US",
+    });
+    const row = "text:#481 Keep phone list timestamps on a single line";
+    for (const step of ["text:Pending", row, ...steps]) {
+      await app.waitFor(step);
+      await app.press(step);
+    }
+    await app.waitFor("id:task-layer");
+    const controls = app.layout(maximize)!;
+    expect(app.layout(`id:task-layer >> ${heading}`)!.y).toBeGreaterThanOrEqual(
+      controls.y + controls.height,
+    );
+  });
+}
