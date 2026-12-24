@@ -14,7 +14,7 @@ import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
 import { fakeWire } from "../ui-support/fake-wire";
 import { afterReading, waitingForFrames } from "../ui-support/frame";
-import { KEYS, plain, realDelay } from "../ui-support/render";
+import { KEYS, plain, realDelay, shown } from "../ui-support/render";
 import { askedFor, PENDING_KEYS, screenShows, tabBar, twoRooms } from "./world";
 
 vi.hoisted(() => {
@@ -345,8 +345,7 @@ describe("a task in review", () => {
     );
     w.wire.holdingTargets.add(`tasks.${task.id}`);
     const r = await openFirstItem(w, "#1 Ship it · in review");
-    await realDelay(200);
-    expect(plain(r)).toContain("Loading…");
+    await shown(() => plain(r), "Loading…");
     expect(plain(r)).not.toContain("Make the release");
     expect(w.wire.subscribed.get(`tasks.${task.id}`)).toBe(1);
     await r.press(KEYS.enter);

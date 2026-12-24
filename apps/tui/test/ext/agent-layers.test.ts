@@ -3,7 +3,7 @@ import { keptFilesView } from "../../src/ext/agent/kept-view";
 import { agentPickerView } from "../../src/ext/agent/picker-view";
 import { problemsView } from "../../src/ext/agent/problems-view";
 import { marked, stubShell, target } from "../manage/stub-shell";
-import { realDelay } from "../ui-support/render";
+import { realDelay, shown } from "../ui-support/render";
 
 const read = () => realDelay(700);
 
@@ -113,8 +113,7 @@ describe("the agent picker", () => {
 
   it("waits for the list, then starts on the initial agent", async () => {
     const { shell } = open(undefined, "b");
-    await realDelay(200);
-    expect(shell.text()).toContain("Loading agents");
+    await shown(() => shell.text(), "Loading agents");
     shell.update({
       agents: target({ list: [agent("a", "Ada"), agent("b", "Ben")] }),
     });

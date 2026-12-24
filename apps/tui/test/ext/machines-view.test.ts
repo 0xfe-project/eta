@@ -3,7 +3,7 @@ import type { LayerHarness } from "../ext-support/layer-ctx";
 import { describe, expect, it } from "vitest";
 import machines from "../../src/ext/machines";
 import { layerHarness, refused, target } from "../ext-support/layer-ctx";
-import { KEYS, realDelay } from "../ui-support/render";
+import { KEYS, realDelay, shown } from "../ui-support/render";
 
 const read = () => realDelay(700);
 
@@ -72,8 +72,7 @@ describe("/machines view", () => {
 
   it("says it is loading until the list comes, then lists it", async () => {
     const h = await opened(undefined);
-    await realDelay(200);
-    expect(h.text()).toContain("Loading…");
+    await shown(() => h.text(), "Loading…");
     await h.push({ machines: { list: [machine("box")] } });
     expect(h.text()).toMatch(/❯ box\s+daemon · offline · linux/);
   });

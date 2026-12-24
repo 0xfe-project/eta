@@ -12,7 +12,7 @@ import { createSetupExtension } from "../../src/ext/setup";
 import { readSetupFacts } from "../../src/ext/setup/first-run";
 import { layerHarness } from "../ext-support/layer-ctx";
 import { fakeWire } from "../ui-support/fake-wire";
-import { flush, KEYS, realDelay } from "../ui-support/render";
+import { flush, KEYS, shown } from "../ui-support/render";
 
 function target(sections: Record<string, unknown>): TargetState {
   return { sections, revisions: {}, version: 1 };
@@ -164,8 +164,7 @@ describe("the setup layer without the providers' config", () => {
         { name: "providers", source: "bundled" },
       ] as WireState["mounted"],
     });
-    await realDelay(200);
-    expect(h.text()).toContain("Reading the host");
+    await shown(() => h.text(), "Reading the host");
     await h.press(KEYS.escape);
     expect(h.closed()).toBe(1);
   });

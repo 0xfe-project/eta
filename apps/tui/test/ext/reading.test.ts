@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import approvals from "../../src/ext/approvals";
 import mcp from "../../src/ext/mcp";
 import { layerHarness, target } from "../ext-support/layer-ctx";
-import { realDelay } from "../ui-support/render";
+import { realDelay, shown } from "../ui-support/render";
 
 const row = (text: string, needle: string) =>
   text.split("\n").findIndex((line) => line.includes(needle));
@@ -18,9 +18,10 @@ describe.each([
     await h.open(command);
     const before = h.text();
     expect(before).not.toContain(loading);
-    await realDelay(250);
-    h.screen.draw();
-    expect(h.text()).toContain(loading);
+    await shown(() => {
+      h.screen.draw();
+      return h.text();
+    }, loading);
     expect(h.text().split("\n")).toHaveLength(before.split("\n").length);
     expect(row(h.text(), "╰")).toBe(row(before, "╰"));
   });

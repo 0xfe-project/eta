@@ -1,5 +1,6 @@
 import type { AppDeps } from "../../src/ui/app";
 import { stripVTControlCharacters } from "node:util";
+import { expect, vi } from "vitest";
 import { createApp } from "../../src/ui/app";
 import { FakeTerminal, TestScreen } from "./screen";
 
@@ -11,6 +12,11 @@ export function realDelay(ms: number): Promise<void> {
 }
 
 const live = new Set<TestScreen>();
+
+/** Waits until `text` has `words`. A fixed pause reads too early on a machine that is busy. */
+export function shown(text: () => string, words: string): Promise<void> {
+  return vi.waitFor(() => expect(text()).toContain(words), 5_000);
+}
 
 export async function flush(): Promise<void> {
   for (let i = 0; i < 5; i += 1)

@@ -12,7 +12,7 @@ import { ID, rows, scriptedWire } from "../conversation/pane";
 import { tempDir, until } from "../support/temp";
 import { renderApp } from "../ui-support/app";
 import { draftRuns } from "../ui-support/draft-runs";
-import { KEYS, plain } from "../ui-support/render";
+import { KEYS, plain, shown } from "../ui-support/render";
 import { callsOf, inputBox, settle, typingApp } from "./world";
 
 const open: { unmount: () => void }[] = [];
@@ -68,8 +68,7 @@ async function unloaded(
 describe("typing while the conversation is still loading", () => {
   it("draws the input and takes what is typed and pasted", async () => {
     const r = await unloaded();
-    await settle(200);
-    expect(plain(r)).toContain("Loading…");
+    await shown(() => plain(r), "Loading…");
     await r.type("hello ");
     await r.press(paste("world"));
     await settle();

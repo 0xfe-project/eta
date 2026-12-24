@@ -12,7 +12,7 @@ import { createStore } from "zustand/vanilla";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
-import { flush, KEYS, plain, realDelay } from "../ui-support/render";
+import { flush, KEYS, plain, realDelay, shown } from "../ui-support/render";
 
 vi.hoisted(() => {
   globalThis.process.env.FORCE_COLOR = "3";
@@ -198,7 +198,7 @@ const COMPOSER_HINT = "Write a message";
 describe("before and without the conversation", () => {
   it("says it is loading until the conversation's target arrives, with the input under it", async () => {
     const { r } = await show({ undelivered: true });
-    await realDelay(200);
+    await shown(() => plain(r), "Loading…");
     const lines = frameLines(r);
     expect(lines[0]).toBe("Loading…");
     expect(lines.some((line) => line.startsWith(COMPOSER_HINT))).toBe(true);

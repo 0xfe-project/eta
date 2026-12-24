@@ -10,7 +10,7 @@ import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
 import { fakeWire } from "../ui-support/fake-wire";
 import { waitingForFrames } from "../ui-support/frame";
-import { KEYS, plain, realDelay } from "../ui-support/render";
+import { KEYS, plain, realDelay, shown } from "../ui-support/render";
 
 const open: RenderedApp[] = [];
 afterEach(() => {
@@ -197,8 +197,7 @@ describe("/artifacts while the host has not answered", () => {
   it("says it is loading, and Esc goes back before the answer comes", async () => {
     const { r, answers } = await showHeld({ columns: 80, rows: 24 });
     await r.press(KEYS.enter);
-    await realDelay(200);
-    expect(plain(r)).toContain("Loading…");
+    await shown(() => plain(r), "Loading…");
     await r.press(KEYS.escape);
     expect(plain(r)).toContain("Dashboard");
     answers[0]!.resolve({ url: "/late" });
