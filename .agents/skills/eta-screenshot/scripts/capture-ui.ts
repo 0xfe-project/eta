@@ -1150,11 +1150,11 @@ async function seedPluginsShowcase(
     await Bun.sleep(50);
   }
 
-  // 1. Healthy active plugin with stdio MCP server, skill, and optional config fields
-  const ghDir = join(pluginsRoot, "github-mcp");
-  mkdirSync(join(ghDir, "skills", "pr-review"), { recursive: true });
+  // 1. Healthy active plugin served over git:// and installed via plugins.add so Market shows real "✓ Installed" + capability metadata
+  const ghRepoDir = join(reposRoot, "github-mcp");
+  mkdirSync(join(ghRepoDir, "skills", "pr-review"), { recursive: true });
   writeFileSync(
-    join(ghDir, "plugin.json"),
+    join(ghRepoDir, "plugin.json"),
     JSON.stringify({
       $schema: PLUGIN_SCHEMA,
       name: "github-mcp",
@@ -1183,7 +1183,7 @@ async function seedPluginsShowcase(
     }),
   );
   writeFileSync(
-    join(ghDir, "mcp.json"),
+    join(ghRepoDir, "mcp.json"),
     JSON.stringify({
       $schema: MCP_SCHEMA,
       mcpServers: {
@@ -1197,9 +1197,31 @@ async function seedPluginsShowcase(
     }),
   );
   writeFileSync(
-    join(ghDir, "skills", "pr-review", "SKILL.md"),
+    join(ghRepoDir, "skills", "pr-review", "SKILL.md"),
     "---\nname: pr-review\ndescription: Review pull request diffs for bugs and style drift.\n---\n\nInspect the diff carefully.\n",
   );
+  spawnSync("git", ["init", "-q", "-b", "main"], {
+    cwd: ghRepoDir,
+    env: gitEnv,
+  });
+  spawnSync("git", ["add", "."], { cwd: ghRepoDir, env: gitEnv });
+  spawnSync("git", ["commit", "-qm", "feat: initial github-mcp plugin"], {
+    cwd: ghRepoDir,
+    env: gitEnv,
+  });
+  const ghSha = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: ghRepoDir,
+    encoding: "utf8",
+  }).stdout.trim();
+  const ghRepoUrl = `git://127.0.0.1:${gitPort}/github-mcp`;
+  const ghDeadline = Date.now() + 2_000;
+  while (Date.now() < ghDeadline) {
+    const probe = spawnSync("git", ["ls-remote", ghRepoUrl, "HEAD"], {
+      timeout: 500,
+    });
+    if (probe.status === 0) break;
+    await Bun.sleep(50);
+  }
 
   // 2. Needs-config plugin with missing required secret credential
   const linearDir = join(pluginsRoot, "linear-sync");
@@ -1282,6 +1304,14 @@ async function seedPluginsShowcase(
         source: { source: "url", url: pgRepoUrl },
       },
       {
+        name: "github-mcp",
+        description:
+          "Read and review repositories, pull requests, Actions runs, and issues.",
+        author: "0xfe-project",
+        version: "2.3.1",
+        source: { source: "url", url: ghRepoUrl },
+      },
+      {
         name: "context7-docs",
         description:
           "Look up up-to-date library docs, API references, and migration guides.",
@@ -1328,6 +1358,22 @@ async function seedPluginsShowcase(
         source: { source: "github", repo: "eta-community/slack-digest" },
       },
       {
+        name: "cloudflare-edge",
+        description:
+          "Inspect Workers logs, KV namespaces, D1 tables, and Pages previews.",
+        author: "community",
+        version: "1.1.3",
+        source: { source: "github", repo: "eta-community/cloudflare-edge" },
+      },
+      {
+        name: "stripe-billing",
+        description:
+          "Look up invoices, subscriptions, webhook events, and dispute status.",
+        author: "community",
+        version: "0.7.2",
+        source: { source: "github", repo: "eta-community/stripe-billing" },
+      },
+      {
         name: "bad--entry",
         description: "Invalid entry name to demonstrate Skipped diagnostics.",
         source: { source: "github", repo: "eta-community/bad-entry" },
@@ -1370,6 +1416,11 @@ async function seedPluginsShowcase(
   await wire.call("plugins", "marketAddSource", {
     name: "Community",
     url: `http://127.0.0.1:${server.port}/community.json`,
+  });
+  await wire.call("plugins", "add", {
+    repo: ghRepoUrl,
+    path: "",
+    sha: ghSha,
   });
   await wire.call("plugins", "recheck", {});
   await wire.call("plugins", "marketCatalog", {});

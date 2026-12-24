@@ -60,6 +60,8 @@ test("Next Plugins page switches Installed and Market, filters sources, and open
   await app.waitFor("id:next-plugins-market-scene");
   expect(app.texts()).toContain("Slack");
   expect(app.texts()).toContain("figma-mcp");
+  expect(app.count("id:next-market-cta:figma-mcp")).toBe(1);
+  expect(app.texts()).toContain("eta-market");
 
   // Open Composio Slack preview and verify both Reconnect and Disconnect confirmation
   await app.press("id:next-market-card:Slack");
@@ -88,7 +90,7 @@ test("Next Plugins page switches Installed and Market, filters sources, and open
   await app.press("label:关闭");
 });
 
-test("Tablet (834x820) uses push-stack Installed Plugins and 1-column Market with overflow menu", async () => {
+test("Tablet (834x820) uses push-stack Installed Plugins and 2-column Market with overflow menu", async () => {
   const app = await open(fixture, {
     width: 834,
     height: 820,
@@ -109,9 +111,11 @@ test("Tablet (834x820) uses push-stack Installed Plugins and 1-column Market wit
   await app.press("id:next-plugins-stack-back");
   await app.waitFor("id:next-plugin-item:github-mcp");
 
-  // Switch to Market: verify 1-column cards and clean overflow menu without Add from Git
+  // Switch to Market: verify 2-column storefront cards and clean overflow menu without Add from Git
   await app.press("label:Market");
   await app.waitFor("id:next-plugins-market-scene");
+  await app.waitFor("id:next-market-card:figma-mcp");
+  expect(app.count("id:next-market-cta:figma-mcp")).toBe(1);
   expect(app.count("id:next-plugins-add-git-btn")).toBe(0);
   await app.press("id:next-market-more-btn");
   await app.waitFor("id:next-plugins-refresh-btn");
@@ -142,5 +146,6 @@ test("Phone (390x844) navigates Installed Plugins list -> detail -> back and ren
   await app.press("id:next-phone-more-market");
   await app.waitFor("id:next-plugins-market-scene");
   await app.waitFor("id:next-market-card:figma-mcp");
+  expect(app.count("id:next-market-cta:figma-mcp")).toBe(1);
   expect(app.count("id:next-plugins-add-git-btn")).toBe(0);
 });

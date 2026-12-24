@@ -44,6 +44,8 @@ import {
   nextElevation,
   nextShadowFor,
   row,
+  textFaces,
+  textStyle,
 } from "../../../shared/theme";
 import {
   border,
@@ -67,12 +69,17 @@ import {
 import { MarketPreviewModal } from "./market-preview-modal";
 import { NextPluginLogo, primeNextLogos } from "./plugin-logo";
 
-// design-value: prototype v2 centered 2-column desktop Market shelf (920px inner max-width) and 1-column tablet/phone
-const marketMaxWidth = 920;
-const desktopShelfColumns = 2;
-const compactShelfColumns = 1;
-const logoSize = 34; // design-value: 34px prototype v2 market card icon
-const filterPillHeight = 26; // design-value: 26px compact filter pill matching prototype v2
+// design-value: prototype v4 centered 3-column desktop / 2-column tablet / 1-column phone Market storefront grid
+export const MARKET_MAX_WIDTH = 1080;
+const desktopShelfColumns = 3;
+const tabletShelfColumns = 2;
+const phoneShelfColumns = 1;
+const logoSize = 36;
+const cardPad = 14; // design-value: prototype v4 14px storefront card inset
+const ctaHeight = 26; // design-value: prototype v4 26px compact card CTA height
+const filterPillHeight = 26; // design-value: 26px compact filter pill matching prototype v4
+const descMinHeight = 36;
+const authorMaxWidth = 96;
 const initialLimit = 48;
 const confirmModalWidth = 432;
 const categoryPopoverMinWidth = 180; // design-value: compact category facet dropdown width
@@ -92,9 +99,12 @@ export function MarketScene(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const type = textFaces();
+  const el = () => nextElevation(c());
   const isZh = () => formatLocale().startsWith("zh");
   const marketSettled = settled(() => !props.loading);
   const shadowSet = () => nextShadowFor(c());
+  const hoveredKey = signal("");
 
   const sourceFilter = signal<string>("__all__");
   const categoryFilter = signal<string>("__all__");
@@ -332,10 +342,18 @@ export function MarketScene(props: {
   const diagnostics = () => marketCatalogDiagnostics(props.catalog);
 
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const isTablet = () => {
+    const w = windowSize().width;
+    return w >= NEXT_PHONE_WIDTH && w < NEXT_DESKTOP_WIDTH;
+  };
   const activeColumns = () =>
     windowSize().width >= NEXT_DESKTOP_WIDTH
       ? desktopShelfColumns
-      : compactShelfColumns;
+      : windowSize().width >= NEXT_PHONE_WIDTH
+        ? tabletShelfColumns
+        : phoneShelfColumns;
+  const horizontalPad = () =>
+    isPhone() ? space[12] : isTablet() ? space[16] : space[24];
   const allItems = () => buildMarketShelfItems(props.catalog);
   const filteredItems = () =>
     filterMarketShelfItems(allItems(), sourceFilter(), props.query, {
@@ -382,9 +400,11 @@ export function MarketScene(props: {
         <View
           style={{
             width: "100%",
-            maxWidth: marketMaxWidth + (isPhone() ? space[24] : space[48]),
+            maxWidth:
+              MARKET_MAX_WIDTH +
+              (isPhone() ? space[24] : isTablet() ? space[32] : space[48]),
             alignSelf: "center",
-            paddingHorizontal: isPhone() ? space[12] : space[24],
+            paddingHorizontal: horizontalPad(),
             paddingTop: space[4],
             paddingBottom: space[40],
             gap: space[16],
@@ -396,49 +416,61 @@ export function MarketScene(props: {
               ...row,
               flexWrap: "wrap",
               alignItems: "center",
-              gap: space[4],
+              justifyContent: "space-between",
+              gap: space[8],
             }}
           >
-            <Each of={filterTabs()} key={(t) => t.value}>
-              {(tab) => {
-                const active = () => sourceFilter() === tab().value;
-                return (
-                  <View
-                    testID={`next-market-source:${tab().value}`}
-                    role="button"
-                    focusable
-                    accessibilityLabel={tab().label}
-                    accessibilityState={{ selected: active() }}
-                    onPress={() => {
-                      sourceFilter.set(tab().value);
-                      limit.set(initialLimit);
-                    }}
-                    hoverStyle={
-                      active()
-                        ? undefined
-                        : { backgroundColor: c().selectedSoft }
-                    }
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      height: filterPillHeight,
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.md,
-                      backgroundColor: active() ? c().selected : "transparent",
-                      justifyContent: "center",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <NextText
-                      variant="caption"
-                      tone={active() ? "ink" : "muted"}
-                      weight={active() ? weight.strong : weight.medium}
-                    >
-                      {tab().label}
-                    </NextText>
-                  </View>
-                );
+            <View
+              style={{
+                ...row,
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: space[4],
               }}
-            </Each>
+            >
+              <Each of={filterTabs()} key={(t) => t.value}>
+                {(tab) => {
+                  const active = () => sourceFilter() === tab().value;
+                  return (
+                    <View
+                      testID={`next-market-source:${tab().value}`}
+                      role="button"
+                      focusable
+                      accessibilityLabel={tab().label}
+                      accessibilityState={{ selected: active() }}
+                      onPress={() => {
+                        sourceFilter.set(tab().value);
+                        limit.set(initialLimit);
+                      }}
+                      hoverStyle={
+                        active()
+                          ? undefined
+                          : { backgroundColor: c().selectedSoft }
+                      }
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        height: filterPillHeight,
+                        paddingHorizontal: space[12],
+                        borderRadius: radius.md,
+                        backgroundColor: active()
+                          ? c().selected
+                          : "transparent",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone={active() ? "ink" : "muted"}
+                        weight={active() ? weight.strong : weight.medium}
+                      >
+                        {tab().label}
+                      </NextText>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
 
             <If when={categories().length > 0}>
               <NextPopover
@@ -668,7 +700,7 @@ export function MarketScene(props: {
             )}
           </Each>
 
-          {/* 2-Column Desktop / 1-Column Tablet & Phone Clean Horizontal Market Cards */}
+          {/* 3-Column Desktop / 2-Column Tablet / 1-Column Phone Storefront Product Cards */}
           <If
             when={visibleItems().length > 0}
             else={
@@ -860,229 +892,417 @@ export function MarketScene(props: {
                           return uiText("marketInstall");
                         };
 
+                        const isCardHovered = () => hoveredKey() === item().key;
+
+                        const sourceLabel = () => {
+                          const cur = item();
+                          return cur.kind === "composio"
+                            ? cur.toolkit.sourceName || "Composio"
+                            : cur.entry.sourceName || "Git";
+                        };
+
+                        const authorLabel = () => {
+                          const cur = item();
+                          return cur.kind === "git"
+                            ? cur.entry.author.trim()
+                            : "";
+                        };
+
+                        const footerMeta = () => {
+                          const cur = item();
+                          if (cur.kind === "composio") {
+                            const tk = cur.toolkit;
+                            const authText =
+                              tk.auth === "oauth"
+                                ? "OAuth"
+                                : tk.auth === "api_key"
+                                  ? "API key"
+                                  : tk.auth === "none"
+                                    ? isZh()
+                                      ? "免登录"
+                                      : "No auth"
+                                    : tk.authSchemes[0] || "Composio";
+                            if (tk.toolsCount !== null && tk.toolsCount > 0) {
+                              return `${authText} · ${tk.toolsCount} ${isZh() ? "工具" : tk.toolsCount === 1 ? "tool" : "tools"}`;
+                            }
+                            if (tk.categories.length > 0) {
+                              return `${authText} · ${tk.categories[0]}`;
+                            }
+                            return authText;
+                          }
+                          const entry = cur.entry;
+                          const matched =
+                            entry.installed === "this"
+                              ? installedPlugins().find(
+                                  (p) => p.name === entry.name,
+                                )
+                              : undefined;
+                          if (
+                            matched &&
+                            (matched.servers.length > 0 ||
+                              matched.skills.length > 0)
+                          ) {
+                            const parts: string[] = [];
+                            if (matched.servers.length > 0) {
+                              parts.push(`${matched.servers.length} MCP`);
+                            }
+                            if (matched.skills.length > 0) {
+                              parts.push(
+                                `${matched.skills.length} ${isZh() ? "技能" : matched.skills.length === 1 ? "skill" : "skills"}`,
+                              );
+                            }
+                            return parts.join(" · ");
+                          }
+                          const rawVer = entry.version.trim();
+                          const ver = rawVer
+                            ? rawVer.startsWith("v")
+                              ? rawVer
+                              : `v${rawVer}`
+                            : "";
+                          const origin =
+                            entry.requires.length > 0
+                              ? entry.requires.slice(0, 2).join("+")
+                              : entry.rev
+                                ? `@${entry.rev.slice(0, 7)}`
+                                : "git";
+                          return [ver, origin].filter(Boolean).join(" · ");
+                        };
+
                         return (
                           <View
+                            onMouseEnter={() => hoveredKey.set(item().key)}
+                            onMouseLeave={() => {
+                              if (hoveredKey() === item().key) {
+                                hoveredKey.set("");
+                              }
+                            }}
                             style={{
-                              ...row,
                               flex: 1,
                               flexBasis: 0,
                               minWidth: 0,
-                              alignItems: "center",
-                              ...nextElevation(c()).cardStyle,
+                              ...el().cardStyle,
+                              ...(isCardHovered()
+                                ? el().isDark
+                                  ? {
+                                      backgroundColor: el().cardHover,
+                                      borderColor: el().cardBorderHover,
+                                    }
+                                  : {
+                                      backgroundColor: c().overlay,
+                                    }
+                                : {}),
                               borderRadius: radius.lg,
                               borderCurve: "continuous",
                               overflow: "hidden",
                               opacity: unsupported() ? opacity.muted : 1,
                             }}
                           >
-                            {/* Sibling 1: Clickable card body (no nested buttons inside) */}
+                            {/* Sibling 1: Clickable upper storefront card (no nested buttons, no divider lines, no tinted wash) */}
                             <View
                               testID={`next-market-card:${name()}`}
                               role="button"
                               focusable
                               accessibilityLabel={name()}
                               onPress={openPreview}
-                              hoverStyle={{
-                                backgroundColor: c().selectedSoft,
-                              }}
                               focusVisibleStyle={focusRing(c(), "inset")}
                               style={{
-                                ...row,
                                 flex: 1,
                                 minWidth: 0,
-                                alignItems: "center",
-                                gap: isPhone() ? space[8] : space[12],
-                                paddingVertical: space[12],
-                                paddingLeft: isPhone() ? space[12] : space[16],
-                                paddingRight: space[8],
                                 cursor: "pointer",
                               }}
                             >
-                              <NextPluginLogo
-                                name={name()}
-                                size={logoSize}
-                                composio={
-                                  item().kind === "composio"
-                                    ? (
-                                        item() as {
-                                          kind: "composio";
-                                          toolkit: ComposioToolkit;
-                                        }
-                                      ).toolkit.slug
-                                    : null
-                                }
-                                homepage={
-                                  item().kind === "git"
-                                    ? (
-                                        item() as {
-                                          kind: "git";
-                                          entry: MarketEntry;
-                                        }
-                                      ).entry.homepage
-                                    : null
-                                }
-                                repo={
-                                  item().kind === "git" &&
-                                  (
-                                    item() as {
-                                      kind: "git";
-                                      entry: MarketEntry;
-                                    }
-                                  ).entry.repo !== "" &&
-                                  (
-                                    item() as {
-                                      kind: "git";
-                                      entry: MarketEntry;
-                                    }
-                                  ).entry.unsupported === null
-                                    ? {
-                                        repo: (
+                              {/* Top row: 36x36 neutral recessed icon tile + quiet source or exception tag */}
+                              <View
+                                style={{
+                                  ...row,
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  gap: space[8],
+                                  paddingTop: cardPad,
+                                  paddingHorizontal: cardPad,
+                                }}
+                              >
+                                <NextPluginLogo
+                                  name={name()}
+                                  size={logoSize}
+                                  tone="neutral"
+                                  composio={
+                                    item().kind === "composio"
+                                      ? (
+                                          item() as {
+                                            kind: "composio";
+                                            toolkit: ComposioToolkit;
+                                          }
+                                        ).toolkit.slug
+                                      : null
+                                  }
+                                  homepage={
+                                    item().kind === "git"
+                                      ? (
                                           item() as {
                                             kind: "git";
                                             entry: MarketEntry;
                                           }
-                                        ).entry.repo,
-                                        ref:
-                                          (
+                                        ).entry.homepage
+                                      : null
+                                  }
+                                  repo={
+                                    item().kind === "git" &&
+                                    (
+                                      item() as {
+                                        kind: "git";
+                                        entry: MarketEntry;
+                                      }
+                                    ).entry.repo !== "" &&
+                                    (
+                                      item() as {
+                                        kind: "git";
+                                        entry: MarketEntry;
+                                      }
+                                    ).entry.unsupported === null
+                                      ? {
+                                          repo: (
                                             item() as {
                                               kind: "git";
                                               entry: MarketEntry;
                                             }
-                                          ).entry.rev ?? "HEAD",
-                                        path: (
-                                          item() as {
-                                            kind: "git";
-                                            entry: MarketEntry;
-                                          }
-                                        ).entry.path,
-                                      }
-                                    : null
-                                }
-                              />
+                                          ).entry.repo,
+                                          ref:
+                                            (
+                                              item() as {
+                                                kind: "git";
+                                                entry: MarketEntry;
+                                              }
+                                            ).entry.rev ?? "HEAD",
+                                          path: (
+                                            item() as {
+                                              kind: "git";
+                                              entry: MarketEntry;
+                                            }
+                                          ).entry.path,
+                                        }
+                                      : null
+                                  }
+                                />
+                                <If
+                                  when={exceptionBadge()}
+                                  else={
+                                    <View
+                                      style={{
+                                        paddingHorizontal: space[8],
+                                        paddingVertical: space[4],
+                                        borderRadius: radius.md,
+                                        backgroundColor: el().card,
+                                        borderWidth: border.hair,
+                                        borderColor: c().border,
+                                        flexShrink: 1,
+                                        minWidth: 0,
+                                      }}
+                                    >
+                                      <NextText
+                                        variant="caption"
+                                        tone="muted"
+                                        weight={weight.medium}
+                                        mono
+                                        lines={1}
+                                      >
+                                        {sourceLabel()}
+                                      </NextText>
+                                    </View>
+                                  }
+                                >
+                                  {(b) => (
+                                    <View
+                                      style={{
+                                        paddingHorizontal: space[8],
+                                        paddingVertical: space[4],
+                                        borderRadius: radius.md,
+                                        backgroundColor: c()[b().bg],
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      <NextText
+                                        variant="caption"
+                                        tone={b().fg}
+                                        weight={weight.medium}
+                                        lines={1}
+                                      >
+                                        {b().label}
+                                      </NextText>
+                                    </View>
+                                  )}
+                                </If>
+                              </View>
+
+                              {/* Middle body: 14px semibold title + muted author, then 2-line description */}
                               <View
                                 style={{
+                                  paddingTop: space[12],
+                                  paddingHorizontal: cardPad,
+                                  paddingBottom: space[12],
+                                  gap: space[4],
                                   flex: 1,
                                   minWidth: 0,
-                                  gap: space[2],
                                 }}
                               >
                                 <View
                                   style={{
                                     ...row,
+                                    alignItems: "baseline",
+                                    justifyContent: "space-between",
                                     gap: space[8],
                                     minWidth: 0,
                                   }}
                                 >
                                   <NextText
-                                    variant="small"
+                                    variant="body"
                                     weight={weight.strong}
                                     lines={1}
-                                    style={{ flexShrink: 1, minWidth: 0 }}
+                                    style={{ flex: 1, minWidth: 0 }}
                                   >
                                     {name()}
                                   </NextText>
-                                  <If when={exceptionBadge()}>
-                                    {(b) => (
-                                      <View
+                                  <If when={authorLabel()}>
+                                    {(auth) => (
+                                      <NextText
+                                        variant="caption"
+                                        tone="faint"
+                                        lines={1}
                                         style={{
-                                          paddingHorizontal: space[4],
-                                          paddingVertical: space[1],
-                                          borderRadius: radius.sm,
-                                          backgroundColor: c()[b().bg],
                                           flexShrink: 0,
-                                          // design-value: cap short exception badge so plugin title stays visible
-                                          maxWidth: "60%",
+                                          maxWidth: authorMaxWidth,
                                         }}
                                       >
-                                        <NextText
-                                          variant="caption"
-                                          tone={b().fg}
-                                          weight={weight.strong}
-                                          mono
-                                          lines={1}
-                                        >
-                                          {b().label}
-                                        </NextText>
-                                      </View>
+                                        {auth()}
+                                      </NextText>
                                     )}
                                   </If>
                                 </View>
                                 <NextText
-                                  variant="caption"
+                                  variant="small"
                                   tone="muted"
-                                  lines={1}
+                                  lines={2}
+                                  style={{
+                                    ...textStyle(type("small"), "prose"),
+                                    minHeight: isPhone()
+                                      ? space[40]
+                                      : descMinHeight,
+                                  }}
                                 >
                                   {desc()}
                                 </NextText>
                               </View>
                             </View>
 
-                            {/* Sibling 2: Inline action button (Installed / Install / Connect / Add) */}
-                            <If when={!unsupported() && !gitNameTaken()}>
+                            {/* Sibling 2: Bottom footer separated purely by whitespace */}
+                            <View
+                              style={{
+                                paddingTop: space[2],
+                                paddingHorizontal: cardPad,
+                                paddingBottom: cardPad,
+                              }}
+                            >
                               <View
                                 style={{
-                                  paddingRight: isPhone()
-                                    ? space[12]
-                                    : space[16],
-                                  flexShrink: 0,
+                                  ...row,
+                                  minHeight: ctaHeight,
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: space[8],
                                 }}
                               >
                                 <View
-                                  testID={`next-market-cta:${name()}`}
-                                  role="button"
-                                  focusable
-                                  accessibilityLabel={`${ctaLabel()} ${name()}`}
-                                  onPress={() => {
-                                    if (isAlreadyInstalled()) {
-                                      const cur = item();
-                                      props.onOpenInstalled(
-                                        cur.kind === "composio"
-                                          ? `composio:${cur.toolkit.slug}`
-                                          : cur.entry.name,
-                                      );
-                                    } else {
-                                      openPreview();
-                                    }
-                                  }}
-                                  hoverStyle={
-                                    isAlreadyInstalled()
-                                      ? { backgroundColor: c().selectedSoft }
-                                      : { opacity: opacity.muted }
-                                  }
-                                  focusVisibleStyle={focusRing(c())}
+                                  onPress={openPreview}
                                   style={{
-                                    height: control.md,
-                                    paddingHorizontal: space[12],
-                                    borderRadius: radius.md,
-                                    backgroundColor: isAlreadyInstalled()
-                                      ? "transparent"
-                                      : c().button,
-                                    borderWidth: isAlreadyInstalled()
-                                      ? border.hair
-                                      : 0,
-                                    borderColor: c().border,
-                                    justifyContent: "center",
+                                    flex: 1,
+                                    minWidth: 0,
                                     cursor: "pointer",
                                   }}
                                 >
                                   <NextText
                                     variant="caption"
-                                    tone={
-                                      isAlreadyInstalled()
-                                        ? "muted"
-                                        : "buttonInk"
-                                    }
-                                    weight={
-                                      isAlreadyInstalled()
-                                        ? weight.medium
-                                        : weight.strong
-                                    }
+                                    tone="muted"
+                                    mono
+                                    tabular
+                                    lines={1}
                                   >
-                                    {ctaLabel()}
+                                    {footerMeta()}
                                   </NextText>
                                 </View>
+                                <If when={!unsupported() && !gitNameTaken()}>
+                                  <View
+                                    testID={`next-market-cta:${name()}`}
+                                    role="button"
+                                    focusable
+                                    accessibilityLabel={`${ctaLabel()} ${name()}`}
+                                    onPress={() => {
+                                      if (isAlreadyInstalled()) {
+                                        const cur = item();
+                                        props.onOpenInstalled(
+                                          cur.kind === "composio"
+                                            ? `composio:${cur.toolkit.slug}`
+                                            : cur.entry.name,
+                                        );
+                                      } else {
+                                        openPreview();
+                                      }
+                                    }}
+                                    focusVisibleStyle={focusRing(c())}
+                                    style={
+                                      isAlreadyInstalled()
+                                        ? {
+                                            ...row,
+                                            height: ctaHeight,
+                                            paddingHorizontal: space[8],
+                                            borderRadius: radius.lg,
+                                            backgroundColor: c().greenFill,
+                                            borderWidth: border.hair,
+                                            borderColor: "transparent",
+                                            gap: space[4],
+                                            flexShrink: 0,
+                                            cursor: "pointer",
+                                          }
+                                        : {
+                                            height: ctaHeight,
+                                            paddingHorizontal: space[12],
+                                            borderRadius: radius.lg,
+                                            backgroundColor: isCardHovered()
+                                              ? c().button
+                                              : el().recessed,
+                                            borderWidth: border.hair,
+                                            borderColor: isCardHovered()
+                                              ? c().button
+                                              : c().border,
+                                            justifyContent: "center",
+                                            flexShrink: 0,
+                                            cursor: "pointer",
+                                          }
+                                    }
+                                  >
+                                    <If when={isAlreadyInstalled()}>
+                                      <KubaiIcon name="check" sm tone="green" />
+                                    </If>
+                                    <NextText
+                                      variant="caption"
+                                      tone={
+                                        isAlreadyInstalled()
+                                          ? "green"
+                                          : isCardHovered()
+                                            ? "buttonInk"
+                                            : "ink"
+                                      }
+                                      weight={
+                                        isCardHovered() && !isAlreadyInstalled()
+                                          ? weight.strong
+                                          : weight.medium
+                                      }
+                                    >
+                                      {ctaLabel()}
+                                    </NextText>
+                                  </View>
+                                </If>
                               </View>
-                            </If>
+                            </View>
                           </View>
                         );
                       }}

@@ -15,6 +15,7 @@ import {
   NEXT_PHONE_WIDTH,
 } from "../../../shared/next-responsive";
 import {
+  buildMarketShelfItems,
   marketCatalogDiagnostics,
   oldestCatalogUpdate,
 } from "../../../shared/plugins-logic";
@@ -47,16 +48,16 @@ import {
 } from "../../ui";
 import { AddPluginModal } from "./add-plugin-modal";
 import { InstalledScene } from "./installed-scene";
-import { MarketScene } from "./market-scene";
+import { MARKET_MAX_WIDTH, MarketScene } from "./market-scene";
 import { clearNextLogoCache } from "./plugin-logo";
 import { NextSkillsScene } from "./skills-scene";
 
 type PluginScene = "local" | "market" | "skills";
 
-// design-value: prototype v2 flush 44px header, 240px Market search, 920px 2-column shelf max-width
+// design-value: prototype v4 flush 44px header and 240px/180px Market search width
 const headerHeight = 44;
 const marketSearchWidth = 240;
-const marketMaxWidth = 920;
+const tabletSearchWidth = 180;
 const moreMenuMinWidth = 180; // design-value: compact overflow popover width
 const skippedModalWidth = 480; // design-value: skipped catalog entries dialog width
 const skippedScrollMaxHeight = 320; // design-value: inner scroll height for skipped entries list
@@ -166,6 +167,7 @@ export function PluginsPage(props: {
 
   const diagnostics = () => marketCatalogDiagnostics(market.catalog());
   const updatedAt = () => oldestCatalogUpdate(market.catalog());
+  const marketTotalCount = () => buildMarketShelfItems(market.catalog()).length;
 
   effect(() => {
     host.subscriptionWire();
@@ -203,7 +205,11 @@ export function PluginsPage(props: {
     <View
       style={{
         ...row,
-        width: fullWidth ? "100%" : marketSearchWidth,
+        width: fullWidth
+          ? "100%"
+          : isTablet()
+            ? tabletSearchWidth
+            : marketSearchWidth,
         height: fullWidth ? control.touch : control.md,
         paddingHorizontal: fullWidth ? space[12] : space[8],
         borderRadius: radius.lg,
@@ -268,9 +274,15 @@ export function PluginsPage(props: {
           <View
             style={{
               width: "100%",
-              maxWidth: marketMaxWidth + (isPhone() ? space[24] : space[48]),
+              maxWidth:
+                MARKET_MAX_WIDTH +
+                (isPhone() ? space[24] : isTablet() ? space[32] : space[48]),
               alignSelf: "center",
-              paddingHorizontal: isPhone() ? space[12] : space[24],
+              paddingHorizontal: isPhone()
+                ? space[12]
+                : isTablet()
+                  ? space[16]
+                  : space[24],
               paddingBottom: isPhone() ? space[8] : 0,
               gap: isPhone() ? space[8] : 0,
             }}
@@ -315,6 +327,28 @@ export function PluginsPage(props: {
                 >
                   {text("market")}
                 </NextText>
+                <If when={marketTotalCount() > 0}>
+                  <View
+                    style={{
+                      paddingHorizontal: space[8],
+                      paddingVertical: space[2],
+                      borderRadius: radius.md,
+                      backgroundColor: nextElevation(c()).recessed,
+                      borderWidth: border.hair,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      weight={weight.medium}
+                      mono
+                      tabular
+                    >
+                      {String(marketTotalCount())}
+                    </NextText>
+                  </View>
+                </If>
               </View>
 
               <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
