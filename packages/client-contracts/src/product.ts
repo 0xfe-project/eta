@@ -186,7 +186,7 @@ export interface ConversationSummary {
   readSeq: number;
   /** Rows past `readSeq` that the user did not write. */
   unread: number;
-  /** The newest row's text, trimmed to a line. */
+  /** What was last said, as one line of plain words; a failed reply is not something said. */
   preview: string;
   lastMessageAt: number | null;
   createdAt: number;

@@ -132,6 +132,8 @@ test("colorful agent create sends once, writes the refusal in the dialog and clo
   const app = await start("next-agents");
   await app.press("id:next-agents-new-btn");
   await app.type("id:next-agent-name-input", "Bo");
+  await app.press("id:next-agent-model-select");
+  await app.press("label:Model (Source)");
   await app.press("id:next-agent-modal-save");
   await again(app, "id:next-agent-modal-save");
   await sent(app, 1);
@@ -145,6 +147,31 @@ test("colorful agent create sends once, writes the refusal in the dialog and clo
   await gone(app, "refused by host");
   await app.host.send("ok");
   await app.waitUntil(() => !app.shows("id:next-agent-modal"));
+});
+
+test("colorful: an agent on eta's own loop cannot be created before its model is chosen", async () => {
+  const app = await start("next-agents");
+  await app.press("id:next-agents-new-btn");
+  await app.type("id:next-agent-name-input", "Bo");
+  await again(app, "id:next-agent-modal-save");
+  await still(app, 0);
+  await app.press("id:next-agent-model-select");
+  expect(app.shows("label:Model default >> nth=1")).toBe(false);
+  await app.press("label:Model (Source)");
+  await app.press("id:next-agent-modal-save");
+  await sent(app, 1);
+  expect(call(app, 1)).toContain('"model":"source:model"');
+});
+
+test("the new agent wizard asks for the model on the step that has it", async () => {
+  const app = await start("new-editor");
+  await app.type("label:Name", "Bo");
+  await again(app, "label:Next");
+  expect(app.shows("label:Model")).toBe(true);
+  await app.press("label:Model");
+  await app.press("label:Model >> nth=1");
+  await app.press("label:Next");
+  await app.waitUntil(() => !app.shows("label:Name"));
 });
 
 test("colorful agent save and face change keep their own locks", async () => {

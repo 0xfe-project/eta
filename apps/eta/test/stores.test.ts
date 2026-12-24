@@ -365,6 +365,66 @@ describe("the timeline", () => {
     expect(timeline.digest(conv.id, 2).unread).toBe(0);
   });
 
+  it("previews a reply as its words, not its Markdown", () => {
+    const { timeline, conv, ada } = conversation();
+    const user = timeline.append({
+      conversationId: conv.id,
+      kind: "message",
+      author: "user",
+      text: "go",
+    });
+    for (const [text, preview] of [
+      [
+        "Sure. Here is a **short** answer with `code`:\n\n- one\n- two",
+        "Sure. Here is a short answer with code: one two",
+      ],
+      [
+        "# Title\n\n> quoted [link](https://a.example) ![shot](a.png)",
+        "Title quoted link shot",
+      ],
+      [
+        '```metrics columns=3 title="Release Health"\n[{ "label": "P95" }]\n```',
+        "Release Health",
+      ],
+      [
+        '```diff path="src/app.ts"\n--- a\n+++ b\n```\nDone.',
+        "src/app.ts Done.",
+      ],
+      [
+        ":::tabs\n:::tab[KPI Summary]\nThe **candidate** is ready\n:::\n:::",
+        "KPI Summary The candidate is ready",
+      ],
+      ["```ts\nconst a = 1;\n```", "const a = 1;"],
+      ["snake_case * 2 < 3 and `**kept**`", "snake_case * 2 < 3 and **kept**"],
+      ["| Name | Load |\n| --- | ---: |\n| api | 3 |", "Name Load api 3"],
+      ["Before\n\n---\n\n- [x] _shipped_", "Before shipped"],
+      ["-_- :-|", "-_- :-|"],
+    ] as const) {
+      const reply = timeline.queueReply(conv.id, ada.id, user);
+      timeline.finish(reply.id, { status: "done", text });
+      expect(timeline.digest(conv.id, 0).preview).toBe(preview);
+    }
+  });
+
+  it("previews the last thing said, not why a reply failed", () => {
+    const { timeline, conv, ada } = conversation();
+    const user = timeline.append({
+      conversationId: conv.id,
+      kind: "message",
+      author: "user",
+      text: "ship it",
+    });
+    const reply = timeline.queueReply(conv.id, ada.id, user);
+    timeline.finish(reply.id, {
+      status: "failed",
+      text: '500: {"error":{"message":"overloaded"}}',
+    });
+    expect(timeline.digest(conv.id, 0)).toMatchObject({
+      unread: 1,
+      preview: "ship it",
+    });
+  });
+
   it("says where each agent stands, and the busier state wins", () => {
     const { timeline, agents, conv, conversations } = conversation();
     const bob = agents.create({ name: "Bob" });

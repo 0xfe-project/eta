@@ -146,7 +146,7 @@ test("legacy board: a move asks first, sends nothing when refused, and lands at 
   const app = await start("board-legacy");
   const drag = async () => {
     const card = app.layout("label:Submit task")!;
-    const column = app.layout("label:In progress")!;
+    const column = app.layout("text:In progress")!;
     await app.drag("label:Submit task", {
       x: column.x + column.width / 2 - (card.x + card.width / 2),
       y: column.y + 80 - (card.y + card.height / 2),

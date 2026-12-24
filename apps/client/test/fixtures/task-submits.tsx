@@ -154,6 +154,20 @@ function Fixture() {
           { id: "bo", name: "Bo" },
         ],
       }),
+      conversations: section({
+        list: [
+          {
+            id: "group",
+            projectId: "project",
+            kind: "group",
+            name: "Launch",
+            archived: false,
+            participants: [{ agentId: "ada" }, { agentId: "bo" }],
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      }),
       tasks: section({ list: [listed] }),
       "tasks.t1": section({ task: detail, activity: [] }),
     },
@@ -286,6 +300,7 @@ function Fixture() {
               <NewTask
                 phone={false}
                 title="Legacy new"
+                conversation="group"
                 onOpen={(id) => note(`opened:${id}`)}
                 onClose={() => open.set(false)}
               />
@@ -293,6 +308,7 @@ function Fixture() {
             <If when={view() === "new-next" && open()}>
               <CreateTaskModal
                 initialTitle="Next new"
+                initialConversationId="group"
                 onClose={() => open.set(false)}
                 onCreated={(id) => {
                   note(`created:${id}`);

@@ -1,4 +1,5 @@
 import type { JSX, ViewStyle } from "nsh";
+import type { WindowRef } from "nsh/desktop";
 import { cleanup, Image, platform, signal, View } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Application, Window, windowState } from "nsh/desktop";
@@ -48,8 +49,11 @@ const lamps = [
 export function DesktopWindow(props: { children?: JSX.Element }) {
   loadWindowMaterial();
   const open = mac ? signal(true) : undefined;
+  const mainWindow = mac ? signal<WindowRef | null>(null) : undefined;
   if (open) {
-    // macOS keeps the app running after its last window closes.
+    // macOS keeps the app running after its last window closes. Hide the main window instead
+    // of closing it, so the workspace, its host connection and an open onboarding survive until
+    // the app is asked to show the window again.
     cleanup(
       Application.on("reopen", () => {
         const main = Window.get("main");
@@ -63,6 +67,15 @@ export function DesktopWindow(props: { children?: JSX.Element }) {
       id="main"
       open={open?.()}
       onOpenChange={(event) => open?.set(event.open)}
+      ref={mainWindow ? (node) => mainWindow.set(node) : undefined}
+      closeOnPress={!mac}
+      onClosePress={
+        mainWindow
+          ? () => {
+              mainWindow()?.hide();
+            }
+          : undefined
+      }
       title="Eta"
       restoreBounds
       frame={mac ? undefined : "none"}

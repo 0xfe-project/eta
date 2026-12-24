@@ -31,9 +31,10 @@ const headerHeight = 24;
 export function TaskWorkspaceBoard(props: {
   layout: Layout;
   items: BoardTaskView[];
-  expanded: string[];
+  /** The lanes outside `mainStatuses` that stand open: those start folded, the main ones never fold. */
+  openLanes: string[];
   drag: ReturnType<typeof taskDropZones<BoardTaskStatus>>;
-  onFoldStatus: (status: string) => void;
+  onToggleLane: (status: string) => void;
   onOpen: (id: string) => void;
 }) {
   const c = colors();
@@ -59,9 +60,8 @@ export function TaskWorkspaceBoard(props: {
       >
         <Each of={visibleStatuses}>
           {(status) => {
-            const folded = () =>
-              !mainStatuses.includes(status()) &&
-              !props.expanded.includes(status());
+            const folds = () => !mainStatuses.includes(status());
+            const folded = () => folds() && !props.openLanes.includes(status());
             return (
               <View
                 ref={(view) => boardDrag.register(status(), view)}
@@ -80,9 +80,13 @@ export function TaskWorkspaceBoard(props: {
                 }}
               >
                 <View
-                  role="button"
-                  accessibilityLabel={statusName(status())}
-                  onPress={() => props.onFoldStatus(status())}
+                  role={folds() ? "button" : undefined}
+                  accessibilityLabel={
+                    folds() ? statusName(status()) : undefined
+                  }
+                  onPress={
+                    folds() ? () => props.onToggleLane(status()) : undefined
+                  }
                   style={
                     folded()
                       ? {
@@ -97,7 +101,7 @@ export function TaskWorkspaceBoard(props: {
                           height: headerHeight,
                           paddingTop: space[8],
                           paddingLeft: tablet() ? 0 : space[2],
-                          cursor: "pointer",
+                          cursor: folds() ? "pointer" : "default",
                         }
                   }
                 >

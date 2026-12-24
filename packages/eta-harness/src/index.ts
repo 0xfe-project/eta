@@ -151,6 +151,7 @@ export {
   openSession,
   type OpenSessionOptions,
   type SessionMemoryOptions,
+  warnOfMissingTools,
 } from "./open";
 export * from "./prompts";
 export { RunPump, type RunPumpOptions } from "./pump";

@@ -32,15 +32,19 @@ test("existing profiles retain both interface styles and older clients can read 
   expect(restored.storage()[styleKey]).toBe("next");
 });
 
-test("macOS reopens the main window after closing it and reuses it while open", async () => {
+test("macOS hides the main window on close and brings the same window back on reopen", async () => {
   const app = await open(fixture, { platform: "macos" });
   const main = app.window("main");
   await app.waitFor("id:desktop-window-bar");
+  await app.press("id:count");
+  await app.press("id:count");
+  await app.waitFor("text:count:2");
   for (let cycle = 0; cycle < 2; cycle++) {
     await main.pressClose();
-    expect(main.state()).toBe(null);
+    expect(main.state()?.visible).toBe(false);
     await app.reopen();
     expect(main.state()?.visible).toBe(true);
+    await app.waitFor("text:count:2");
     await app.reopen();
     expect(app.count("id:desktop-window-bar")).toBe(1);
   }
@@ -306,3 +310,48 @@ test("a narrow window has a solid bar above its solid rail", async () => {
   await app.waitFor("id:desktop-window-bar");
   expect(app.shows("id:desktop-window-bar-column")).toBe(false);
 });
+
+test("Settings in a narrow window leaves the window controls uncovered", async () => {
+  const app = await open("./fixtures/desktop-settings-page.tsx", {
+    platform: "windows",
+    width: 760,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.waitFor("id:window-maximize");
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-navigation");
+  const maximize = app.layout("id:window-maximize")!;
+  expect(app.layout("id:settings-navigation")!.y).toBeGreaterThanOrEqual(
+    maximize.y + maximize.height,
+  );
+});
+
+for (const [width, steps, heading, maximize] of [
+  [500, [], "text:Tasks", "id:window-maximize"],
+  [
+    1280,
+    ["text:Open task"],
+    "label:Back",
+    "id:task-layer >> id:window-maximize",
+  ],
+] as const) {
+  test(`a task opened from Pending starts below the window controls at ${width}`, async () => {
+    const app = await open("./fixtures/pending-nav.tsx", {
+      platform: "windows",
+      width,
+      height: 800,
+      locale: "en-US",
+    });
+    const row = "text:#481 Keep phone list timestamps on a single line";
+    for (const step of ["text:Pending", row, ...steps]) {
+      await app.waitFor(step);
+      await app.press(step);
+    }
+    await app.waitFor("id:task-layer");
+    const controls = app.layout(maximize)!;
+    expect(app.layout(`id:task-layer >> ${heading}`)!.y).toBeGreaterThanOrEqual(
+      controls.y + controls.height,
+    );
+  });
+}

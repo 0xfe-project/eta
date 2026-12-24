@@ -206,6 +206,36 @@ describe("sessionTools", () => {
     await second.closeAll();
   });
 
+  it("does not say the host's own tools are missing when a session is opened again", async () => {
+    const store = new MemorySessionStore();
+    const warnings: string[] = [];
+    const open = () =>
+      new SessionManager({
+        store,
+        modelsFor: () => fakeModels([]) as never,
+        sessionTools: () => [recordingTool("mention", [])],
+        warn: (message) => warnings.push(message),
+      });
+    const first = open();
+    const created = await first.create({ cwd: "/work" });
+    await first.closeAll();
+    const second = open();
+    const again = await second.session(created.meta.id);
+    expect(again?.session.kernel.tools.get("mention")).toBeDefined();
+    expect(warnings).toEqual([]);
+    await second.closeAll();
+
+    // A host that no longer has the tool does say so.
+    const without = new SessionManager({
+      store,
+      modelsFor: () => fakeModels([]) as never,
+      warn: (message) => warnings.push(message),
+    });
+    await without.session(created.meta.id);
+    expect(warnings.join(" ")).toContain("not installed: mention");
+    await without.closeAll();
+  });
+
   it("registerSessionTools leaves an unpinned session's selection alone", async () => {
     const sessions = new SessionManager({
       store: new MemorySessionStore(),

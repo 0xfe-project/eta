@@ -57,6 +57,8 @@ export function NextTasksPage(props: {
   initialTaskId?: string;
   /** A new task the search palette starts from its query: opens the create form on it. */
   createTaskDraft?: { title: string };
+  /** The open conversation: where a new task starts. */
+  conversationId?: string;
   onOpenTaskInChat: (conversationId: string | null, taskId: string) => void;
   /** The user closed the detail. The workspace must forget the remembered id. */
   onDetailClosed?: () => void;
@@ -405,9 +407,6 @@ export function NextTasksPage(props: {
             >
               {renderTasksHeader()}
               <View
-                onPress={() => {
-                  if (displayOpen()) displayOpen.set(false);
-                }}
                 style={{
                   ...row,
                   ...grow,
@@ -427,9 +426,6 @@ export function NextTasksPage(props: {
         {renderTasksHeader()}
         {/* Workspace: List or Board + Right Task Detail Pane */}
         <View
-          onPress={() => {
-            if (displayOpen()) displayOpen.set(false);
-          }}
           style={{
             ...row,
             ...grow,
@@ -496,7 +492,9 @@ export function NextTasksPage(props: {
             initialStatus={opts().status}
             initialTitle={opts().title}
             initialParentId={opts().parentId}
-            initialConversationId={opts().conversationId}
+            initialConversationId={
+              opts().conversationId ?? props.conversationId
+            }
             initialDependsOn={opts().dependsOn}
             onClose={() => createModalOpts.set(null)}
             onCreated={(id) => {

@@ -18,6 +18,7 @@ import type { PasteRange } from "@eta/client-contracts/composer-draft";
  */
 import type { Database } from "bun:sqlite";
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
+import { previewText } from "./preview";
 
 /** Statuses of a reply that has not ended. */
 export const IN_FLIGHT: readonly MessageStatus[] = [
@@ -855,15 +856,13 @@ export class Timeline {
       .query<{ text: string }, [string]>(
         `SELECT text FROM message
           WHERE conversation_id = ? AND author <> 'system' AND text <> ''
+            AND status <> 'failed'
           ORDER BY seq DESC LIMIT 1`,
       )
       .get(conversationId);
     return {
       unread,
-      preview: (spoken?.text ?? "")
-        .replaceAll(/\s+/g, " ")
-        .trim()
-        .slice(0, 140),
+      preview: previewText(spoken?.text ?? ""),
       lastMessageAt: last?.created_at ?? null,
     };
   }

@@ -28,6 +28,7 @@
 - 独立 Windows 窗口通过系统命中测试，三个按钮依次返回 HTCLOSE、HTMINBUTTON、HTMAXBUTTON。系统识别了标题栏和左边缘。发送对应的非客户区按下、松开消息后核对了窗口状态。开发热更新曾因旧窗口尚未释放而退出，窗口权限允许两个普通窗口短暂共存，应用仍只创建一个主窗口。
 - Windows、macOS 默认启用透明，Linux 默认实色。设置 → 外观 → 窗口透明效果仅改变本机导航、搜索与主机浮层填充，不改系统设置。`eta.appearance.windowTransparency` 存储 `true` 或 `false` 字符串。旧版 `eta.appearance.uiVersion` 的 `legacy` 和 `next` 分别对应 `minimalist` 和 `colorful`。
 - `apps/client/test/desktop-window.test.tsx` 覆盖三平台布局、旧偏好回读、两套外观页共享开关、悬停图标居中、窄屏与重连、折叠后搜索和创建入口。偏好回读以存储快照重新打开测试应用。macOS、Linux 为模拟平台测试，Linux 尚未验证实际系统材质。
+- macOS 关闭主窗口改为隐藏而不是关闭：重新打开复用同一窗口，保留工作区状态、主机连接和尚未完成的引导，避免重新走启动骨架屏；Windows、Linux 关闭窗口仍按平台退出应用。`apps/client/test/desktop-window.test.tsx` 覆盖隐藏、重开复用与窗口内状态保留。
 - 各平台的侧栏材质与填充。对比度取默认配色的次要文字在最不利背景上的值：深色主题背后为纯白，浅色主题背后为纯黑。
 
   | 平台                   | 系统材质                                        | 填充不透明度 | 默认     | 最低对比度（深色 / 浅色） | 窗口失去焦点时 |

@@ -106,6 +106,8 @@ import {
 import { NextSpinner } from "../chat/process-step";
 
 const previewBarHeight = 44;
+/** The buttons at the foot of an item: a second line where the pane is narrow. */
+const dockRow = { ...row, flexWrap: "wrap", gap: space[8] } as const;
 const detailMaxWidth = 680;
 const proposalKeyWidth = 88;
 const sourceContextLines = 4;
@@ -2156,7 +2158,7 @@ export function NextInboxPreview(props: {
           >
             {/* Question dock */}
             <If when={props.item.variant === "question"}>
-              <View style={{ ...row, gap: space[8] }}>
+              <View style={dockRow}>
                 <View
                   testID="next-inbox-skip-question"
                   role="button"
@@ -2234,7 +2236,7 @@ export function NextInboxPreview(props: {
 
             {/* Review task dock: safe actions only (no inline rework/send-back input) */}
             <If when={props.item.variant === "review"}>
-              <View style={{ ...row, gap: space[8] }}>
+              <View style={dockRow}>
                 <View
                   testID="next-inbox-mark-done"
                   role="button"
@@ -2347,7 +2349,7 @@ export function NextInboxPreview(props: {
               <If
                 when={waitsOnCancelled()}
                 else={
-                  <View style={{ ...row, gap: space[8] }}>
+                  <View style={dockRow}>
                     <View
                       testID="next-inbox-blocked-open-task"
                       role="button"
@@ -2465,7 +2467,7 @@ export function NextInboxPreview(props: {
                   </View>
                 }
               >
-                <View style={{ ...row, gap: space[8] }}>
+                <View style={dockRow}>
                   <View
                     testID="next-inbox-decide-on-task"
                     role="button"
@@ -2553,7 +2555,7 @@ export function NextInboxPreview(props: {
 
             {/* Draft dock */}
             <If when={props.item.variant === "draft"}>
-              <View style={{ ...row, gap: space[8] }}>
+              <View style={dockRow}>
                 <View
                   testID="next-inbox-draft-confirm"
                   role="button"
@@ -2670,7 +2672,7 @@ export function NextInboxPreview(props: {
 
             {/* Routine Draft dock */}
             <If when={props.item.variant === "routine_draft"}>
-              <View style={{ ...row, gap: space[8] }}>
+              <View style={dockRow}>
                 <View
                   testID="next-inbox-routine-draft-confirm"
                   role="button"
@@ -2787,7 +2789,7 @@ export function NextInboxPreview(props: {
 
             {/* Proposal dock */}
             <If when={props.item.variant === "proposal"}>
-              <View style={{ ...row, gap: space[8] }}>
+              <View style={dockRow}>
                 <View
                   testID="next-inbox-proposal-approve"
                   role="button"
@@ -2852,7 +2854,7 @@ export function NextInboxPreview(props: {
 
             {/* Routine dock */}
             <If when={props.item.variant === "routine"}>
-              <View style={{ ...row, gap: space[8] }}>
+              <View style={dockRow}>
                 <View
                   testID="next-inbox-routine-seen"
                   role="button"

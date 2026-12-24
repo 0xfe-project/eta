@@ -294,6 +294,8 @@ function Fixture() {
     .searchParams;
   const freeOnly = params.get("free") === "1";
   let failOnce = params.get("failOnce") === "1";
+  // `offline=1`: the connection dropped before any usage came.
+  const offline = params.get("offline") === "1";
   let freshCount = 0;
 
   const host = createHost();
@@ -343,7 +345,7 @@ function Fixture() {
 
   host.state.update((s) => ({
     ...s,
-    status: "open",
+    status: offline ? "reconnecting" : "open",
     ops: ["usage.query", "usage.subscriptions", "llm.refresh"],
     targets: {
       ...s.targets,
@@ -369,6 +371,7 @@ function Fixture() {
       captain: { ...captainIdentity, revisions: {}, version: 0 },
     },
   }));
+  if (offline) host.disconnected.set(true);
   host.address.set({ origin: "http://example.invalid" });
   host.call = async <T,>(target: string, method: string, args: unknown) => {
     if (target === "usage" && method === "subscriptions") {
@@ -377,6 +380,7 @@ function Fixture() {
       return makeSubscriptions(fresh ? 55 + freshCount : 42) as T;
     }
     if (target === "usage" && method === "query") {
+      if (offline) throw new Error("Failed to fetch");
       if (failOnce) {
         failOnce = false;
         throw new Error("Simulated usage query timeout");

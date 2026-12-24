@@ -63,6 +63,7 @@ import {
   renderRuntimePlatformBlock,
   SessionMemoryController,
   toKernelTool,
+  warnOfMissingTools,
 } from "@eta/harness";
 import { forkWrites } from "./fork";
 import { parseModelId } from "./model-id";
@@ -751,6 +752,7 @@ export class SessionManager {
       // wire (`sessions.answer`), and without a registry the model's own ask tool is
       // not installed at all.
       ask,
+      moreToolsFollow: true,
       // No shared root: each session is its own cordis scope, so its bus,
       // journaling, usage and goals cannot hear another session's events.
       kernel: { warn: this.warn },
@@ -793,6 +795,7 @@ export class SessionManager {
         : { supported: true },
     );
     await this.sessionAttach?.({ meta, session });
+    warnOfMissingTools(session.kernel, this.warn);
     // A session the host opened is a session whose inbox becomes runs: the pump is what
     // decides that, and leaving it off would make "prompt a session nobody attached yet"
     // (a session from the store) quietly do nothing.
@@ -1051,6 +1054,7 @@ export class SessionManager {
         config:
           meta.model === undefined ? {} : { model: parseModelId(meta.model) },
         ask,
+        moreToolsFollow: true,
         kernel: { warn: this.warn },
       });
       sessionAsk = session.ask;
@@ -1127,6 +1131,7 @@ export class SessionManager {
             : { supported: true }),
       );
       await this.sessionAttach?.({ meta, session });
+      warnOfMissingTools(session.kernel, this.warn);
       session.pump.start();
       allHostToolNames = hostTools.map((tool) => tool.name);
       syncOfferedTools();

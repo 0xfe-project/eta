@@ -194,3 +194,14 @@ test("Rules rows show anomaly notices only on errors and Configuration warns on 
   await app.press("id:next-auto-provider-open-github");
   await app.waitFor("text:settings");
 });
+
+test("on a narrow phone New stays inside the Automations header", async () => {
+  const app = await open(fixture, {
+    width: 320,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.waitFor("id:next-auto-new-btn");
+  const create = app.layout("id:next-auto-new-btn")!;
+  expect(create.x + create.width).toBeLessThan(321);
+});

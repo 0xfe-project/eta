@@ -44,6 +44,9 @@ const pillToneMap = {
 
 export function SubscriptionsTray(props: {
   subscriptions: readonly UsageSubscription[] | undefined;
+  /** The read of the subscriptions failed, so none in the list says nothing about them. */
+  failed: boolean;
+  onRetry: () => void;
   knownProviders: readonly string[];
   providerFilter: string;
   onToggleProvider: (providerId: string) => void;
@@ -76,6 +79,8 @@ export function SubscriptionsTray(props: {
   const cards = () => model().cards;
   const rows = () => chunkRows(cards(), activeCols());
   const reading = () => model().reading;
+  const emptyAction = () =>
+    uiText(props.failed ? "usageRetry" : "usageQuotaEmptyAction");
 
   return (
     <View testID="next-usage-subscriptions" style={{ gap: space[8] }}>
@@ -110,17 +115,23 @@ export function SubscriptionsTray(props: {
               }
             >
               <NextText variant="small" weight={weight.strong}>
-                {uiText("usageQuotaEmptyTitle")}
+                {uiText(
+                  props.failed ? "usageQuotaLoadError" : "usageQuotaEmptyTitle",
+                )}
               </NextText>
-              <NextText variant="small" tone="mutedInk">
-                {uiText("usageQuotaEmptyBody")}
-              </NextText>
+              <If when={!props.failed}>
+                <NextText variant="small" tone="mutedInk">
+                  {uiText("usageQuotaEmptyBody")}
+                </NextText>
+              </If>
               <View style={row}>
                 <View
                   role="button"
                   focusable
-                  accessibilityLabel={uiText("usageQuotaEmptyAction")}
-                  onPress={props.onOpenModelServices}
+                  accessibilityLabel={emptyAction()}
+                  onPress={() =>
+                    props.failed ? props.onRetry() : props.onOpenModelServices()
+                  }
                   hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
@@ -132,7 +143,7 @@ export function SubscriptionsTray(props: {
                   }}
                 >
                   <NextText variant="small" weight={weight.medium}>
-                    {uiText("usageQuotaEmptyAction")}
+                    {emptyAction()}
                   </NextText>
                 </View>
               </View>

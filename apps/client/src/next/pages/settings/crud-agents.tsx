@@ -36,6 +36,7 @@ import { createAvatarLook } from "../../../shared/avatar-look";
 import { avatarName, drawDistinctAvatarSeed } from "../../../shared/etavatar";
 import {
   acpMachines,
+  agentModelChosen,
   buildAgentPatch,
 } from "../../../shared/settings-builders";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
@@ -363,7 +364,10 @@ export function AgentsSection(props: {
   const canSave = () => {
     if (busy() || !name().trim()) return false;
     if (isExternalRuntime(runtime()) && !machineId()) return false;
-    return true;
+    return agentModelChosen(
+      { runtime: runtime(), model: model() },
+      editingAgent(),
+    );
   };
 
   function saveAgent() {
@@ -834,9 +838,9 @@ export function AgentsSection(props: {
                           testID="next-agent-model-select"
                           label={lang() === "zh" ? "默认模型" : "Default Model"}
                           value={model()}
+                          placeholder={uiText("selectModel")}
                           fullWidth
                           options={[
-                            { value: "", label: uiText("modelDefault") },
                             ...configuredModels().map((m) => ({
                               value: m.id,
                               label: m.label,

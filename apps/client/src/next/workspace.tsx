@@ -880,6 +880,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             <NextTasksPage
               initialTaskId={focusedTask()}
               createTaskDraft={createTaskDraft()}
+              conversationId={conversation()}
               onOpenTaskInChat={openTaskInChat}
               onDetailClosed={() => focusedTask.set("")}
             />
@@ -945,6 +946,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             <NextTasksPage
               initialTaskId={focusedTask()}
               createTaskDraft={createTaskDraft()}
+              conversationId={conversation()}
               onOpenTaskInChat={openTaskInChat}
               onDetailClosed={() => focusedTask.set("")}
             />
