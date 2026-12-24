@@ -880,6 +880,7 @@ export function NextChatPage(props: {
                           accessibilityLabel={text("newConversation")}
                           onPress={() => props.onNewConversation?.()}
                           hoverStyle={{ opacity: opacity.hover }}
+                          activeStyle={{ opacity: opacity.muted }}
                           focusVisibleStyle={focusRing(c())}
                           style={{
                             ...row,
@@ -945,6 +946,7 @@ export function NextChatPage(props: {
                         accessibilityLabel={uiText("retry")}
                         onPress={() => props.onRetryCaptain?.()}
                         hoverStyle={{ opacity: opacity.hover }}
+                        activeStyle={{ opacity: opacity.muted }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           ...row,
@@ -1054,6 +1056,11 @@ export function NextChatPage(props: {
                   role="button"
                   accessibilityLabel={uiText("dismiss")}
                   onPress={() => lateInsert.set(false)}
+                  hoverStyle={{ backgroundColor: el().cardHover }}
+                  activeStyle={{
+                    backgroundColor: el().cardHover,
+                    opacity: opacity.hover,
+                  }}
                   style={{
                     ...row,
                     position: "absolute",
@@ -1170,6 +1177,7 @@ export function NextChatPage(props: {
                       accessibilityLabel={text("nextNewTask")}
                       onPress={() => creatingTask.set(true)}
                       hoverStyle={{ opacity: opacity.hover }}
+                      activeStyle={{ opacity: opacity.muted }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -1211,6 +1219,7 @@ export function NextChatPage(props: {
                       accessibilityLabel={uiText("inviteAgents")}
                       onPress={() => inviteOpen.set(true)}
                       hoverStyle={{ opacity: opacity.hover }}
+                      activeStyle={{ opacity: opacity.muted }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -1327,8 +1336,13 @@ function NextRightDrawer(props: {
   onClose: () => void;
   children?: JSX.Element;
 }) {
-  const scrimMotion = createMotion();
-  const panelMotion = createMotion();
+  const animateEnter = !reduceMotion();
+  const scrimMotion = createMotion(
+    animateEnter ? { initial: { opacity: 0 } } : undefined,
+  );
+  const panelMotion = createMotion(
+    animateEnter ? { initial: { translateX: props.width } } : undefined,
+  );
   const leaving = signal(false);
   let gone = false;
   let backScrubbed = false;
@@ -1467,6 +1481,8 @@ function NextRightDrawer(props: {
       <View style={fill}>
         <View
           testID="next-right-sidebar-backdrop"
+          focusable={false}
+          accessibilityElementsHidden
           style={{
             ...fill,
             backgroundColor: props.scrim,

@@ -1,7 +1,14 @@
 import { View } from "nsh";
 import { uiText } from "../../i18n";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
-import { control, layer, radius, space, weight } from "../../shared/tokens";
+import {
+  control,
+  layer,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../shared/tokens";
 import { NextText } from "../ui";
 
 // design-value: calm status dot diameter in reconnecting banner
@@ -58,6 +65,10 @@ export function NextReconnectingBanner(props: {
               accessibilityLabel={uiText("retry")}
               onPress={() => retry()()}
               hoverStyle={{ backgroundColor: el().cardHover }}
+              activeStyle={{
+                backgroundColor: el().cardHover,
+                opacity: opacity.hover,
+              }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -80,6 +91,10 @@ export function NextReconnectingBanner(props: {
           accessibilityLabel={uiText("changeHost")}
           onPress={props.onConnect}
           hoverStyle={{ backgroundColor: el().cardHover }}
+          activeStyle={{
+            backgroundColor: el().cardHover,
+            opacity: opacity.hover,
+          }}
           focusVisibleStyle={focusRing(c())}
           style={{
             ...row,

@@ -475,6 +475,7 @@ function PaletteRow(props: {
       accessibilityState={{ selected: props.selected }}
       onPress={props.onPress}
       onMouseEnter={props.onHover}
+      activeStyle={{ backgroundColor: c().selected, opacity: opacity.hover }}
       style={{
         ...row,
         gap: space[8],
@@ -709,6 +710,8 @@ export function NextSearchPalette(
       >
         <View
           testID="next-search-palette-backdrop"
+          focusable={false}
+          accessibilityElementsHidden
           style={{
             ...fill,
             backgroundColor: nextElevation(c()).scrim,
@@ -749,6 +752,11 @@ export function NextSearchPalette(
                 role="button"
                 accessibilityLabel={scopeName(scope())}
                 onPress={() => narrow("all")}
+                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+                activeStyle={{
+                  backgroundColor: nextElevation(c()).cardHover,
+                  opacity: opacity.hover,
+                }}
                 style={{
                   ...row,
                   gap: space[4],
@@ -833,6 +841,7 @@ export function NextSearchPalette(
                         ? undefined
                         : { backgroundColor: nextElevation(c()).cardHover }
                     }
+                    activeStyle={{ opacity: opacity.hover }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       paddingVertical: space[2],
@@ -953,7 +962,8 @@ export function NextSearchPalette(
                               )
                         }
                         onPress={() => narrow(sectionScope[section().key]!)}
-                        hoverStyle={{ opacity: opacity.muted }}
+                        hoverStyle={{ opacity: opacity.hover }}
+                        activeStyle={{ opacity: opacity.muted }}
                         style={{ cursor: "pointer" }}
                       >
                         <NextText variant="caption" tone="mutedInk">
@@ -1036,6 +1046,8 @@ export function NextSearchPalette(
                     "重试搜索消息",
                   )}
                   onPress={() => search.retry()}
+                  hoverStyle={{ opacity: opacity.hover }}
+                  activeStyle={{ opacity: opacity.muted }}
                   style={{ cursor: "pointer" }}
                 >
                   <NextText
@@ -1128,6 +1140,8 @@ export function NextSearchPalette(
                   role="button"
                   accessibilityLabel={uiText("keepSearching")}
                   onPress={() => search.next()}
+                  hoverStyle={{ opacity: opacity.hover }}
+                  activeStyle={{ opacity: opacity.muted }}
                   style={{ cursor: "pointer", flexShrink: 0 }}
                 >
                   <NextText

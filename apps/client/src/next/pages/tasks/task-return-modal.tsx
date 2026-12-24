@@ -115,10 +115,14 @@ function ReturnModalBody(props: {
               accessibilityLabel={uiText("cancel")}
               onPress={props.onClose}
               hoverStyle={{ backgroundColor: el().cardHover }}
+              activeStyle={{
+                backgroundColor: el().cardHover,
+                opacity: opacity.hover,
+              }}
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 ...row,
-                height: control.sm,
+                height: control.md,
                 paddingHorizontal: space[12],
                 borderRadius: radius.md,
                 ...el().cardGhostStyle,
@@ -139,11 +143,12 @@ function ReturnModalBody(props: {
               }}
               onPress={() => void submit()}
               hoverStyle={canSubmit() ? { opacity: opacity.hover } : undefined}
+              activeStyle={canSubmit() ? { opacity: opacity.muted } : undefined}
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 ...row,
-                height: control.sm,
-                paddingHorizontal: space[16],
+                height: control.md,
+                paddingHorizontal: space[12],
                 borderRadius: radius.md,
                 backgroundColor: c().button,
                 opacity: canSubmit() ? 1 : opacity.disabled,

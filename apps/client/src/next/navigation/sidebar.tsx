@@ -718,7 +718,7 @@ function CollapsedGroupRow(props: {
         alignItems: "center",
         justifyContent: "center",
         borderRadius: radius.md,
-        ...(props.active ? el().cardStyle : { backgroundColor: "transparent" }),
+        ...(props.active ? el().cardStyle : el().cardGhostStyle),
         cursor: "pointer",
       }}
     >
@@ -1756,6 +1756,14 @@ export function NextSidebar(props: SidebarProps) {
                           item.disabled
                             ? undefined
                             : { backgroundColor: el().cardHover }
+                        }
+                        activeStyle={
+                          item.disabled
+                            ? undefined
+                            : {
+                                backgroundColor: el().cardHover,
+                                opacity: opacity.hover,
+                              }
                         }
                         style={{
                           paddingVertical: space[4],

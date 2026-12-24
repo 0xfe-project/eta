@@ -150,7 +150,11 @@ export function NextSelect<T extends string>(props: {
           ? undefined
           : { backgroundColor: el().cardHover }
       }
-      activeStyle={inactive() ? undefined : { backgroundColor: el().cardHover }}
+      activeStyle={
+        inactive()
+          ? undefined
+          : { backgroundColor: el().cardHover, opacity: opacity.hover }
+      }
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
@@ -259,7 +263,10 @@ export function NextSelect<T extends string>(props: {
                   activeStyle={
                     opt().disabled
                       ? undefined
-                      : { backgroundColor: el().cardHover }
+                      : {
+                          backgroundColor: el().cardHover,
+                          opacity: opacity.hover,
+                        }
                   }
                   focusVisibleStyle={focusRing(c())}
                   style={{
