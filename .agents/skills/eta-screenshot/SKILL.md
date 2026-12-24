@@ -66,6 +66,7 @@ bunx -p playwright-core bun .agents/skills/eta-screenshot/scripts/capture-ui.ts 
 | `--themes <csv>`      | `light,dark`                  | Color schemes (`light`, `dark`, or `light,dark`).                                                                               |
 | `--shots <csv>`       | —                             | Explicit shot list overriding `--routes`: `name:route[@WxH][@light\|dark][@legacy\|next]`.                                      |
 | `--ui <legacy\|next>` | `legacy`                      | Default client UI version (`legacy` Minimalist or `next` Colorful).                                                             |
+| `--storage <spec>`    | —                             | Repeatable `localStorage` init entry (`[shotName:]key=value`, auto-prefixed with `nsh:dev.eta.client:`).                        |
 | `--scale <number>`    | `2`                           | Device pixel scale factor.                                                                                                      |
 | `--seed <preset>`     | `basic`                       | WS RPC seed preset: `none`, `basic` (project + 2 agents + group + messages), or `rich` (+ tasks + routine).                     |
 | `--html`              | `false`                       | Generate a sandbox-safe single-page `<out>/index.html` gallery for `publish_artifact`.                                          |

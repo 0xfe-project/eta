@@ -7,13 +7,13 @@ import {
   resolveCaptainAvatarSeed,
 } from "../../shared/etavatar";
 import { colors, nextElevation, row } from "../../shared/theme";
-import { avatar, radius } from "../../shared/tokens";
+import { avatar, control, icon, radius } from "../../shared/tokens";
 
-// design-value: concept v73 .wf-av-lg is 26px, .av-stack img is 18px with -6px/-3px overlap
-const avatarLargeSize = 26;
-const stackAvatarSize = 18;
-// design-value: 18px avatar + 2 * 1.5px ring = 21px outer diameter
-const stackItemOuter = 21;
+// Expanded Captain face (28px) and group stack coin (20px inner + 2 * 1.5px ring = 23px outer)
+const avatarLargeSize = control.md;
+const stackAvatarSize = icon.lg;
+// design-value: 20px avatar + 2 * 1.5px ring = 23px outer diameter
+const stackItemOuter = 23;
 const stackOverlapRest = -6;
 const stackOverlapHover = -3;
 
@@ -45,14 +45,16 @@ export function WinkfoldAvatar(props: {
   );
 }
 
-/** Captain's 26px etavatar (.wf-av-lg). */
+/** Captain's 28px etavatar. */
 export function CaptainBloomAvatar(props: {
   size?: number;
   state?: LifecycleStateId;
+  testID?: string;
 }) {
   const host = Host();
   return (
     <WinkfoldAvatar
+      testID={props.testID}
       seed={resolveCaptainAvatarSeed(host)}
       size={props.size ?? avatarLargeSize}
       state={props.state}
@@ -62,7 +64,7 @@ export function CaptainBloomAvatar(props: {
 }
 
 /**
- * Overlapping 18px circular avatar stack matching concept v73 `.av-stack`:
+ * Overlapping 20px circular avatar stack matching concept v73 `.av-stack`:
  * - Ring color matches row ground (`canvas` when active, `surface` at rest).
  * - Spreads slightly from `-6px` to `-3px` when the parent row is hovered.
  * - A face at work moves, out of its ring.
@@ -72,6 +74,7 @@ export function WinkfoldAvatarStack(props: {
   active?: boolean;
   hovered?: boolean;
   max?: number;
+  avatarTestIDPrefix?: string;
 }) {
   const c = colors();
   const items = () => props.faces.slice(0, props.max ?? 3);
@@ -113,6 +116,11 @@ export function WinkfoldAvatarStack(props: {
             }}
           >
             <WinkfoldAvatar
+              testID={
+                props.avatarTestIDPrefix
+                  ? `${props.avatarTestIDPrefix}-${index()}`
+                  : undefined
+              }
               seed={face().seed}
               state={face().state}
               size={stackAvatarSize}

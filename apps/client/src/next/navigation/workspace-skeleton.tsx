@@ -16,6 +16,7 @@ import {
   NEXT_PHONE_WIDTH,
   NEXT_RIGHT_RAIL_AUTO_COLLAPSE_WIDTH,
 } from "../../shared/next-responsive";
+import { nextOuterSidebarWidth } from "../../shared/next-sidebar-width";
 import { colors, fill, grow, nextElevation, row } from "../../shared/theme";
 import {
   avatar,
@@ -144,7 +145,9 @@ export function NextWorkspaceSkeleton(props: { backdrop?: boolean }) {
         {/* Left borderless tonal sidebar */}
         <View
           style={{
-            width: narrowLeft() ? collapsedRailWidth : paneWidth("sidebar"),
+            width: narrowLeft()
+              ? collapsedRailWidth
+              : nextOuterSidebarWidth(windowSize().width),
             height: "100%",
             flexShrink: 0,
             overflow: "hidden",
@@ -176,7 +179,7 @@ export function NextWorkspaceSkeleton(props: { backdrop?: boolean }) {
               ...el().cardStyle,
             }}
           >
-            <SkeletonPill width={avatar.lg} height={avatar.lg} pill />
+            <SkeletonPill width={control.md} height={control.md} pill />
             <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
               <SkeletonPill width={chipWidth} height={lineHeight} />
               <SkeletonPill width={titleBarWidth} height={captionLineHeight} />

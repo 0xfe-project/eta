@@ -1,6 +1,6 @@
 import type { SavedHost } from "../../app/saved-hosts";
 import type { HostAddress } from "../../services/host";
-import { signal, View } from "nsh";
+import { signal, View, windowSize } from "nsh";
 import {
   hostDisplayName,
   normalizeHostOrigin,
@@ -10,12 +10,11 @@ import {
 import { floatingMaterial } from "../../desktop/material";
 import { localizedText, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { nextOuterSidebarWidth } from "../../shared/next-sidebar-width";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { control, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon, NextPopover, NextText } from "../ui";
 
-// design-value: popover width matching sidebar width minus edge padding
-const menuWidth = 272;
 // design-value: connection status dot diameter
 const statusDotSize = 7;
 
@@ -70,7 +69,7 @@ export function NextHostSwitcher(props: {
       open={open()}
       onOpenChange={open.set}
       popupStyle={{
-        width: menuWidth,
+        width: nextOuterSidebarWidth(windowSize().width) - space[16],
         ...floatingMaterial(el().popover, c().ink),
         borderRadius: radius.lg,
         padding: space[4],

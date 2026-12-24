@@ -30,9 +30,9 @@ import {
   reduceMotion,
   signal,
   View,
+  windowSize,
 } from "nsh";
 import { isAvailable as desktopAvailable, Menu, titleBar } from "nsh/desktop";
-import { paneWidth } from "../../app/pane-width";
 import { PaneHandle } from "../../app/split-pane";
 import { desktopWindow, navigationFill } from "../../desktop/material";
 import { WindowBar } from "../../desktop/window";
@@ -54,6 +54,10 @@ import {
   sidebarNavLayout,
 } from "../../shared/next-layout-order";
 import {
+  nextOuterSidebarLimits,
+  nextOuterSidebarWidth,
+} from "../../shared/next-sidebar-width";
+import {
   colors,
   fill,
   focusRing,
@@ -62,9 +66,9 @@ import {
   row,
 } from "../../shared/theme";
 import {
-  avatar,
   border,
   control,
+  icon,
   layer,
   opacity,
   radius,
@@ -99,6 +103,9 @@ const collapsedMorePopoverMinWidth = 180;
 const numBadgeHeight = 16;
 // design-value: status dot indicator on collapsed group rail items
 const collapsedDotSize = 6;
+const collapsedCaptainAvatarSize = icon.lg;
+// design-value: 18px circular face optically matches 16px Kubai icons inside 28px collapsed rail cells while staying smaller than 20px/23px expanded group avatars
+const collapsedGroupAvatarSize = 18;
 // design-value: 5px pointer drag activation threshold to distinguish drags from clicks
 const navDragThreshold = 5;
 // design-value: subtle sidebar body glide and fade during collapse/expand transitions
@@ -647,6 +654,7 @@ function GroupChatRow(props: {
             faces={faces()}
             active={props.active}
             hovered={hovered()}
+            avatarTestIDPrefix={`next-conv-avatar-${props.group.id}`}
           />
         </If>
       </View>
@@ -712,8 +720,8 @@ function CollapsedGroupRow(props: {
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
         position: "relative",
-        width: control.lg,
-        height: control.lg,
+        width: control.md,
+        height: control.md,
         alignSelf: "center",
         alignItems: "center",
         justifyContent: "center",
@@ -723,8 +731,9 @@ function CollapsedGroupRow(props: {
       }}
     >
       <WinkfoldAvatar
+        testID={`next-conv-avatar-${props.group.id}`}
         seed={leadSeed()}
-        size={avatar.md}
+        size={collapsedGroupAvatarSize}
         shape="circle"
         state={leadState()}
       />
@@ -1201,7 +1210,9 @@ export function NextSidebar(props: SidebarProps) {
       testID="next-desktop-sidebar"
       style={{
         position: "relative",
-        width: props.collapsed ? railWidth() : paneWidth("sidebar"),
+        width: props.collapsed
+          ? railWidth()
+          : nextOuterSidebarWidth(windowSize().width),
         height: "100%",
         flexShrink: 0,
         backgroundColor: navigationFill(el().recessed),
@@ -1265,7 +1276,8 @@ export function NextSidebar(props: SidebarProps) {
             ...row,
             justifyContent: props.collapsed ? "center" : "flex-start",
             gap: space[8],
-            paddingVertical: space[8],
+            height: props.collapsed ? control.lg : undefined,
+            paddingVertical: props.collapsed ? 0 : space[8],
             paddingHorizontal: props.collapsed ? space[4] : space[8],
             borderRadius: radius.lg,
             ...(desktopWindow
@@ -1275,7 +1287,10 @@ export function NextSidebar(props: SidebarProps) {
             cursor: "pointer",
           }}
         >
-          <CaptainBloomAvatar />
+          <CaptainBloomAvatar
+            testID="next-captain-avatar"
+            size={props.collapsed ? collapsedCaptainAvatarSize : undefined}
+          />
           <If when={!props.collapsed}>
             <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
               <View style={{ ...row, gap: space[4] }}>
@@ -1655,7 +1670,10 @@ export function NextSidebar(props: SidebarProps) {
         </View>
       </View>
       <If when={!props.collapsed}>
-        <PaneHandle pane="sidebar" />
+        <PaneHandle
+          pane="sidebar"
+          max={nextOuterSidebarLimits(windowSize().width).max}
+        />
       </If>
 
       {/* Floating drag ghost */}

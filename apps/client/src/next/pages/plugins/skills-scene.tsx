@@ -21,6 +21,7 @@ import {
 import { Input } from "nsh/base";
 import { skillsApi } from "../../../api/domains/skills";
 import { useSubmit } from "../../../api/use-submit";
+import { PaneHandle } from "../../../app/split-pane";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -28,6 +29,11 @@ import {
   NEXT_DESKTOP_WIDTH,
   NEXT_PHONE_WIDTH,
 } from "../../../shared/next-responsive";
+import {
+  fallbackInnerAvailableWidth,
+  nextInnerRailLimits,
+  nextInnerRailWidth,
+} from "../../../shared/next-sidebar-width";
 import { createLeavingSnapshot } from "../../../shared/push-transition";
 import {
   colors,
@@ -61,8 +67,6 @@ import { SkillCreateModal } from "./skill-create-modal";
 import { NextPluginSkillDetail, NextSkillDetail } from "./skill-detail";
 import { buildSkillMarkdown, skillSlug } from "./skill-helpers";
 
-// design-value: concept v73 .tonal-list width is 312px
-const listWidth = 312;
 const targetMenuWidth = 248;
 const targetChipMaxWidth = 128; // design-value: target chip sits beside path caption with room for host/project names
 const dotSize = 6;
@@ -83,6 +87,13 @@ export function NextSkillsScene(props: {
   const type = textFaces();
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const isStacked = () => windowSize().width < NEXT_DESKTOP_WIDTH;
+  const containerWidth = signal(0);
+  const availableWidth = () =>
+    containerWidth() > 0
+      ? containerWidth()
+      : fallbackInnerAvailableWidth(windowSize().width);
+  const railLimits = () => nextInnerRailLimits(availableWidth());
+  const railWidth = () => nextInnerRailWidth(availableWidth());
 
   follow(() => "machines");
   follow(() => "plugins");
@@ -588,8 +599,10 @@ export function NextSkillsScene(props: {
 
   const renderSkillList = () => (
     <View
+      testID="next-skills-rail"
       style={{
-        width: isStacked() ? undefined : listWidth,
+        position: "relative",
+        width: isStacked() ? undefined : railWidth(),
         flex: isStacked() ? 1 : undefined,
         flexShrink: isStacked() ? undefined : 0,
         backgroundColor: isStacked() ? c().canvas : el().recessed,
@@ -603,6 +616,13 @@ export function NextSkillsScene(props: {
         gap: space[8],
       }}
     >
+      <If when={!isStacked()}>
+        <PaneHandle
+          pane="sidebar"
+          testID="pane-handle-skills"
+          max={railLimits().max}
+        />
+      </If>
       {/* Shared 44px Rail Header: Installed N | Skills M  +  New / Refresh */}
       <View
         style={{
@@ -1192,6 +1212,7 @@ export function NextSkillsScene(props: {
   return (
     <View
       testID="next-plugins-skills-scene"
+      onLayout={({ bounds }) => containerWidth.set(bounds.size.width)}
       style={{ ...row, ...grow, alignItems: "stretch" }}
     >
       <If when={isStacked()}>

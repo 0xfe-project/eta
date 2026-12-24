@@ -1,6 +1,6 @@
 import type { ViewRef } from "nsh";
 import type { Pane } from "../app/pane-width";
-import { cleanup, effect, keymap, PanResponder, signal, View } from "nsh";
+import { effect, keymap, PanResponder, signal, View } from "nsh";
 import {
   draggedPaneWidth,
   paneLimits,
@@ -22,7 +22,6 @@ const labels: Record<Pane, "resizeSidebar" | "resizePanel" | "resizeTaskRail"> =
     nextPanel: "resizePanel",
     task: "resizeTaskRail",
   };
-const activeKeyboardPane = signal<Pane | null>(null);
 
 /**
  * The strip on a pane's inner edge the reader drags (or adjusts via keyboard arrows / Home / End)
@@ -30,23 +29,46 @@ const activeKeyboardPane = signal<Pane | null>(null);
  * rail's left) with an 8px inward hit region and takes only the pointer there, so the pane's
  * content, its scrolling and its inputs are untouched.
  */
-export function PaneHandle(props: { pane: Pane }) {
+export function PaneHandle(props: {
+  pane: Pane;
+  min?: number;
+  max?: number;
+  testID?: string;
+}) {
   const c = colors();
   const text = useText();
   const hovered = signal(false);
   const dragging = signal(false);
+  const focused = signal(false);
   let handleRef: ViewRef | null = null;
   let start = 0;
+  const limits = () => {
+    const base = paneLimits[props.pane];
+    const min = Math.max(base.min, Math.round(props.min ?? base.min));
+    const max = Math.max(
+      min,
+      Math.min(base.max, Math.round(props.max ?? base.max)),
+    );
+    return { min, max };
+  };
+  const clampToLimits = (width: number) => {
+    const { min, max } = limits();
+    return Math.min(max, Math.max(min, width));
+  };
+  const currentWidth = () => clampToLimits(paneWidth(props.pane));
   const responder = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onPanResponderGrant: () => {
-      start = paneWidth(props.pane);
+      start = currentWidth();
       dragging.set(true);
-      activeKeyboardPane.set(props.pane);
+      focused.set(true);
       handleRef?.focus();
     },
     onPanResponderMove: (_, gesture) =>
-      setPaneWidth(props.pane, draggedPaneWidth(props.pane, start, gesture.dx)),
+      setPaneWidth(
+        props.pane,
+        clampToLimits(draggedPaneWidth(props.pane, start, gesture.dx)),
+      ),
     onPanResponderRelease: () => {
       dragging.set(false);
       savePaneWidth(props.pane);
@@ -56,13 +78,12 @@ export function PaneHandle(props: { pane: Pane }) {
       savePaneWidth(props.pane);
     },
   });
-  const limits = () => paneLimits[props.pane];
   const adjustable = createAdjustable({
     min: () => limits().min,
     max: () => limits().max,
-    value: () => paneWidth(props.pane),
+    value: currentWidth,
     onChange: (next) => {
-      setPaneWidth(props.pane, next);
+      setPaneWidth(props.pane, clampToLimits(next));
       savePaneWidth(props.pane);
     },
   });
@@ -86,7 +107,7 @@ export function PaneHandle(props: { pane: Pane }) {
     });
   };
   effect(() => {
-    if (activeKeyboardPane() !== props.pane) return;
+    if (!focused()) return;
     return keymap.bind(
       {
         left: () => sendKey("ArrowLeft"),
@@ -99,23 +120,18 @@ export function PaneHandle(props: { pane: Pane }) {
       { when: "notEditing", forFocus: true, repeat: true },
     );
   });
-  cleanup(() => {
-    if (activeKeyboardPane() === props.pane) activeKeyboardPane.set(null);
-  });
   return (
     <View
       ref={(node) => {
         handleRef = node;
       }}
-      testID={`pane-handle-${props.pane}`}
+      testID={props.testID ?? `pane-handle-${props.pane}`}
       {...responder.panHandlers}
       role="adjustable"
       focusable
       captureKeys={adjustable.captureKeys}
-      onFocus={() => activeKeyboardPane.set(props.pane)}
-      onBlur={() => {
-        if (activeKeyboardPane() === props.pane) activeKeyboardPane.set(null);
-      }}
+      onFocus={() => focused.set(true)}
+      onBlur={() => focused.set(false)}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       onKeyDown={(event) => {
@@ -135,7 +151,11 @@ export function PaneHandle(props: { pane: Pane }) {
       }}
     >
       <View
-        testID={`pane-handle-divider-${props.pane}`}
+        testID={
+          props.testID
+            ? `${props.testID}-divider`
+            : `pane-handle-divider-${props.pane}`
+        }
         style={{
           position: "absolute",
           top: 0,

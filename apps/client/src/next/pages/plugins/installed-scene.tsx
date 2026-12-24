@@ -27,6 +27,7 @@ import {
 import { Input } from "nsh/base";
 import { pluginsApi } from "../../../api/domains/plugins";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
+import { PaneHandle } from "../../../app/split-pane";
 import { formatLocale, uiText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -34,6 +35,11 @@ import {
   NEXT_DESKTOP_WIDTH,
   NEXT_PHONE_WIDTH,
 } from "../../../shared/next-responsive";
+import {
+  fallbackInnerAvailableWidth,
+  nextInnerRailLimits,
+  nextInnerRailWidth,
+} from "../../../shared/next-sidebar-width";
 import {
   buildConfigurePayload,
   effectiveFieldValue,
@@ -88,8 +94,7 @@ import { SetToggle } from "../settings/settings-primitives";
 import { NextPluginLogo } from "./plugin-logo";
 import { PluginServersCard } from "./plugin-servers-card";
 
-// design-value: prototype v2 268px recessed list rail, 640px editorial detail & tablet list column, 44px flush header
-const desktopListWidth = 268;
+// design-value: 640px editorial detail & tablet list column, 44px flush header
 const detailMaxWidth = 640;
 const headerHeight = 44;
 const disclosureTriggerHeight = 36; // design-value: prototype v2 36px progressive disclosure trigger row
@@ -163,6 +168,13 @@ export function InstalledScene(props: {
     return w >= NEXT_PHONE_WIDTH && w < NEXT_DESKTOP_WIDTH;
   };
   const isStacked = () => windowSize().width < NEXT_DESKTOP_WIDTH;
+  const containerWidth = signal(0);
+  const availableWidth = () =>
+    containerWidth() > 0
+      ? containerWidth()
+      : fallbackInnerAvailableWidth(windowSize().width);
+  const railLimits = () => nextInnerRailLimits(availableWidth());
+  const railWidth = () => nextInnerRailWidth(availableWidth());
 
   const stackDetailOpen = signal(Boolean(props.selectedName));
   let lastSeenPropSelection = props.selectedName;
@@ -1141,8 +1153,10 @@ export function InstalledScene(props: {
 
     return (
       <View
+        testID="next-plugins-rail"
         style={{
-          width: isStacked() ? "100%" : desktopListWidth,
+          position: "relative",
+          width: isStacked() ? "100%" : railWidth(),
           flex: isStacked() ? 1 : undefined,
           flexShrink: 0,
           backgroundColor: isTablet() ? c().canvas : el().recessed,
@@ -1150,6 +1164,13 @@ export function InstalledScene(props: {
           borderColor: el().railBorder,
         }}
       >
+        <If when={!isStacked()}>
+          <PaneHandle
+            pane="sidebar"
+            testID="pane-handle-plugins"
+            max={railLimits().max}
+          />
+        </If>
         {/* Flush 44px Header: Installed | Skills + subtle "+" + "⋯" secondary menu */}
         <View
           style={{
@@ -3080,6 +3101,7 @@ export function InstalledScene(props: {
   return (
     <View
       testID="next-plugins-installed-scene"
+      onLayout={({ bounds }) => containerWidth.set(bounds.size.width)}
       style={{ ...row, ...grow, alignItems: "stretch" }}
     >
       <If when={isStacked()}>
