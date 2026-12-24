@@ -52,3 +52,29 @@ test("NextTerminalTab picks an open terminal from terminalList instead of openin
   );
   expect(calls(app)).not.toContain("terminalOpen");
 });
+
+test("NextTerminalTab re-subscribes terminal events when host.subscriptionWire changes", async () => {
+  const app = await open(fixture, openOptions);
+  await app.press("id:next-rtab-terminal");
+  await app.waitUntil(() => calls(app).includes("terminalAttach"));
+  expect(app.shows("text:wire=1 unsub=0")).toBe(true);
+
+  await app.press("id:test-rotate-wire");
+  await app.waitFor("text:wire=2 unsub=1");
+
+  // Old wire listener was cleaned up and no longer triggers exit.
+  await app.press("id:test-emit-old-wire-exit");
+  expect(app.count("id:next-terminal-ended")).toBe(0);
+
+  // New wire receives reattach and exit events.
+  const attachCountBefore = calls(app).split("terminalAttach").length - 1;
+  await app.press("id:test-emit-reattach");
+  await app.waitUntil(
+    () =>
+      calls(app).split("terminalAttach").length - 1 === attachCountBefore + 1,
+  );
+
+  await app.press("id:test-emit-exit");
+  await app.waitFor("id:next-terminal-ended");
+  expect(calls(app)).toContain("The shell exited (0)");
+});

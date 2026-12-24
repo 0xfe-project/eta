@@ -971,7 +971,9 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         </If>
         <If when={host.disconnected()}>
           <NextReconnectingBanner
-            onReconnect={() => host.reconnect()}
+            onReconnect={() =>
+              host.paused() ? host.retry() : host.reconnect()
+            }
             onConnect={props.onConnect}
             topOffset={desktopWindow ? control.touch + space[8] : space[8]}
           />
