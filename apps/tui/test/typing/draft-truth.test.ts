@@ -1,14 +1,14 @@
 import type { AttachmentView } from "@eta/client-contracts";
 import type { DraftFs } from "../../src/config/draft-file";
 import type { Machine } from "../../src/config/draft-owners";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDraftStore } from "../../src/config/drafts";
 import { WireError } from "../../src/connection/wire";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { ID, row, rows, scriptedWire } from "../conversation/pane";
-import { tempDir } from "../support/temp";
+import { readIfThere, tempDir } from "../support/temp";
 import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
 import { draftRuns } from "../ui-support/draft-runs";
@@ -45,9 +45,8 @@ async function disk() {
     const name = (await readdir(directory).catch(() => [])).find((each) =>
       each.endsWith(".json"),
     );
-    return name === undefined
-      ? undefined
-      : (JSON.parse(await readFile(join(directory, name), "utf8")) as Stored);
+    const text = name && (await readIfThere(join(directory, name)));
+    return text ? (JSON.parse(text) as Stored) : undefined;
   };
   const runs = draftRuns();
   const created = (fs: DraftFs, idleMs: number, machine: Machine) =>

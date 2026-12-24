@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { draftFs } from "../../src/config/draft-file";
 import { createDraftStore } from "../../src/config/drafts";
-import { tempDir, until } from "../support/temp";
+import { readIfThere, tempDir, until } from "../support/temp";
 import { realDelay } from "../ui-support/render";
 
 type Op = "mkdir" | "writeFile" | "rename" | "rm";
@@ -117,12 +117,9 @@ async function world() {
   const onDisk = async () => {
     const name = (await names()).find((entry) => entry.endsWith(".json"));
     if (name === undefined) return undefined;
-    const stored = JSON.parse(
-      await readFile(join(directory, name), "utf8"),
-    ) as {
-      box: { text: string };
-    };
-    return stored.box.text;
+    const text = await readIfThere(join(directory, name));
+    if (text === undefined) return undefined;
+    return (JSON.parse(text) as { box: { text: string } }).box.text;
   };
   const shows = (text: string | undefined) =>
     until(async () => (await onDisk()) === text, 5_000, `${text} on disk`);
@@ -351,8 +348,8 @@ async function faulty() {
       (entry) => entry.endsWith(".json"),
     );
     if (name === undefined) return undefined;
-    const text = await readFile(join(from, name), "utf8").catch(() => "");
-    if (text === "") return undefined;
+    const text = await readIfThere(join(from, name));
+    if (text === undefined) return undefined;
     return (JSON.parse(text) as { box: { text: string } }).box.text;
   };
   const shows = (text: string | undefined) =>

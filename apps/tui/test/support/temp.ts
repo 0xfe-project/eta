@@ -1,5 +1,5 @@
 /** Temporary directories that every test here cleans up after itself. */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -35,6 +35,14 @@ export async function tempDir(prefix = "eta-tui-"): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), prefix));
   roots.push(root);
   return root;
+}
+
+/** The text of a file, or undefined when it went away after its directory was listed. */
+export function readIfThere(path: string): Promise<string | undefined> {
+  return readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
 }
 
 /** Waits until `predicate` holds, polling; throws after `timeoutMs`. */

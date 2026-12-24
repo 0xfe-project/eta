@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
@@ -6,7 +6,7 @@ import { say } from "../../../eta/test/support/models";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { hostWorld } from "../conversation/view-host-world";
 import { baseUrl } from "../support/host";
-import { tempDir, until } from "../support/temp";
+import { readIfThere, tempDir, until } from "../support/temp";
 
 const MAIN = resolve(import.meta.dirname, "../../src/main.ts");
 const ESC_AGAIN_MS = 500;
@@ -94,9 +94,7 @@ describe("the program as it is started", () => {
         const name = (await readdir(eta.directory).catch(() => [])).find(
           (entry) => entry.endsWith(".json"),
         );
-        return name === undefined
-          ? ""
-          : readFile(join(eta.directory, name), "utf8");
+        return (name && (await readIfThere(join(eta.directory, name)))) ?? "";
       };
       await until(
         async () => (await saved()).includes("kept by the program itself"),
