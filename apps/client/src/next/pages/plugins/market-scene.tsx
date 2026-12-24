@@ -5,7 +5,6 @@ import type {
   PluginResults,
   PluginView,
 } from "@eta/client-contracts";
-import type { MarketStatusFilter } from "../../../shared/plugins-logic";
 import type { MarketPreviewTarget } from "./market-preview-modal";
 import type { NextLogoAsk } from "./plugin-logo";
 import {
@@ -24,19 +23,19 @@ import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { openExternalLink } from "../../../shared/browsers";
-import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import {
+  NEXT_DESKTOP_WIDTH,
+  NEXT_PHONE_WIDTH,
+} from "../../../shared/next-responsive";
 import { settled } from "../../../shared/pending";
 import {
   buildMarketShelfItems,
   collectMarketCategories,
   collectMarketSourceNames,
   composioAddErrorText,
-  composioAuthLabel,
   filterMarketShelfItems,
-  installedPluginStateMeta,
   marketCatalogDiagnostics,
   messageOfError,
-  oldestCatalogUpdate,
 } from "../../../shared/plugins-logic";
 import {
   colors,
@@ -68,20 +67,17 @@ import {
 import { MarketPreviewModal } from "./market-preview-modal";
 import { NextPluginLogo, primeNextLogos } from "./plugin-logo";
 
-// design-value: #1152 Market shelf is 1120px max-width with 3-column calm el.cardStyle tiles
-const marketMaxWidth = 1120;
-const shelfColumns = 3;
-const tabletShelfBreakpoint = 960;
-const tabletShelfColumns = 2;
-const phoneShelfColumns = 1;
-const logoSize = 32;
+// design-value: prototype v2 centered 2-column desktop Market shelf (920px inner max-width) and 1-column tablet/phone
+const marketMaxWidth = 920;
+const desktopShelfColumns = 2;
+const compactShelfColumns = 1;
+const logoSize = 34; // design-value: 34px prototype v2 market card icon
+const filterPillHeight = 26; // design-value: 26px compact filter pill matching prototype v2
 const initialLimit = 48;
 const confirmModalWidth = 432;
 const categoryPopoverMinWidth = 180; // design-value: compact category facet dropdown width
 const popoverMaxHeight = 280; // design-value: scrollable popover list cap
 const categoryScrollMaxHeight = 260; // design-value: inner scroll height for category popover
-const skippedPopoverWidth = 340; // design-value: skipped diagnostics popover width
-const skippedScrollMaxHeight = 240; // design-value: inner scroll height for skipped popover
 const POLL_MS = 3000;
 const POLL_LIMIT = 60;
 
@@ -91,7 +87,6 @@ export function MarketScene(props: {
   error?: unknown;
   query: string;
   onReload: () => Promise<void>;
-  onClearCache: () => Promise<void>;
   onOpenInstalled: (name: string) => void;
   onSettings: () => void;
 }) {
@@ -102,10 +97,8 @@ export function MarketScene(props: {
   const shadowSet = () => nextShadowFor(c());
 
   const sourceFilter = signal<string>("__all__");
-  const statusFilter = signal<MarketStatusFilter>("all");
   const categoryFilter = signal<string>("__all__");
   const categoryMenuOpen = signal(false);
-  const skippedMenuOpen = signal(false);
   const limit = signal(initialLimit);
   const connected = signal<string[]>([]);
   const added = signal<string[]>([]);
@@ -126,8 +119,6 @@ export function MarketScene(props: {
   const disconnectingToolkit = signal<ComposioToolkit | undefined>(undefined);
 
   const installedPlugins = () => host.list<PluginView>("plugins");
-  const installedByName = (name: string) =>
-    installedPlugins().find((p) => p.name === name);
   const isConnected = (slug: string) => connected().includes(slug);
   const isAdded = (slug: string) => added().includes(slug);
 
@@ -218,7 +209,6 @@ export function MarketScene(props: {
     });
   });
 
-  // The git entry whose preview is open and can be read
   const openEntry = () => {
     const target = previewTarget();
     return target?.kind === "git" && target.entry.unsupported === null
@@ -339,20 +329,16 @@ export function MarketScene(props: {
 
   const sourceNames = () => collectMarketSourceNames(props.catalog);
   const categories = () => collectMarketCategories(props.catalog);
-  const updatedAt = () => oldestCatalogUpdate(props.catalog);
   const diagnostics = () => marketCatalogDiagnostics(props.catalog);
 
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const activeColumns = () =>
-    windowSize().width < NEXT_PHONE_WIDTH
-      ? phoneShelfColumns
-      : windowSize().width < tabletShelfBreakpoint
-        ? tabletShelfColumns
-        : shelfColumns;
+    windowSize().width >= NEXT_DESKTOP_WIDTH
+      ? desktopShelfColumns
+      : compactShelfColumns;
   const allItems = () => buildMarketShelfItems(props.catalog);
   const filteredItems = () =>
     filterMarketShelfItems(allItems(), sourceFilter(), props.query, {
-      statusFilter: statusFilter(),
       categoryFilter: categoryFilter(),
       installedPlugins: installedPlugins(),
       composioConnected: connected(),
@@ -384,17 +370,8 @@ export function MarketScene(props: {
     ...sourceNames().map((name) => ({ value: name, label: name })),
   ];
 
-  const statusTabs: () => { value: MarketStatusFilter; label: string }[] =
-    () => [
-      { value: "all", label: isZh() ? "全部状态" : "All" },
-      { value: "installed", label: isZh() ? "已安装" : "Installed" },
-      { value: "attention", label: isZh() ? "需处理" : "Attention" },
-    ];
-
   const hasActiveFacet = () =>
-    sourceFilter() !== "__all__" ||
-    statusFilter() !== "all" ||
-    categoryFilter() !== "__all__";
+    sourceFilter() !== "__all__" || categoryFilter() !== "__all__";
 
   return (
     <View testID="next-plugins-market-scene" style={grow}>
@@ -405,366 +382,180 @@ export function MarketScene(props: {
         <View
           style={{
             width: "100%",
-            maxWidth: marketMaxWidth,
+            maxWidth: marketMaxWidth + (isPhone() ? space[24] : space[48]),
             alignSelf: "center",
             paddingHorizontal: isPhone() ? space[12] : space[24],
-            paddingTop: space[12],
+            paddingTop: space[4],
             paddingBottom: space[40],
             gap: space[16],
           }}
         >
-          {/* Two-tier filter bar: Sources left; Status + Category + Updated/Skipped right */}
+          {/* Single calm filter row: source pills + optional category popover */}
           <View
             style={{
               ...row,
-              minHeight: control.md,
-              justifyContent: "space-between",
               flexWrap: "wrap",
-              gap: space[8],
+              alignItems: "center",
+              gap: space[4],
             }}
           >
-            {/* Left: Source pills */}
-            <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-              <Each of={filterTabs()} key={(t) => t.value}>
-                {(tab) => {
-                  const active = () => sourceFilter() === tab().value;
-                  return (
-                    <View
-                      testID={`next-market-source:${tab().value}`}
-                      role="button"
-                      focusable
-                      accessibilityLabel={tab().label}
-                      accessibilityState={{ selected: active() }}
-                      onPress={() => {
-                        sourceFilter.set(tab().value);
-                        limit.set(initialLimit);
-                      }}
-                      hoverStyle={
-                        active()
-                          ? undefined
-                          : { backgroundColor: c().selectedSoft }
-                      }
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        height: control.sm,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        ...nextElevation(c()).cardGhostStyle,
-                        backgroundColor: active()
+            <Each of={filterTabs()} key={(t) => t.value}>
+              {(tab) => {
+                const active = () => sourceFilter() === tab().value;
+                return (
+                  <View
+                    testID={`next-market-source:${tab().value}`}
+                    role="button"
+                    focusable
+                    accessibilityLabel={tab().label}
+                    accessibilityState={{ selected: active() }}
+                    onPress={() => {
+                      sourceFilter.set(tab().value);
+                      limit.set(initialLimit);
+                    }}
+                    hoverStyle={
+                      active()
+                        ? undefined
+                        : { backgroundColor: c().selectedSoft }
+                    }
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      height: filterPillHeight,
+                      paddingHorizontal: space[12],
+                      borderRadius: radius.md,
+                      backgroundColor: active() ? c().selected : "transparent",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone={active() ? "ink" : "muted"}
+                      weight={active() ? weight.strong : weight.medium}
+                    >
+                      {tab().label}
+                    </NextText>
+                  </View>
+                );
+              }}
+            </Each>
+
+            <If when={categories().length > 0}>
+              <NextPopover
+                open={categoryMenuOpen()}
+                onOpenChange={categoryMenuOpen.set}
+                placement="bottom"
+                align="start"
+                popupStyle={{
+                  minWidth: categoryPopoverMinWidth,
+                  maxHeight: popoverMaxHeight,
+                  padding: space[4],
+                }}
+                trigger={
+                  <View
+                    testID="next-market-category-btn"
+                    role="button"
+                    focusable
+                    accessibilityLabel={
+                      isZh() ? "按分类筛选" : "Filter by category"
+                    }
+                    accessibilityState={{ expanded: categoryMenuOpen() }}
+                    onPress={() => categoryMenuOpen.update((v) => !v)}
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      height: filterPillHeight,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      backgroundColor:
+                        categoryFilter() !== "__all__"
                           ? c().selected
                           : "transparent",
-                        justifyContent: "center",
-                        cursor: "pointer",
-                      }}
+                      gap: space[4],
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone={categoryFilter() !== "__all__" ? "ink" : "muted"}
+                      weight={weight.medium}
                     >
-                      <NextText
-                        variant="caption"
-                        tone={active() ? "ink" : "muted"}
-                        weight={active() ? weight.strong : weight.medium}
-                      >
-                        {tab().label}
-                      </NextText>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-
-            {/* Right: Status facets, Category popover, Updated & Skipped */}
-            <View
-              style={{
-                ...row,
-                flexWrap: "wrap",
-                gap: space[8],
-                alignItems: "center",
-              }}
-            >
-              <View style={{ ...row, gap: space[2] }}>
-                <Each of={statusTabs()} key={(t) => t.value}>
-                  {(tab) => {
-                    const active = () => statusFilter() === tab().value;
-                    return (
-                      <View
-                        testID={`next-market-status:${tab().value}`}
-                        role="button"
-                        focusable
-                        accessibilityLabel={tab().label}
-                        accessibilityState={{ selected: active() }}
-                        onPress={() => {
-                          statusFilter.set(tab().value);
-                          limit.set(initialLimit);
-                        }}
-                        hoverStyle={
-                          active()
-                            ? undefined
-                            : { backgroundColor: c().selectedSoft }
-                        }
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          height: control.sm,
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          backgroundColor: active()
-                            ? c().selected
-                            : "transparent",
-                          justifyContent: "center",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText
-                          variant="caption"
-                          tone={active() ? "ink" : "muted"}
-                          weight={active() ? weight.strong : weight.medium}
-                        >
-                          {tab().label}
-                        </NextText>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
-
-              <If when={categories().length > 0}>
-                <NextPopover
-                  open={categoryMenuOpen()}
-                  onOpenChange={categoryMenuOpen.set}
-                  placement="bottom"
-                  align="end"
-                  popupStyle={{
-                    minWidth: categoryPopoverMinWidth,
-                    maxHeight: popoverMaxHeight,
-                    padding: space[4],
-                  }}
-                  trigger={
+                      {categoryFilter() === "__all__"
+                        ? isZh()
+                          ? "分类"
+                          : "Category"
+                        : categoryFilter()}
+                    </NextText>
+                    <KubaiIcon name="down" sm tone="muted" />
+                  </View>
+                }
+              >
+                <NextScroll
+                  style={{ maxHeight: categoryScrollMaxHeight }}
+                  scrollbar={false}
+                >
+                  <View style={{ gap: space[2] }}>
                     <View
-                      testID="next-market-category-btn"
                       role="button"
                       focusable
-                      accessibilityLabel={
-                        isZh() ? "按分类筛选" : "Filter by category"
-                      }
-                      accessibilityState={{ expanded: categoryMenuOpen() }}
-                      onPress={() => categoryMenuOpen.update((v) => !v)}
+                      onPress={() => {
+                        categoryFilter.set("__all__");
+                        categoryMenuOpen.set(false);
+                        limit.set(initialLimit);
+                      }}
                       hoverStyle={{ backgroundColor: c().selectedSoft }}
-                      focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
                         height: control.sm,
                         paddingHorizontal: space[8],
-                        borderRadius: radius.md,
+                        borderRadius: radius.sm,
                         backgroundColor:
-                          categoryFilter() !== "__all__"
+                          categoryFilter() === "__all__"
                             ? c().selected
                             : "transparent",
-                        borderWidth: border.hair,
-                        borderColor: c().border,
-                        gap: space[4],
+                        justifyContent: "space-between",
                         cursor: "pointer",
                       }}
                     >
-                      <NextText
-                        variant="caption"
-                        tone={categoryFilter() !== "__all__" ? "ink" : "muted"}
-                        weight={weight.medium}
-                      >
-                        {categoryFilter() === "__all__"
-                          ? isZh()
-                            ? "分类"
-                            : "Category"
-                          : categoryFilter()}
-                      </NextText>
-                      <KubaiIcon name="down" sm tone="muted" />
-                    </View>
-                  }
-                >
-                  <NextScroll
-                    style={{ maxHeight: categoryScrollMaxHeight }}
-                    scrollbar={false}
-                  >
-                    <View style={{ gap: space[2] }}>
-                      <View
-                        role="button"
-                        focusable
-                        onPress={() => {
-                          categoryFilter.set("__all__");
-                          categoryMenuOpen.set(false);
-                          limit.set(initialLimit);
-                        }}
-                        hoverStyle={{ backgroundColor: c().selectedSoft }}
-                        style={{
-                          ...row,
-                          height: control.sm,
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.sm,
-                          backgroundColor:
-                            categoryFilter() === "__all__"
-                              ? c().selected
-                              : "transparent",
-                          justifyContent: "space-between",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText variant="caption" weight={weight.medium}>
-                          {isZh() ? "全部分类" : "All categories"}
-                        </NextText>
-                      </View>
-                      <Each of={categories()} key={(cat) => cat}>
-                        {(cat) => (
-                          <View
-                            role="button"
-                            focusable
-                            onPress={() => {
-                              categoryFilter.set(cat());
-                              categoryMenuOpen.set(false);
-                              limit.set(initialLimit);
-                            }}
-                            hoverStyle={{ backgroundColor: c().selectedSoft }}
-                            style={{
-                              ...row,
-                              height: control.sm,
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.sm,
-                              backgroundColor:
-                                categoryFilter() === cat()
-                                  ? c().selected
-                                  : "transparent",
-                              justifyContent: "space-between",
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText variant="caption" lines={1}>
-                              {cat()}
-                            </NextText>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </NextScroll>
-                </NextPopover>
-              </If>
-
-              <If when={diagnostics().skipped.length > 0}>
-                <NextPopover
-                  open={skippedMenuOpen()}
-                  onOpenChange={skippedMenuOpen.set}
-                  placement="bottom"
-                  align="end"
-                  popupStyle={{
-                    width: skippedPopoverWidth,
-                    maxHeight: popoverMaxHeight,
-                    padding: space[12],
-                  }}
-                  trigger={
-                    <View
-                      testID="next-market-skipped-btn"
-                      role="button"
-                      focusable
-                      accessibilityLabel={
-                        isZh()
-                          ? "查看已忽略条目"
-                          : "View skipped catalog entries"
-                      }
-                      accessibilityState={{ expanded: skippedMenuOpen() }}
-                      onPress={() => skippedMenuOpen.update((v) => !v)}
-                      hoverStyle={{ backgroundColor: c().warningFill }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        height: control.sm,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        backgroundColor: c().warningFill,
-                        gap: space[4],
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone="warningInk"
-                        mono
-                        tabular
-                      >
-                        {isZh()
-                          ? `${diagnostics().skipped.length} 项已忽略`
-                          : `${diagnostics().skipped.length} skipped`}
+                      <NextText variant="caption" weight={weight.medium}>
+                        {isZh() ? "全部分类" : "All categories"}
                       </NextText>
                     </View>
-                  }
-                >
-                  <NextScroll
-                    style={{ maxHeight: skippedScrollMaxHeight }}
-                    scrollbar={false}
-                  >
-                    <View style={{ gap: space[8] }}>
-                      <NextText variant="caption" weight={weight.strong}>
-                        {isZh()
-                          ? "目录中未通过校验的条目"
-                          : "Skipped catalog entries"}
-                      </NextText>
-                      <Each
-                        of={diagnostics().skipped}
-                        key={(s) => `${s.from}:${s.index}`}
-                      >
-                        {(item) => (
-                          <View
-                            style={{
-                              paddingTop: space[4],
-                              borderTopWidth: border.hair,
-                              borderColor: c().border,
-                              gap: space[2],
-                            }}
-                          >
-                            <NextText
-                              variant="caption"
-                              weight={weight.medium}
-                              mono
-                            >
-                              {`${item().name ?? `#${item().index}`} · ${item().from}`}
-                            </NextText>
-                            <NextText variant="caption" tone="muted">
-                              {item().reason}
-                            </NextText>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </NextScroll>
-                </NextPopover>
-              </If>
-
-              <NextText variant="caption" tone="faint" mono tabular>
-                {updatedAt()
-                  ? isZh()
-                    ? `${filteredItems().length} 项 · 更新于 ${updatedAt()}`
-                    : `${filteredItems().length} items · Updated ${updatedAt()}`
-                  : isZh()
-                    ? `${filteredItems().length} 项`
-                    : `${filteredItems().length} items`}
-              </NextText>
-
-              <If when={updatedAt()}>
-                <View
-                  testID="next-market-clear-cache"
-                  role="button"
-                  focusable
-                  accessibilityLabel={uiText("marketClearCache")}
-                  onPress={() => void props.onClearCache()}
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    height: control.sm,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    justifyContent: "center",
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="caption" tone="muted">
-                    {uiText("marketClearCache")}
-                  </NextText>
-                </View>
-              </If>
-            </View>
+                    <Each of={categories()} key={(cat) => cat}>
+                      {(cat) => (
+                        <View
+                          role="button"
+                          focusable
+                          onPress={() => {
+                            categoryFilter.set(cat());
+                            categoryMenuOpen.set(false);
+                            limit.set(initialLimit);
+                          }}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            height: control.sm,
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.sm,
+                            backgroundColor:
+                              categoryFilter() === cat()
+                                ? c().selected
+                                : "transparent",
+                            justifyContent: "space-between",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="caption" lines={1}>
+                            {cat()}
+                          </NextText>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </NextScroll>
+              </NextPopover>
+            </If>
           </View>
 
           {/* Market Source Diagnostics: Failed / Stale / Composio Key Notes */}
@@ -877,7 +668,7 @@ export function MarketScene(props: {
             )}
           </Each>
 
-          {/* 3-Column Calm Card Shelf */}
+          {/* 2-Column Desktop / 1-Column Tablet & Phone Clean Horizontal Market Cards */}
           <If
             when={visibleItems().length > 0}
             else={
@@ -896,7 +687,7 @@ export function MarketScene(props: {
                 loading={
                   <NextCardSkeleton
                     label={uiText("loadingPlugins")}
-                    count={3}
+                    count={activeColumns()}
                   />
                 }
                 error={{
@@ -922,8 +713,8 @@ export function MarketScene(props: {
                       : uiText("marketEmpty"),
                   description: hasActiveFacet()
                     ? isZh()
-                      ? "尝试重置来源、状态或分类筛选。"
-                      : "Try clearing the active source, status, or category filter."
+                      ? "尝试重置来源或分类筛选。"
+                      : "Try clearing the active source or category filter."
                     : undefined,
                   actions: hasActiveFacet()
                     ? [
@@ -931,7 +722,6 @@ export function MarketScene(props: {
                           label: isZh() ? "重置筛选" : "Reset filters",
                           onPress: () => {
                             sourceFilter.set("__all__");
-                            statusFilter.set("all");
                             categoryFilter.set("__all__");
                           },
                         },
@@ -972,20 +762,6 @@ export function MarketScene(props: {
                                   entry: MarketEntry;
                                 }
                               ).entry.name;
-                        const srcName = () =>
-                          item().kind === "composio"
-                            ? (
-                                item() as {
-                                  kind: "composio";
-                                  toolkit: ComposioToolkit;
-                                }
-                              ).toolkit.sourceName
-                            : (
-                                item() as {
-                                  kind: "git";
-                                  entry: MarketEntry;
-                                }
-                              ).entry.sourceName;
                         const desc = () =>
                           item().kind === "composio"
                             ? (
@@ -1012,16 +788,6 @@ export function MarketScene(props: {
                           item().kind === "git" &&
                           (item() as { kind: "git"; entry: MarketEntry }).entry
                             .installed === "other";
-                        const localMatch = () =>
-                          gitInstalled() ? installedByName(name()) : undefined;
-                        const localNeedsConfig = () => {
-                          const match = localMatch();
-                          return (
-                            match !== undefined &&
-                            installedPluginStateMeta(match).group ===
-                              "attention"
-                          );
-                        };
                         const compConnected = () =>
                           item().kind === "composio" &&
                           isConnected(
@@ -1042,6 +808,8 @@ export function MarketScene(props: {
                               }
                             ).toolkit.slug,
                           );
+                        const isAlreadyInstalled = () =>
+                          gitInstalled() || compConnected() || compAdded();
 
                         const openPreview = () => {
                           const cur = item();
@@ -1058,101 +826,27 @@ export function MarketScene(props: {
                           }
                         };
 
-                        // Exception-only status chip (zero badges on uninstalled healthy entries)
-                        const badge = () => {
+                        const exceptionBadge = () => {
                           if (unsupported())
                             return {
-                              label: uiText("marketUnsupported"),
+                              label: isZh() ? "格式不支持" : "Unsupported",
                               bg: "selected" as const,
                               fg: "mutedInk" as const,
                             };
-                          if (localNeedsConfig())
-                            return {
-                              label: isZh() ? "需配置" : "Needs config",
-                              bg: "warningFill" as const,
-                              fg: "warningInk" as const,
-                            };
                           if (gitNameTaken())
                             return {
-                              label: uiText("marketNameTaken"),
+                              label: isZh() ? "来源冲突" : "Name taken",
                               bg: "warningFill" as const,
                               fg: "warningInk" as const,
-                            };
-                          if (compConnected())
-                            return {
-                              label: uiText("composioConnected"),
-                              bg: "greenFill" as const,
-                              fg: "green" as const,
-                            };
-                          if (compAdded())
-                            return {
-                              label: uiText("composioAdded"),
-                              bg: "greenFill" as const,
-                              fg: "green" as const,
-                            };
-                          if (gitInstalled())
-                            return {
-                              label: uiText("marketInstalled"),
-                              bg: "greenFill" as const,
-                              fg: "green" as const,
                             };
                           return undefined;
                         };
 
-                        // Concrete capability footer — never duplicates sourceName
-                        const footMeta = () => {
-                          const cur = item();
-                          if (cur.kind === "composio") {
-                            const parts: string[] = [];
-                            if (cur.toolkit.toolsCount != null) {
-                              parts.push(
-                                isZh()
-                                  ? `${cur.toolkit.toolsCount} 工具`
-                                  : `${cur.toolkit.toolsCount} tools`,
-                              );
-                            }
-                            parts.push(composioAuthLabel(cur.toolkit.auth));
-                            return parts.join(" · ");
-                          }
-                          const match = localMatch();
-                          if (match) {
-                            const parts: string[] = [];
-                            if (match.servers.length > 0) {
-                              parts.push(`${match.servers.length} MCP`);
-                            }
-                            if (match.skills.length > 0) {
-                              parts.push(
-                                isZh()
-                                  ? `${match.skills.length} 技能`
-                                  : `${match.skills.length} skill${match.skills.length === 1 ? "" : "s"}`,
-                              );
-                            }
-                            if (parts.length > 0) return parts.join(" · ");
-                          }
-                          const parts: string[] = [];
-                          if (
-                            cur.entry.author &&
-                            cur.entry.author !== cur.entry.sourceName
-                          ) {
-                            parts.push(cur.entry.author);
-                          }
-                          if (cur.entry.requires.length > 0) {
-                            parts.push(
-                              cur.entry.requires.slice(0, 2).join(", "),
-                            );
-                          } else if (cur.entry.version) {
-                            parts.push(
-                              `v${cur.entry.version.replace(/^v/, "")}`,
-                            );
-                          }
-                          return parts.join(" · ");
-                        };
-
                         const ctaLabel = () => {
+                          if (isAlreadyInstalled()) {
+                            return uiText("marketInstalled");
+                          }
                           if (isComp()) {
-                            if (compConnected() || compAdded()) {
-                              return isZh() ? "管理" : "Manage";
-                            }
                             const tk = (
                               item() as {
                                 kind: "composio";
@@ -1163,37 +857,25 @@ export function MarketScene(props: {
                               ? uiText("composioAdd")
                               : uiText("composioConnect");
                           }
-                          if (gitInstalled()) {
-                            return localNeedsConfig()
-                              ? isZh()
-                                ? "去配置"
-                                : "Configure"
-                              : isZh()
-                                ? "打开"
-                                : "Open";
-                          }
-                          return isZh() ? "查看" : "Inspect";
+                          return uiText("marketInstall");
                         };
-
-                        const isQuietAction = () =>
-                          (compConnected() || compAdded() || gitInstalled()) &&
-                          !localNeedsConfig();
 
                         return (
                           <View
                             style={{
+                              ...row,
                               flex: 1,
                               flexBasis: 0,
                               minWidth: 0,
+                              alignItems: "center",
                               ...nextElevation(c()).cardStyle,
                               borderRadius: radius.lg,
                               borderCurve: "continuous",
                               overflow: "hidden",
-                              justifyContent: "space-between",
                               opacity: unsupported() ? opacity.muted : 1,
                             }}
                           >
-                            {/* Sibling 1: Clickable card body (no nested buttons inside!) */}
+                            {/* Sibling 1: Clickable card body (no nested buttons inside) */}
                             <View
                               testID={`next-market-card:${name()}`}
                               role="button"
@@ -1205,214 +887,202 @@ export function MarketScene(props: {
                               }}
                               focusVisibleStyle={focusRing(c(), "inset")}
                               style={{
+                                ...row,
                                 flex: 1,
-                                paddingHorizontal: space[16],
-                                paddingTop: space[16],
-                                paddingBottom: space[12],
-                                gap: space[8],
+                                minWidth: 0,
+                                alignItems: "center",
+                                gap: isPhone() ? space[8] : space[12],
+                                paddingVertical: space[12],
+                                paddingLeft: isPhone() ? space[12] : space[16],
+                                paddingRight: space[8],
                                 cursor: "pointer",
                               }}
                             >
+                              <NextPluginLogo
+                                name={name()}
+                                size={logoSize}
+                                composio={
+                                  item().kind === "composio"
+                                    ? (
+                                        item() as {
+                                          kind: "composio";
+                                          toolkit: ComposioToolkit;
+                                        }
+                                      ).toolkit.slug
+                                    : null
+                                }
+                                homepage={
+                                  item().kind === "git"
+                                    ? (
+                                        item() as {
+                                          kind: "git";
+                                          entry: MarketEntry;
+                                        }
+                                      ).entry.homepage
+                                    : null
+                                }
+                                repo={
+                                  item().kind === "git" &&
+                                  (
+                                    item() as {
+                                      kind: "git";
+                                      entry: MarketEntry;
+                                    }
+                                  ).entry.repo !== "" &&
+                                  (
+                                    item() as {
+                                      kind: "git";
+                                      entry: MarketEntry;
+                                    }
+                                  ).entry.unsupported === null
+                                    ? {
+                                        repo: (
+                                          item() as {
+                                            kind: "git";
+                                            entry: MarketEntry;
+                                          }
+                                        ).entry.repo,
+                                        ref:
+                                          (
+                                            item() as {
+                                              kind: "git";
+                                              entry: MarketEntry;
+                                            }
+                                          ).entry.rev ?? "HEAD",
+                                        path: (
+                                          item() as {
+                                            kind: "git";
+                                            entry: MarketEntry;
+                                          }
+                                        ).entry.path,
+                                      }
+                                    : null
+                                }
+                              />
                               <View
                                 style={{
-                                  ...row,
-                                  justifyContent: "space-between",
-                                  gap: space[8],
+                                  flex: 1,
+                                  minWidth: 0,
+                                  gap: space[2],
                                 }}
                               >
                                 <View
                                   style={{
                                     ...row,
                                     gap: space[8],
-                                    flex: 1,
                                     minWidth: 0,
                                   }}
                                 >
-                                  <NextPluginLogo
-                                    name={name()}
-                                    size={logoSize}
-                                    composio={
-                                      item().kind === "composio"
-                                        ? (
-                                            item() as {
-                                              kind: "composio";
-                                              toolkit: ComposioToolkit;
-                                            }
-                                          ).toolkit.slug
-                                        : null
-                                    }
-                                    homepage={
-                                      item().kind === "git"
-                                        ? (
-                                            item() as {
-                                              kind: "git";
-                                              entry: MarketEntry;
-                                            }
-                                          ).entry.homepage
-                                        : null
-                                    }
-                                    repo={
-                                      item().kind === "git" &&
-                                      (
-                                        item() as {
-                                          kind: "git";
-                                          entry: MarketEntry;
-                                        }
-                                      ).entry.repo !== "" &&
-                                      (
-                                        item() as {
-                                          kind: "git";
-                                          entry: MarketEntry;
-                                        }
-                                      ).entry.unsupported === null
-                                        ? {
-                                            repo: (
-                                              item() as {
-                                                kind: "git";
-                                                entry: MarketEntry;
-                                              }
-                                            ).entry.repo,
-                                            ref:
-                                              (
-                                                item() as {
-                                                  kind: "git";
-                                                  entry: MarketEntry;
-                                                }
-                                              ).entry.rev ?? "HEAD",
-                                            path: (
-                                              item() as {
-                                                kind: "git";
-                                                entry: MarketEntry;
-                                              }
-                                            ).entry.path,
-                                          }
-                                        : null
-                                    }
-                                  />
-                                  <View style={{ flex: 1, minWidth: 0 }}>
-                                    <NextText
-                                      variant="small"
-                                      weight={weight.strong}
-                                      lines={1}
-                                    >
-                                      {name()}
-                                    </NextText>
-                                    <NextText
-                                      variant="caption"
-                                      tone="faint"
-                                      mono
-                                      lines={1}
-                                    >
-                                      {srcName()}
-                                    </NextText>
-                                  </View>
-                                </View>
-                                <If when={badge()}>
-                                  {(b) => (
-                                    <View
-                                      style={{
-                                        paddingHorizontal: space[4],
-                                        paddingVertical: space[1],
-                                        borderRadius: radius.sm,
-                                        backgroundColor: c()[b().bg],
-                                        flexShrink: 0,
-                                      }}
-                                    >
-                                      <NextText
-                                        variant="caption"
-                                        tone={b().fg}
-                                        weight={weight.strong}
-                                        mono
+                                  <NextText
+                                    variant="small"
+                                    weight={weight.strong}
+                                    lines={1}
+                                    style={{ flexShrink: 1, minWidth: 0 }}
+                                  >
+                                    {name()}
+                                  </NextText>
+                                  <If when={exceptionBadge()}>
+                                    {(b) => (
+                                      <View
+                                        style={{
+                                          paddingHorizontal: space[4],
+                                          paddingVertical: space[1],
+                                          borderRadius: radius.sm,
+                                          backgroundColor: c()[b().bg],
+                                          flexShrink: 0,
+                                          // design-value: cap short exception badge so plugin title stays visible
+                                          maxWidth: "60%",
+                                        }}
                                       >
-                                        {b().label}
-                                      </NextText>
-                                    </View>
-                                  )}
-                                </If>
+                                        <NextText
+                                          variant="caption"
+                                          tone={b().fg}
+                                          weight={weight.strong}
+                                          mono
+                                          lines={1}
+                                        >
+                                          {b().label}
+                                        </NextText>
+                                      </View>
+                                    )}
+                                  </If>
+                                </View>
+                                <NextText
+                                  variant="caption"
+                                  tone="muted"
+                                  lines={1}
+                                >
+                                  {desc()}
+                                </NextText>
                               </View>
-                              <NextText
-                                variant="small"
-                                tone="mutedInk"
-                                lines={2}
-                              >
-                                {desc()}
-                              </NextText>
                             </View>
 
-                            {/* Sibling 2: Footer row with capability summary + honest action CTA */}
-                            <View
-                              style={{
-                                ...row,
-                                justifyContent: "space-between",
-                                gap: space[8],
-                                paddingHorizontal: space[16],
-                                paddingVertical: space[8],
-                                borderTopWidth: border.hair,
-                                borderColor: c().border,
-                              }}
-                            >
-                              <NextText
-                                variant="caption"
-                                tone="muted"
-                                mono
-                                lines={1}
-                                style={{ flex: 1, minWidth: 0 }}
+                            {/* Sibling 2: Inline action button (Installed / Install / Connect / Add) */}
+                            <If when={!unsupported() && !gitNameTaken()}>
+                              <View
+                                style={{
+                                  paddingRight: isPhone()
+                                    ? space[12]
+                                    : space[16],
+                                  flexShrink: 0,
+                                }}
                               >
-                                {footMeta()}
-                              </NextText>
-                              <If when={!unsupported() && !gitNameTaken()}>
                                 <View
                                   testID={`next-market-cta:${name()}`}
                                   role="button"
                                   focusable
                                   accessibilityLabel={`${ctaLabel()} ${name()}`}
                                   onPress={() => {
-                                    if (gitInstalled()) {
-                                      props.onOpenInstalled(name());
+                                    if (isAlreadyInstalled()) {
+                                      const cur = item();
+                                      props.onOpenInstalled(
+                                        cur.kind === "composio"
+                                          ? `composio:${cur.toolkit.slug}`
+                                          : cur.entry.name,
+                                      );
                                     } else {
                                       openPreview();
                                     }
                                   }}
-                                  hoverStyle={{
-                                    backgroundColor: localNeedsConfig()
-                                      ? c().warningFill
-                                      : c().selectedSoft,
-                                  }}
+                                  hoverStyle={
+                                    isAlreadyInstalled()
+                                      ? { backgroundColor: c().selectedSoft }
+                                      : { opacity: opacity.muted }
+                                  }
                                   focusVisibleStyle={focusRing(c())}
                                   style={{
-                                    height: control.sm,
-                                    paddingHorizontal: space[8],
+                                    height: control.md,
+                                    paddingHorizontal: space[12],
                                     borderRadius: radius.md,
-                                    backgroundColor: localNeedsConfig()
-                                      ? c().warningFill
-                                      : isQuietAction()
-                                        ? "transparent"
-                                        : c().canvas,
-                                    boxShadow:
-                                      isQuietAction() || localNeedsConfig()
-                                        ? undefined
-                                        : [...shadowSet().btn],
+                                    backgroundColor: isAlreadyInstalled()
+                                      ? "transparent"
+                                      : c().button,
+                                    borderWidth: isAlreadyInstalled()
+                                      ? border.hair
+                                      : 0,
+                                    borderColor: c().border,
                                     justifyContent: "center",
-                                    flexShrink: 0,
                                     cursor: "pointer",
                                   }}
                                 >
                                   <NextText
                                     variant="caption"
                                     tone={
-                                      localNeedsConfig()
-                                        ? "warningInk"
-                                        : isQuietAction()
-                                          ? "muted"
-                                          : "ink"
+                                      isAlreadyInstalled()
+                                        ? "muted"
+                                        : "buttonInk"
                                     }
-                                    weight={weight.medium}
+                                    weight={
+                                      isAlreadyInstalled()
+                                        ? weight.medium
+                                        : weight.strong
+                                    }
                                   >
                                     {ctaLabel()}
                                   </NextText>
                                 </View>
-                              </If>
-                            </View>
+                              </View>
+                            </If>
                           </View>
                         );
                       }}
@@ -1470,7 +1140,7 @@ export function MarketScene(props: {
         </View>
       </NextScroll>
 
-      {/* Unified Trust Preview Modal */}
+      {/* Unified Preview Modal */}
       <If when={previewTarget()}>
         {(target) => (
           <MarketPreviewModal

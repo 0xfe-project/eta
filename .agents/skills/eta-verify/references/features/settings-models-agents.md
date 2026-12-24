@@ -8,7 +8,7 @@ Settings search, model services/CPA connectors, agents, external ACP agents, run
 - `model-services`: `ModelServicesSection` + `NextAddSourceModal` (API-key providers, `providers.discover`, checks, Codex/Grok/Gemini CPA connectors, enable toggles).
 - `agents-crud`: `AgentsSection` (3-tab Basic/Prompt/Plugins modal, `eta` vs ACP runtime, machine pin, model/thinking; standalone Template Gallery entry hidden) and `ExternalAgentsSection`.
 - `agent-avatar`: draw a random face, wear a recent one, or put one together, flat (2D) or solid (3D), from a character and a colour (`next-avatar-look` / `avatar-look`), saved by **Wear it** through `agents.update`.
-- `runtimes-plugins-channels`: `RuntimesSection`, `PluginsPage`/`PluginsSettingsSection`, and `ChannelsSection` (Telegram/Discord/Weixin/Feishu/KOOK/QQ/WeCom/Slack/DingTalk/Matrix/LINE/WhatsApp Business/Microsoft Teams).
+- `runtimes-plugins-channels`: `RuntimesSection`, `PluginsPage`/`PluginsSettingsSection` (Installed Plugins progressive disclosure, discovery-only Market with `⋯` actions, Settings sources/Composio/proxy/cache, and Tablet `600–1023px` push-stack + 1-column Market layout), and `ChannelsSection` (Telegram/Discord/Weixin/Feishu/KOOK/QQ/WeCom/Slack/DingTalk/Matrix/LINE/WhatsApp Business/Microsoft Teams).
 
 ## How to get to it (user POV)
 
@@ -21,12 +21,16 @@ bun run --cwd apps/client test test/next-settings-stack5.test.tsx
 bun run --cwd apps/client test test/next-agent-runtimes-cache.test.tsx
 bun run --cwd apps/client test test/next-agent-avatar.test.tsx
 bun run --cwd apps/client test test/agent-avatar.test.tsx
+bun run --cwd apps/client test test/next-settings-plugins.test.tsx
+bun run --cwd apps/client test test/next-plugins-usage.test.tsx
+bun run --cwd apps/client test test/next-plugin-submits.test.tsx
 ```
 
 - Run `bun run --cwd apps/eta test test/providers.test.ts` and `bun run --cwd packages/eta-server test test/providers-wire-characterization.test.ts`. A local Chat Completions endpoint returns a synthetic `extra_content.google.thought_signature` on a tool call. Verify the same call carries it after execution and after reopening the host (`sessions/<id>/journal.jsonl`), not on unsigned calls or after switching provider, model or endpoint. Use fixtures, not real signatures, in logs and reports.
 - Add/edit/remove a model provider, confirm `$HOME/.eta/config.json` writes (and stale revision rejection), then restart host to verify reload read-back.
 - Create/edit/delete an agent, verify `agent` in `eta.sqlite` across reload, test invalid field validation, and add/test/remove an external ACP agent.
 - Jump from New Agent to Plugins Market and confirm returning preserves the unsaved draft.
+- In Colorful across Desktop (`1280x800`), Tablet (`834x820`), and Phone (`390x844`): verify Installed Plugins shows missing required credentials up front and tucks optional fields/audit into `Advanced configuration` and healthy server controls into `MCP servers & diagnostics`; verify list-level `Update all`/`Recheck`/`Browse Market`/`Manage sources` live inside the header `⋯` menu; verify Market omits `+ Add from Git`, places `Refresh`/`Skipped`/`Clear cache`/`Source settings` in `⋯`, renders 2-column desktop / 1-column tablet & phone horizontal cards, and keeps technical manifest/SHA behind a disclosure in `MarketPreviewModal`. Verify Tablet (`600–1023px`) uses `PushStack` list → detail (`next-plugins-stack-back`) on Installed Plugins and Skills, and Settings → Plugins bridges cleanly to both Plugins and Market.
 - In both styles, edit an agent and open **Make your own**. Picking a shape or a colour changes only the large face; **Wear it** saves `etavatar:v3:<shape>:<color>` (2D) or `etavatar:v2:<preset>:<color>` (3D) in `agent.avatar_seed` once, closing the section drops the draft. Reload and find the face in the member list, the messages and the sidebar.
 - Agent faces survive an upgrade: before upgrading a data dir with agents that drew faces (random `avatar_seed`), never drew one (NULL, the id) and came from a template, note each face. After the host start, `agent.avatar_seed` and every `avatar_seeds` entry read `etavatar:v3:<shape>:<color>` and every face, recent ones included, looks the same. Draw a new face and wear a recent one back. Run `bun run --cwd apps/eta test test/migrations-avatar-pins.test.ts`.
 
@@ -56,3 +60,4 @@ bun run --cwd apps/client test test/agent-avatar.test.tsx
 - A runtime's row in Runtimes says its version, models and state; what its probe answered is under Diagnostics when the row is opened.
 - External ACP model lists load asynchronously per runtime and must keep the agent modal's model picker aligned and still.
 - `RuntimesSection` must not re-probe continuously in an effect loop.
+- Colorful `InstalledScene` partitions urgent vs advanced fields from persisted `field.set`/`field.value`/`field.default`/`field.issue` (never drafts) so typing into a missing required credential never shifts it into `Advanced configuration` mid-keystroke; unhealthy servers auto-open `MCP servers & diagnostics`, while healthy servers stay collapsed.

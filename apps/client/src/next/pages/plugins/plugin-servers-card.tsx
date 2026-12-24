@@ -27,7 +27,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText, TonalCard } from "../../ui";
+import { KubaiIcon, NextText } from "../../ui";
 import { NextPluginEnvEditor } from "./env-editor";
 import { NextPluginHeadersEditor } from "./headers-editor";
 
@@ -39,6 +39,7 @@ type TestInspectorTab = "tools" | "resources" | "prompts";
 function ServerRow(props: {
   item: PluginView;
   server: PluginServerView;
+  divider?: boolean;
   testAllTick?: number;
 }) {
   const host = useHost();
@@ -98,11 +99,11 @@ function ServerRow(props: {
     }
   });
 
-  // Trigger test when parent clicks "Test servers" in the 44px detail toolbar
-  let seenTick = props.testAllTick ?? 0;
+  // Trigger test when parent clicks "Test connection"
+  let seenTick = 0;
   effect(() => {
     const tick = props.testAllTick ?? 0;
-    if (tick > seenTick) {
+    if (tick > seenTick && tick > 0) {
       seenTick = tick;
       untracked(() => void runTest());
     }
@@ -269,11 +270,12 @@ function ServerRow(props: {
   };
 
   return (
-    <TonalCard
+    <View
       testID={`next-plugin-server:${props.server.name}`}
-      variant="elevated"
       style={{
-        padding: space[12],
+        paddingVertical: space[8],
+        borderTopWidth: props.divider ? border.hair : 0,
+        borderColor: c().border,
         gap: space[8],
       }}
     >
@@ -737,7 +739,7 @@ function ServerRow(props: {
           declared={props.server.headers}
         />
       </If>
-    </TonalCard>
+    </View>
   );
 }
 
@@ -746,12 +748,13 @@ export function PluginServersCard(props: {
   testAllTick?: number;
 }) {
   return (
-    <View style={{ gap: space[8] }}>
+    <View>
       <Each of={props.item.servers} key={(s) => s.name}>
-        {(server) => (
+        {(server, idx) => (
           <ServerRow
             item={props.item}
             server={server()}
+            divider={idx() > 0}
             testAllTick={props.testAllTick}
           />
         )}
