@@ -43,6 +43,9 @@ export function QuotaSection(props: {
   knownProviders: readonly string[];
   /** The CLIs' subscriptions on every machine; undefined while the first read is under way. */
   subscriptions: readonly UsageSubscription[] | undefined;
+  /** The read of the subscriptions failed, so none in the list says nothing about them. */
+  failed: boolean;
+  onRetry: () => void;
   onToggleProvider: (providerId: string) => void;
   onOpenModelServices: () => void;
 }) {
@@ -94,19 +97,37 @@ export function QuotaSection(props: {
                 </Label>
               }
             >
-              <Label variant="small" weight={weight.strong}>
-                {uiText("usageQuotaEmptyTitle")}
-              </Label>
-              <Label variant="small" tone="mutedInk">
-                {uiText("usageQuotaEmptyBody")}
-              </Label>
-              <View style={row}>
-                <Button
-                  label={uiText("usageQuotaEmptyAction")}
-                  size={control.sm}
-                  onPress={props.onOpenModelServices}
-                />
-              </View>
+              <If
+                when={!props.failed}
+                else={
+                  <>
+                    <Label variant="small" weight={weight.strong}>
+                      {uiText("usageQuotaLoadError")}
+                    </Label>
+                    <View style={row}>
+                      <Button
+                        label={uiText("usageRetry")}
+                        size={control.sm}
+                        onPress={props.onRetry}
+                      />
+                    </View>
+                  </>
+                }
+              >
+                <Label variant="small" weight={weight.strong}>
+                  {uiText("usageQuotaEmptyTitle")}
+                </Label>
+                <Label variant="small" tone="mutedInk">
+                  {uiText("usageQuotaEmptyBody")}
+                </Label>
+                <View style={row}>
+                  <Button
+                    label={uiText("usageQuotaEmptyAction")}
+                    size={control.sm}
+                    onPress={props.onOpenModelServices}
+                  />
+                </View>
+              </If>
             </If>
           </View>
         }

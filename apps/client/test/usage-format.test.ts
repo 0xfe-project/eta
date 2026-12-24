@@ -3,6 +3,7 @@ import { expect, test } from "nsh/test";
 import { usageText } from "../src/pages/tasks/usage";
 import { formatTaskUsage } from "../src/shared/task-facts";
 import {
+  axisTicks,
   EMPTY_USAGE_TOTALS,
   formatReportedTokens,
   hasReportedTokens,
@@ -154,4 +155,13 @@ test("next usage leaderboard formats unreported-zero rows as em dash", () => {
   expect(rows.find((r) => r.label === "claude-sonnet-4")?.formatted).toBe(
     "1.2K",
   );
+});
+
+test("a chart's grid lines all read differently where the metric counts", () => {
+  for (const highest of [0, 1, 2, 5, 40, 4627]) {
+    const ticks = axisTicks(highest, true);
+    expect(new Set(ticks.map(Math.round)).size).toBe(4);
+    expect(ticks[0]).toBeGreaterThan(highest);
+  }
+  expect(axisTicks(0.4, false)[0]).toBe(1.12);
 });

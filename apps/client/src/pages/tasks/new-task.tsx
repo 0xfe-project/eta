@@ -96,8 +96,14 @@ export function NewTask(props: {
     text: "",
     onSubmit: () => void save(),
   });
+  // The host reads the project a task works in from its conversation or its parent.
+  const hasPlace = () => !!parent() || !!effectiveGroup();
   const ready = () =>
-    !!title().trim() && !!executor() && !busy() && !description.tooLong();
+    !!title().trim() &&
+    hasPlace() &&
+    !!executor() &&
+    !busy() &&
+    !description.tooLong();
   async function save() {
     if (!ready()) return;
     await create.run(
@@ -323,6 +329,9 @@ export function NewTask(props: {
           </NewTaskRow>
         </View>
         <View style={{ ...row, gap: space[8], justifyContent: "flex-end" }}>
+          <Label variant="caption" tone="muted" style={{ flex: 1 }}>
+            {hasPlace() ? "" : uiText("taskNeedsPlace")}
+          </Label>
           <Button label={uiText("cancel")} onPress={props.onClose} />
           <Button
             label={uiText("newTaskCreate")}

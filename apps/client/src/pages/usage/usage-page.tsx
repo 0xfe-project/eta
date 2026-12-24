@@ -4,6 +4,7 @@ import { View } from "nsh";
 import {
   Button,
   colors,
+  DetailSkeleton,
   focusRing,
   grow,
   Header,
@@ -12,6 +13,7 @@ import {
   row,
   SmoothScroll,
 } from "../../components";
+import { EmptyState } from "../../components/empty-state";
 import { control, icon, space, weight } from "../../components/tokens";
 import { uiText, useText } from "../../i18n";
 import { registerBackLayer } from "../../shared/back-layer";
@@ -41,13 +43,19 @@ export function UsagePage(props: {
   const {
     activeWindow,
     providerFilter,
+    report,
     activeReport,
     estimatedCosts,
     subscriptions,
+    subscriptionsFailed,
+    retrySubscriptions,
     refreshing,
     providerName,
     knownProviders,
+    loading,
+    error,
     refresh,
+    retry,
   } = useUsageController({ defaultWindow: "30d" });
 
   const providerItems = () => [
@@ -105,6 +113,8 @@ export function UsagePage(props: {
             providerFilter={providerFilter()}
             knownProviders={knownProviders()}
             subscriptions={subscriptions()}
+            failed={subscriptionsFailed()}
+            onRetry={retrySubscriptions}
             onToggleProvider={(id) =>
               providerFilter.set(providerFilter() === id ? "all" : id)
             }
@@ -172,33 +182,51 @@ export function UsagePage(props: {
               </View>
             </View>
 
-            <KpiStrip
-              layout={props.layout}
-              window={activeWindow()}
-              totals={activeReport().totals}
-              priorTotals={activeReport().priorTotals}
-              estimatedCosts={estimatedCosts()}
-            />
+            <If
+              when={report() !== null}
+              else={
+                <EmptyState
+                  size="card"
+                  status={error() === null ? "loading" : "error"}
+                  loading={<DetailSkeleton label={uiText("usageLoading")} />}
+                  error={{
+                    title: uiText("usageLoadError"),
+                    problem: error(),
+                    retry,
+                    retrying: loading(),
+                  }}
+                  empty={{ title: uiText("usageEmptyWindow") }}
+                />
+              }
+            >
+              <KpiStrip
+                layout={props.layout}
+                window={activeWindow()}
+                totals={activeReport().totals}
+                priorTotals={activeReport().priorTotals}
+                estimatedCosts={estimatedCosts()}
+              />
 
-            <TrendCard
-              layout={props.layout}
-              window={activeWindow()}
-              totals={activeReport().totals}
-              days={activeReport().days}
-              asOf={activeReport().asOf}
-              estimatedCosts={estimatedCosts()}
-              providerFilter={providerFilter()}
-              providersOrder={knownProviders()}
-              providerName={providerName}
-            />
+              <TrendCard
+                layout={props.layout}
+                window={activeWindow()}
+                totals={activeReport().totals}
+                days={activeReport().days}
+                asOf={activeReport().asOf}
+                estimatedCosts={estimatedCosts()}
+                providerFilter={providerFilter()}
+                providersOrder={knownProviders()}
+                providerName={providerName}
+              />
 
-            <LeaderboardCard
-              layout={props.layout}
-              providerFilter={providerFilter()}
-              report={activeReport()}
-              estimatedCosts={estimatedCosts()}
-              providerName={providerName}
-            />
+              <LeaderboardCard
+                layout={props.layout}
+                providerFilter={providerFilter()}
+                report={activeReport()}
+                estimatedCosts={estimatedCosts()}
+                providerName={providerName}
+              />
+            </If>
           </View>
         </View>
       </SmoothScroll>

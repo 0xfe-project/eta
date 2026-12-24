@@ -285,3 +285,56 @@ test("reopening the page shows what it showed last at once, then updates it", as
     false,
   );
 });
+
+const NO_USAGE = "text:No usage recorded in this window.";
+
+test("usage still on its way is not shown as no usage", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?slow=3000",
+  });
+  await app.waitFor("text:Model usage");
+  await app.waitFor("label:Loading usage…");
+  expect(app.shows(NO_USAGE)).toBe(false);
+  expect(app.shows("text:Total tokens")).toBe(false);
+  await app.waitFor("text:Total tokens", { timeout: 6000 });
+});
+
+test("usage that could not be read says so, and Retry reads it again", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?refuse=1",
+  });
+  await app.waitFor("text:Could not load usage data.");
+  expect(app.shows(NO_USAGE)).toBe(false);
+  await app.press("label:Retry");
+  await app.waitFor("text:Total tokens");
+  expect(app.shows("text:Could not load usage data.")).toBe(false);
+});
+
+test("usage behind a dropped connection says so instead of no usage", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?offline=1",
+  });
+  await app.waitFor("text:Could not load usage data.");
+  expect(app.shows(NO_USAGE)).toBe(false);
+  expect(app.shows("text:Total tokens")).toBe(false);
+});
+
+test("quotas that could not be read are not shown as none", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?subs=refused&gateway=none",
+  });
+  await app.waitFor("text:Could not read subscription quotas.");
+  expect(app.shows("text:No subscription quota to show")).toBe(false);
+  await app.press("label:Retry");
+  await app.waitFor("text:No subscription quota to show");
+});
+
+test("on a narrow phone the usage chart's choices stay on the screen", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage",
+    width: 360,
+  });
+  await app.waitFor("text:Heatmap");
+  const heatmap = app.layout("text:Heatmap")!;
+  expect(heatmap.x + heatmap.width).toBeLessThan(361);
+});

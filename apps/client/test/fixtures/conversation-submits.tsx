@@ -138,6 +138,7 @@ const answers: Record<string, unknown> = {
   "conversations.resetContext": { cleared: 1 },
   "conversations.create": { conversation: { id: "c-new" } },
   "projects.create": { project: { id: "p-new" } },
+  "places.mkdir": { path: "/work/fresh", display: "/work/fresh" },
   "sessions.compact": { session: "s-ada", compacted: true },
   "sessions.stopTask": { stopped: true },
 };
@@ -158,6 +159,15 @@ const places: Record<string, unknown> = {
     directory: true,
   },
   "places.search": { matches: [] },
+  "places.list": {
+    path: "/work",
+    display: "/work",
+    parent: null,
+    crumbs: [{ name: "work", path: "/work", display: "/work" }],
+    entries: [],
+    truncated: false,
+    drives: [],
+  },
 };
 
 const views = [
@@ -209,6 +219,7 @@ function Fixture() {
         "places.search",
         "places.list",
         "places.capabilities",
+        "places.mkdir",
       ],
       targets: {
         ...state.targets,

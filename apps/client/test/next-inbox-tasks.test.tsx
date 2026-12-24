@@ -312,3 +312,18 @@ test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task
   await app.waitFor("id:next-task-detail-pane");
   expect(app.texts()).toContain("Rebase and merge #1322");
 });
+
+test("in a narrow window the buttons under a blocked task stay on the screen", async () => {
+  const app = await open(fixture, {
+    reducedMotion: true,
+    width: 768,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.press("id:next-nav-pending");
+  await app.waitFor("text:Windows signing verification failed");
+  await app.press("text:Windows signing verification failed");
+  await app.waitFor("id:next-inbox-rerun");
+  const rerun = app.layout("id:next-inbox-rerun")!;
+  expect(rerun.x + rerun.width).toBeLessThan(769);
+});

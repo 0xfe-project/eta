@@ -147,6 +147,11 @@ export interface OpenSessionOptions {
    */
   agentPrompt?: string | undefined;
   /**
+   * The caller registers tools of its own on the session it gets. Which of the configured tools
+   * are missing is only known after that, so the caller says it (`warnOfMissingTools`).
+   */
+  moreToolsFollow?: boolean | undefined;
+  /**
    * The rendered `<skills>` catalog block. Skill *discovery* is the app's (it knows
    * the cwd, the home directory and the git roots); this is the block a session
    * shows the model, and it is stable for the session.
@@ -307,6 +312,24 @@ const REMOVED_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** Replay a journal and hand back a session ready to run. */
+/**
+ * Say which of the tools a session is configured for it does not have. Not an error: the session
+ * may have been configured by a deployment that had more (or other) tools. The run reports the gap
+ * when it builds its request.
+ */
+export function warnOfMissingTools(
+  kernel: Pick<Kernel, "config" | "tools">,
+  warn: ((message: string) => void) | undefined,
+): void {
+  const missing = kernel.config
+    .read("activeToolNames")
+    .filter((name) => kernel.tools.get(name) === undefined);
+  if (missing.length > 0)
+    warn?.(
+      `[eta-harness] tools this session was configured for are not installed: ${missing.join(", ")}`,
+    );
+}
+
 export async function openSession(
   options: OpenSessionOptions,
 ): Promise<OpenSession> {
@@ -462,16 +485,8 @@ export async function openSession(
         `[eta-harness] realm tools added to this session: ${realm.join(", ")}`,
       );
     }
-    const missing = kernel.config
-      .read("activeToolNames")
-      .filter((name) => !installedNames.includes(name));
-    if (missing.length > 0) {
-      // Not an error: the session may have been configured by a deployment that had
-      // more (or other) tools. The run reports the gap when it builds its request.
-      options.kernel?.warn?.(
-        `[eta-harness] tools this session was configured for are not installed: ${missing.join(", ")}`,
-      );
-    }
+    if (options.moreToolsFollow !== true)
+      warnOfMissingTools(kernel, options.kernel?.warn);
   }
 
   // The ledger comes back from its value, malformed rows and all.

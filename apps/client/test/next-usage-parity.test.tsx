@@ -61,6 +61,7 @@ test("Next Usage surfaces query error state and recovers on retry", async () => 
   await app.waitFor("id:next-usage-error");
   expect(app.texts()).toContain("无法加载用量数据。");
   expect(app.texts()).toContain("Simulated usage query timeout");
+  expect(app.shows("text:当前时间范围内暂无用量记录。")).toBe(false);
 
   await app.press("id:next-usage-retry-btn");
   await app.waitFor("text:$22.50");
@@ -77,4 +78,10 @@ test("Next Usage auto-falls back to Token metric when usage has no reported cost
   // User can still explicitly toggle to Cost
   await app.press("label:费用");
   await app.waitFor("text:USD / day");
+});
+
+test("Next Usage behind a dropped connection says so instead of no usage", async () => {
+  const app = await openNextUsage("https://eta.example/usage?offline=1");
+  await app.waitFor("id:next-usage-error");
+  expect(app.shows("text:当前时间范围内暂无用量记录。")).toBe(false);
 });

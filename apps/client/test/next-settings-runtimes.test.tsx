@@ -86,3 +86,19 @@ test("NextSettingsPage RuntimesSection probes each reachable machine once withou
   );
   expect(readRpc().length).toBe(4);
 });
+
+test("a runtime's row says its state, and what its own probe answered is under Diagnostics", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    locale: "en-US",
+  });
+  await app.press("id:next-settings-nav-runtimes");
+  await app.press("id:resolve-linux-1");
+  await app.waitFor("text:Codex");
+  expect(app.texts()).toContain("0.9.0");
+  expect(app.texts().join(" ")).not.toContain("Sign in required");
+  await app.press("text:Codex");
+  await app.waitFor("text:Diagnostics");
+  expect(app.texts()).toContain("Sign in required");
+});

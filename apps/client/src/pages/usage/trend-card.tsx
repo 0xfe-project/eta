@@ -10,6 +10,7 @@ import { signal, View } from "nsh";
 import { colors, focusRing, Label, row } from "../../components";
 import { control, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
+import { axisTicks } from "../../shared/usage-format";
 import { applyEstimatedBucketCosts } from "../../shared/usage-model";
 import { Segmented } from "../../ui";
 import { HintBox } from "../tasks/usage";
@@ -219,10 +220,12 @@ export function TrendCard(props: {
     return formatTokens(value);
   };
 
-  const maxVal = () => {
-    const values = buckets().map((item) => metricValue(item, metric()));
-    return Math.max(1, ...values) * 1.12;
-  };
+  const ticks = () =>
+    axisTicks(
+      Math.max(...buckets().map((item) => metricValue(item, metric()))),
+      metric() !== "cost",
+    );
+  const maxVal = () => ticks()[0]!;
   const heatMax = () =>
     Math.max(1, ...buckets().map((item) => metricValue(item, metric())));
 
@@ -302,7 +305,15 @@ export function TrendCard(props: {
             {totalReadout()}
           </Label>
         </View>
-        <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
+        <View
+          style={{
+            ...row,
+            flexWrap: "wrap",
+            flexShrink: 1,
+            minWidth: 0,
+            gap: space[8],
+          }}
+        >
           <Segmented
             options={metricOptions()}
             value={metric()}
@@ -342,10 +353,10 @@ export function TrendCard(props: {
                   flexShrink: 0,
                 }}
               >
-                <Each of={[1, 2 / 3, 1 / 3, 0]}>
-                  {(frac) => (
+                <Each of={ticks()}>
+                  {(tick) => (
                     <Label variant="caption" tone="muted" mono lines={1}>
-                      {formatTick(maxVal() * frac())}
+                      {formatTick(tick())}
                     </Label>
                   )}
                 </Each>
