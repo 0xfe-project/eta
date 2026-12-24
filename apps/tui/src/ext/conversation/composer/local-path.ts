@@ -75,6 +75,7 @@ export async function pastedFile(
     (base.windows && /^[a-z]:[/\\]/i.test(bare));
   if (!looksLikePath) return undefined;
   const url = fromUrl(bare);
+  if (url === undefined && bare.startsWith("file://")) return undefined;
   if (NETWORK.test(url ?? bare)) return undefined;
   const paths = [url ?? expandPath(bare, base)];
   if (url === undefined && mayBeEscaped(bare, base))

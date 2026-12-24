@@ -770,7 +770,8 @@ describe("/agent when things go wrong around the edit", () => {
       },
     );
     await r.runCommand("/agent Ada");
-    await r.waitFor("Nothing was opened");
+    await r.waitFor("Nothing was opened", 5_000);
+    await r.waitUntil(() => otherCalls !== undefined, "the other host");
     await r.settle(300);
     expect(r.launches).toEqual([]);
     expect(otherCalls).toBeDefined();

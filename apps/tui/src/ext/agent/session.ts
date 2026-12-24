@@ -194,8 +194,8 @@ export async function editAgent(
     return;
   }
   ctx.notify(t("preparing", { name: agent.name }));
-  const choices = await readChoices(ctx, agent);
-  if (shell.ended()) {
+  const choices = await Promise.race([readChoices(ctx, agent), shell.end]);
+  if (choices === undefined || shell.ended()) {
     ctx.notify(t("shellGoneBefore", { name: agent.name }), "warning");
     return;
   }

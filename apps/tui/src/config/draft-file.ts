@@ -41,6 +41,7 @@ const PAUSE_MS = 1;
 const ASYNC_RETRIES = 40;
 const ASYNC_RETRY_MS = 5;
 const BUSY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+const MISSING_CODES = new Set(["ENOENT", "ENOTDIR"]);
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "";
 
@@ -48,7 +49,7 @@ const later = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const missingAsNothing = (error: unknown): undefined => {
-  if (codeOf(error) !== "ENOENT") throw error;
+  if (!MISSING_CODES.has(codeOf(error))) throw error;
   return undefined;
 };
 

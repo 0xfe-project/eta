@@ -24,7 +24,7 @@ describe("the waiting line in a conversation", () => {
     const w = await twoRooms();
     await w.askIn("Ben", w.ben.group.id, "Which colour?");
     const r = await w.showConversations([w.ben.group.id]);
-    await screenShows(r, "Waiting for you");
+    await screenShows(r, () => waitingLine(r) !== "");
     expect(plain(r)).toContain("Which colour?");
     expect(waitingLine(r)).toBe("Waiting for you (Ctrl+R answer)");
   });
@@ -38,7 +38,7 @@ describe("the waiting line in a conversation", () => {
         keybindings: { ...base.keybindings, "review.open": [] },
       }),
     });
-    await screenShows(r, "Waiting for you");
+    await screenShows(r, () => waitingLine(r) !== "");
     expect(plain(r)).toContain("Which colour?");
     expect(waitingLine(r)).toBe("Waiting for you");
   });

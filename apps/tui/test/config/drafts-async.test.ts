@@ -351,10 +351,9 @@ async function faulty() {
       (entry) => entry.endsWith(".json"),
     );
     if (name === undefined) return undefined;
-    const stored = JSON.parse(await readFile(join(from, name), "utf8")) as {
-      box: { text: string };
-    };
-    return stored.box.text;
+    const text = await readFile(join(from, name), "utf8").catch(() => "");
+    if (text === "") return undefined;
+    return (JSON.parse(text) as { box: { text: string } }).box.text;
   };
   const shows = (text: string | undefined) =>
     until(async () => (await onDisk()) === text, 5_000, `${text} on disk`);

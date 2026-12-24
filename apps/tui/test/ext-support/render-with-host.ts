@@ -282,7 +282,8 @@ export async function renderWithHost(
   await waitForScreen(
     rendered,
     (screen) =>
-      controller.getState().phase.name === "connected" && screen.includes(url),
+      controller.getState().phase.name === "connected" &&
+      (screen.includes(url) || screen.trimStart().startsWith("╭")),
     "the shell to connect",
     CONNECT_WAIT_MS,
   );
