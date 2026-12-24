@@ -7,7 +7,17 @@ import {
   filterFontFamilies,
   localFontAccess,
 } from "../../../shared/system-fonts";
-import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import {
+  colors,
+  focusRing,
+  fontFamily,
+  Fonts,
+  monoFontFamily,
+  nextElevation,
+  nextMonoFont,
+  nextSansFont,
+  row,
+} from "../../../shared/theme";
 import { control, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextPopover, NextText } from "../../ui";
 import { SetInput } from "./settings-primitives";
@@ -36,8 +46,16 @@ export function NextFontPicker(props: NextFontPickerProps) {
   const text = useText();
   const c = colors();
   const el = () => nextElevation(c());
+  const fonts = Fonts();
 
   const mono = () => props.kind === "mono";
+  const optionFontFamily = (choice: string) =>
+    mono()
+      ? monoFontFamily(
+          { interface: fonts().interface, mono: choice },
+          nextMonoFont,
+        )
+      : fontFamily(choice, nextSansFont);
   const title = () => text(mono() ? "monoFont" : "interfaceFont");
   const placeholder = () =>
     mono() ? text("sameAsInterface") : "Plus Jakarta Sans / MiSans VF";
@@ -145,6 +163,7 @@ export function NextFontPicker(props: NextFontPickerProps) {
 
   function FontOptionRow(optionProps: {
     label: string;
+    fontFamily: string;
     selected: boolean;
     onPress: () => void;
   }) {
@@ -173,7 +192,7 @@ export function NextFontPicker(props: NextFontPickerProps) {
           variant="small"
           weight={weight.medium}
           lines={1}
-          style={{ flex: 1, minWidth: 0 }}
+          style={{ flex: 1, minWidth: 0, fontFamily: optionProps.fontFamily }}
         >
           {optionProps.label}
         </NextText>
@@ -235,7 +254,13 @@ export function NextFontPicker(props: NextFontPickerProps) {
                 tone={props.value && !listing() ? undefined : "muted"}
                 mono={mono() && Boolean(props.value) && !listing()}
                 lines={1}
-                style={{ flex: 1, minWidth: 0 }}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  ...(props.value && !listing()
+                    ? { fontFamily: optionFontFamily(props.value) }
+                    : {}),
+                }}
               >
                 {listing()
                   ? text("listingFonts")
@@ -263,6 +288,7 @@ export function NextFontPicker(props: NextFontPickerProps) {
           />
           <FontOptionRow
             label={defaultLabel()}
+            fontFamily={optionFontFamily("")}
             selected={props.value === ""}
             onPress={() => choose("")}
           />
@@ -278,6 +304,7 @@ export function NextFontPicker(props: NextFontPickerProps) {
               {(family) => (
                 <FontOptionRow
                   label={family()}
+                  fontFamily={optionFontFamily(family())}
                   selected={family() === props.value}
                   onPress={() => choose(family())}
                 />

@@ -2,6 +2,7 @@ import type { InputStyle, JSX, ViewRef, ViewStyle } from "nsh";
 import type { light, TextFace } from "../../../shared/theme";
 import type { NextStatusBannerTone } from "../../ui";
 import type { KubaiIconName } from "../../ui/kubai-icon";
+import type { NextSelectOption } from "../../ui/select";
 import {
   cleanup,
   context,
@@ -795,12 +796,7 @@ export function SetInput(props: {
 export function SetSelect<T extends string>(props: {
   label: string;
   value: T;
-  options: readonly {
-    value: T;
-    label: string;
-    badge?: string;
-    disabled?: boolean;
-  }[];
+  options: readonly NextSelectOption<T>[];
   onChange: (value: T) => void;
   placeholder?: string;
   disabled?: boolean;

@@ -1,13 +1,13 @@
 import type { LlmModel } from "@eta/client-contracts";
 import { mount, signal, Text, View } from "nsh";
-import { Screen } from "../../src/components/theme";
+import { fontFamily, Screen } from "../../src/components/theme";
 import { SkillSelect } from "../../src/pages/plugins/skills/select";
 import { createHost, Host } from "../../src/services/host";
 import { Label, LayoutSelect, ModelSelect } from "../../src/ui";
 
 const choices = [
   { value: "alpha", title: "Alpha" },
-  { value: "beta", title: "Beta" },
+  { value: "beta", title: "Beta", fontFamily: fontFamily("Menlo") },
   { value: "gamma", title: "Gamma" },
 ];
 
