@@ -585,6 +585,11 @@ export class RoutineStore {
     this.#options = options;
   }
 
+  /** Return the active secret scrubber configured for this store. */
+  scrubber(): (text: string) => string {
+    return this.#scrubber();
+  }
+
   #scrubber(): (text: string) => string {
     if (this.#options?.scrubber !== undefined) return this.#options.scrubber();
     if (this.#options?.secrets !== undefined) {

@@ -59,7 +59,7 @@ import { ownerOf, routineKey } from "../session-owner";
 import { withRoutineCausalContext } from "./causal";
 import { nudgePrompt, revisionPrompt, runPrompt } from "./prompts";
 import { normalizeScriptBudgets } from "./script-ast";
-import { MAX_STEP_COMMAND_LINES } from "./store";
+import { createStepCommandTracker, extractAssistantText } from "./tool-summary";
 import { routineTools } from "./tools";
 
 /** What a run says when the process died under it. */
@@ -467,7 +467,10 @@ export class RoutineRunner {
     let abort: (() => void) | undefined;
     /** The wait on background work, while there is one. */
     let parked: AbortController | undefined;
-    const stepCommands: string[] = [];
+    const commandTracker = createStepCommandTracker({
+      clean: this.#store.scrubber(),
+    });
+    let stepPreview: string | null = null;
     let stepTokens = 0;
     let detachListeners: (() => void) | undefined;
     const stepTitle = `Captain · ${routine.name}`;
@@ -534,28 +537,49 @@ export class RoutineRunner {
         if (managed !== undefined) {
           const on = kernelOn(managed.session.kernel.ctx);
           const offs = [
-            on("tool:start", ({ toolName }) => {
+            on("tool:start", ({ toolCallId, toolName, args }) => {
               if (control.cancelled) return;
-              if (stepCommands.length >= MAX_STEP_COMMAND_LINES) return;
-              stepCommands.push(`$ ${toolName}`);
+              if (!commandTracker.onToolStart({ toolCallId, toolName, args })) {
+                return;
+              }
               this.#store.upsertRunStep({
                 runId: run.id,
                 index: 0,
-                commands: stepCommands,
+                commands: commandTracker.commands(),
+              });
+              this.#stepProgress(routine.id);
+            }),
+            on("tool:end", ({ toolCallId, toolName, result }) => {
+              if (control.cancelled) return;
+              if (!commandTracker.onToolEnd({ toolCallId, toolName, result })) {
+                return;
+              }
+              this.#store.upsertRunStep({
+                runId: run.id,
+                index: 0,
+                commands: commandTracker.commands(),
               });
               this.#stepProgress(routine.id);
             }),
             on("message:end", ({ message }) => {
               if (control.cancelled || message.role !== "assistant") return;
+              const spoken = extractAssistantText(message);
+              const hasText = spoken.trim() !== "";
+              if (hasText) stepPreview = spoken;
               const delta = sessionTokenTotal(message.usage);
-              if (delta <= 0) return;
-              stepTokens += delta;
+              if (delta > 0) stepTokens += delta;
+              if (!hasText && delta <= 0) return;
               this.#store.upsertRunStep({
                 runId: run.id,
                 index: 0,
-                tokenCount: stepTokens,
+                ...(hasText ? { preview: stepPreview } : {}),
+                ...(delta > 0 ? { tokenCount: stepTokens } : {}),
               });
-              this.#store.updateRunSummary(run.id, { tokenCount: stepTokens });
+              if (delta > 0) {
+                this.#store.updateRunSummary(run.id, {
+                  tokenCount: stepTokens,
+                });
+              }
               this.#stepProgress(routine.id);
             }),
           ];
@@ -714,7 +738,8 @@ export class RoutineRunner {
         title: stepTitle,
         status: outcome.status === "failed" ? "failed" : "completed",
         finishedAt: this.#now(),
-        commands: stepCommands,
+        ...(stepPreview === null ? {} : { preview: stepPreview }),
+        commands: commandTracker.commands(),
         error: outcome.status === "failed" ? outcome.error : null,
         agentId: this.#captainAgentId?.() ?? null,
         sessionId,
@@ -821,6 +846,7 @@ export class RoutineRunner {
               title: step.title,
               status: step.status,
               startedAt: step.startedAt,
+              preview: step.preview,
               commands: step.commands,
               tokenCount: step.tokenCount,
             });
@@ -1137,11 +1163,7 @@ function listen(managed: ManagedSession): {
     "message:end",
     ({ message }: { message: AgentMessage }) => {
       if (message.role !== "assistant") return;
-      const blocks = Array.isArray(message.content) ? message.content : [];
-      const spoken = blocks
-        .filter((block) => block.type === "text")
-        .map((block) => (block as { text: string }).text)
-        .join("");
+      const spoken = extractAssistantText(message);
       if (spoken.trim() !== "") said = spoken;
     },
   );
