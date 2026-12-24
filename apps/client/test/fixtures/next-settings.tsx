@@ -322,14 +322,6 @@ function Fixture() {
         version: "2.1.4",
       };
     }
-    if (target === "acp" && action === "save") {
-      sent.set(`acp.save ${JSON.stringify(args)}`);
-      return {
-        ...((args as { agent?: Record<string, unknown> })?.agent ?? {}),
-        runtime: `acp.${String((args as { agent?: { id?: string } })?.agent?.id ?? "")}`,
-        status: "available",
-      };
-    }
     return {};
   }) as typeof host.call;
 

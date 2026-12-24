@@ -109,6 +109,7 @@ test("market: the kept list is read first, then each source, and a second refres
   const app = await start("market");
   await sent(app, "marketCatalog", 1);
   expect(last(app, "marketCatalog")).toBe('marketCatalog{"mode":"cached"}');
+  await press(app, "id:next-market-more-btn");
   await press(app, "label:Refresh catalog");
   await resolve(app);
   await sent(app, "marketCatalog", 3);
@@ -120,6 +121,7 @@ test("market: the kept list is read first, then each source, and a second refres
   await banner(app);
   await resolve(app);
   await app.waitFor("id:next-market-card:alpha-one");
+  await app.press("id:next-market-more-btn");
   await app.press("label:Refresh catalog");
   await sent(app, "marketCatalog", 4);
   noBanner(app);
@@ -134,6 +136,7 @@ test("market: with no list at all a refused read says so on the page, and refres
   await refuse(app);
   const offline = "Can't reach the host. Try again once it's connected.";
   await app.waitUntil(() => app.shows(offline));
+  await app.press("id:next-market-more-btn");
   await app.press("label:Refresh catalog");
   await sent(app, "marketCatalog", 3);
   await app.waitUntil(() => !app.shows(offline));
@@ -141,6 +144,7 @@ test("market: with no list at all a refused read says so on the page, and refres
 
 test("market: clearing the cache reads the catalog again, also after a refusal", async () => {
   const app = await market();
+  await app.press("id:next-market-more-btn");
   await app.press("id:next-market-clear-cache");
   await sent(app, "marketClearCache", 1);
   await refuse(app);
@@ -466,6 +470,7 @@ test("installed: an update shows progress, sends once, and its retry sends again
 
 test("installed: updating all sends once and can be tried again", async () => {
   const app = await plugin("one-git");
+  await app.press("id:next-plugins-list-more-btn");
   await app.press("id:next-plugins-update-all-btn");
   await press(app, "id:next-plugins-update-all-btn");
   await sent(app, "update", 1);
@@ -473,9 +478,11 @@ test("installed: updating all sends once and can be tried again", async () => {
   await refuse(app);
   await app.waitUntil(() => line(app, "banner: ") === "banner: Host said no");
   await shown(app, "Update failed");
+  await app.press("id:next-plugins-list-more-btn");
   await app.press("id:next-plugins-update-all-btn");
   await sent(app, "update", 2);
   await resolve(app);
+  await app.press("id:next-plugins-list-more-btn");
   await app.press("id:next-plugins-update-all-btn");
   await sent(app, "update", 3);
 });
@@ -501,11 +508,13 @@ test("installed: removing sends once; a refusal still closes the question and re
 
 test("installed: rechecking sends once at a time", async () => {
   const app = await start("installed");
+  await app.press("id:next-plugins-list-more-btn");
   await app.press("id:next-plugins-refresh-btn");
   await press(app, "id:next-plugins-refresh-btn");
   await sent(app, "recheck", 1);
   await refuse(app);
   await banner(app);
+  await app.press("id:next-plugins-list-more-btn");
   await app.press("id:next-plugins-refresh-btn");
   await sent(app, "recheck", 2);
   noBanner(app);
@@ -543,6 +552,7 @@ test("servers: signing in and out send once, with this host as the way back", as
   await app.waitUntil(() => app.openedUrls().length === 1);
   expect(app.openedUrls()).toEqual(["https://login.test/authorize"]);
   await app.press("id:next-plugin-item:signed-plugin");
+  await app.press("id:next-plugin-disc-diagnostics:signed-plugin");
   await app.press("id:next-plugin-server-logout:api");
   await press(app, "id:next-plugin-server-logout:api");
   await sent(app, "logoutServer", 1);
@@ -603,6 +613,7 @@ test("headers: saving sends once, and only a success says saved", async () => {
 
 test("headers: the token header switch needs another header's name, and sends once", async () => {
   const app = await plugin("signed-plugin");
+  await app.press("id:next-plugin-disc-diagnostics:signed-plugin");
   await app.press("id:next-plugin-server-drawer:api");
   await press(app, "id:next-plugin-token-header:api");
   await app.type("id:next-plugin-token-header-name:api", "X-Token");

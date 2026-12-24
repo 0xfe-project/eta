@@ -1,9 +1,10 @@
 import type { MarketPreview } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { signal, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
 import { pluginsApi } from "../../../api/domains/plugins";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   messageOfError,
   parseGitPluginInput,
@@ -28,8 +29,8 @@ import {
 import { Modal, NextStatusBanner, NextText } from "../../ui";
 import { PluginTrustPreviewBody } from "./market-preview-modal";
 
-// design-value: #1152 unified Resolve -> Inspect -> Install dialog is 560px wide
-const addModalWidth = 560;
+// design-value: prototype v2 unified Resolve -> Inspect -> Install dialog is 480px wide
+const addModalWidth = 480;
 
 export function AddPluginModal(props: {
   onClose: () => void;
@@ -38,6 +39,7 @@ export function AddPluginModal(props: {
   const c = colors();
   const type = textFaces();
   const isZh = () => formatLocale().startsWith("zh");
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const shadowSet = () => nextShadowFor(c());
 
   const step = signal<"resolve" | "inspect">("resolve");
@@ -392,8 +394,14 @@ export function AddPluginModal(props: {
               "https://github.com/org/repo/tree/main/plugins/my-plugin",
               true,
             )}
-            <View style={{ ...row, gap: space[8] }}>
-              <View style={{ flex: 1, minWidth: 0 }}>
+            <View
+              style={{
+                ...(isPhone() ? { flexDirection: "column" } : row),
+                gap: space[8],
+                alignItems: "stretch",
+              }}
+            >
+              <View style={{ flex: isPhone() ? undefined : 1, minWidth: 0 }}>
                 {inputBox(
                   "next-add-plugin-rev",
                   uiText("branchTagOrCommit"),
@@ -402,7 +410,7 @@ export function AddPluginModal(props: {
                   "main",
                 )}
               </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flex: isPhone() ? undefined : 1, minWidth: 0 }}>
                 {inputBox(
                   "next-add-plugin-path",
                   uiText("directoryInTheRepositoryOptional"),

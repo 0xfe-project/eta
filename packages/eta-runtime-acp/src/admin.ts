@@ -91,7 +91,6 @@ export class AcpAdmin {
         );
       agents[at] = agent;
       catalog.invalidate(previousId);
-      if (previousId !== agent.id) catalog.forgetLearned(previousId);
     }
     config.write(agents);
     catalog.invalidate(agent.id);
@@ -116,7 +115,6 @@ export class AcpAdmin {
       throw new Error(`There is no ACP agent ${id}.`);
     config.write(agents.filter((agent) => agent.id !== id));
     catalog.invalidate(id);
-    catalog.forgetLearned(id);
     this.#changed();
   }
 

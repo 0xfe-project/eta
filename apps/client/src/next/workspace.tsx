@@ -1008,6 +1008,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               onConnect={props.onConnect}
               onSwitchHost={props.onSwitchHost}
               onNavigatePlugins={() => navigate("plugins")}
+              onNavigateMarket={() => navigate("market")}
               onOpenMarketFromAgent={() =>
                 openPlugins({ scene: "market", returnToNewAgent: true })
               }

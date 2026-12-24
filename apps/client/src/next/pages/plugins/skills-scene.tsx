@@ -24,7 +24,10 @@ import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
-import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import {
+  NEXT_DESKTOP_WIDTH,
+  NEXT_PHONE_WIDTH,
+} from "../../../shared/next-responsive";
 import { createLeavingSnapshot } from "../../../shared/push-transition";
 import {
   colors,
@@ -79,6 +82,7 @@ export function NextSkillsScene(props: {
   const el = () => nextElevation(c());
   const type = textFaces();
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const isStacked = () => windowSize().width < NEXT_DESKTOP_WIDTH;
 
   follow(() => "machines");
   follow(() => "plugins");
@@ -585,13 +589,17 @@ export function NextSkillsScene(props: {
   const renderSkillList = () => (
     <View
       style={{
-        width: isPhone() ? undefined : listWidth,
-        flex: isPhone() ? 1 : undefined,
-        flexShrink: isPhone() ? undefined : 0,
-        backgroundColor: isPhone() ? c().canvas : el().recessed,
-        borderRightWidth: isPhone() ? 0 : border.hair,
+        width: isStacked() ? undefined : listWidth,
+        flex: isStacked() ? 1 : undefined,
+        flexShrink: isStacked() ? undefined : 0,
+        backgroundColor: isStacked() ? c().canvas : el().recessed,
+        borderRightWidth: isStacked() ? 0 : border.hair,
         borderColor: el().isDark ? el().railBorder : c().border,
-        paddingHorizontal: space[12],
+        paddingHorizontal: isPhone()
+          ? space[12]
+          : isStacked()
+            ? space[24]
+            : space[12],
         gap: space[8],
       }}
     >
@@ -1186,7 +1194,7 @@ export function NextSkillsScene(props: {
       testID="next-plugins-skills-scene"
       style={{ ...row, ...grow, alignItems: "stretch" }}
     >
-      <If when={isPhone()}>
+      <If when={isStacked()}>
         <PushStack
           testID="next-plugins-skills-phone-stack"
           open={Boolean(selected())}
@@ -1198,7 +1206,7 @@ export function NextSkillsScene(props: {
         />
       </If>
 
-      <If when={!isPhone()}>
+      <If when={!isStacked()}>
         {renderSkillList()}
         {renderSkillDetail(false)}
       </If>

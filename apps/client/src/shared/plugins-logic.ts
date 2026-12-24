@@ -692,7 +692,7 @@ export function buildMarketShelfItems(
   return items;
 }
 
-export type MarketStatusFilter = "all" | "installed" | "attention";
+type MarketStatusFilter = "all" | "installed" | "attention";
 
 export interface FilterMarketShelfOptions {
   statusFilter?: MarketStatusFilter;

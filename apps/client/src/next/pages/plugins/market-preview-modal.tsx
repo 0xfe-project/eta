@@ -14,7 +14,13 @@ import {
   composioAuthLabel,
   marketEntryMarker,
 } from "../../../shared/plugins-logic";
-import { colors, focusRing, nextShadowFor, row } from "../../../shared/theme";
+import {
+  colors,
+  focusRing,
+  nextElevation,
+  nextShadowFor,
+  row,
+} from "../../../shared/theme";
 import {
   border,
   control,
@@ -33,10 +39,11 @@ import {
 } from "../../ui";
 import { NextPluginLogo } from "./plugin-logo";
 
-// design-value: #1152 unified Trust / Inspect modal is 560px wide with 40px logo
-const previewModalWidth = 560;
+// design-value: prototype v2 calm preview modal is 480px wide with 40px logo
+const previewModalWidth = 480;
 const previewLogoSize = 40;
-const factLabelWidth = 112;
+const factLabelWidth = 104;
+const disclosureTriggerHeight = 36; // design-value: prototype v2 36px progressive disclosure trigger row
 
 export type MarketPreviewTarget =
   | { kind: "composio"; toolkit: ComposioToolkit }
@@ -61,39 +68,67 @@ export function PluginTrustPreviewBody(props: {
   error: string;
 }) {
   const c = colors();
+  const el = () => nextElevation(c());
   const isZh = () => formatLocale().startsWith("zh");
   const copiedSha = signal(false);
+  const technicalOpen = signal(false);
 
   const pinnedSha = () => props.preview?.sha ?? "";
-  const shortSha = () => (pinnedSha() ? pinnedSha().slice(0, 12) : "HEAD");
+  const shortSha = () => (pinnedSha() ? pinnedSha().slice(0, 7) : "HEAD");
   const requiresList = () => props.preview?.requires ?? props.requires ?? [];
+
+  const metaParts = () => {
+    const parts: string[] = [];
+    if (props.sourceLabel) {
+      parts.push(
+        isZh() ? `来源：${props.sourceLabel}` : `Source: ${props.sourceLabel}`,
+      );
+    }
+    if (props.author) {
+      parts.push(isZh() ? `作者：${props.author}` : `By ${props.author}`);
+    }
+    const ver = props.preview?.version || props.version;
+    if (ver) {
+      parts.push(`v${ver.replace(/^v/, "")}`);
+    }
+    if (props.preview) {
+      const serverCount = props.preview.servers.length;
+      const skillCount = props.preview.skills.length;
+      if (serverCount > 0) parts.push(`${serverCount} MCP`);
+      if (skillCount > 0) {
+        parts.push(
+          isZh()
+            ? `${skillCount} 技能`
+            : `${skillCount} skill${skillCount === 1 ? "" : "s"}`,
+        );
+      }
+    }
+    return parts;
+  };
 
   const executionSummary = () => {
     const servers = props.preview?.servers ?? [];
     if (servers.length === 0) {
-      return isZh()
-        ? "仅技能/提示词（不启动本机进程）"
-        : "Skills / prompts only (no host servers)";
+      return isZh() ? "仅技能/提示词" : "Skills / prompts only";
     }
     const stdioCount = servers.filter((s) => s.transport === "stdio").length;
     const remoteCount = servers.length - stdioCount;
     const parts: string[] = [];
     if (stdioCount > 0) {
-      parts.push(
-        isZh()
-          ? `${stdioCount} 个本机 stdio 进程`
-          : `${stdioCount} host stdio process${stdioCount === 1 ? "" : "es"}`,
-      );
+      parts.push(isZh() ? `${stdioCount} stdio` : `${stdioCount} stdio`);
     }
     if (remoteCount > 0) {
-      parts.push(
-        isZh()
-          ? `${remoteCount} 个远程 HTTP 服务`
-          : `${remoteCount} remote HTTP server${remoteCount === 1 ? "" : "s"}`,
-      );
+      parts.push(isZh() ? `${remoteCount} HTTP` : `${remoteCount} HTTP`);
     }
     return parts.join(" · ");
   };
+
+  const hasTechnicalDetails = () =>
+    Boolean(props.repo) ||
+    requiresList().length > 0 ||
+    Boolean(props.preview?.layout) ||
+    (props.preview?.servers.length ?? 0) > 0 ||
+    (props.preview?.reports.length ?? 0) > 0;
 
   function copySha() {
     const sha = pinnedSha();
@@ -104,7 +139,7 @@ export function PluginTrustPreviewBody(props: {
   }
 
   return (
-    <View style={{ gap: space[16] }}>
+    <View style={{ gap: space[12] }}>
       {/* Hero */}
       <View style={{ ...row, gap: space[12], alignItems: "flex-start" }}>
         <NextPluginLogo
@@ -122,46 +157,29 @@ export function PluginTrustPreviewBody(props: {
           }
         />
         <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
-          <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-            <NextText variant="subtitle" weight={weight.bold} lines={1}>
-              {props.preview?.manifestName || props.name}
-            </NextText>
-            <If when={props.preview?.version || props.version}>
-              <View
-                style={{
-                  paddingHorizontal: space[4],
-                  paddingVertical: space[1],
-                  borderRadius: radius.sm,
-                  backgroundColor: c().selected,
-                }}
-              >
-                <NextText variant="caption" tone="mutedInk" mono>
-                  {`v${(props.preview?.version || props.version || "").replace(/^v/, "")}`}
-                </NextText>
-              </View>
-            </If>
-            <If when={props.sourceLabel}>
-              <View
-                style={{
-                  paddingHorizontal: space[4],
-                  paddingVertical: space[1],
-                  borderRadius: radius.sm,
-                  backgroundColor: c().selected,
-                }}
-              >
-                <NextText variant="caption" tone="muted" mono>
-                  {props.sourceLabel}
-                </NextText>
-              </View>
-            </If>
-          </View>
+          <NextText variant="subtitle" weight={weight.strong} lines={1}>
+            {props.preview?.manifestName || props.name}
+          </NextText>
           <If when={props.preview?.description || props.description}>
-            <NextText variant="small" tone="mutedInk">
+            <NextText variant="small" tone="mutedInk" lines={3}>
               {props.preview?.description || props.description}
             </NextText>
           </If>
         </View>
       </View>
+
+      {/* Concise mono metadata strip */}
+      <If when={metaParts().length > 0}>
+        <View style={{ ...row, flexWrap: "wrap", gap: space[12] }}>
+          <Each of={metaParts()} key={(part) => part}>
+            {(part) => (
+              <NextText variant="caption" tone="faint" mono tabular>
+                {part()}
+              </NextText>
+            )}
+          </Each>
+        </View>
+      </If>
 
       <If when={props.loading}>
         <View style={{ ...row, gap: space[8], paddingVertical: space[8] }}>
@@ -183,336 +201,60 @@ export function PluginTrustPreviewBody(props: {
         />
       </If>
 
-      {/* Hairline <dl> Trust Summary */}
-      <View
-        style={{
-          borderTopWidth: border.hair,
-          borderBottomWidth: border.hair,
-          borderColor: c().border,
-        }}
-      >
-        {/* Pinned source & commit */}
-        <View
-          style={{
-            ...row,
-            alignItems: "flex-start",
-            gap: space[12],
-            paddingVertical: space[8],
-          }}
-        >
-          <NextText
-            variant="caption"
-            tone="muted"
-            style={{ width: factLabelWidth, flexShrink: 0 }}
-          >
-            {isZh() ? "固定提交" : "Pinned commit"}
-          </NextText>
-          <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
-            <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-              <NextText variant="caption" mono lines={1}>
-                {`${props.repo.replace(/^https?:\/\//, "").replace(/\.git$/, "")}${props.path && props.path !== "." ? ` / ${props.path}` : ""}`}
-              </NextText>
-              <If when={pinnedSha()}>
-                <View
-                  testID="next-preview-copy-sha"
-                  role="button"
-                  focusable
-                  accessibilityLabel={
-                    isZh() ? "复制提交哈希" : "Copy commit SHA"
-                  }
-                  onPress={copySha}
-                  hoverStyle={{ backgroundColor: c().selected }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    paddingHorizontal: space[4],
-                    paddingVertical: space[1],
-                    borderRadius: radius.sm,
-                    backgroundColor: c().selectedSoft,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="caption" tone="ink" mono>
-                    {copiedSha()
-                      ? isZh()
-                        ? "已复制"
-                        : "Copied"
-                      : `@${shortSha()}`}
-                  </NextText>
-                  <KubaiIcon name="copy" sm tone="muted" />
-                </View>
-              </If>
-              <If when={props.preview?.proxy}>
-                <View
-                  style={{
-                    paddingHorizontal: space[4],
-                    paddingVertical: space[1],
-                    borderRadius: radius.sm,
-                    backgroundColor: c().blueFill,
-                  }}
-                >
-                  <NextText variant="caption" tone="blue" mono>
-                    {isZh() ? "代理读取" : "via proxy"}
-                  </NextText>
-                </View>
-              </If>
-            </View>
-          </View>
-        </View>
-
-        {/* Host execution */}
-        <If when={props.preview}>
-          <View
-            style={{
-              ...row,
-              alignItems: "flex-start",
-              gap: space[12],
-              paddingVertical: space[8],
-              borderTopWidth: border.hair,
-              borderColor: c().border,
-            }}
-          >
-            <NextText
-              variant="caption"
-              tone="muted"
-              style={{ width: factLabelWidth, flexShrink: 0 }}
-            >
-              {isZh() ? "主机执行" : "Host execution"}
-            </NextText>
-            <NextText
-              variant="caption"
-              tone={
-                (props.preview?.servers ?? []).some(
-                  (s) => s.transport === "stdio",
-                )
-                  ? "warningInk"
-                  : "ink"
-              }
-              weight={weight.medium}
-              style={{ flex: 1, minWidth: 0 }}
-            >
-              {executionSummary()}
-            </NextText>
-          </View>
-        </If>
-
-        {/* Requires binaries */}
-        <If when={requiresList().length > 0}>
-          <View
-            style={{
-              ...row,
-              alignItems: "flex-start",
-              gap: space[12],
-              paddingVertical: space[8],
-              borderTopWidth: border.hair,
-              borderColor: c().border,
-            }}
-          >
-            <NextText
-              variant="caption"
-              tone="muted"
-              style={{ width: factLabelWidth, flexShrink: 0 }}
-            >
-              {uiText("marketRequires")}
-            </NextText>
-            <View style={{ ...row, flex: 1, flexWrap: "wrap", gap: space[4] }}>
-              <Each of={requiresList()} key={(bin) => bin}>
-                {(bin) => (
-                  <View
-                    style={{
-                      paddingHorizontal: space[4],
-                      paddingVertical: space[1],
-                      borderRadius: radius.sm,
-                      backgroundColor: c().selected,
-                    }}
-                  >
-                    <NextText variant="caption" tone="mutedInk" mono>
-                      {bin()}
-                    </NextText>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-
-        {/* Credentials / Config fields — explicit secret / required tags (never ambiguous *) */}
-        <If when={(props.preview?.fields.length ?? 0) > 0}>
-          <View
-            style={{
-              ...row,
-              alignItems: "flex-start",
-              gap: space[12],
-              paddingVertical: space[8],
-              borderTopWidth: border.hair,
-              borderColor: c().border,
-            }}
-          >
-            <NextText
-              variant="caption"
-              tone="muted"
-              style={{ width: factLabelWidth, flexShrink: 0 }}
-            >
-              {isZh() ? "凭据与配置" : "Credentials"}
-            </NextText>
-            <View style={{ ...row, flex: 1, flexWrap: "wrap", gap: space[4] }}>
-              <Each of={props.preview?.fields ?? []} key={(f) => f.name}>
-                {(f) => {
-                  const tags = () => {
-                    const list: string[] = [];
-                    if (f().secret) list.push(isZh() ? "密钥" : "secret");
-                    list.push(
-                      f().required
-                        ? isZh()
-                          ? "必填"
-                          : "required"
-                        : isZh()
-                          ? "可选"
-                          : "optional",
-                    );
-                    return list.join(" · ");
-                  };
-                  return (
-                    <View
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        paddingHorizontal: space[8],
-                        paddingVertical: space[2],
-                        borderRadius: radius.sm,
-                        backgroundColor: f().required
-                          ? c().warningFill
-                          : c().selected,
-                      }}
-                    >
-                      <NextText variant="caption" tone="ink" mono>
-                        {f().name}
-                      </NextText>
-                      <NextText
-                        variant="caption"
-                        tone={f().required ? "warningInk" : "muted"}
-                      >
-                        {tags()}
-                      </NextText>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </View>
-        </If>
-
-        {/* Manifest layout (Claude Code / Cursor compat) */}
-        <If when={props.preview?.layout}>
-          <View
-            style={{
-              ...row,
-              alignItems: "flex-start",
-              gap: space[12],
-              paddingVertical: space[8],
-              borderTopWidth: border.hair,
-              borderColor: c().border,
-            }}
-          >
-            <NextText
-              variant="caption"
-              tone="muted"
-              style={{ width: factLabelWidth, flexShrink: 0 }}
-            >
-              {isZh() ? "清单格式" : "Manifest"}
-            </NextText>
-            <NextText variant="caption" tone="mutedInk" mono>
-              {props.preview?.layout}
-            </NextText>
-          </View>
-        </If>
-      </View>
-
-      {/* Flat Hairline-Divided MCP Servers */}
-      <If when={(props.preview?.servers.length ?? 0) > 0}>
-        <View style={{ gap: space[4] }}>
+      {/* Up-front Credentials / Config field tags (explicit secret / required tags) */}
+      <If when={(props.preview?.fields.length ?? 0) > 0}>
+        <View style={{ gap: space[8] }}>
           <NextText variant="caption" tone="muted" weight={weight.strong}>
-            {isZh()
-              ? `MCP 服务器 (${props.preview?.servers.length ?? 0})`
-              : `MCP Servers (${props.preview?.servers.length ?? 0})`}
+            {isZh() ? "所需凭据与配置" : "Credentials & configuration"}
           </NextText>
-          <View
-            style={{
-              borderTopWidth: border.hair,
-              borderColor: c().border,
-            }}
-          >
-            <Each of={props.preview?.servers ?? []} key={(s) => s.name}>
-              {(srv) => (
-                <View
-                  style={{
-                    paddingVertical: space[8],
-                    borderBottomWidth: border.hair,
-                    borderColor: c().border,
-                    gap: space[4],
-                  }}
-                >
+          <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
+            <Each of={props.preview?.fields ?? []} key={(f) => f.name}>
+              {(f) => {
+                const tags = () => {
+                  const list: string[] = [];
+                  if (f().secret) list.push(isZh() ? "密钥" : "secret");
+                  list.push(
+                    f().required
+                      ? isZh()
+                        ? "必填"
+                        : "required"
+                      : isZh()
+                        ? "可选"
+                        : "optional",
+                  );
+                  return list.join(" · ");
+                };
+                return (
                   <View
                     style={{
                       ...row,
-                      justifyContent: "space-between",
-                      gap: space[8],
+                      gap: space[4],
+                      paddingHorizontal: space[8],
+                      paddingVertical: space[2],
+                      borderRadius: radius.sm,
+                      backgroundColor: f().required
+                        ? c().warningFill
+                        : c().selected,
                     }}
                   >
-                    <NextText variant="small" weight={weight.strong}>
-                      {srv().name}
+                    <NextText variant="caption" tone="ink" mono>
+                      {f().name}
                     </NextText>
-                    <View
-                      style={{
-                        paddingHorizontal: space[4],
-                        paddingVertical: space[1],
-                        borderRadius: radius.sm,
-                        backgroundColor: c().selected,
-                      }}
+                    <NextText
+                      variant="caption"
+                      tone={f().required ? "warningInk" : "muted"}
                     >
-                      <NextText variant="caption" tone="mutedInk" mono>
-                        {srv().transport}
-                      </NextText>
-                    </View>
+                      {tags()}
+                    </NextText>
                   </View>
-                  <NextText variant="caption" tone="mutedInk" mono>
-                    {srv().transport === "stdio"
-                      ? (srv().command ?? []).join(" ")
-                      : (srv().url ?? "")}
-                  </NextText>
-                  <If when={Object.keys(srv().fixedEnv).length > 0}>
-                    <NextText variant="caption" tone="muted" mono>
-                      {`${uiText("marketFixedEnv")}: ${Object.entries(
-                        srv().fixedEnv,
-                      )
-                        .map(([k, v]) => `${k}=${v}`)
-                        .join(" ")}`}
-                    </NextText>
-                  </If>
-                  <If when={srv().env.length > 0}>
-                    <NextText variant="caption" tone="warningInk" mono>
-                      {`${uiText("marketEnv")}: ${srv().env.join(", ")}`}
-                    </NextText>
-                  </If>
-                  <If when={(srv().missingEnv?.length ?? 0) > 0}>
-                    <NextText variant="caption" tone="warningInk" mono>
-                      {`${uiText("marketMissingEnv")}: ${(srv().missingEnv ?? []).join(", ")}`}
-                    </NextText>
-                  </If>
-                  <If when={srv().headers.length > 0}>
-                    <NextText variant="caption" tone="muted" mono>
-                      {`${uiText("marketHeaders")}: ${srv().headers.join(", ")}`}
-                    </NextText>
-                  </If>
-                </View>
-              )}
+                );
+              }}
             </Each>
           </View>
         </View>
       </If>
 
-      {/* Flat Hairline-Divided Skills */}
+      {/* Up-front Skills */}
       <If when={(props.preview?.skills.length ?? 0) > 0}>
         <View style={{ gap: space[4] }}>
           <NextText variant="caption" tone="muted" weight={weight.strong}>
@@ -556,7 +298,7 @@ export function PluginTrustPreviewBody(props: {
         </View>
       </If>
 
-      {/* Flat Hairline-Divided Bundled Agents */}
+      {/* Up-front Bundled Agents */}
       <If when={(props.preview?.bundledAgents?.length ?? 0) > 0}>
         <View style={{ gap: space[4] }}>
           <NextText variant="caption" tone="muted" weight={weight.strong}>
@@ -593,11 +335,312 @@ export function PluginTrustPreviewBody(props: {
         </View>
       </If>
 
-      {/* Advisory Reports */}
-      <If when={(props.preview?.reports.length ?? 0) > 0}>
-        <NextText variant="caption" tone="muted">
-          {`${uiText("marketReports")}: ${(props.preview?.reports ?? []).join("; ")}`}
-        </NextText>
+      {/* Progressive Disclosure: Technical manifest, pinned commit & MCP server details */}
+      <If when={hasTechnicalDetails()}>
+        <View
+          style={{
+            borderRadius: radius.lg,
+            backgroundColor: technicalOpen() ? el().recessed : "transparent",
+            overflow: "hidden",
+          }}
+        >
+          <View
+            testID="next-preview-technical-toggle"
+            role="button"
+            focusable
+            accessibilityLabel={
+              isZh() ? "技术清单与服务详情" : "Technical manifest & servers"
+            }
+            accessibilityState={{ expanded: technicalOpen() }}
+            onPress={() => technicalOpen.update((v) => !v)}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            focusVisibleStyle={focusRing(c(), "inset")}
+            style={{
+              ...row,
+              height: disclosureTriggerHeight,
+              paddingHorizontal: space[8],
+              borderRadius: radius.lg,
+              gap: space[8],
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon
+              name={technicalOpen() ? "down" : "right"}
+              sm
+              tone="muted"
+            />
+            <NextText variant="small" weight={weight.medium}>
+              {isZh() ? "技术清单与服务详情" : "Technical manifest & servers"}
+            </NextText>
+            <NextText
+              variant="caption"
+              tone="faint"
+              mono
+              lines={1}
+              style={{ marginLeft: "auto", flexShrink: 1, minWidth: 0 }}
+            >
+              {props.preview
+                ? `@${shortSha()} · ${executionSummary()}`
+                : `@${shortSha()}`}
+            </NextText>
+          </View>
+
+          <If when={technicalOpen()}>
+            <View
+              style={{
+                paddingHorizontal: space[12],
+                paddingBottom: space[12],
+                gap: space[12],
+              }}
+            >
+              <View
+                style={{
+                  borderTopWidth: border.hair,
+                  borderColor: c().border,
+                }}
+              >
+                <If when={props.repo}>
+                  <View
+                    style={{
+                      ...row,
+                      alignItems: "flex-start",
+                      gap: space[12],
+                      paddingVertical: space[8],
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      style={{ width: factLabelWidth, flexShrink: 0 }}
+                    >
+                      {isZh() ? "固定提交" : "Pinned commit"}
+                    </NextText>
+                    <View
+                      style={{
+                        ...row,
+                        flex: 1,
+                        minWidth: 0,
+                        flexWrap: "wrap",
+                        gap: space[8],
+                      }}
+                    >
+                      <NextText variant="caption" mono lines={1}>
+                        {`${props.repo.replace(/^https?:\/\//, "").replace(/\.git$/, "")}${props.path && props.path !== "." ? ` / ${props.path}` : ""}`}
+                      </NextText>
+                      <If when={pinnedSha()}>
+                        <View
+                          testID="next-preview-copy-sha"
+                          role="button"
+                          focusable
+                          accessibilityLabel={
+                            isZh() ? "复制提交哈希" : "Copy commit SHA"
+                          }
+                          onPress={copySha}
+                          hoverStyle={{ backgroundColor: c().selected }}
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            ...row,
+                            gap: space[4],
+                            paddingHorizontal: space[4],
+                            paddingVertical: space[1],
+                            borderRadius: radius.sm,
+                            backgroundColor: c().selectedSoft,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="caption" tone="ink" mono>
+                            {copiedSha()
+                              ? isZh()
+                                ? "已复制"
+                                : "Copied"
+                              : `@${pinnedSha().slice(0, 12)}`}
+                          </NextText>
+                          <KubaiIcon name="copy" sm tone="muted" />
+                        </View>
+                      </If>
+                      <If when={props.preview?.proxy}>
+                        <View
+                          style={{
+                            paddingHorizontal: space[4],
+                            paddingVertical: space[1],
+                            borderRadius: radius.sm,
+                            backgroundColor: c().blueFill,
+                          }}
+                        >
+                          <NextText variant="caption" tone="blue" mono>
+                            {isZh() ? "代理读取" : "via proxy"}
+                          </NextText>
+                        </View>
+                      </If>
+                    </View>
+                  </View>
+                </If>
+
+                <If when={requiresList().length > 0}>
+                  <View
+                    style={{
+                      ...row,
+                      alignItems: "flex-start",
+                      gap: space[12],
+                      paddingVertical: space[8],
+                      borderTopWidth: border.hair,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      style={{ width: factLabelWidth, flexShrink: 0 }}
+                    >
+                      {uiText("marketRequires")}
+                    </NextText>
+                    <View
+                      style={{
+                        ...row,
+                        flex: 1,
+                        flexWrap: "wrap",
+                        gap: space[4],
+                      }}
+                    >
+                      <Each of={requiresList()} key={(bin) => bin}>
+                        {(bin) => (
+                          <View
+                            style={{
+                              paddingHorizontal: space[4],
+                              paddingVertical: space[1],
+                              borderRadius: radius.sm,
+                              backgroundColor: c().selected,
+                            }}
+                          >
+                            <NextText variant="caption" tone="mutedInk" mono>
+                              {bin()}
+                            </NextText>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </View>
+                </If>
+
+                <If when={props.preview?.layout}>
+                  <View
+                    style={{
+                      ...row,
+                      alignItems: "flex-start",
+                      gap: space[12],
+                      paddingVertical: space[8],
+                      borderTopWidth: border.hair,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      style={{ width: factLabelWidth, flexShrink: 0 }}
+                    >
+                      {isZh() ? "清单格式" : "Manifest"}
+                    </NextText>
+                    <NextText variant="caption" tone="mutedInk" mono>
+                      {props.preview?.layout}
+                    </NextText>
+                  </View>
+                </If>
+              </View>
+
+              <If when={(props.preview?.servers.length ?? 0) > 0}>
+                <View style={{ gap: space[4] }}>
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    weight={weight.strong}
+                  >
+                    {isZh()
+                      ? `MCP 服务器 (${props.preview?.servers.length ?? 0})`
+                      : `MCP Servers (${props.preview?.servers.length ?? 0})`}
+                  </NextText>
+                  <View
+                    style={{
+                      borderTopWidth: border.hair,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <Each of={props.preview?.servers ?? []} key={(s) => s.name}>
+                      {(srv) => (
+                        <View
+                          style={{
+                            paddingVertical: space[8],
+                            borderBottomWidth: border.hair,
+                            borderColor: c().border,
+                            gap: space[4],
+                          }}
+                        >
+                          <View
+                            style={{
+                              ...row,
+                              justifyContent: "space-between",
+                              gap: space[8],
+                            }}
+                          >
+                            <NextText variant="small" weight={weight.strong}>
+                              {srv().name}
+                            </NextText>
+                            <View
+                              style={{
+                                paddingHorizontal: space[4],
+                                paddingVertical: space[1],
+                                borderRadius: radius.sm,
+                                backgroundColor: c().selected,
+                              }}
+                            >
+                              <NextText variant="caption" tone="mutedInk" mono>
+                                {srv().transport}
+                              </NextText>
+                            </View>
+                          </View>
+                          <NextText variant="caption" tone="mutedInk" mono>
+                            {srv().transport === "stdio"
+                              ? (srv().command ?? []).join(" ")
+                              : (srv().url ?? "")}
+                          </NextText>
+                          <If when={Object.keys(srv().fixedEnv).length > 0}>
+                            <NextText variant="caption" tone="muted" mono>
+                              {`${uiText("marketFixedEnv")}: ${Object.entries(
+                                srv().fixedEnv,
+                              )
+                                .map(([k, v]) => `${k}=${v}`)
+                                .join(" ")}`}
+                            </NextText>
+                          </If>
+                          <If when={srv().env.length > 0}>
+                            <NextText variant="caption" tone="warningInk" mono>
+                              {`${uiText("marketEnv")}: ${srv().env.join(", ")}`}
+                            </NextText>
+                          </If>
+                          <If when={(srv().missingEnv?.length ?? 0) > 0}>
+                            <NextText variant="caption" tone="warningInk" mono>
+                              {`${uiText("marketMissingEnv")}: ${(srv().missingEnv ?? []).join(", ")}`}
+                            </NextText>
+                          </If>
+                          <If when={srv().headers.length > 0}>
+                            <NextText variant="caption" tone="muted" mono>
+                              {`${uiText("marketHeaders")}: ${srv().headers.join(", ")}`}
+                            </NextText>
+                          </If>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </View>
+              </If>
+
+              <If when={(props.preview?.reports.length ?? 0) > 0}>
+                <NextText variant="caption" tone="muted">
+                  {`${uiText("marketReports")}: ${(props.preview?.reports ?? []).join("; ")}`}
+                </NextText>
+              </If>
+            </View>
+          </If>
+        </View>
       </If>
     </View>
   );

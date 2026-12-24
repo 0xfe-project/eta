@@ -4,7 +4,7 @@ import type {
   MachineView,
   ProvidersView,
 } from "@eta/client-contracts";
-import { keymap, mount, signal, Text, UrlScheme, View } from "nsh";
+import { mount, signal, Text, UrlScheme, View } from "nsh";
 import { AgentsSection } from "../../src/next/pages/settings/crud-agents";
 import { AgentEditor } from "../../src/pages/settings/agents/editor";
 import { createHost, Host } from "../../src/services/host";
@@ -56,53 +56,7 @@ const claudeModels: AgentRuntimeInfo[] = [
     status: "available",
     models: [],
   },
-  {
-    id: "acp.traecli",
-    label: "TRAE CLI",
-    status: "available",
-    models: [
-      {
-        id: "plain-default",
-        name: "Plain Default",
-        default: true,
-        efforts: [],
-      },
-      {
-        id: "gpt-4.1-mini",
-        name: "GPT-4.1 Mini",
-        default: false,
-        efforts: [],
-      },
-      {
-        id: "deepseek-flash",
-        name: "DeepSeek Flash",
-        default: false,
-        efforts: [],
-        effortsUnknown: true,
-      },
-      {
-        id: "kimi-pro",
-        name: "Kimi Pro",
-        default: false,
-        efforts: [],
-        effortsUnknown: true,
-      },
-      {
-        id: "no-think-unknown",
-        name: "No Think Unknown",
-        default: false,
-        efforts: [],
-        effortsUnknown: true,
-      },
-    ],
-  },
 ];
-
-const PROBED_EFFORTS: Record<string, string[]> = {
-  "deepseek-flash": ["low", "medium", "high", "max"],
-  "kimi-pro": ["low", "high"],
-  "no-think-unknown": [],
-};
 
 const agents: AgentView[] = [
   {
@@ -147,30 +101,13 @@ function Fixture() {
   const theme = parsed.searchParams.get("theme") === "dark" ? "dark" : "light";
 
   const savedCalls = signal<string[]>([]);
-  const probeCalls = signal<string[]>([]);
-  const inflightProbes = signal<string[]>([]);
-  const pendingProbes: Array<() => void> = [];
   let runtimeCalls = 0;
-
-  keymap.bind(
-    "f8",
-    () => {
-      pendingProbes.shift()?.();
-    },
-    { when: "always" },
-  );
 
   const host = createHost();
   host.state.update((prev) => ({
     ...prev,
     status: "open",
-    ops: [
-      "agents.create",
-      "agents.update",
-      "agents.delete",
-      "agents.runtimes",
-      "agents.probeModel",
-    ],
+    ops: ["agents.create", "agents.update", "agents.delete", "agents.runtimes"],
     targets: {
       machines: { version: 1, revisions: {}, sections: { list: machines } },
       agents: { version: 1, revisions: {}, sections: { list: agents } },
@@ -195,26 +132,6 @@ function Fixture() {
       }
       return { runtimes: claudeModels } as T;
     }
-    if (target === "agents" && action === "probeModel") {
-      const { modelId } = args as { runtime: string; modelId: string };
-      inflightProbes.update((list) => [...list, modelId]);
-      await new Promise<void>((resolve) => {
-        pendingProbes.push(resolve);
-      });
-      inflightProbes.update((list) => list.filter((id) => id !== modelId));
-      const efforts = PROBED_EFFORTS[modelId] ?? [];
-      const probed = {
-        id: modelId,
-        name:
-          claudeModels
-            .find((rt) => rt.id === "acp.traecli")
-            ?.models.find((m) => m.id === modelId)?.name ?? modelId,
-        default: false,
-        efforts,
-      };
-      probeCalls.update((list) => [...list, modelId]);
-      return { model: probed, models: [] } as T;
-    }
     if (target === "agents" && (action === "create" || action === "update")) {
       savedCalls.update((list) => [
         ...list,
@@ -236,8 +153,6 @@ function Fixture() {
           }}
         >
           <Text testID="saved-calls">{savedCalls().join("\n")}</Text>
-          <Text testID="probe-calls">{`PROBES:${probeCalls().join(",")}`}</Text>
-          <Text testID="inflight-probes">{`INFLIGHT:${inflightProbes().join(",")}`}</Text>
           <If when={savedCalls().length}>
             <Text>SAVED</Text>
           </If>
