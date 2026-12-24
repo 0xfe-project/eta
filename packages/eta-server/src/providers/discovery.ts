@@ -23,7 +23,7 @@ import type {
 } from "@eta/client-contracts";
 import type { ProviderReference } from "./catalog";
 import type { EtaModelConfig, ModelInput } from "./config-types";
-import type { GatewayFacts } from "./metadata";
+import type { GatewayFacts, ModelsDevReader } from "./metadata";
 import { modelSource } from "@eta/client-contracts";
 import { attributionHeaders } from "./attribution";
 import { resolveConfiguredModels } from "./catalog";
@@ -44,6 +44,8 @@ export interface DiscoveryOptions {
   headers?: ProviderHeaders | undefined;
   /** The HTTP client; a test supplies one and inspects the request it was handed. */
   fetch?: typeof fetch | undefined;
+  /** Optional Host-side `models.dev` cache reader. */
+  modelsDev?: ModelsDevReader | undefined;
   signal?: AbortSignal | undefined;
 }
 
@@ -313,10 +315,11 @@ async function discoverFromModelsDev(
 ): Promise<DiscoveryResult> {
   let provider;
   try {
-    provider = modelsDevProvider(
-      await fetchModelsDev(options.fetch ?? fetch, options.signal),
-      providerId,
-    );
+    const body =
+      options.modelsDev !== undefined
+        ? await options.modelsDev(options.signal)
+        : await fetchModelsDev(options.fetch ?? fetch, options.signal);
+    provider = modelsDevProvider(body, providerId);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const status = /HTTP (\d{3})$/.exec(message)?.[1];
@@ -456,7 +459,9 @@ export async function listProviderModels(
           baseUrl: options.reference.baseUrl,
           modelIds: discovered.models.map((model) => model.id),
         },
-        options.fetch ?? fetch,
+        options.modelsDev !== undefined
+          ? { read: options.modelsDev }
+          : (options.fetch ?? fetch),
         options.signal,
       )
     ).models;
@@ -479,7 +484,9 @@ export async function listProviderModels(
   try {
     catalog = await gatewayModelFacts(
       filled.map((model) => model.id),
-      options.fetch ?? fetch,
+      options.modelsDev !== undefined
+        ? { read: options.modelsDev }
+        : (options.fetch ?? fetch),
       options.signal,
     );
   } catch {

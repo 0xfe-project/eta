@@ -7,15 +7,22 @@
  * to say that the target moved.
  */
 import type { UsageWindow } from "@eta/client-contracts";
+import type { ModelsDevCache } from "@eta/server";
 import type { UsageStore } from "./store";
 import type { Subscriptions } from "./subscriptions";
 import { USAGE_WINDOWS } from "@eta/client-contracts";
 import { Args, productPlugin, publish } from "../wire";
 
+export interface UsageModelsDevOptions {
+  cache: Pick<ModelsDevCache, "peekPayload" | "priceMap" | "read">;
+  refresh?: boolean | undefined;
+}
+
 export function usagePlugin(
   usage: UsageStore,
   applied: () => void,
   subscriptions?: Subscriptions,
+  modelsDev?: UsageModelsDevOptions,
 ) {
   return productPlugin(
     "usage",
@@ -70,8 +77,28 @@ export function usagePlugin(
         },
         { unordered: true },
       );
+      const stopModelPrices = wire.handle(
+        "usage",
+        "modelPrices",
+        async () => {
+          if (modelsDev === undefined) {
+            return {
+              result: { hasCatalog: false, byProviderModel: {}, byModel: {} },
+            };
+          }
+          if (
+            modelsDev.cache.peekPayload() === undefined &&
+            modelsDev.refresh === true
+          ) {
+            await modelsDev.cache.read().catch(() => undefined);
+          }
+          return { result: modelsDev.cache.priceMap() };
+        },
+        { unordered: true },
+      );
       return () => {
         stopReads?.();
+        stopModelPrices();
         stopSubscriptions();
         stopQuery();
         stopPublish();

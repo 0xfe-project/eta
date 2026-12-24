@@ -55,6 +55,7 @@ import { initializeNetwork } from "./network";
 import { observedModels } from "./observed-models";
 import { discoverPersonas } from "./personas";
 import { ManifestChannelAdapters, PluginManager } from "./plugins";
+import { ModelsDevCache } from "./providers/models-dev-cache";
 import { buildModels, withSessionHeader } from "./providers/runtime";
 import {
   defaultConfigPath,
@@ -128,6 +129,10 @@ export interface AssembleOptions {
    * to `base`.
    */
   overlayModels?: ((base: KernelModels) => KernelModels) | undefined;
+  /** Optional shared Host-side `models.dev/api.json` cache. */
+  modelsDev?: ModelsDevCache | undefined;
+  /** Start non-blocking periodic background refresh of `modelsDev` (off by default in tests). */
+  modelsDevRefresh?: boolean | undefined;
   monthlySummaries?: ProvidersPluginOptions["monthlySummaries"];
   streamQuotaSummaries?: ProvidersPluginOptions["streamQuotaSummaries"];
   /** The agent's home, for `~/.eta/persona`. Defaults to the real one. */
@@ -204,6 +209,8 @@ export interface AssembledServer {
   readonly server: WireServer;
   /** The model layer sessions generate with: what a host proxies for a machine that has none. */
   readonly models: KernelModels;
+  /** Shared local Host-side `models.dev/api.json` cache. */
+  readonly modelsDev: ModelsDevCache;
   /** What a new session starts as: the user's settings (never a model). */
   readonly defaults: () => Promise<Settings>;
   /** The scanned plugins: what is loaded, and what became of the ones that are not. */
@@ -261,6 +268,7 @@ function mountBundled(
     manager: SessionManager;
     remote?: RemoteSessions | undefined;
     providers: ProviderConfigStore;
+    modelsDev: ModelsDevCache;
     settings: SettingsStore;
     home: string;
     fetch?: typeof fetch;
@@ -282,6 +290,7 @@ function mountBundled(
     "providers",
     providersPlugin({
       store: deps.providers,
+      modelsDev: deps.modelsDev,
       warn: deps.warn,
       monthlySummaries: deps.monthlySummaries,
       streamQuotaSummaries: deps.streamQuotaSummaries,
@@ -312,6 +321,13 @@ export async function assembleServer(
     // (below, `reloadModels`), so no restart is involved on either side.
     watchIntervalMs: 2_000,
   });
+  const modelsDev =
+    options.modelsDev ??
+    new ModelsDevCache({
+      cachePath: join(options.dataDir, "cache", "models-dev.json"),
+      warn,
+    });
+  if (options.modelsDevRefresh === true) modelsDev.start();
   if (options.onPrivateNetwork !== undefined) {
     const tell = options.onPrivateNetwork;
     providers.watch((view) => tell(view.privateNetwork));
@@ -623,6 +639,7 @@ export async function assembleServer(
     manager: sessions,
     remote: options.remoteSessions,
     providers,
+    modelsDev,
     monthlySummaries: options.monthlySummaries,
     streamQuotaSummaries: options.streamQuotaSummaries,
     warn,
@@ -670,12 +687,14 @@ export async function assembleServer(
     sessions,
     server,
     models: kernelModels,
+    modelsDev,
     defaults,
     manager,
     mount: mounter.mount,
     mounted: listMounted,
     async close() {
       server.stop();
+      modelsDev.stop();
       providers.stop();
       // The plugins first: their effects are what hold subscriptions and state targets, and
       // unloading them is what leaves the rest of the shutdown nothing to unwind. Last mounted,
