@@ -212,6 +212,31 @@ test("NextClientUpdateNotice, NextDesktopCompatibilityNotice, and Next Settings 
   await app.waitFor("id:next-app-updating", { state: "gone" });
 });
 
+test("NextWorkspaceSkeleton header pills stay within canvas on narrow viewports", async () => {
+  for (const width of [360, 390, 480, 600, 640, 1280]) {
+    const app = await open(fixture, {
+      width,
+      height: 800,
+      locale: "en-US",
+      platform: "macos",
+      clock: {},
+    });
+    await app.press("label:Skeleton Main");
+    await app.waitFor("id:next-workspace-skeleton");
+    const canvas = app.layout("id:next-workspace-skeleton-canvas")!;
+    const canvasRight = canvas.x + canvas.width;
+    for (const part of ["title", "chip", "action"]) {
+      const pill = app.layout(`id:next-workspace-skeleton-${part}`)!;
+      expect(pill.x + pill.width).toBeLessThanOrEqual(canvasRight);
+    }
+    if (width === 1280) {
+      expect(app.layout("id:next-workspace-skeleton-title")!.width).toBe(140);
+      expect(app.layout("id:next-workspace-skeleton-chip")!.width).toBe(96);
+      expect(app.layout("id:next-workspace-skeleton-action")!.width).toBe(64);
+    }
+  }
+});
+
 test("NextHostRestartScreen, NextLocalFileViewer, NextLightbox, NextWorkspaceSkeleton, and live uiVersion toggle", async () => {
   const app = await open(fixture, {
     width: 1280,
