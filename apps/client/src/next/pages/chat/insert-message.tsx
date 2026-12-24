@@ -129,7 +129,9 @@ function NextInsertBody(props: {
       >
         <View testID="next-insert-targets" style={{ flex: 1, minWidth: 0 }}>
           <NextText variant="caption" tone="muted" lines={1}>
-            {uiText("insertHint", { names: input.names() })}
+            {input.enterSends
+              ? uiText("insertHint", { names: input.names() })
+              : uiText("to", { join: input.names() })}
           </NextText>
         </View>
         <View

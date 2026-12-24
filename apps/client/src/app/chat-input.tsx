@@ -58,6 +58,7 @@ import {
   shownMessageIds,
   waitsForOf,
 } from "../shared/outbox";
+import { isTouchIme } from "../shared/pointer";
 import { EditorSurfaceSkin } from "./editor-skin";
 import { NextLineHint, nextLineKeys, nextLineReserve } from "./next-line";
 
@@ -208,10 +209,12 @@ export function createChatInput(options: ChatInputOptions) {
   }
 
   const lineKeys = nextLineKeys({ accept: () => acceptNextLine() });
+  const enterSends = !isTouchIme();
   const editor = chatText.createEditor({
     doc: untracked(() => store.doc()),
     plugins: [
       submitKeys({
+        enter: enterSends ? "send" : "newline",
         onSubmit: () => send(),
         escape: () =>
           options.writing() && out.state().blank ? stopConversation : undefined,
@@ -541,6 +544,7 @@ export function createChatInput(options: ChatInputOptions) {
 
   return {
     editor,
+    enterSends,
     resume,
     members,
     target,
