@@ -218,7 +218,7 @@ plugin({
         .replaceAll("\\", "/")
         .split("\n")
         .flatMap(
-          (path) => /[/]apps[/]((?:eta|tui)[/]src[/].+)$/.exec(path)?.[1] ?? [],
+          (path) => /\/apps\/((?:eta|tui)\/src\/.+)$/.exec(path)?.[1] ?? [],
         );
       return {
         status: child.exitCode,
