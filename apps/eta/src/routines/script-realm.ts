@@ -21,12 +21,7 @@ import type {
   ScriptDryRunResult,
   TaskActor,
 } from "@eta/client-contracts";
-import type {
-  AssistantMessage,
-  Context,
-  KernelModels,
-  KernelTool,
-} from "@eta/core";
+import type { Context, KernelModels, KernelTool } from "@eta/core";
 import type { Effect } from "@eta/harness";
 import type { SessionManager } from "@eta/server";
 import type { SshTransport } from "@eta/ssh";
@@ -77,6 +72,7 @@ import {
   MAX_STEPS_PER_RUN,
   titleOf,
 } from "./store";
+import { createStepCommandTracker, extractAssistantText } from "./tool-summary";
 
 const CHECK_SYNC_TIMEOUT_MS = 2_000;
 const CHECK_ASYNC_TIMEOUT_MS = 15_000;
@@ -509,14 +505,6 @@ function parseJsonFromLlmText(raw: string): unknown {
   return JSON.parse(trimmed) as unknown;
 }
 
-function extractAssistantText(message: AssistantMessage): string {
-  const blocks = Array.isArray(message.content) ? message.content : [];
-  return blocks
-    .filter((b): b is { type: "text"; text: string } => b.type === "text")
-    .map((b) => b.text)
-    .join("");
-}
-
 function summarizeMatched(payload: unknown): {
   matchedCount: number;
   matchedPreview: unknown[];
@@ -603,17 +591,6 @@ function previewOfValue(value: unknown): string | null {
     return JSON.stringify(value, null, 2) ?? String(value);
   } catch {
     return String(value);
-  }
-}
-
-function compactArgSummary(args: unknown): string {
-  if (args === undefined || args === null) return "";
-  try {
-    const raw = JSON.stringify(args);
-    if (raw === undefined || raw === "{}") return "";
-    return raw.length > 100 ? `${raw.slice(0, 97)}...` : raw;
-  } catch {
-    return String(args).slice(0, 100);
   }
 }
 
@@ -939,6 +916,48 @@ export async function executeRoutineScript(
     }
     slot.commands = next;
     emitProgress(slot);
+  };
+
+  const setStepCommands = (
+    index: number,
+    nextCommands: readonly string[],
+  ): void => {
+    const slot = steps[index];
+    if (slot === undefined) return;
+    const next = scrubStepCommands(nextCommands, clean);
+    if (
+      next.length === slot.commands.length &&
+      next.every((v, idx) => v === slot.commands[idx])
+    ) {
+      return;
+    }
+    slot.commands = next;
+    emitProgress(slot);
+  };
+
+  const updateAgentStepProgress = (
+    index: number,
+    preview: string | undefined,
+    tokenDelta: number,
+    overflow = false,
+  ): void => {
+    const slot = steps[index];
+    if (slot === undefined) return;
+    let changed = false;
+    if (preview !== undefined) {
+      const nextPreview = scrubStepText(preview, MAX_STEP_PREVIEW_BYTES, clean);
+      slot.preview = overflow
+        ? appendTruncationNotice(nextPreview)
+        : nextPreview;
+      changed = true;
+    }
+    if (Number.isFinite(tokenDelta) && tokenDelta > 0) {
+      const inc = Math.floor(tokenDelta);
+      totalTokens += inc;
+      slot.tokenCount += inc;
+      changed = true;
+    }
+    if (changed) emitProgress(slot);
   };
 
   const addStepTokens = (index: number, delta: number): void => {
@@ -2673,7 +2692,8 @@ export async function executeRoutineScript(
           sessionId: null,
         });
 
-        const stepToolCalls: string[] = [];
+        const baseCommands = created.overflow ? [...created.step.commands] : [];
+        const commandTracker = createStepCommandTracker({ clean });
         let stepTokens = 0;
         let finalText = "";
         let sessionId: string | undefined;
@@ -2736,22 +2756,38 @@ export async function executeRoutineScript(
 
           const on = kernelOn(managed.session.kernel.ctx);
           offs = [
-            on("tool:start", ({ toolName, args }) => {
-              const summary = compactArgSummary(args);
-              const line =
-                summary === "" ? `$ ${toolName}` : `$ ${toolName} ${summary}`;
-              stepToolCalls.push(line);
-              appendStepCommand(created.index, line);
+            on("tool:start", ({ toolCallId, toolName, args }) => {
+              if (!commandTracker.onToolStart({ toolCallId, toolName, args })) {
+                return;
+              }
+              setStepCommands(created.index, [
+                ...baseCommands,
+                ...commandTracker.commands(),
+              ]);
+            }),
+            on("tool:end", ({ toolCallId, toolName, result }) => {
+              if (!commandTracker.onToolEnd({ toolCallId, toolName, result })) {
+                return;
+              }
+              setStepCommands(created.index, [
+                ...baseCommands,
+                ...commandTracker.commands(),
+              ]);
             }),
             on("message:end", ({ message }) => {
               if (message.role !== "assistant") return;
               const spoken = extractAssistantText(message);
-              if (spoken.trim() !== "") finalText = spoken;
+              const hasText = spoken.trim() !== "";
+              if (hasText) finalText = spoken;
               const delta = sessionTokenTotal(message.usage);
-              if (delta > 0) {
-                stepTokens += delta;
-                addStepTokens(created.index, delta);
-              }
+              if (delta > 0) stepTokens += delta;
+              if (!hasText && delta <= 0) return;
+              updateAgentStepProgress(
+                created.index,
+                hasText ? finalText : undefined,
+                delta,
+                created.overflow,
+              );
             }),
           ];
 
@@ -2831,7 +2867,7 @@ export async function executeRoutineScript(
               status: "completed",
               finishedAt: now(),
               preview: finalText,
-              commands: stepToolCalls,
+              commands: [...baseCommands, ...commandTracker.commands()],
               tokenCount: stepTokens,
             },
             created.overflow,
@@ -2842,7 +2878,7 @@ export async function executeRoutineScript(
             text: finalText,
             output,
             tokenCount: stepTokens,
-            toolCalls: scrubStepCommands(stepToolCalls, clean),
+            toolCalls: scrubStepCommands(commandTracker.commands(), clean),
           });
         } catch (error) {
           updateStepBoundary(
@@ -2851,7 +2887,7 @@ export async function executeRoutineScript(
               status: "failed",
               finishedAt: now(),
               error: errorMessage(error),
-              commands: stepToolCalls,
+              commands: [...baseCommands, ...commandTracker.commands()],
               tokenCount: stepTokens,
             },
             created.overflow,
