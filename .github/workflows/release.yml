@@ -200,6 +200,12 @@ jobs:
             exit 1
           fi
 
+          actual=$("./$ASSET" tui --version)
+          if [[ $actual != "eta $ETA_DAEMON_VERSION" ]]; then
+            echo "::error::tui --version says '$actual', not 'eta $ETA_DAEMON_VERSION'."
+            exit 1
+          fi
+
           if ! "./$ASSET" upgrade --help | grep "this build follows:" | grep -qF "$GH_REPO"; then
             echo "::error::The build does not follow $GH_REPO."
             exit 1
