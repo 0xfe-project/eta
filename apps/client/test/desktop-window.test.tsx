@@ -32,15 +32,19 @@ test("existing profiles retain both interface styles and older clients can read 
   expect(restored.storage()[styleKey]).toBe("next");
 });
 
-test("macOS reopens the main window after closing it and reuses it while open", async () => {
+test("macOS hides the main window on close and brings the same window back on reopen", async () => {
   const app = await open(fixture, { platform: "macos" });
   const main = app.window("main");
   await app.waitFor("id:desktop-window-bar");
+  await app.press("id:count");
+  await app.press("id:count");
+  await app.waitFor("text:count:2");
   for (let cycle = 0; cycle < 2; cycle++) {
     await main.pressClose();
-    expect(main.state()).toBe(null);
+    expect(main.state()?.visible).toBe(false);
     await app.reopen();
     expect(main.state()?.visible).toBe(true);
+    await app.waitFor("text:count:2");
     await app.reopen();
     expect(app.count("id:desktop-window-bar")).toBe(1);
   }
