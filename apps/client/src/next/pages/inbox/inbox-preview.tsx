@@ -1090,7 +1090,7 @@ function InboxTaskPreviewBody(props: {
                         when={artRef()}
                         else={
                           <View style={{ gap: space[2] }}>
-                            <NextText variant="caption" tone="muted">
+                            <NextText variant="caption" tone="muted" tabular>
                               {`${who()} · ${relativeTime(ev().createdAt)}`}
                             </NextText>
                             <NextMarkdown
@@ -1711,6 +1711,7 @@ export function NextInboxPreview(props: {
           <NextText
             variant="body"
             weight={weight.bold}
+            tracking="tight"
             style={{
               fontSize: titleFontSize,
               lineHeight: titleLineHeight,

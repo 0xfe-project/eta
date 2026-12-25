@@ -1,5 +1,6 @@
 import type { JSX } from "nsh";
 import type {
+  TextViewClasses,
   TextViewCodeAction,
   TextViewCodeActionEvent,
   TextViewCustomNode,
@@ -249,6 +250,7 @@ export function renderNextMarkdownBlock(
   ctx: {
     state: MarkdownBlockStateStore;
     onDraft?: (text: string) => void;
+    classes?: TextViewClasses;
     styles: TextViewStyles;
     selectable: boolean;
     streaming?: boolean;
@@ -277,6 +279,7 @@ export function renderNextMarkdownBlock(
         onLinkPress={ctx.onLinkPress}
         renderImage={ctx.renderImage}
         onImagePress={ctx.onImagePress}
+        classes={ctx.classes}
         styles={ctx.styles}
         codeBlockActions={ctx.codeBlockActions}
         renderCodeBlockAction={ctx.renderCodeBlockAction}

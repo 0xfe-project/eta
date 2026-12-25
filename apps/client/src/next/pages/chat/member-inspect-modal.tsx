@@ -625,7 +625,12 @@ export function MemberInspectModal(props: {
 
           <If when={backgroundTasks().length > 0}>
             <View testID="next-inspect-background" style={{ gap: space[8] }}>
-              <NextText variant="caption" tone="muted" weight={weight.strong}>
+              <NextText
+                variant="caption"
+                tone="muted"
+                weight={weight.strong}
+                tabular
+              >
                 {uiText("backgroundWork", {
                   count: backgroundTasks().length,
                 })}
@@ -705,7 +710,12 @@ export function MemberInspectModal(props: {
 
           <If when={steps().length > 0}>
             <View style={{ gap: space[8] }}>
-              <NextText variant="caption" tone="muted" weight={weight.strong}>
+              <NextText
+                variant="caption"
+                tone="muted"
+                weight={weight.strong}
+                tabular
+              >
                 {`${text("nextSteps")} (${steps().filter((s) => s.status === "completed").length}/${steps().length})`}
               </NextText>
               <View style={{ gap: space[4] }}>

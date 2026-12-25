@@ -301,7 +301,12 @@ export function NextSelect<T extends string>(props: {
                     </NextText>
                     <If when={opt().badge}>
                       {(badge) => (
-                        <NextText variant="small" tone="muted" lines={1}>
+                        <NextText
+                          variant="small"
+                          tone="muted"
+                          tabular
+                          lines={1}
+                        >
                           {badge()}
                         </NextText>
                       )}

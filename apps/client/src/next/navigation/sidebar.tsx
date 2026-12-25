@@ -1286,7 +1286,7 @@ export function NextSidebar(props: SidebarProps) {
                   {text(captainWorking() ? "working" : "idle")}
                 </NextText>
               </View>
-              <NextText variant="caption" tone="muted" lines={1}>
+              <NextText variant="caption" tone="muted" tabular lines={1}>
                 {lastCaptainReply()
                   ? uiText("captainLastReply", {
                       time: messageTime(lastCaptainReply()!, false),

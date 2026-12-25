@@ -1,6 +1,7 @@
 import type { Stand } from "@eta/client-contracts/composer-markdown";
 import type { ViewRef, ViewStyle } from "nsh";
 import type {
+  TextViewClasses,
   TextViewCodeAction,
   TextViewCodeActionEvent,
   TextViewCustomNode,
@@ -11,7 +12,6 @@ import type {
 } from "nsh/base";
 import type { TextSelection } from "../../app/quote-selection";
 import type { ShownText } from "../../shared/markdown-view";
-import type { TextFace } from "../../shared/theme";
 import type { NextShownPicture } from "./markdown-pictures";
 import { isPictureType } from "@eta/client-contracts";
 import { DOC_NODES, lineCount } from "@eta/client-contracts/composer-doc";
@@ -62,6 +62,7 @@ import {
   viewDocument,
   viewSource,
 } from "../../shared/markdown-view";
+import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
 import { showShare, useShareAvailable } from "../../shared/system-share";
 import {
   colors,
@@ -217,72 +218,130 @@ const EXTENSIONS = [
   ...ETA_MARKDOWN_EXTENSIONS,
 ];
 
-/** Extra leading for Next UI prose: 22px -> 24px at 14px body (~1.71x), 18px -> 20px at 12px small. */
-const NEXT_PROSE_LEADING_BUMP = space[2];
+// design-value: Colorful Markdown body prose stays 14px across desktop (14/22, 1.57x) and phone (14/21, 1.50x)
+const nextBodyProseSize = 14;
+// design-value: Colorful desktop/tablet high-density prose leading (14/22 = 1.57x)
+const nextDesktopBodyProseLine = 22;
+// design-value: Colorful phone narrow-column prose leading (14/21 = 1.50x)
+const nextPhoneBodyProseLine = 21;
+// design-value: Colorful small Markdown prose stays 12/18 (1.50x) across viewports
+const nextSmallProseSize = 12;
+// design-value: Colorful small Markdown prose line-height (12/18 = 1.50x)
+const nextSmallProseLine = 18;
+// design-value: Colorful Markdown H1/H2/H3 3:1 rhythm scale (18/24, 16/21, 14/20)
+const nextH1Size = 18;
+// design-value: Colorful Markdown H1 tight line-height (18/24 = 1.33x)
+const nextH1Line = 24;
+// design-value: Colorful Markdown H2 size (16/21)
+const nextH2Size = 16;
+// design-value: Colorful Markdown H2 tight line-height (16/21 = 1.31x)
+const nextH2Line = 21;
+// design-value: Colorful Markdown H3 size (14/20)
+const nextH3Size = 14;
+// design-value: Colorful Markdown H3 tight line-height (14/20 = 1.43x)
+const nextH3Line = 20;
+// design-value: Colorful Markdown heading tracking (-0.02em H1, -0.015em H2, -0.01em H3)
+const nextH1LetterSpacing = -0.02 * nextH1Size;
+// design-value: Colorful Markdown H2 tracking (-0.015em at 16px)
+const nextH2LetterSpacing = -0.015 * nextH2Size;
+// design-value: Colorful Markdown H3 tracking (-0.01em at 14px)
+const nextH3LetterSpacing = -0.01 * nextH3Size;
+// design-value: 3px compact vertical item gap in Colorful Markdown lists
+const nextListItemGap = 3;
 
-/** Relaxed Next UI (Colorful) prose line-height without mutating Legacy `typeScale`. */
-function nextProseLineHeight(face: TextFace): number {
-  return face.prose + NEXT_PROSE_LEADING_BUMP;
+// Preceding blocks carry mb-2 (8px) in TextView's non-collapsing flex_col,
+// so heading top margins add the delta to reach 18/4 (H1), 16/4 (H2), 12/2 (H3), and 8px block gaps.
+const NEXT_MARKDOWN_CLASSES: TextViewClasses = {
+  paragraph: "mt-0 mb-2 last:mb-0",
+  heading1: "mt-[10px] mb-1 first:mt-0",
+  heading2: "mt-2 mb-1 first:mt-0",
+  heading3: "mt-1 mb-0.5 first:mt-0",
+  list: "mt-0 mb-2 last:mb-0",
+  blockquote: "mt-0 mb-2 last:mb-0",
+  codeBlock: "mt-0 mb-2 last:mb-0",
+  table: "mt-0 mb-2 last:mb-0",
+};
+
+/** Positional Tailwind block spacing classes for Colorful Markdown (`first:` / `last:`). */
+export function buildNextMarkdownClasses(): TextViewClasses {
+  return NEXT_MARKDOWN_CLASSES;
 }
 
 export function buildNextMarkdownStyles(
   c: ReturnType<ReturnType<typeof colors>>,
   sans: string,
   mono: string,
-  face: ReturnType<typeof textFaces>,
+  _face: ReturnType<typeof textFaces>,
   variant: "body" | "small",
+  options?: { phone?: boolean; proseMaxWidth?: number },
 ): TextViewStyles {
-  const bodyFace = face(variant);
-  const proseLine = nextProseLineHeight(bodyFace);
-  const smallFace = face("small");
-  const titleFace = face("title");
-  const subtitleFace = face("subtitle");
+  const phone = Boolean(options?.phone);
+  const proseSize =
+    variant === "small" ? nextSmallProseSize : nextBodyProseSize;
+  const proseLine =
+    variant === "small"
+      ? nextSmallProseLine
+      : phone
+        ? nextPhoneBodyProseLine
+        : nextDesktopBodyProseLine;
+  const proseCap =
+    options?.proseMaxWidth !== undefined
+      ? { maxWidth: options.proseMaxWidth }
+      : {};
   const el = nextElevation(c);
 
   return {
     root: {
       color: c.ink,
       fontFamily: sans,
-      fontSize: bodyFace.size,
+      // design-value: Colorful adaptive Markdown prose scale (14/22 desktop, 14/21 phone, 12/18 small)
+      fontSize: proseSize,
+      // design-value: Colorful adaptive Markdown prose leading (14/22 desktop, 14/21 phone, 12/18 small)
       lineHeight: proseLine,
       gap: 0,
     },
     paragraph: {
-      marginTop: 0,
-      marginBottom: 0,
+      ...proseCap,
     },
     heading1: {
-      fontSize: titleFace.size,
-      lineHeight: titleFace.prose,
+      ...proseCap,
+      // design-value: Colorful Markdown H1 size 18px
+      fontSize: nextH1Size,
+      // design-value: Colorful Markdown H1 tight line-height 24px
+      lineHeight: nextH1Line,
       fontWeight: NEXT_TITLE_WEIGHT,
-      marginTop: space[4],
-      marginBottom: 0,
+      letterSpacing: nextH1LetterSpacing,
     },
     heading2: {
-      fontSize: subtitleFace.size,
-      lineHeight: subtitleFace.prose,
+      ...proseCap,
+      // design-value: Colorful Markdown H2 size 16px
+      fontSize: nextH2Size,
+      // design-value: Colorful Markdown H2 tight line-height 21px
+      lineHeight: nextH2Line,
       fontWeight: NEXT_TITLE_WEIGHT,
-      marginTop: space[8],
-      marginBottom: 0,
+      letterSpacing: nextH2LetterSpacing,
     },
     heading3: {
-      fontSize: bodyFace.size,
-      lineHeight: proseLine,
+      ...proseCap,
+      // design-value: Colorful Markdown H3 size 14px
+      fontSize: nextH3Size,
+      // design-value: Colorful Markdown H3 tight line-height 20px
+      lineHeight: nextH3Line,
       fontWeight: NEXT_TITLE_WEIGHT,
-      marginTop: space[4],
-      marginBottom: 0,
+      letterSpacing: nextH3LetterSpacing,
     },
     blockquote: {
+      ...proseCap,
       borderLeftWidth: border.thick,
-      borderColor: c.strong,
+      borderColor: el.isDark ? el.surfaceBorder : c.border,
+      paddingVertical: space[2],
       paddingLeft: space[12],
-      color: c.muted,
-      marginVertical: 0,
+      color: c.mutedInk,
       gap: 0,
     },
     list: {
-      marginVertical: 0,
-      gap: 0,
+      ...proseCap,
+      gap: nextListItemGap,
       paddingLeft: 0,
     },
     listItem: {
@@ -290,7 +349,7 @@ export function buildNextMarkdownStyles(
       gap: 0,
     },
     listItemContent: {
-      gap: 0,
+      gap: nextListItemGap,
     },
     listMarker: {
       color: c.muted,
@@ -312,12 +371,13 @@ export function buildNextMarkdownStyles(
       borderWidth: border.hair,
       borderColor: el.isDark ? el.surfaceBorder : c.border,
       borderRadius: radius.md,
-      marginVertical: space[4],
     },
     codeBlockCode: {
       fontFamily: mono,
-      fontSize: smallFace.size,
-      lineHeight: smallFace.prose,
+      // design-value: Colorful Markdown code block size 12px
+      fontSize: nextSmallProseSize,
+      // design-value: Colorful Markdown code block line-height 18px
+      lineHeight: nextSmallProseLine,
       color: c.ink,
     },
     rule: {
@@ -336,7 +396,8 @@ export function buildNextMarkdownStyles(
     },
     code: {
       fontFamily: mono,
-      fontSize: smallFace.size,
+      // design-value: Colorful Markdown inline code size 12px
+      fontSize: nextSmallProseSize,
       color: c.ink,
       backgroundColor: c.selectedSoft,
       borderRadius: radius.sm,
@@ -466,6 +527,7 @@ export function NextMarkdown(props: {
   onDraft?: (text: string) => void;
   onSelectionChange?: (event: TextSelection) => void;
   primaryRepo?: string;
+  proseMaxWidth?: number;
   style?: ViewStyle;
 }) {
   const c = colors();
@@ -708,8 +770,13 @@ export function NextMarkdown(props: {
       monoFontFamily(fonts(), nextMonoFont),
       face,
       props.variant ?? "body",
+      {
+        phone: windowSize().width < NEXT_PHONE_WIDTH,
+        proseMaxWidth: props.proseMaxWidth,
+      },
     ),
   );
+  const markdownClasses = buildNextMarkdownClasses();
 
   const hasTextBody = () => direct() || (document()?.blocks.length ?? 0) > 0;
 
@@ -718,6 +785,7 @@ export function NextMarkdown(props: {
     const blockView = renderNextMarkdownBlock(node, {
       state: blockState,
       onDraft: props.onDraft,
+      classes: markdownClasses,
       styles: styles(),
       selectable: props.selectable ?? true,
       streaming: props.streaming,
@@ -864,6 +932,7 @@ export function NextMarkdown(props: {
             <NextText
               variant="caption"
               tone="muted"
+              tabular
               lines={1}
               style={{ flexShrink: 0 }}
             >
@@ -924,6 +993,7 @@ export function NextMarkdown(props: {
             variant="caption"
             tone="ink"
             weight={weight.strong}
+            tabular
             lines={1}
             style={{ flexShrink: 1, minWidth: 0 }}
           >
@@ -974,6 +1044,7 @@ export function NextMarkdown(props: {
               <MarkdownPicture image={image} picture={local.pictureOf(image)} />
             )}
             onImagePress={({ image }) => local.openImage(image)}
+            classes={markdownClasses}
             styles={styles()}
             codeBlockActions={codeActions.actions()}
             renderCodeBlockAction={codeActions.renderAction}

@@ -731,7 +731,7 @@ function DockedTaskDetail(props: {
                   <NextText variant="caption" tone="faint">
                     ·
                   </NextText>
-                  <NextText variant="caption" tone="muted">
+                  <NextText variant="caption" tone="muted" tabular>
                     {`${creatorName()} · ${relativeTime(item().createdAt)}`}
                   </NextText>
                 </View>
@@ -1281,7 +1281,12 @@ function TaskTreeRow(props: {
           )}
         </If>
         <If when={props.timeFirst}>
-          <NextText variant="caption" tone="mutedInk" style={{ flexShrink: 0 }}>
+          <NextText
+            variant="caption"
+            tone="mutedInk"
+            tabular
+            style={{ flexShrink: 0 }}
+          >
             {relativeTime(changedAt())}
           </NextText>
           <NextText variant="caption" tone="faint" style={{ flexShrink: 0 }}>
@@ -1326,6 +1331,7 @@ function TaskTreeRow(props: {
           <NextText
             variant="caption"
             tone="warningInk"
+            tabular
             style={{ flexShrink: 0 }}
           >
             {uiText("subtasksNeedYou", { count: needingCount() })}
@@ -1368,6 +1374,7 @@ function TaskTreeRow(props: {
           <NextText
             variant="caption"
             tone="faint"
+            tabular
             style={{ marginLeft: subText() ? 0 : "auto", flexShrink: 0 }}
           >
             {relativeTime(changedAt())}
@@ -1710,6 +1717,7 @@ export function NextTasksTab(props: {
                           <NextText
                             variant="caption"
                             tone="muted"
+                            tabular
                             weight={weight.medium}
                           >
                             {uiText(group()[1], { count: items().length })}

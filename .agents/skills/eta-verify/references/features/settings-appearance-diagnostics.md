@@ -19,6 +19,7 @@ bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-font-picker.test.tsx
 bun run --cwd apps/client test test/diagnostics-settings.test.tsx
 bun run --cwd apps/client test test/desktop-settings-page.test.tsx
+bun run --cwd apps/client test test/next-colorful-typography.test.tsx
 bun run --cwd apps/client test test/host-update.test.tsx
 bun run --cwd apps/client test test/next-settings-updates.test.tsx
 ```
@@ -41,4 +42,5 @@ bun run --cwd apps/client test test/next-settings-updates.test.tsx
 - `NextFontPicker` switches to manual input if native or browser Local Font Access enumeration is denied or unsupported.
 - `eta-host restore` and `eta-host reset` require the host stopped; diagnostics bundles omit `eta.sqlite` and `config.json` values.
 - Next-line prediction is Settings → Appearance in both shells (`settings-next-line` / search `appearance-next-line`). Off stops new requests and clears hints. The value is the host setting `chat.nextLine`, not client `Storage`.
+- Colorful `SetSection` / `SetRow` cards omit intra-group `1px` row dividers in favor of proximity spacing (`2px` label-to-description, `14px` row-to-row), apply `-0.02em` tight tracking on `>= 18px` headings (`next-settings-title`, `SetSectionIntro` title), and enforce `tabular-nums` on timestamps, counts, latencies, and version badges.
 - The background task runs only while its user is signed in to Windows; `install-service` is what starts a Host at boot. The Task Scheduler's own "End" closes the task's console and leaves the Host running: stop it with `eta-host uninstall-service`.
