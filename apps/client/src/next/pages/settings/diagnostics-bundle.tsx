@@ -416,7 +416,7 @@ export function NextBundleModal(props: { onClose: () => void }) {
                               {session().title ??
                                 session().sessionId.slice(0, 8)}
                             </NextText>
-                            <NextText variant="caption" tone="muted">
+                            <NextText variant="caption" tone="muted" tabular>
                               {`${when(session().lastRunAt)} · ${formatFileSize(session().bytes)}`}
                             </NextText>
                           </View>

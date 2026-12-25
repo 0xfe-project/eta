@@ -474,7 +474,7 @@ export function LogsTab(props: {
             <View style={{ flex: 1 }}>
               <If when={props.status()}>
                 {(st) => (
-                  <NextText variant="caption" tone="muted">
+                  <NextText variant="caption" tone="muted" tabular>
                     {uiText("diagnosticsKept", {
                       size: formatFileSize(st().bytes),
                       days: st().keepDays,

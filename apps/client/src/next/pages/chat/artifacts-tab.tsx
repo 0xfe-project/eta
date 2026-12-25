@@ -625,6 +625,7 @@ export function NextArtifactsTab(props: {
                         <NextText
                           variant="caption"
                           tone="muted"
+                          tabular
                           lines={1}
                           style={{ flexShrink: 1, minWidth: 0 }}
                         >

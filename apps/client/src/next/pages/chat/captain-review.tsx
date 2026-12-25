@@ -223,6 +223,7 @@ export function NextCaptainReview(props: {
           variant="caption"
           tracking="caps"
           tone="faint"
+          tabular
           lines={1}
           style={{ flex: 1, textTransform: "uppercase" }}
         >

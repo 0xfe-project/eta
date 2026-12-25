@@ -32,7 +32,8 @@ type SeedPreset =
   | "inbox"
   | "markdown-blocks"
   | "reply-watches"
-  | "plugins";
+  | "plugins"
+  | "typography";
 
 interface ViewportSpec {
   width: number;
@@ -259,7 +260,7 @@ function usageText(): string {
     "  --fill <spec>             Repeatable fill before capture: [shotName:]selector=value",
     "  --type <spec>             Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
     "  --scale <number>          Device scale factor (default: 2)",
-    "  --seed <preset>           Seed preset: none | basic | rich | inbox | markdown-blocks | reply-watches | plugins (default: basic)",
+    "  --seed <preset>           Seed preset: none | basic | rich | inbox | markdown-blocks | reply-watches | plugins | typography (default: basic)",
     "  --html                    Generate self-contained <out>/index.html for publish_artifact",
     '  --title <text>            HTML gallery title (default: "Eta UI Captures")',
     "  --full-page               Capture full scrollable page instead of viewport",
@@ -339,12 +340,13 @@ function parseSeedPreset(raw: string): SeedPreset {
     token === "inbox" ||
     token === "markdown-blocks" ||
     token === "reply-watches" ||
-    token === "plugins"
+    token === "plugins" ||
+    token === "typography"
   ) {
     return token;
   }
   failCli(
-    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, markdown-blocks, reply-watches, or plugins)`,
+    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, markdown-blocks, reply-watches, plugins, or typography)`,
   );
 }
 
@@ -2069,6 +2071,82 @@ async function seedHostData(
   );
   summary.conversationId = conversation.id;
 
+  if (preset === "typography") {
+    const dbPath = join(shotHome, ".eta", "eta.sqlite");
+    const db = new Database(dbPath);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000;");
+      const ts = Date.now();
+      const msgStmt = db.query(
+        `INSERT INTO message
+           (id, conversation_id, seq, kind, author, agent_id, text, thinking, status, revision,
+            mentions, root_message_id, reply_to_id, data, created_at, updated_at)
+         VALUES (?, ?, ?, 'message', ?, ?, ?, '', 'done', 1, '[]', ?, ?, '{}', ?, ?)`,
+      );
+      const takeSeqStmt = db.query<{ last_seq: number }, [number, string]>(
+        "UPDATE conversation SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
+      );
+      const prompt =
+        "Share the release audit summary for v0.6.0-rc.21 so we can verify Markdown rhythm and spacing.";
+      const reply = [
+        "# Release v0.6.0-rc.21 Audit Summary",
+        "",
+        "All three desktop platforms built cleanly after the macOS runner queue cleared. Below is the high-density breakdown of what shipped and what still needs a quick sign-off before the next cut.",
+        "",
+        "Zero SQLite migrations were added in this cycle, so downgrading or upgrading across `rc.19` -> `rc.21` remains lossless on every host.",
+        "",
+        "## What changed in Client & Host",
+        "",
+        "- **Dynamic ACP probing**: local `models.dev` cache eliminates the 30-model startup loop; only selected uncached models probe lazily.",
+        "- **Automation live steps**: readable tool summaries and streaming assistant previews replace repeated `$ esmrun` lines.",
+        "- **Storefront Market cards**: 3-column desktop / 2-column tablet grid without inner dividers or synthetic brand washes.",
+        "",
+        "> Note: Minimalist (Legacy UI) stays untouched so its sharp 0px architectural density and 400/600 weight pair remain consistent.",
+        "",
+        "### Next step before tagging",
+        "",
+        "Verify the four `#1783` UX PRs in order (`#1795` -> `#1800` -> `#1799` -> `#1801`) and cut `rc.22` once green.",
+      ].join("\n");
+      db.transaction(() => {
+        const userSeq = takeSeqStmt.get(ts, conversation.id);
+        if (!userSeq) {
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        }
+        msgStmt.run(
+          "msg-shot-typo-user",
+          conversation.id,
+          userSeq.last_seq,
+          "user",
+          null,
+          prompt,
+          null,
+          null,
+          ts,
+          ts,
+        );
+        const replySeq = takeSeqStmt.get(ts + 1, conversation.id);
+        if (!replySeq) {
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        }
+        msgStmt.run(
+          "msg-shot-typo-reply",
+          conversation.id,
+          replySeq.last_seq,
+          "agent",
+          ada.id,
+          reply,
+          "msg-shot-typo-user",
+          "msg-shot-typo-user",
+          ts + 1,
+          ts + 1,
+        );
+      })();
+    } finally {
+      db.close();
+    }
+    return { summary };
+  }
+
   const sampleMessages = [
     "Review the Pure Graphite surface contrast and compact spacing across desktop and phone viewports.",
     [
@@ -2852,7 +2930,9 @@ async function main(): Promise<void> {
                 "Latency by Region"
               : config.seed === "reply-watches"
                 ? "Armed four background triggers"
-                : "Pure Graphite"
+                : config.seed === "typography"
+                  ? "Release v0.6.0-rc.21 Audit Summary"
+                  : "Pure Graphite"
             : undefined;
         await waitForAppReady(
           page,

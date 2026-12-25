@@ -2433,6 +2433,7 @@ export function InstalledScene(props: {
                       variant="caption"
                       tone="muted"
                       weight={weight.strong}
+                      tabular
                     >
                       {isZh()
                         ? `包含技能 (${pl().skills.length})`

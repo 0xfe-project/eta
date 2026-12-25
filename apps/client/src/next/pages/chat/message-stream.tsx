@@ -178,6 +178,8 @@ import {
 import { NextReplyWatches } from "./reply-watches";
 import { NextWidgetCard } from "./widget-card";
 
+// design-value: ~68ch reading measure at 14px Colorful prose in Standard chat width
+const standardProseMaxWidth = 680;
 // design-value: concept v73 .att-tile fixed height is 102px for equal-height horizontal cards
 const attachmentTileHeight = 102;
 const attachmentTileWidth = 248;
@@ -587,6 +589,7 @@ function AttachmentTile(props: {
           <NextText
             variant="caption"
             tone="muted"
+            tabular
             lines={1}
             style={{ flex: 1, minWidth: 0 }}
           >
@@ -990,6 +993,7 @@ function UserMessageRow(props: {
 function NextChannelMessageRow(props: {
   message: MessageView;
   mark: ChannelMessageMark;
+  proseMaxWidth?: number;
   onQuote?: (conversationId: string, text: string) => void;
 }) {
   const host = useHost();
@@ -1089,6 +1093,7 @@ function NextChannelMessageRow(props: {
       </View>
       <If when={parts().body.trim() !== ""}>
         <NextMarkdown
+          proseMaxWidth={props.proseMaxWidth}
           text={{
             text: parts().body,
             files: attachedFilesOf(props.message),
@@ -1144,6 +1149,7 @@ function AgentMessageRow(props: {
     event: TextSelection,
     reply: ViewRef | undefined,
   ) => void;
+  proseMaxWidth?: number;
 }) {
   const host = useHost();
   const c = colors();
@@ -1543,6 +1549,7 @@ function AgentMessageRow(props: {
         {(note) => (
           <View testID={`next-captain-note-${props.message.id}`}>
             <NextMarkdown
+              proseMaxWidth={props.proseMaxWidth}
               text={{
                 text: note() || "",
                 mentions: props.mentionRefs,
@@ -1873,6 +1880,7 @@ function AgentMessageRow(props: {
           }}
         >
           <NextMarkdown
+            proseMaxWidth={props.proseMaxWidth}
             text={{
               text: displayedText(),
               blocks: pasteBlocksOf(props.message.data ?? {}, displayedText()),
@@ -2436,6 +2444,10 @@ export function NextMessageStream(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
+  const proseMaxWidth = () =>
+    (props.chatWidth ?? "standard") === "standard"
+      ? standardProseMaxWidth
+      : undefined;
   const onWindows = platform.os === "windows";
   let listRef: ListRef | undefined;
   let lastConv = props.conversationId;
@@ -3322,6 +3334,7 @@ export function NextMessageStream(props: {
                                         }
                                         onRetryReply={props.onRetryReply}
                                         onWidgetDraft={props.onWidgetDraft}
+                                        proseMaxWidth={proseMaxWidth()}
                                         onSelectionChange={
                                           props.onQuote
                                             ? (event, reply) =>
@@ -3349,6 +3362,7 @@ export function NextMessageStream(props: {
                                   <NextChannelMessageRow
                                     message={msg()}
                                     mark={mark()}
+                                    proseMaxWidth={proseMaxWidth()}
                                     onQuote={props.onQuote}
                                   />
                                 )}

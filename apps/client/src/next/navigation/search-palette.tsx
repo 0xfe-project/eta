@@ -956,7 +956,7 @@ export function NextSearchPalette(
                         hoverStyle={{ opacity: opacity.muted }}
                         style={{ cursor: "pointer" }}
                       >
-                        <NextText variant="caption" tone="mutedInk">
+                        <NextText variant="caption" tone="mutedInk" tabular>
                           {section().more
                             ? localizedText("All ›", "全部 ›")
                             : localizedText(
@@ -1096,6 +1096,7 @@ export function NextSearchPalette(
                   <NextText
                     variant="caption"
                     tone="muted"
+                    tabular
                     lines={1}
                     style={{ flex: 1 }}
                   >

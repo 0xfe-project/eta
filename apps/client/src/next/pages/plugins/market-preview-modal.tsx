@@ -257,7 +257,12 @@ export function PluginTrustPreviewBody(props: {
       {/* Up-front Skills */}
       <If when={(props.preview?.skills.length ?? 0) > 0}>
         <View style={{ gap: space[4] }}>
-          <NextText variant="caption" tone="muted" weight={weight.strong}>
+          <NextText
+            variant="caption"
+            tone="muted"
+            weight={weight.strong}
+            tabular
+          >
             {isZh()
               ? `包含技能 (${props.preview?.skills.length ?? 0})`
               : `Skills (${props.preview?.skills.length ?? 0})`}
@@ -301,7 +306,12 @@ export function PluginTrustPreviewBody(props: {
       {/* Up-front Bundled Agents */}
       <If when={(props.preview?.bundledAgents?.length ?? 0) > 0}>
         <View style={{ gap: space[4] }}>
-          <NextText variant="caption" tone="muted" weight={weight.strong}>
+          <NextText
+            variant="caption"
+            tone="muted"
+            weight={weight.strong}
+            tabular
+          >
             {`${uiText("pluginBundledAgents")} (${props.preview?.bundledAgents?.length ?? 0})`}
           </NextText>
           <View
@@ -553,6 +563,7 @@ export function PluginTrustPreviewBody(props: {
                     variant="caption"
                     tone="muted"
                     weight={weight.strong}
+                    tabular
                   >
                     {isZh()
                       ? `MCP 服务器 (${props.preview?.servers.length ?? 0})`

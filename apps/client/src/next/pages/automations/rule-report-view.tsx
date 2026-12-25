@@ -408,6 +408,7 @@ export function RuleReportView(props: {
                       variant="caption"
                       tone="muted"
                       weight={weight.medium}
+                      tabular
                     >
                       {uiText("briefV", { value1: brief().version })}
                     </NextText>

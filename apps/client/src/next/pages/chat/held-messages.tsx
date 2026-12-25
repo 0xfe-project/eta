@@ -187,7 +187,7 @@ function AttachmentChips(props: { files: readonly AttachmentView[] }) {
             }}
           >
             <KubaiIcon name="file" sm tone="muted" />
-            <NextText variant="caption" tone="muted" lines={1}>
+            <NextText variant="caption" tone="muted" tabular lines={1}>
               {`${file().name} · ${fileSize(file().size)}`}
             </NextText>
           </View>
@@ -298,7 +298,7 @@ function HeldMessageCard(props: {
           {head()}
         </NextText>
         <If when={props.total > 1 && !mine()}>
-          <NextText variant="caption" tone="faint">
+          <NextText variant="caption" tone="faint" tabular>
             {`${props.index + 1} / ${props.total}`}
           </NextText>
         </If>

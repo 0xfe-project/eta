@@ -1604,6 +1604,7 @@ export function NextTaskDetailModal(props: {
                       variant="caption"
                       tone="muted"
                       weight={weight.strong}
+                      tabular
                     >
                       {`${text("nextActiveRuns")} · ${activeRuns().length}`}
                     </NextText>
