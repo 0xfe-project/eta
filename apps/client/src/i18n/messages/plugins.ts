@@ -129,6 +129,7 @@ export const pluginsMessages = {
   marketInstall: ["Install", "安装"],
   marketReading: ["Reading…", "正在读取…"],
   marketServers: ["MCP servers", "MCP 服务器"],
+  marketHostCommands: ["Runs commands on the host", "会在主机上运行命令"],
   pluginSwitch: ["Enabled", "已启用"],
   pluginSwitchFor: ["Enabled: {{name}}", "已启用:{{name}}"],
   pluginSwitchHint: [

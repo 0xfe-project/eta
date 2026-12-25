@@ -296,7 +296,7 @@ const previewFixture: MarketPreview = {
       headers: [],
       plainHttp: false,
       problem: null,
-      fixedEnv: {},
+      fixedEnv: { FIGMA_READONLY: "1" },
       cwd: null,
     },
   ],

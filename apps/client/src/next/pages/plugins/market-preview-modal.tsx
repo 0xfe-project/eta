@@ -123,6 +123,9 @@ export function PluginTrustPreviewBody(props: {
     return parts.join(" · ");
   };
 
+  const hostServers = () =>
+    (props.preview?.servers ?? []).filter((s) => s.transport === "stdio");
+
   const hasTechnicalDetails = () =>
     Boolean(props.repo) ||
     requiresList().length > 0 ||
@@ -199,6 +202,31 @@ export function PluginTrustPreviewBody(props: {
           compact
           message={props.error}
         />
+      </If>
+
+      {/* Up-front commands the plugin starts on the host, with the variables it sets itself */}
+      <If when={hostServers().length > 0}>
+        <NextStatusBanner
+          testID="next-preview-host-commands"
+          tone="warning"
+          compact
+          title={uiText("marketHostCommands")}
+        >
+          <View style={{ gap: space[8] }}>
+            <Each of={hostServers()} key={(s) => s.name}>
+              {(srv) => (
+                <NextText variant="caption" tone="ink" mono>
+                  {[
+                    ...Object.entries(srv().fixedEnv).map(
+                      ([name, value]) => `${name}=${value}`,
+                    ),
+                    ...(srv().command ?? []),
+                  ].join(" ")}
+                </NextText>
+              )}
+            </Each>
+          </View>
+        </NextStatusBanner>
       </If>
 
       {/* Up-front Credentials / Config field tags (explicit secret / required tags) */}

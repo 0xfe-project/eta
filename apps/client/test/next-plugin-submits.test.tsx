@@ -168,6 +168,15 @@ test("market: an open entry is read once per opening, and its failure stays in t
   expect(app.texts()).not.toContain("Host said no");
 });
 
+test("market: the preview of a plugin that starts no server says nothing about host commands", async () => {
+  const app = await market();
+  await card(app, "alpha-one");
+  await sent(app, "marketPreview", 1);
+  await resolve(app);
+  await shown(app, "pinned @bbbbbbb");
+  expect(app.count("id:next-preview-host-commands")).toBe(0);
+});
+
 test("market: a late failure for the entry that was closed is not shown for the next one", async () => {
   const app = await market();
   await card(app, "alpha-one");
