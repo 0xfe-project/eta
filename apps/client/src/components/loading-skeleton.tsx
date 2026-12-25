@@ -71,6 +71,7 @@ export function SkeletonBar(props: {
   height: number;
   borderless?: boolean;
   style?: ViewStyle;
+  testID?: string;
 }) {
   const c = colors();
   const tiny = typeof props.width === "number" && props.width <= 24;
@@ -91,6 +92,7 @@ export function SkeletonBar(props: {
   cleanup(() => sweep.stop());
   return (
     <View
+      testID={props.testID}
       style={{
         width: props.width,
         maxWidth: "100%",
@@ -132,7 +134,7 @@ export function ListSkeleton(props: { label: string; style?: ViewStyle }) {
         style={{ paddingVertical: space[8], ...props.style }}
       >
         <Each of={[208, 140, 176, 244, 104]}>
-          {(width) => (
+          {(width, index) => (
             <View
               style={{
                 ...row,
@@ -143,13 +145,22 @@ export function ListSkeleton(props: { label: string; style?: ViewStyle }) {
               }}
             >
               <SkeletonBar width={icon.md} height={icon.md} />
-              <SkeletonBar width={width()} height={barHeight.line} />
-              <View style={{ marginLeft: "auto" }}>
+              <View
+                testID={`list-skeleton-middle-${index()}`}
+                style={{ flex: 1, minWidth: 0 }}
+              >
                 <SkeletonBar
-                  width={barWidth.trailing}
+                  testID={`list-skeleton-middle-bar-${index()}`}
+                  width={width()}
                   height={barHeight.line}
                 />
               </View>
+              <SkeletonBar
+                testID={`list-skeleton-trailing-${index()}`}
+                width={barWidth.trailing}
+                height={barHeight.line}
+                style={{ flexShrink: 0 }}
+              />
             </View>
           )}
         </Each>
