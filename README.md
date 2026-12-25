@@ -47,9 +47,6 @@ Bring different coding agents into the **same group chat** so they can plan, cod
 
 ## Install
 
-> [!IMPORTANT]
-> **Use the RC channel for now.** Eta is currently in a period of rapid, fast-moving development, so we temporarily recommend running **RC releases** (`v*-rc.*` for Host and `desktop-v*-rc.*` for Desktop/Mobile, and switching **Settings → Update** to the **RC** channel). Don't worry about stability — **RC is rock-solid because the author runs always-on RC as their daily driver**, and every RC gets the latest features and fixes first.
-
 Start by handing our agent runbook to your AI coding assistant, open a native desktop or mobile app, or deploy `eta-host` on an always-on machine so your agent fleet keeps shipping while your laptop is closed.
 
 ### Option 1 — Let Your AI Agent Install Eta (Fastest)
@@ -62,7 +59,7 @@ Read https://raw.githubusercontent.com/0xfe-project/eta/main/INSTALL.md and inst
 
 ### Option 2 — Native Apps (Desktop & Mobile — zero-terminal start)
 
-Download the app for your device from the `desktop-v*` releases on [GitHub Releases](https://github.com/0xfe-project/eta/releases) (published separately from `v*` host releases), launch it, and choose **Run on this computer** (manages the local host automatically) or **Connect to an existing host**.
+Download the app for your device from the latest stable `desktop-v*` release on [GitHub Releases](https://github.com/0xfe-project/eta/releases) (published separately from `v*` host releases), launch it, and choose **Run on this computer** (manages the local host automatically) or **Connect to an existing host**.
 
 | Platform                      | Package                                                           | Notes                                                                                                                                                                                                 |
 | ----------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -77,13 +74,12 @@ Prefer a browser or terminal? Every host serves the full **Web UI** on port `:87
 
 ### Option 3 — Always-On Host (24/7 fleets & multi-device access)
 
-`eta-host` is a single self-contained binary on [GitHub Releases](https://github.com/0xfe-project/eta/releases) that serves the Web UI, runs agent sessions, and stores everything in `~/.eta`. During our rapid iteration phase, grab the newest **`v*-rc.*`** host release (stable releases remain at [Latest Releases](https://github.com/0xfe-project/eta/releases/latest) if you specifically want stable):
+`eta-host` is a single self-contained binary on [Latest Releases](https://github.com/0xfe-project/eta/releases/latest) that serves the Web UI, runs agent sessions, and stores everything in `~/.eta`:
 
 **Linux (systemd user service over Tailscale):**
 
 ```sh
-HOST_TAG=$(curl -fsSL "https://api.github.com/repos/0xfe-project/eta/releases?per_page=30" | jq -r '[.[] | select((.draft | not) and (.tag_name | test("^v[0-9]")))] | .[0].tag_name')
-curl -LO "https://github.com/0xfe-project/eta/releases/download/$HOST_TAG/eta-host-linux-x64"
+curl -LO https://github.com/0xfe-project/eta/releases/latest/download/eta-host-linux-x64
 chmod +x eta-host-linux-x64
 mkdir -p ~/.local/share/eta/host
 mv eta-host-linux-x64 ~/.local/share/eta/host/eta-host
@@ -98,8 +94,7 @@ mv eta-host-linux-x64 ~/.local/share/eta/host/eta-host
 
 ```sh
 # macOS (Apple Silicon) — clear quarantine flag on unsigned binary
-HOST_TAG=$(curl -fsSL "https://api.github.com/repos/0xfe-project/eta/releases?per_page=30" | jq -r '[.[] | select((.draft | not) and (.tag_name | test("^v[0-9]")))] | .[0].tag_name')
-curl -LO "https://github.com/0xfe-project/eta/releases/download/$HOST_TAG/eta-host-darwin-arm64"
+curl -LO https://github.com/0xfe-project/eta/releases/latest/download/eta-host-darwin-arm64
 chmod +x eta-host-darwin-arm64
 xattr -d com.apple.quarantine eta-host-darwin-arm64
 ./eta-host-darwin-arm64 install-service --host tailscale
@@ -235,7 +230,7 @@ Update from **Settings → Update** in the UI or via CLI:
 eta-host upgrade
 ```
 
-`eta-host upgrade` verifies `SHA256SUMS`, waits for running tasks, backs up `~/.eta/eta.sqlite` to `~/.eta/backups`, restarts the service, and rolls back automatically if the new build fails to start. Connected `eta-daemon` workers update on reconnect; desktop (`.dmg`, `.zip`, `.tar.gz`) and Android clients update in place via **Settings → Update**, while the Linux `.flatpak` bundle notifies there and updates via `flatpak install --user`.
+`eta-host upgrade` verifies `SHA256SUMS`, waits for running tasks, backs up `~/.eta/eta.sqlite` to `~/.eta/backups`, restarts the service, and rolls back automatically if the new build fails to start. Connected `eta-daemon` workers update on reconnect; desktop (`.dmg`, `.zip`, `.tar.gz`) and Android clients update in place via **Settings → Update**, while the Linux `.flatpak` bundle notifies there and updates via `flatpak install --user`. To try upcoming changes early, you can optionally opt into pre-releases (`v*-rc.*` / `desktop-v*-rc.*`) under **Settings → Update** (or via `eta-host upgrade --prerelease`).
 
 ## Documentation
 
