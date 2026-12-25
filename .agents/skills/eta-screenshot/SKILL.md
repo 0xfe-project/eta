@@ -64,8 +64,9 @@ bunx -p playwright-core bun .agents/skills/eta-screenshot/scripts/capture-ui.ts 
 | `--shots <csv>`             | —                             | Explicit shot list overriding `--routes`: `name:route[@WxH][@light\|dark][@legacy\|next]`.                                      |
 | `--ui <legacy\|next>`       | `legacy`                      | Default client UI version (`legacy` Minimalist or `next` Colorful).                                                             |
 | `--click, --clicks <spec>`  | —                             | Repeatable click selector before capture: `[shotName:]selector`.                                                                |
+| `--storage <spec>`          | —                             | Repeatable `localStorage` init entry (`[shotName:]key=value`, auto-prefixed with `nsh:dev.eta.client:`).                        |
 | `--scale <number>`          | `2`                           | Device pixel scale factor.                                                                                                      |
-| `--seed <preset>`           | `basic`                       | WS RPC seed preset: `none`, `basic`, `rich`, `inbox`, `markdown-blocks`, `reply-watches`, or `plugins`.                         |
+| `--seed <preset>`           | `basic`                       | WS RPC seed preset: `none`, `basic`, `rich`, `inbox`, `markdown-blocks`, `reply-watches`, `plugins`, or `typography`.           |
 | `--html`                    | `false`                       | Generate a sandbox-safe single-page `<out>/index.html` gallery for `publish_artifact`.                                          |
 | `--title <text>`            | `"Eta UI Captures"`           | Title rendered in `<out>/index.html`.                                                                                           |
 | `--full-page`               | `false`                       | Capture the full scrollable page instead of only the viewport.                                                                  |

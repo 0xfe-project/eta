@@ -5,9 +5,9 @@ Persistent workspace shell: left rail, utility nav order, groups, `Cmd/Ctrl+K` p
 ## Sub-features
 
 - `desktop-window-bar` integrates window controls with navigation. In both styles, ETA follows the window controls, search and collapse sit at the right edge in that order, and the plus sits beside Groups or Groups & chats. Minimalist keeps its 1px row dividers. macOS uses native controls. Windows and Linux use square controls at the top left.
-- `sidebar-toggle-resize`: hide/show (`Cmd/Ctrl+B`, `Cmd/Ctrl+\`) and drag-resize (`eta.sidebar.width`).
+- `sidebar-toggle-resize`: hide/show (`Cmd/Ctrl+B`, `Cmd/Ctrl+\`) and drag-resize (`eta.sidebar.width`, `260–420px`, default `288px`). In Colorful, `SettingsNav`, `Plugins` (`Installed` / `Skills`), `Pending`, and `Automations` report run rails inherit the same persisted `eta.sidebar.width` with responsive per-view clamps (`src/shared/next-sidebar-width.ts`), and each split rail exposes its own `PaneHandle` (`pane-handle-settings`, `pane-handle-plugins`, `pane-handle-skills`, `pane-handle-inbox`, `pane-handle-automations`) using per-instance focus state so simultaneous handles never double-fire keyboard arrows.
 - `utility-nav-order`: drag-reorder items between `pinned` (`next-nav-pending`, `next-nav-tasks`) and `More` (`next-nav-routines`, `next-nav-plugins`, `next-nav-usage`).
-- `conversation-rows`: Captain and group rows with unread/active badges and empty preview fallback.
+- `conversation-rows`: Captain and group rows with unread/active badges and empty preview fallback. Expanded vs collapsed avatar sizes stay monotonic (`Captain`: `28px` → `20px`; groups: `20px` stack → `18px` lead inside a `28×28px` cell).
 - `collapsed-rail`: the collapsed Colorful rail stays at 56px with single-line hover tooltips (`nextHintTooltip`) on each collapsed item (Captain status, pinned items, groups with unread count, New group, Settings) and a compact `···` (`next-nav-more`) button that opens a `NextPopover` (`next-nav-more-popover`) for More items.
 - `group-actions`: context menu to rename, reset context, or archive a conversation.
 - `search-palette`: `Cmd/Ctrl+K` switcher across groups, tasks, messages, agents, artifacts, and quick actions.
@@ -24,6 +24,7 @@ Open desktop/tablet workspace (`width >= 600px`). Press `Cmd/Ctrl+B` or `Cmd/Ctr
 bun run --cwd apps/client test test/captain-context-menu.test.tsx
 bun run --cwd apps/client test test/next-shell-stack2.test.tsx
 bun run --cwd apps/client test test/next-collapsed-sidebar-peek.test.tsx
+bun run --cwd apps/client test test/next-sidebar-proportions-and-width.test.tsx
 bun run --cwd apps/eta test conversation-reset-context
 bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/macos-overlay-insets.test.tsx
@@ -35,7 +36,8 @@ bun run --cwd apps/client test test/mobile-nav-tabbar.test.tsx
 bun run --cwd apps/client test test/android-back-navigation.test.tsx
 ```
 
-- Toggle and drag-resize the sidebar, reload, and confirm `eta.sidebar.width` and `eta.next.sidebar.nav` persist in `Storage`.
+- Toggle and drag-resize the sidebar, switch across Settings, Plugins, Skills, Pending, and Automations reports, reload, and confirm `eta.sidebar.width` and `eta.next.sidebar.nav` persist and carry across views in `Storage`.
+- On narrow tablets (`600px–1079px`), the outer sidebar clamps to leave `>=420px` for the canvas (`348px` max at `768px`), `Pending` stacks via `PushStack` when container width drops below `620px`, and `Automations` falls back to a fixed `180px` compact rail when room is tight.
 - Rename and archive a group, check the `conversation` row in `eta.sqlite`, then reload to confirm state survives.
 - Search groups, messages, and actions via `Cmd/Ctrl+K`, and check narrow layouts (`600px–1079px` tablet/foldable default-expanded & collapsible, `< 600px` phone shell).
 

@@ -87,6 +87,7 @@ interface CliConfig {
   clicks: ShotActionSpec[];
   fills: ShotFillSpec[];
   types: ShotFillSpec[];
+  storageEntries: ShotFillSpec[];
   html: boolean;
   title: string;
   fullPage: boolean;
@@ -259,6 +260,7 @@ function usageText(): string {
     "  --click, --clicks <spec>  Repeatable click before capture: [shotName:]selector",
     "  --fill <spec>             Repeatable fill before capture: [shotName:]selector=value",
     "  --type <spec>             Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
+    "  --storage <spec>          Repeatable localStorage init entry: [shotName:]key=value",
     "  --scale <number>          Device scale factor (default: 2)",
     "  --seed <preset>           Seed preset: none | basic | rich | inbox | markdown-blocks | reply-watches | plugins | typography (default: basic)",
     "  --html                    Generate self-contained <out>/index.html for publish_artifact",
@@ -579,6 +581,7 @@ function parseCli(argv: string[]): CliConfig {
     clicks?: string[];
     fill?: string[];
     type?: string[];
+    storage?: string[];
     scale?: string;
     seed?: string;
     html?: boolean;
@@ -615,6 +618,7 @@ function parseCli(argv: string[]): CliConfig {
         clicks: { type: "string", multiple: true },
         fill: { type: "string", multiple: true },
         type: { type: "string", multiple: true },
+        storage: { type: "string", multiple: true },
         scale: { type: "string" },
         seed: { type: "string" },
         html: { type: "boolean", default: false },
@@ -718,6 +722,7 @@ function parseCli(argv: string[]): CliConfig {
     ),
     fills: (values.fill ?? []).map(parseShotFill),
     types: (values.type ?? []).map(parseShotFill),
+    storageEntries: (values.storage ?? []).map(parseShotFill),
     html: values.html ?? false,
     title: values.title?.trim() || "Eta UI Captures",
     fullPage: values["full-page"] ?? false,
@@ -2894,18 +2899,23 @@ async function main(): Promise<void> {
         .newContext({ ...contextOptions, permissions: ["local-fonts"] })
         .catch(() => browser!.newContext(contextOptions));
       try {
-        await context.addInitScript(
-          (entries: Record<string, string>) => {
-            for (const [k, v] of Object.entries(entries)) {
-              try {
-                window.localStorage.setItem(k, v);
-              } catch {
-                // Ignore restricted storage contexts.
-              }
+        const initEntries = { ...storageInitEntries(shot.ui, shot.theme) };
+        for (const entry of config.storageEntries) {
+          if (entry.shot && entry.shot !== shot.name) continue;
+          const fullKey = entry.selector.startsWith("nsh:")
+            ? entry.selector
+            : `nsh:dev.eta.client:${entry.selector}`;
+          initEntries[fullKey] = entry.value;
+        }
+        await context.addInitScript((entries: Record<string, string>) => {
+          for (const [k, v] of Object.entries(entries)) {
+            try {
+              window.localStorage.setItem(k, v);
+            } catch {
+              // Ignore restricted storage contexts.
             }
-          },
-          storageInitEntries(shot.ui, shot.theme),
-        );
+          }
+        }, initEntries);
 
         const page = await context.newPage();
         const targetUrl = resolveTargetUrl(

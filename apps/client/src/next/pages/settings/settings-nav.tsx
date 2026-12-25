@@ -4,10 +4,15 @@ import type {
   SettingsSectionId,
 } from "../../../shared/settings-sections";
 import type { light, TextFace } from "../../../shared/theme";
-import { View } from "nsh";
+import { View, windowSize } from "nsh";
 import { Input } from "nsh/base";
+import { PaneHandle } from "../../../app/split-pane";
 import { navigationFill } from "../../../desktop/material";
 import { formatLocale, useText } from "../../../i18n";
+import {
+  nextOuterSidebarLimits,
+  nextOuterSidebarWidth,
+} from "../../../shared/next-sidebar-width";
 import {
   filterSettingsGroups,
   findSettingsSection,
@@ -28,14 +33,15 @@ import { border, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextScroll, NextText } from "../../ui";
 import { SetPill } from "./settings-primitives";
 
-// design-value: concept v73 .set-nav width is 236px
-const settingsNavWidth = 236;
-
 /** The section list's column beside a section, as the workspace's sidebar looks. */
-export function nextSettingsColumn(c: typeof light): ViewStyle {
+export function nextSettingsColumn(
+  c: typeof light,
+  viewportWidth = windowSize().width,
+): ViewStyle {
   const el = nextElevation(c);
   return {
-    width: settingsNavWidth,
+    position: "relative",
+    width: nextOuterSidebarWidth(viewportWidth),
     flexShrink: 0,
     borderRightWidth: el.isDark ? border.hair : 0,
     borderColor: el.railBorder,
@@ -375,6 +381,13 @@ export function SettingsNav(props: {
           </Each>
         </View>
       </NextScroll>
+      <If when={!props.phone}>
+        <PaneHandle
+          pane="sidebar"
+          testID="pane-handle-settings"
+          max={nextOuterSidebarLimits(windowSize().width).max}
+        />
+      </If>
     </View>
   );
 }

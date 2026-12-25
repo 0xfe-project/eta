@@ -1,10 +1,16 @@
 import type { BriefView, RoutineSummary, RunView } from "@eta/client-contracts";
 import type { RailRunItemVM } from "../../../shared/routines/spine";
 import { effect, signal, View, windowSize } from "nsh";
+import { PaneHandle } from "../../../app/split-pane";
 import { uiText } from "../../../i18n";
 import { useAgentMentions } from "../../../services/agent-mentions";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import {
+  fallbackInnerAvailableWidth,
+  nextAutomationsRailLimits,
+  nextAutomationsRailWidth,
+} from "../../../shared/next-sidebar-width";
 import {
   formatRunStamp,
   reportBody,
@@ -44,10 +50,6 @@ import { PipelineSpine } from "./pipeline-spine";
 const phoneRailCollapseWidth = 768;
 // design-value: Desktop vs Tablet breakpoint matching architecture plan (1200px)
 const desktopRailThreshold = 1200;
-// design-value: Prototype v5 .run-rail width is 204px on Desktop
-const desktopRailWidth = 204;
-// design-value: Architecture plan Tablet .run-rail width is 180px
-const tabletRailWidth = 180;
 // design-value: Prototype v5 .ed-wrap max-width is 680px
 const editorialMaxWidth = 680;
 // design-value: Prototype v5 .ed-wrap padding is 24px 36px 64px (Desktop), 20px 24px 64px (Tablet), 20px 18px 40px (Phone)
@@ -82,10 +84,15 @@ export function RuleReportView(props: {
   const runPickerOpen = signal(false);
 
   const width = () => windowSize().width;
+  const containerWidth = signal(0);
+  const availableWidth = () =>
+    containerWidth() > 0
+      ? containerWidth()
+      : fallbackInnerAvailableWidth(width());
   const collapseRail = () =>
     Boolean(props.phone) || width() < phoneRailCollapseWidth;
-  const railWidth = () =>
-    width() < desktopRailThreshold ? tabletRailWidth : desktopRailWidth;
+  const railLimits = () => nextAutomationsRailLimits(availableWidth(), width());
+  const railWidth = () => nextAutomationsRailWidth(availableWidth(), width());
 
   const briefs = () => host.list<BriefView>(target(), "briefs");
   const currentBrief = () => briefs()[0];
@@ -270,6 +277,7 @@ export function RuleReportView(props: {
   return (
     <View
       testID="next-auto-report-view"
+      onLayout={({ bounds }) => containerWidth.set(bounds.size.width)}
       style={{
         ...grow,
         width: "100%",
@@ -318,13 +326,14 @@ export function RuleReportView(props: {
         </View>
       </If>
 
-      {/* Desktop (204px) / Tablet (180px) Left Run Rail */}
+      {/* Inherited draggable Left Run Rail */}
       <If when={!collapseRail() && runs().length > 0}>
         <View
           testID="next-auto-runs-rail"
           role="listbox"
           accessibilityLabel={uiText("autoRecentRuns")}
           style={{
+            position: "relative",
             width: railWidth(),
             flexShrink: 0,
             backgroundColor: c().canvas,
@@ -343,6 +352,14 @@ export function RuleReportView(props: {
               {renderRunListItems()}
             </View>
           </NextScroll>
+          <If when={railLimits().draggable}>
+            <PaneHandle
+              pane="sidebar"
+              testID="pane-handle-automations"
+              min={railLimits().min}
+              max={railLimits().max}
+            />
+          </If>
         </View>
       </If>
 

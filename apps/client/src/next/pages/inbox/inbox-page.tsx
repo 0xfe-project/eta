@@ -5,6 +5,7 @@ import type {
   RoutineDeepLink,
 } from "../../../shared/inbox-items";
 import { computed, effect, keymap, signal, View, windowSize } from "nsh";
+import { PaneHandle } from "../../../app/split-pane";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -16,7 +17,16 @@ import {
   resolveRoutineDeepLink,
   stepInboxSelection,
 } from "../../../shared/inbox-items";
-import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import {
+  NEXT_DESKTOP_WIDTH,
+  NEXT_PHONE_WIDTH,
+} from "../../../shared/next-responsive";
+import {
+  fallbackInnerAvailableWidth,
+  NEXT_INBOX_SPLIT_MIN_WIDTH,
+  nextInnerRailLimits,
+  nextInnerRailWidth,
+} from "../../../shared/next-sidebar-width";
 import { canHover } from "../../../shared/pointer";
 import { createLeavingSnapshot } from "../../../shared/push-transition";
 import { pendingTaskRunConfirm } from "../../../shared/task-run-confirm";
@@ -56,7 +66,6 @@ import {
   NextInboxPreview,
 } from "./inbox-preview";
 
-const listColumnWidth = 312;
 // design-value: concept v73 .tonal-list padding is 10px
 const listPadding = 10;
 // design-value: concept v73 .tonal-item horizontal padding is 10px
@@ -477,24 +486,44 @@ export function NextInboxPage(props: {
   }
 
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const containerWidth = signal(0);
+  const availableWidth = () =>
+    containerWidth() > 0
+      ? containerWidth()
+      : windowSize().width >= NEXT_DESKTOP_WIDTH
+        ? fallbackInnerAvailableWidth(windowSize().width)
+        : windowSize().width;
+  const isStacked = () =>
+    isPhone() ||
+    (containerWidth() > 0 && containerWidth() < NEXT_INBOX_SPLIT_MIN_WIDTH);
+  const railLimits = () => nextInnerRailLimits(availableWidth());
+  const railWidth = () => nextInnerRailWidth(availableWidth());
   const phoneDetailOpen = signal(Boolean(props.initialFocus));
   const showPhonePreview = () =>
-    isPhone() && phoneDetailOpen() && Boolean(current());
+    isStacked() && phoneDetailOpen() && Boolean(current());
   const leavingPreviewItem = createLeavingSnapshot(() => current());
 
   const renderListColumn = () => (
     <View
       testID="next-inbox-list"
       style={{
-        width: isPhone() ? undefined : listColumnWidth,
-        flex: isPhone() ? 1 : undefined,
-        flexShrink: isPhone() ? undefined : 0,
-        backgroundColor: isPhone() ? c().canvas : nextElevation(c()).recessed,
+        position: "relative",
+        width: isStacked() ? undefined : railWidth(),
+        flex: isStacked() ? 1 : undefined,
+        flexShrink: isStacked() ? undefined : 0,
+        backgroundColor: isStacked() ? c().canvas : nextElevation(c()).recessed,
         paddingHorizontal: listPadding,
         paddingBottom: listPadding,
         gap: space[8],
       }}
     >
+      <If when={!isStacked()}>
+        <PaneHandle
+          pane="sidebar"
+          testID="pane-handle-inbox"
+          max={railLimits().max}
+        />
+      </If>
       <View style={{ gap: space[4], flexShrink: 0 }}>
         <View
           style={{
@@ -631,7 +660,7 @@ export function NextInboxPage(props: {
                   onSelect={() => {
                     keyboardFocused.set(false);
                     selectedId.set(it().id);
-                    if (isPhone()) phoneDetailOpen.set(true);
+                    if (isStacked()) phoneDetailOpen.set(true);
                   }}
                   onOpenTarget={() => openTarget(it())}
                 />
@@ -734,6 +763,7 @@ export function NextInboxPage(props: {
   return (
     <View
       testID="next-inbox-page"
+      onLayout={({ bounds }) => containerWidth.set(bounds.size.width)}
       style={{
         ...row,
         ...grow,
@@ -742,7 +772,7 @@ export function NextInboxPage(props: {
         overflow: "hidden",
       }}
     >
-      <If when={isPhone()}>
+      <If when={isStacked()}>
         <PushStack
           testID="next-inbox-phone-stack"
           open={showPhonePreview()}
@@ -754,7 +784,7 @@ export function NextInboxPage(props: {
         />
       </If>
 
-      <If when={!isPhone()}>
+      <If when={!isStacked()}>
         {renderListColumn()}
         {renderPreviewPane(false)}
       </If>
