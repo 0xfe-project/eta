@@ -103,7 +103,10 @@ export function LayoutSelect(
   const hasItemFonts = () =>
     !props.renderItem && items().some((item) => Boolean(item.fontFamily));
   const itemStyle = () => (props.itemStyle ?? {}) as TextStyle;
-  const choose = (value: string) => props.onChange?.({ value });
+  const choose = (value: string) => {
+    if (props.disabled) return;
+    props.onChange?.({ value });
+  };
   const typeahead = createTypeahead({
     items: () =>
       items().map((item) => ({
@@ -167,12 +170,15 @@ export function LayoutSelect(
           trigger={
             // NSH's Select names its trigger; the trigger here says the same.
             <View
+              role="button"
               accessibilityLabel={props.accessibilityLabel}
+              accessibilityState={{ disabled: Boolean(props.disabled) }}
               accessibilityValue={{
                 text: items().find((item) => item.value === props.value)?.title,
               }}
               focusVisibleStyle={focusRing(c())}
               onKeyDown={(event) => {
+                if (props.disabled) return;
                 typeahead.onKeyDown(event);
               }}
             >
