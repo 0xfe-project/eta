@@ -8,7 +8,14 @@ import {
   taskMoveCauseKey,
 } from "../../../shared/task-run-confirm";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
-import { border, control, radius, space, weight } from "../../../shared/tokens";
+import {
+  border,
+  control,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
 import { Modal, NextText } from "../../ui";
 
 const confirmModalWidth = 440;
@@ -144,10 +151,14 @@ export function NextTaskRunConfirm() {
                   accessibilityLabel={uiText("cancel")}
                   onPress={cancel}
                   hoverStyle={{ backgroundColor: el().cardHover }}
+                  activeStyle={{
+                    backgroundColor: el().cardHover,
+                    opacity: opacity.hover,
+                  }}
                   focusVisibleStyle={focusRing(c(), "inset")}
                   style={{
                     ...row,
-                    height: control.sm,
+                    height: control.md,
                     paddingHorizontal: space[12],
                     borderRadius: radius.md,
                     ...el().cardGhostStyle,
@@ -163,11 +174,13 @@ export function NextTaskRunConfirm() {
                   role="button"
                   accessibilityLabel={submitLabel()}
                   onPress={submitMove}
+                  hoverStyle={{ opacity: opacity.hover }}
+                  activeStyle={{ opacity: opacity.muted }}
                   focusVisibleStyle={focusRing(c(), "inset")}
                   style={{
                     ...row,
-                    height: control.sm,
-                    paddingHorizontal: space[16],
+                    height: control.md,
+                    paddingHorizontal: space[12],
                     borderRadius: radius.md,
                     backgroundColor:
                       moveReq()?.answer.stopsRuns || !isMove()
@@ -241,6 +254,10 @@ export function NextTaskRunConfirm() {
                                 accessibilityState={{ selected: selected() }}
                                 onPress={() => selectedKey.set(opt().key)}
                                 hoverStyle={{ backgroundColor: el().cardHover }}
+                                activeStyle={{
+                                  backgroundColor: el().cardHover,
+                                  opacity: opacity.hover,
+                                }}
                                 focusVisibleStyle={focusRing(c(), "inset")}
                                 style={{
                                   ...row,

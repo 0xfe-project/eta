@@ -67,6 +67,10 @@ export function modelPopupLimit(
   return Math.min(popupHeight, room);
 }
 
+type LayoutSelectOption = NonNullable<SelectProps["items"]>[number] & {
+  fontFamily?: string;
+};
+
 /**
  * NSH's `Select`, shown as the layout says (`menuPresentation`): a sheet at
  * the bottom in the phone layout, a popup at the trigger in the tablet and
@@ -77,7 +81,8 @@ export function modelPopupLimit(
  * popover with keyboard typeahead via `createTypeahead`.
  */
 export function LayoutSelect(
-  props: SelectProps & {
+  props: Omit<SelectProps, "items"> & {
+    items?: readonly LayoutSelectOption[];
     accessibilityLabel: string;
     /** The width of the list as a popup of rows (NSH's is as wide as the trigger). */
     menuWidth?: number;
@@ -95,8 +100,13 @@ export function LayoutSelect(
   const open = signal(false);
   const titled = () => sheet() && !!props.accessibilityLabel;
   const items = () => props.items ?? [];
+  const hasItemFonts = () =>
+    !props.renderItem && items().some((item) => Boolean(item.fontFamily));
   const itemStyle = () => (props.itemStyle ?? {}) as TextStyle;
-  const choose = (value: string) => props.onChange?.({ value });
+  const choose = (value: string) => {
+    if (props.disabled) return;
+    props.onChange?.({ value });
+  };
   const typeahead = createTypeahead({
     items: () =>
       items().map((item) => ({
@@ -160,12 +170,15 @@ export function LayoutSelect(
           trigger={
             // NSH's Select names its trigger; the trigger here says the same.
             <View
+              role="button"
               accessibilityLabel={props.accessibilityLabel}
+              accessibilityState={{ disabled: Boolean(props.disabled) }}
               accessibilityValue={{
                 text: items().find((item) => item.value === props.value)?.title,
               }}
               focusVisibleStyle={focusRing(c())}
               onKeyDown={(event) => {
+                if (props.disabled) return;
                 typeahead.onKeyDown(event);
               }}
             >
@@ -208,7 +221,13 @@ export function LayoutSelect(
                           variant="small"
                           tone={item().disabled ? "muted" : undefined}
                           lines={1}
-                          style={{ flex: 1, minWidth: 0 }}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            ...(item().fontFamily
+                              ? { fontFamily: item().fontFamily }
+                              : {}),
+                          }}
                         >
                           {item().title}
                         </Label>
@@ -237,13 +256,65 @@ export function LayoutSelect(
         </MenuFrame>
       }
     >
-      <Select
-        {...props}
-        groupStyle={{
-          ...groupHeaderStyle(type("caption"), fonts(), c()),
-          ...(props.groupStyle as TextStyle | undefined),
-        }}
-      />
+      <If
+        when={hasItemFonts()}
+        else={
+          <Select
+            {...props}
+            items={items() as SelectProps["items"]}
+            groupStyle={{
+              ...groupHeaderStyle(type("caption"), fonts(), c()),
+              ...(props.groupStyle as TextStyle | undefined),
+            }}
+          />
+        }
+      >
+        <Select
+          {...props}
+          items={items() as SelectProps["items"]}
+          groupStyle={{
+            ...groupHeaderStyle(type("caption"), fonts(), c()),
+            ...(props.groupStyle as TextStyle | undefined),
+          }}
+          itemStyle={{
+            ...itemStyle(),
+            paddingHorizontal: 0,
+          }}
+          renderItem={(entry) => (
+            <View
+              style={{
+                ...row,
+                flex: 1,
+                minHeight: itemStyle().minHeight ?? control.md,
+                gap: space[8],
+                paddingHorizontal: itemStyle().paddingHorizontal ?? space[8],
+                backgroundColor:
+                  entry.value === props.value ? c().selected : "transparent",
+              }}
+            >
+              <Label
+                variant="small"
+                tone={entry.disabled ? "muted" : undefined}
+                lines={1}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  ...(items()[entry.index]?.fontFamily
+                    ? { fontFamily: items()[entry.index]!.fontFamily }
+                    : {}),
+                }}
+              >
+                {entry.title}
+              </Label>
+              <View style={{ width: space[12], flexShrink: 0 }}>
+                <If when={entry.value === props.value}>
+                  <Icon name="check" size={icon.sm} />
+                </If>
+              </View>
+            </View>
+          )}
+        />
+      </If>
     </If>
   );
 }

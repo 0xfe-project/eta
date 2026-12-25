@@ -591,7 +591,7 @@ export function ModelServicesSection() {
                                   : "blue"
                             }
                           />
-                          <NextText variant="caption" tone="muted">
+                          <NextText variant="caption" tone="muted" tabular>
                             {[
                               uiText("modelWeeklyUsed", {
                                 percent: percentText(val().usedPercent),
@@ -1151,7 +1151,11 @@ function NextSubscriptionDetailModal(props: {
                                             : "blue"
                                       }
                                     />
-                                    <NextText variant="caption" tone="muted">
+                                    <NextText
+                                      variant="caption"
+                                      tone="muted"
+                                      tabular
+                                    >
                                       {[
                                         `${quotaWindowLabel(w().kind)}: ${uiText("modelQuotaUsed", { percent: percentText(w().used) })}`,
                                         w().resetsAt

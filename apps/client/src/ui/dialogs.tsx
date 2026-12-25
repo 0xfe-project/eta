@@ -1,5 +1,5 @@
 import type { JSX } from "nsh";
-import { View } from "nsh";
+import { cleanup, View } from "nsh";
 import { colors, row, textFaces, textStyle } from "../components/theme";
 import { control, space, weight } from "../components/tokens";
 import { uiText } from "../i18n";
@@ -147,18 +147,32 @@ export function FieldDialog(props: {
 }) {
   const c = colors();
   const type = textFaces();
+  let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  let mounted = true;
+  cleanup(() => {
+    mounted = false;
+    if (focusTimer !== undefined) {
+      clearTimeout(focusTimer);
+      focusTimer = undefined;
+    }
+  });
   const field = () => (
     <Field
       label={props.label}
       value={props.value}
       onChange={props.onChange}
-      onSubmit={props.onSave}
-      inputRef={(node) =>
-        setTimeout(() => {
+      onSubmit={() => {
+        if (props.valid && !props.busy) props.onSave();
+      }}
+      inputRef={(node) => {
+        if (focusTimer !== undefined) clearTimeout(focusTimer);
+        focusTimer = setTimeout(() => {
+          focusTimer = undefined;
+          if (!mounted) return;
           node.focus();
           if (props.selectAll) node.setSelection(0, props.value.length);
-        }, 50)
-      }
+        }, 50);
+      }}
       style={{
         height: props.phone ? control.touch : control.lg,
         ...textStyle(type("small")),

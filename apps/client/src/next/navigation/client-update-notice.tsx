@@ -204,6 +204,7 @@ export function NextClientUpdateNotice(
                 : pressClientUpdateAction(() => confirm.set(true), update)
             }
             hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
+            activeStyle={busy() ? undefined : { opacity: opacity.muted }}
             focusVisibleStyle={focusRing(c())}
             style={{
               ...row,
@@ -228,6 +229,11 @@ export function NextClientUpdateNotice(
             onPress={() => (busy() ? undefined : update.dismiss())}
             hoverStyle={
               busy() ? undefined : { backgroundColor: el().cardHover }
+            }
+            activeStyle={
+              busy()
+                ? undefined
+                : { backgroundColor: el().cardHover, opacity: opacity.hover }
             }
             focusVisibleStyle={focusRing(c())}
             style={{
@@ -263,6 +269,14 @@ export function NextClientUpdateNotice(
                         update.restarting() ? undefined : confirm.set(false)
                       }
                       hoverStyle={{ backgroundColor: el().cardHover }}
+                      activeStyle={
+                        update.restarting()
+                          ? undefined
+                          : {
+                              backgroundColor: el().cardHover,
+                              opacity: opacity.hover,
+                            }
+                      }
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -291,6 +305,11 @@ export function NextClientUpdateNotice(
                         update.restarting() || hostUpdating()
                           ? undefined
                           : { opacity: opacity.hover }
+                      }
+                      activeStyle={
+                        update.restarting() || hostUpdating()
+                          ? undefined
+                          : { opacity: opacity.muted }
                       }
                       focusVisibleStyle={focusRing(c())}
                       style={{
@@ -385,6 +404,10 @@ export function NextDesktopCompatibilityNotice(props: {
           accessibilityLabel={uiText("dismissCompatibilityWarning")}
           onPress={props.onDismiss}
           hoverStyle={{ backgroundColor: el().cardHover }}
+          activeStyle={{
+            backgroundColor: el().cardHover,
+            opacity: opacity.hover,
+          }}
           focusVisibleStyle={focusRing(c())}
           style={{
             width: control.sm,

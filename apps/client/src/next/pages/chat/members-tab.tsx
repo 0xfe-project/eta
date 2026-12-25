@@ -1211,7 +1211,7 @@ export function NextMembersTab(props: {
             paddingHorizontal: space[2],
           }}
         >
-          <NextText variant="caption" tone="muted">
+          <NextText variant="caption" tone="muted" tabular>
             {uiText(
               regularMembers().length === 1
                 ? "oneConversationMember"

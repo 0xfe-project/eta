@@ -21,10 +21,12 @@ import {
   colors,
   Field,
   focusRing,
+  fontFamily,
   Fonts,
   grow,
   Icon,
   Label,
+  monoFontFamily,
   palette,
   row,
   SmoothScroll,
@@ -279,6 +281,10 @@ export function FontRow(props: {
   const draft = signal(name());
   const invalid = signal(false);
   const mono = () => props.kind === "mono";
+  const optionFontFamily = (choice: string) =>
+    mono()
+      ? monoFontFamily({ interface: fonts().interface, mono: choice })
+      : fontFamily(choice);
   const title = () => text(mono() ? "monoFont" : "interfaceFont");
   const placeholder = () => (mono() ? text("sameAsInterface") : "Eta Sans");
   effect(() => draft.set(name()));
@@ -439,7 +445,13 @@ export function FontRow(props: {
                   variant="small"
                   lines={1}
                   tone={name() && !listing() ? undefined : "muted"}
-                  style={{ flex: 1, minWidth: 0 }}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    ...(name() && !listing()
+                      ? { fontFamily: optionFontFamily(name()) }
+                      : {}),
+                  }}
                 >
                   {listing() ? text("listingFonts") : name() || placeholder()}
                 </Label>
@@ -465,6 +477,8 @@ export function FontRow(props: {
             <MenuRule style={{ height: 1, backgroundColor: c().border }} />
             <ActionItem
               label={mono() ? text("sameAsInterface") : text("defaultFonts")}
+              lines={1}
+              fontFamily={optionFontFamily("")}
               checked={name() === ""}
               onSelect={() => choose("")}
             />
@@ -481,6 +495,7 @@ export function FontRow(props: {
                   <ActionItem
                     label={family()}
                     lines={1}
+                    fontFamily={optionFontFamily(family())}
                     checked={family() === name()}
                     onSelect={() => choose(family())}
                   />
@@ -523,6 +538,7 @@ export function FontRow(props: {
             width: props.phone ? "100%" : fieldWidth,
             height: props.phone ? space[32] : space[24],
             ...textStyle(type("small")),
+            ...(mono() ? { fontFamily: monoFontFamily(fonts()) } : {}),
             paddingHorizontal: space[12],
             paddingVertical: space[2],
             borderColor: invalid() ? c().red : c().strong,

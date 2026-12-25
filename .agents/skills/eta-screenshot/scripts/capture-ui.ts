@@ -15,6 +15,12 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { Database } from "bun:sqlite";
+import {
+  attachScreenshotsToPr,
+  DEFAULT_PR_REPO,
+  DEFAULT_PR_SECTION_TITLE,
+  ensureClientWebBundle,
+} from "../../../../scripts/ui-snap.ts";
 import { buildEtaStorageInitEntries } from "./video-helpers.ts";
 
 type ThemeMode = "light" | "dark";
@@ -26,7 +32,8 @@ type SeedPreset =
   | "inbox"
   | "markdown-blocks"
   | "reply-watches"
-  | "plugins";
+  | "plugins"
+  | "typography";
 
 interface ViewportSpec {
   width: number;
@@ -67,6 +74,11 @@ interface InputStyleSnapshot {
 interface CliConfig {
   webDir: string;
   outDir: string;
+  buildMode: "none" | "incremental" | "rebuild";
+  attachPr?: number;
+  prRepo: string;
+  prSectionTitle: string;
+  dryRun: boolean;
   shots: ShotSpec[];
   scale: number;
   seed: SeedPreset;
@@ -164,6 +176,7 @@ interface PlaywrightBrowser {
     reducedMotion: "reduce";
     locale: string;
     hasTouch?: boolean;
+    permissions?: string[];
   }) => Promise<PlaywrightContext>;
   close: () => Promise<void>;
 }
@@ -220,39 +233,48 @@ function errorMessage(error: unknown): string {
 
 function usageText(): string {
   return [
-    "Usage: bun .agents/skills/eta-screenshot/scripts/capture-ui.ts [options]",
+    "Usage: bun run ui:snap -- [options]",
+    "   or: bun .agents/skills/eta-screenshot/scripts/capture-ui.ts [options]",
     "",
-    "Boot an isolated Eta host against a built web bundle, optionally seed",
-    "sample workspace data via WS RPC, capture screenshots with Playwright,",
-    "and optionally generate a single-page index.html gallery for publish_artifact.",
+    "Optionally build apps/client/dist/Eta incrementally with pinned nsh and warm",
+    "caches, boot an isolated Eta host, seed sample workspace data via WS RPC,",
+    "capture screenshots with Playwright, optionally generate an index.html gallery,",
+    "and optionally attach a ## Screenshots table inline to a GitHub PR.",
     "",
     "Options:",
-    `  --web-dir <dir>      Built web directory (default: ${DEFAULT_WEB_DIR})`,
-    "  --out <dir>          Output directory (default: /tmp/eta-shots/capture-<ts>)",
-    "  --routes <csv>       Routes to capture (default: chat)",
-    "                       Examples: chat,tasks,settings or /settings?settings=update",
-    "  --widths <csv>       Viewports (default: 1280x800)",
-    "                       Presets: desktop, wide, tablet, phone, WxH, or width",
-    "  --themes <csv>       Themes: light, dark, or light,dark (default: light,dark)",
-    "  --shots <csv>        Explicit shot list overriding --routes:",
-    "                       name:route[@WxH][@light|dark][@legacy|next][@touch]",
-    "                       Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light@touch",
-    "  --ui <legacy|next>   Default UI shell version (default: legacy)",
-    '  --locale <bcp47>     Browser context locale (default: "en-US")',
-    "  --click <spec>       Repeatable click before capture: [shotName:]selector",
-    "  --fill <spec>        Repeatable fill before capture: [shotName:]selector=value",
-    "  --type <spec>        Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
-    "  --storage <spec>     Repeatable localStorage init entry: [shotName:]key=value",
-    "  --scale <number>     Device scale factor (default: 2)",
-    "  --seed <preset>      Seed preset: none | basic | rich | inbox | markdown-blocks | reply-watches | plugins (default: basic)",
-    "  --html               Generate self-contained <out>/index.html for publish_artifact",
-    '  --title <text>       HTML gallery title (default: "Eta UI Captures")',
-    "  --full-page          Capture full scrollable page instead of viewport",
-    "  --wait-ms <ms>       Extra settle wait after ready check (default: 400)",
-    "  --port <number>      Host port, 0 for ephemeral free port (default: 0)",
-    "  --timeout-ms <ms>    Startup & render timeout in ms (default: 30000)",
-    "  --keep-home          Keep temporary isolated HOME directory on exit",
-    "  -h, --help           Show this help message",
+    `  --web-dir <dir>           Built web directory (default: ${DEFAULT_WEB_DIR})`,
+    "  --out <dir>               Output directory (default: /tmp/eta-shots/capture-<ts>)",
+    "  --build                   Build apps/client/dist/Eta when missing or stale (default in ui:snap)",
+    "  --rebuild                 Force a clean package:web rebuild before capture",
+    "  --no-build                Skip build/freshness check (overrides --build)",
+    "  --routes <csv>            Routes to capture (default: chat)",
+    "                            Examples: chat,tasks,settings or /settings?settings=update",
+    "  --widths <csv>            Viewports (default: 1280x800)",
+    "                            Presets: desktop, wide, tablet, phone, WxH, or width",
+    "  --themes <csv>            Themes: light, dark, or light,dark (default: light,dark)",
+    "  --shots <csv>             Explicit shot list overriding --routes:",
+    "                            name:route[@WxH][@light|dark][@legacy|next][@touch]",
+    "                            Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light@touch",
+    "  --ui <legacy|next>        Default UI shell version (default: legacy)",
+    '  --locale <bcp47>          Browser context locale (default: "en-US")',
+    "  --click, --clicks <spec>  Repeatable click before capture: [shotName:]selector",
+    "  --fill <spec>             Repeatable fill before capture: [shotName:]selector=value",
+    "  --type <spec>             Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
+    "  --storage <spec>          Repeatable localStorage init entry: [shotName:]key=value",
+    "  --scale <number>          Device scale factor (default: 2)",
+    "  --seed <preset>           Seed preset: none | basic | rich | inbox | markdown-blocks | reply-watches | plugins | typography (default: basic)",
+    "  --html                    Generate self-contained <out>/index.html for publish_artifact",
+    '  --title <text>            HTML gallery title (default: "Eta UI Captures")',
+    "  --full-page               Capture full scrollable page instead of viewport",
+    "  --wait-ms <ms>            Extra settle wait after ready check (default: 400)",
+    "  --port <number>           Host port, 0 for ephemeral free port (default: 0)",
+    "  --timeout-ms <ms>         Startup & render timeout in ms (default: 30000)",
+    "  --keep-home               Keep temporary isolated HOME directory on exit",
+    "  --attach-pr <number>      Merge ## Screenshots table into PR and upload PNGs via gh pr edit --attach",
+    `  --pr-repo <owner/repo>    Target GitHub repo for --attach-pr (default: ${DEFAULT_PR_REPO})`,
+    `  --pr-section-title <text> Heading title for --attach-pr (default: "${DEFAULT_PR_SECTION_TITLE}")`,
+    "  --dry-run                 Preview --attach-pr Markdown and gh command without mutating the PR",
+    "  -h, --help                Show this help message",
     "",
   ].join("\n");
 }
@@ -320,12 +342,13 @@ function parseSeedPreset(raw: string): SeedPreset {
     token === "inbox" ||
     token === "markdown-blocks" ||
     token === "reply-watches" ||
-    token === "plugins"
+    token === "plugins" ||
+    token === "typography"
   ) {
     return token;
   }
   failCli(
-    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, markdown-blocks, reply-watches, or plugins)`,
+    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, markdown-blocks, reply-watches, plugins, or typography)`,
   );
 }
 
@@ -526,10 +549,28 @@ function parseShotFill(raw: string): ShotFillSpec {
   return { ...target, value: raw.slice(eqIdx + 1) };
 }
 
+function parsePrNumber(raw: string): number {
+  const normalized = raw.trim().replace(/^#/, "");
+  if (!/^\d+$/.test(normalized)) {
+    failCli(
+      `invalid --attach-pr value "${raw}" (expected a positive PR number)`,
+    );
+  }
+  const num = Number(normalized);
+  if (!Number.isSafeInteger(num) || num < 1) {
+    failCli(`--attach-pr must be a positive integer, got "${raw}"`);
+  }
+  return num;
+}
+
 function parseCli(argv: string[]): CliConfig {
+  const cleanedArgv = argv.filter((arg) => arg !== "--");
   let values: {
     "web-dir"?: string;
     out?: string;
+    build?: boolean;
+    rebuild?: boolean;
+    "no-build"?: boolean;
     routes?: string;
     widths?: string;
     themes?: string;
@@ -537,6 +578,7 @@ function parseCli(argv: string[]): CliConfig {
     ui?: string;
     locale?: string;
     click?: string[];
+    clicks?: string[];
     fill?: string[];
     type?: string[];
     storage?: string[];
@@ -549,16 +591,23 @@ function parseCli(argv: string[]): CliConfig {
     port?: string;
     "timeout-ms"?: string;
     "keep-home"?: boolean;
+    "attach-pr"?: string;
+    "pr-repo"?: string;
+    "pr-section-title"?: string;
+    "dry-run"?: boolean;
     help?: boolean;
   };
   try {
     ({ values } = parseArgs({
-      args: argv,
+      args: cleanedArgv,
       strict: true,
       allowPositionals: false,
       options: {
         "web-dir": { type: "string" },
         out: { type: "string" },
+        build: { type: "boolean", default: false },
+        rebuild: { type: "boolean", default: false },
+        "no-build": { type: "boolean", default: false },
         routes: { type: "string" },
         widths: { type: "string" },
         themes: { type: "string" },
@@ -566,6 +615,7 @@ function parseCli(argv: string[]): CliConfig {
         ui: { type: "string" },
         locale: { type: "string" },
         click: { type: "string", multiple: true },
+        clicks: { type: "string", multiple: true },
         fill: { type: "string", multiple: true },
         type: { type: "string", multiple: true },
         storage: { type: "string", multiple: true },
@@ -578,6 +628,10 @@ function parseCli(argv: string[]): CliConfig {
         port: { type: "string" },
         "timeout-ms": { type: "string" },
         "keep-home": { type: "boolean", default: false },
+        "attach-pr": { type: "string" },
+        "pr-repo": { type: "string" },
+        "pr-section-title": { type: "string" },
+        "dry-run": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     }));
@@ -590,16 +644,29 @@ function parseCli(argv: string[]): CliConfig {
     process.exit(0);
   }
 
+  if (values["no-build"] && values.rebuild) {
+    failCli("--no-build cannot be combined with --rebuild");
+  }
+  const buildMode: "none" | "incremental" | "rebuild" = values["no-build"]
+    ? "none"
+    : values.rebuild
+      ? "rebuild"
+      : values.build
+        ? "incremental"
+        : "none";
+
   const webDir = resolve(values["web-dir"]?.trim() || DEFAULT_WEB_DIR);
+  if (buildMode !== "none" && webDir !== DEFAULT_WEB_DIR) {
+    failCli(
+      `--build/--rebuild only supports the default web bundle (${DEFAULT_WEB_DIR}); pass --no-build when using --web-dir`,
+    );
+  }
   const indexPath = join(webDir, "index.html");
-  if (!existsSync(indexPath)) {
+  if (buildMode === "none" && !existsSync(indexPath)) {
     failCli(
       [
         `built web bundle not found at ${indexPath}`,
-        "Build it first using warm caches:",
-        '  eval "$(nshvm env)" && nshvm use && export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"',
-        '  AR_BIN="$(command -v llvm-ar || { ls /usr/bin/llvm-ar-[0-9]* /usr/lib/llvm-*/bin/llvm-ar 2>/dev/null || true; } | sort -V | tail -n1)"',
-        '  RUSTC_WRAPPER="$(command -v sccache || true)" AR_wasm32_unknown_unknown="$AR_BIN" bun run --cwd apps/client package:web',
+        "Use `bun run ui:snap -- ...` (auto-builds with pinned nsh and warm caches), or pass --build.",
       ].join("\n"),
     );
   }
@@ -623,6 +690,10 @@ function parseCli(argv: string[]): CliConfig {
     values["timeout-ms"] !== undefined
       ? parsePositiveNumber(values["timeout-ms"], "--timeout-ms")
       : 30_000;
+  const attachPr =
+    values["attach-pr"] !== undefined
+      ? parsePrNumber(values["attach-pr"])
+      : undefined;
 
   const shots = buildShots({
     routesRaw: values.routes,
@@ -635,12 +706,20 @@ function parseCli(argv: string[]): CliConfig {
   return {
     webDir,
     outDir,
+    buildMode,
+    attachPr,
+    prRepo: values["pr-repo"]?.trim() || DEFAULT_PR_REPO,
+    prSectionTitle:
+      values["pr-section-title"]?.trim() || DEFAULT_PR_SECTION_TITLE,
+    dryRun: values["dry-run"] ?? false,
     shots,
     scale,
     seed,
     ui,
     locale: values.locale?.trim() || "en-US",
-    clicks: (values.click ?? []).map(parseShotAction),
+    clicks: [...(values.click ?? []), ...(values.clicks ?? [])].map(
+      parseShotAction,
+    ),
     fills: (values.fill ?? []).map(parseShotFill),
     types: (values.type ?? []).map(parseShotFill),
     storageEntries: (values.storage ?? []).map(parseShotFill),
@@ -1997,6 +2076,82 @@ async function seedHostData(
   );
   summary.conversationId = conversation.id;
 
+  if (preset === "typography") {
+    const dbPath = join(shotHome, ".eta", "eta.sqlite");
+    const db = new Database(dbPath);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000;");
+      const ts = Date.now();
+      const msgStmt = db.query(
+        `INSERT INTO message
+           (id, conversation_id, seq, kind, author, agent_id, text, thinking, status, revision,
+            mentions, root_message_id, reply_to_id, data, created_at, updated_at)
+         VALUES (?, ?, ?, 'message', ?, ?, ?, '', 'done', 1, '[]', ?, ?, '{}', ?, ?)`,
+      );
+      const takeSeqStmt = db.query<{ last_seq: number }, [number, string]>(
+        "UPDATE conversation SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
+      );
+      const prompt =
+        "Share the release audit summary for v0.6.0-rc.21 so we can verify Markdown rhythm and spacing.";
+      const reply = [
+        "# Release v0.6.0-rc.21 Audit Summary",
+        "",
+        "All three desktop platforms built cleanly after the macOS runner queue cleared. Below is the high-density breakdown of what shipped and what still needs a quick sign-off before the next cut.",
+        "",
+        "Zero SQLite migrations were added in this cycle, so downgrading or upgrading across `rc.19` -> `rc.21` remains lossless on every host.",
+        "",
+        "## What changed in Client & Host",
+        "",
+        "- **Dynamic ACP probing**: local `models.dev` cache eliminates the 30-model startup loop; only selected uncached models probe lazily.",
+        "- **Automation live steps**: readable tool summaries and streaming assistant previews replace repeated `$ esmrun` lines.",
+        "- **Storefront Market cards**: 3-column desktop / 2-column tablet grid without inner dividers or synthetic brand washes.",
+        "",
+        "> Note: Minimalist (Legacy UI) stays untouched so its sharp 0px architectural density and 400/600 weight pair remain consistent.",
+        "",
+        "### Next step before tagging",
+        "",
+        "Verify the four `#1783` UX PRs in order (`#1795` -> `#1800` -> `#1799` -> `#1801`) and cut `rc.22` once green.",
+      ].join("\n");
+      db.transaction(() => {
+        const userSeq = takeSeqStmt.get(ts, conversation.id);
+        if (!userSeq) {
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        }
+        msgStmt.run(
+          "msg-shot-typo-user",
+          conversation.id,
+          userSeq.last_seq,
+          "user",
+          null,
+          prompt,
+          null,
+          null,
+          ts,
+          ts,
+        );
+        const replySeq = takeSeqStmt.get(ts + 1, conversation.id);
+        if (!replySeq) {
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        }
+        msgStmt.run(
+          "msg-shot-typo-reply",
+          conversation.id,
+          replySeq.last_seq,
+          "agent",
+          ada.id,
+          reply,
+          "msg-shot-typo-user",
+          "msg-shot-typo-user",
+          ts + 1,
+          ts + 1,
+        );
+      })();
+    } finally {
+      db.close();
+    }
+    return { summary };
+  }
+
   const sampleMessages = [
     "Review the Pure Graphite surface contrast and compact spacing across desktop and phone viewports.",
     [
@@ -2702,6 +2857,14 @@ async function main(): Promise<void> {
   process.once("SIGTERM", () => onSignal("SIGTERM"));
 
   try {
+    if (config.buildMode !== "none") {
+      await ensureClientWebBundle({
+        repoRoot: REPO_ROOT,
+        webDir: config.webDir,
+        mode: config.buildMode,
+        log: logInfo,
+      });
+    }
     const chromium = await loadChromium();
     const host = await startIsolatedHost({
       shotHome,
@@ -2721,17 +2884,20 @@ async function main(): Promise<void> {
 
     const captured: CapturedShot[] = [];
     for (const [idx, shot] of config.shots.entries()) {
-      const context = await browser.newContext({
+      const contextOptions = {
         viewport: {
           width: shot.viewport.width,
           height: shot.viewport.height,
         },
         deviceScaleFactor: config.scale,
         colorScheme: shot.theme,
-        reducedMotion: "reduce",
+        reducedMotion: "reduce" as const,
         locale: config.locale,
         ...(shot.touch ? { hasTouch: true } : {}),
-      });
+      };
+      const context = await browser
+        .newContext({ ...contextOptions, permissions: ["local-fonts"] })
+        .catch(() => browser!.newContext(contextOptions));
       try {
         const initEntries = { ...storageInitEntries(shot.ui, shot.theme) };
         for (const entry of config.storageEntries) {
@@ -2774,7 +2940,9 @@ async function main(): Promise<void> {
                 "Latency by Region"
               : config.seed === "reply-watches"
                 ? "Armed four background triggers"
-                : "Pure Graphite"
+                : config.seed === "typography"
+                  ? "Release v0.6.0-rc.21 Audit Summary"
+                  : "Pure Graphite"
             : undefined;
         await waitForAppReady(
           page,
@@ -2882,6 +3050,18 @@ async function main(): Promise<void> {
     logInfo(
       `[capture-ui] captured ${captured.length} shot(s) in ${(elapsedMs / 1000).toFixed(1)}s -> ${config.outDir}`,
     );
+
+    if (config.attachPr !== undefined) {
+      attachScreenshotsToPr({
+        prNumber: config.attachPr,
+        repo: config.prRepo,
+        sectionTitle: config.prSectionTitle,
+        dryRun: config.dryRun,
+        outDir: config.outDir,
+        shots: captured,
+        log: logInfo,
+      });
+    }
   } finally {
     await cleanupAll();
   }

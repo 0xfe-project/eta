@@ -100,7 +100,9 @@ function PhoneMenuItem(props: {
           : { backgroundColor: el().cardHover }
       }
       activeStyle={
-        props.disabled ? undefined : { backgroundColor: el().cardHover }
+        props.disabled
+          ? undefined
+          : { backgroundColor: el().cardHover, opacity: opacity.hover }
       }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
@@ -179,7 +181,7 @@ function ToolbarButton(props: {
         ...(grouped()
           ? props.active
             ? el().cardStyle
-            : { backgroundColor: "transparent" }
+            : el().cardGhostStyle
           : el().cardStyle),
         opacity: props.disabled ? opacity.disabled : 1,
         cursor: props.disabled ? "default" : "pointer",
@@ -751,6 +753,10 @@ export function ArtifactPreviewModal(props: {
                   })
                 }
                 hoverStyle={{ backgroundColor: el().cardHover }}
+                activeStyle={{
+                  backgroundColor: el().cardHover,
+                  opacity: opacity.hover,
+                }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   ...row,
@@ -789,6 +795,10 @@ export function ArtifactPreviewModal(props: {
                 })
               }
               hoverStyle={{ backgroundColor: el().cardHover }}
+              activeStyle={{
+                backgroundColor: el().cardHover,
+                opacity: opacity.hover,
+              }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -970,6 +980,14 @@ export function ArtifactPreviewModal(props: {
                   hoverStyle={
                     busy() ? undefined : { backgroundColor: el().cardHover }
                   }
+                  activeStyle={
+                    busy()
+                      ? undefined
+                      : {
+                          backgroundColor: el().cardHover,
+                          opacity: opacity.hover,
+                        }
+                  }
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     ...row,
@@ -992,6 +1010,7 @@ export function ArtifactPreviewModal(props: {
                   accessibilityState={{ busy: busy(), disabled: busy() }}
                   onPress={busy() ? undefined : () => void share()}
                   hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
+                  activeStyle={busy() ? undefined : { opacity: opacity.muted }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     ...row,
@@ -1155,6 +1174,10 @@ export function ArtifactPreviewModal(props: {
                 accessibilityLabel="Close"
                 onPress={props.onClose}
                 hoverStyle={{ backgroundColor: el().cardHover }}
+                activeStyle={{
+                  backgroundColor: el().cardHover,
+                  opacity: opacity.hover,
+                }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   width: control.md,

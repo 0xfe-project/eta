@@ -19,7 +19,7 @@ export function TaskListSkeleton(props: { label: string }) {
         style={{ ...grow, paddingVertical: space[8] }}
       >
         <Each of={[212, 140, 176, 244, 104]}>
-          {(width) => (
+          {(width, index) => (
             <View
               style={{
                 ...row,
@@ -29,9 +29,22 @@ export function TaskListSkeleton(props: { label: string }) {
               }}
             >
               <SkeletonBar width={barWidth.glyph} height={barHeight.glyph} />
-              <SkeletonBar width={width()} height={barHeight.text} />
-              <View style={{ flex: 1 }} />
-              <SkeletonBar width={barWidth.trailing} height={barHeight.text} />
+              <View
+                testID={`task-list-skeleton-middle-${index()}`}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                <SkeletonBar
+                  testID={`task-list-skeleton-middle-bar-${index()}`}
+                  width={width()}
+                  height={barHeight.text}
+                />
+              </View>
+              <SkeletonBar
+                testID={`task-list-skeleton-trailing-${index()}`}
+                width={barWidth.trailing}
+                height={barHeight.text}
+                style={{ flexShrink: 0 }}
+              />
             </View>
           )}
         </Each>

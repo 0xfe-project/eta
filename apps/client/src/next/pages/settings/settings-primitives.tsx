@@ -2,6 +2,7 @@ import type { InputStyle, JSX, ViewRef, ViewStyle } from "nsh";
 import type { light, TextFace } from "../../../shared/theme";
 import type { NextStatusBannerTone } from "../../ui";
 import type { KubaiIconName } from "../../ui/kubai-icon";
+import type { NextSelectOption } from "../../ui/select";
 import {
   cleanup,
   context,
@@ -45,8 +46,10 @@ import {
   NextText,
 } from "../../ui";
 
-// design-value: concept v73 .set-row min-height is 54px
-const setRowMinHeight = 54;
+// design-value: 5px card top/bottom padding + 7px row padding = 12px outer card breathing room
+const setCardPadY = 5;
+// design-value: 7px top + 7px bottom per SetRow = 14px row-to-row proximity spacing without 1px dividers
+const setRowPadY = 7;
 /** The least room for a row's text beside its controls; with less, the controls go under it. */
 const setTextMinWidth = 128;
 // design-value: concept v73 .toggle is 34x20px pill with 16px knob
@@ -132,7 +135,12 @@ export function SetSection(props: {
           gap: space[8],
         }}
       >
-        <NextText variant="small" tone="mutedInk" weight={weight.strong}>
+        <NextText
+          variant="small"
+          tone="mutedInk"
+          weight={weight.strong}
+          tabular
+        >
           {props.title}
         </NextText>
         {props.trailing}
@@ -142,6 +150,7 @@ export function SetSection(props: {
           ...nextElevation(c()).surfaceStyle,
           ...(isHighlighted() ? { backgroundColor: c().blueFill } : {}),
           borderRadius: radius.lg,
+          paddingVertical: setCardPadY,
           overflow: "hidden",
         }}
       >
@@ -152,7 +161,9 @@ export function SetSection(props: {
 }
 
 /**
- * Single row inside a `SetSection` card with hairline divider above when `divider` is true.
+ * Single row inside a `SetSection` card using proximity spacing (`2px` label-to-description,
+ * `14px` row-to-row) instead of intra-group horizontal dividers.
+ * `divider` is kept for API compatibility with existing callers.
  */
 export function SetRow(props: {
   title?: string;
@@ -207,11 +218,8 @@ export function SetRow(props: {
         justifyContent: "space-between",
         gap: space[16],
         paddingHorizontal: space[16],
-        paddingVertical: space[12],
-        minHeight: setRowMinHeight,
+        paddingVertical: setRowPadY,
         position: "relative",
-        borderTopWidth: props.divider ? border.hair : 0,
-        borderColor: c().border,
         ...(isHighlighted() ? { backgroundColor: c().blueFill } : {}),
         cursor: props.onPress ? "pointer" : undefined,
         ...props.style,
@@ -298,6 +306,7 @@ export function SetRow(props: {
  * Intro strip above a CRUD list: muted description on the left, primary `+ Add` button on the right.
  */
 export function SetSectionIntro(props: {
+  title?: string;
   description: string;
   action?: JSX.Element;
   searchRowId?: string;
@@ -355,18 +364,26 @@ export function SetSectionIntro(props: {
           />
         )}
       </If>
-      <NextText
-        variant="small"
-        tone="muted"
+      <View
         style={{
           flexGrow: 1,
           flexShrink: 1,
           flexBasis: setTextMinWidth,
           minWidth: 0,
+          gap: space[4],
         }}
       >
-        {props.description}
-      </NextText>
+        <If when={props.title}>
+          {(title) => (
+            <NextText variant="title" weight={weight.strong} tracking="tight">
+              {title()}
+            </NextText>
+          )}
+        </If>
+        <NextText variant="small" tone="muted">
+          {props.description}
+        </NextText>
+      </View>
       <If when={props.action}>
         <View style={{ flexShrink: 0 }}>{props.action}</View>
       </If>
@@ -438,6 +455,7 @@ export function SetPill(props: {
   label: string;
   tone?: "blue" | "green" | "warning" | "red" | "muted";
   mono?: boolean;
+  tabular?: boolean;
   busy?: boolean;
   testID?: string;
 }) {
@@ -491,6 +509,7 @@ export function SetPill(props: {
         variant="caption"
         tone={fg()}
         mono={props.mono}
+        tabular={props.tabular ?? true}
         weight={weight.medium}
       >
         {props.label}
@@ -795,12 +814,7 @@ export function SetInput(props: {
 export function SetSelect<T extends string>(props: {
   label: string;
   value: T;
-  options: readonly {
-    value: T;
-    label: string;
-    badge?: string;
-    disabled?: boolean;
-  }[];
+  options: readonly NextSelectOption<T>[];
   onChange: (value: T) => void;
   placeholder?: string;
   disabled?: boolean;

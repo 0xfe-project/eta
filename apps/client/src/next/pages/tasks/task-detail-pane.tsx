@@ -241,6 +241,10 @@ export function NextTaskDetailPane(props: {
               accessibilityLabel={text("nextClose")}
               onPress={props.onClose}
               hoverStyle={{ backgroundColor: c().selected }}
+              activeStyle={{
+                backgroundColor: c().selected,
+                opacity: opacity.hover,
+              }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 width: control.sm,
@@ -407,6 +411,10 @@ export function NextTaskDetailPane(props: {
                     accessibilityLabel={uiText("sendBack")}
                     onPress={() => returning.set(true)}
                     hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    activeStyle={{
+                      backgroundColor: c().selected,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
@@ -427,6 +435,7 @@ export function NextTaskDetailPane(props: {
                     role="button"
                     onPress={() => void updateStatus("done")}
                     hoverStyle={{ opacity: opacity.hover }}
+                    activeStyle={{ opacity: opacity.muted }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
@@ -472,6 +481,10 @@ export function NextTaskDetailPane(props: {
                       }).catch(() => undefined)
                     }
                     hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    activeStyle={{
+                      backgroundColor: c().selected,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       width: control.sm,
@@ -494,6 +507,10 @@ export function NextTaskDetailPane(props: {
                     props.onOpenInChat(item().conversationId, item().id)
                   }
                   hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  activeStyle={{
+                    backgroundColor: c().selected,
+                    opacity: opacity.hover,
+                  }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     ...row,
@@ -516,6 +533,10 @@ export function NextTaskDetailPane(props: {
                   accessibilityLabel={text("nextDetails")}
                   onPress={props.onOpenModal}
                   hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  activeStyle={{
+                    backgroundColor: c().selected,
+                    opacity: opacity.hover,
+                  }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     ...row,
@@ -536,6 +557,10 @@ export function NextTaskDetailPane(props: {
                   accessibilityLabel={text("nextClose")}
                   onPress={props.onClose}
                   hoverStyle={{ backgroundColor: c().selected }}
+                  activeStyle={{
+                    backgroundColor: c().selected,
+                    opacity: opacity.hover,
+                  }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     width: control.sm,
@@ -631,6 +656,10 @@ export function NextTaskDetailPane(props: {
                   role="button"
                   onPress={() => void restoreArchived()}
                   hoverStyle={{ backgroundColor: c().selected }}
+                  activeStyle={{
+                    backgroundColor: c().selected,
+                    opacity: opacity.hover,
+                  }}
                   style={{
                     paddingVertical: space[1],
                     paddingHorizontal: space[8],
@@ -712,6 +741,10 @@ export function NextTaskDetailPane(props: {
                                 void host.action(() => openUrl(pr().url))
                               }
                               hoverStyle={{ backgroundColor: c().selectedSoft }}
+                              activeStyle={{
+                                backgroundColor: c().selected,
+                                opacity: opacity.hover,
+                              }}
                               focusVisibleStyle={focusRing(c(), "inset")}
                               style={{
                                 ...row,
@@ -767,6 +800,10 @@ export function NextTaskDetailPane(props: {
                                   }).catch(() => undefined)
                                 }
                                 hoverStyle={{ backgroundColor: c().selected }}
+                                activeStyle={{
+                                  backgroundColor: c().selected,
+                                  opacity: opacity.hover,
+                                }}
                                 focusVisibleStyle={focusRing(c(), "inset")}
                                 style={{
                                   width: control.sm,
@@ -851,9 +888,15 @@ export function NextTaskDetailPane(props: {
                           <View
                             role="button"
                             onPress={() => editingDesc.set(false)}
+                            hoverStyle={{ backgroundColor: c().selectedSoft }}
+                            activeStyle={{
+                              backgroundColor: c().selected,
+                              opacity: opacity.hover,
+                            }}
                             style={{
                               paddingVertical: space[4],
                               paddingHorizontal: space[8],
+                              borderRadius: radius.md,
                               cursor: "pointer",
                             }}
                           >
@@ -864,6 +907,8 @@ export function NextTaskDetailPane(props: {
                           <View
                             role="button"
                             onPress={() => void saveDescription()}
+                            hoverStyle={{ opacity: opacity.hover }}
+                            activeStyle={{ opacity: opacity.muted }}
                             style={{
                               paddingVertical: space[4],
                               paddingHorizontal: space[8],

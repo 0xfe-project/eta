@@ -35,6 +35,7 @@ export interface NextSelectOption<T extends string = string> {
   value: T;
   label: string;
   badge?: string;
+  fontFamily?: string;
   disabled?: boolean;
 }
 
@@ -150,7 +151,11 @@ export function NextSelect<T extends string>(props: {
           ? undefined
           : { backgroundColor: el().cardHover }
       }
-      activeStyle={inactive() ? undefined : { backgroundColor: el().cardHover }}
+      activeStyle={
+        inactive()
+          ? undefined
+          : { backgroundColor: el().cardHover, opacity: opacity.hover }
+      }
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
@@ -177,7 +182,13 @@ export function NextSelect<T extends string>(props: {
         variant="small"
         tone={isPlaceholder() ? "muted" : undefined}
         lines={1}
-        style={{ flex: 1, minWidth: 0 }}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          ...(selectedOption()?.fontFamily
+            ? { fontFamily: selectedOption()!.fontFamily }
+            : {}),
+        }}
       >
         {currentLabel()}
       </NextText>
@@ -259,7 +270,10 @@ export function NextSelect<T extends string>(props: {
                   activeStyle={
                     opt().disabled
                       ? undefined
-                      : { backgroundColor: el().cardHover }
+                      : {
+                          backgroundColor: el().cardHover,
+                          opacity: opacity.hover,
+                        }
                   }
                   focusVisibleStyle={focusRing(c())}
                   style={{
@@ -282,13 +296,24 @@ export function NextSelect<T extends string>(props: {
                       variant="small"
                       weight={weight.medium}
                       lines={1}
-                      style={{ flexShrink: 1, minWidth: 0 }}
+                      style={{
+                        flexShrink: 1,
+                        minWidth: 0,
+                        ...(opt().fontFamily
+                          ? { fontFamily: opt().fontFamily }
+                          : {}),
+                      }}
                     >
                       {opt().label}
                     </NextText>
                     <If when={opt().badge}>
                       {(badge) => (
-                        <NextText variant="small" tone="muted" lines={1}>
+                        <NextText
+                          variant="small"
+                          tone="muted"
+                          tabular
+                          lines={1}
+                        >
                           {badge()}
                         </NextText>
                       )}

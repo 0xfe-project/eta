@@ -43,6 +43,8 @@ export function ActionMenu(props: {
   leading?: JSX.Element;
   /** The colour of the value and its caret. */
   valueTone?: keyof typeof light;
+  /** Optional font family override for the trigger's displayed value. */
+  valueFontFamily?: string;
   /** Overrides the caret/icon colour without changing the value label's colour. */
   caretTone?: keyof typeof light;
   truncateValue?: boolean;
@@ -161,8 +163,15 @@ export function ActionMenu(props: {
               tone={props.valueTone}
               lines={props.truncateValue ? 1 : undefined}
               style={
-                props.truncateValue || props.leading
-                  ? { flex: 1, minWidth: 0 }
+                props.truncateValue || props.leading || props.valueFontFamily
+                  ? {
+                      ...(props.truncateValue || props.leading
+                        ? { flex: 1, minWidth: 0 }
+                        : {}),
+                      ...(props.valueFontFamily
+                        ? { fontFamily: props.valueFontFamily }
+                        : {}),
+                    }
                   : undefined
               }
             >
@@ -194,6 +203,8 @@ export function ActionItem(props: {
   label: string;
   /** Muted text at the end of the row, such as a count. */
   detail?: string;
+  /** Optional font family override for the option's primary label. */
+  fontFamily?: string;
   /** Clip the label to this many lines. Left out, it wraps. */
   lines?: number;
   /** The design's tablet menu row: `body` text in a 32px row. */
@@ -242,7 +253,11 @@ export function ActionItem(props: {
         variant={props.roomy ? "body" : "small"}
         tone={props.disabled ? "muted" : props.tone}
         lines={props.lines}
-        style={{ flex: 1, ...(props.lines ? { minWidth: 0 } : {}) }}
+        style={{
+          flex: 1,
+          ...(props.lines ? { minWidth: 0 } : {}),
+          ...(props.fontFamily ? { fontFamily: props.fontFamily } : {}),
+        }}
       >
         {props.label}
       </Label>

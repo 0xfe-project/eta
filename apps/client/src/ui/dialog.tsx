@@ -506,6 +506,8 @@ export function Modal(props: {
       >
         <View
           testID={props.testID ? `${props.testID}-backdrop` : undefined}
+          focusable={false}
+          accessibilityElementsHidden
           style={{
             ...fill,
             ...backdropStyle(),

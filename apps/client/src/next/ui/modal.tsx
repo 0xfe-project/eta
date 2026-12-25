@@ -233,6 +233,8 @@ export function Modal(props: {
                   ? `${props.testID}-backdrop`
                   : "next-modal-backdrop"
               }
+              focusable={false}
+              accessibilityElementsHidden
               style={{
                 ...fill,
                 backgroundColor: el().scrim,

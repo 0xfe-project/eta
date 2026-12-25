@@ -1234,7 +1234,7 @@ function RuntimeAccountParts(props: {
                     key={(window) => window.label}
                   >
                     {(window) => (
-                      <NextText variant="caption" tone="muted">
+                      <NextText variant="caption" tone="muted" tabular>
                         {[
                           window().label,
                           uiText("modelQuotaUsed", {

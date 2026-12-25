@@ -17,6 +17,8 @@ export const NEXT_STRONG_WEIGHT = 550;
 export const NEXT_TITLE_WEIGHT = weight.strong;
 
 const TITLE_VARIANTS = new Set<TextVariant>(["subtitle", "title", "display"]);
+// design-value: Colorful large headings (>= 18px) default to tight (-0.02em) tracking
+const largeTitleMinSize = 18;
 
 /**
  * Caps Next UI (Colorful) font weights so regular/medium stay intact (`400`/`500`),
@@ -50,6 +52,14 @@ export function NextText(props: {
   const type = textFaces();
   const variant = () => props.variant ?? "small";
   const face = () => type(variant());
+  const resolvedSize = () =>
+    typeof props.style?.fontSize === "number"
+      ? props.style.fontSize
+      : face().size;
+  const resolvedTracking = () =>
+    props.tracking ??
+    (resolvedSize() >= largeTitleMinSize ? "tight" : undefined);
+  const resolvedTabular = () => props.tabular ?? Boolean(props.mono);
   const family = () =>
     props.mono
       ? fontFamily(fonts().mono, nextMonoFont)
@@ -69,9 +79,9 @@ export function NextText(props: {
         lineHeight: face().line,
         color: c()[props.tone ?? "ink"],
         numberOfLines: props.lines,
-        ...(props.tabular ? { fontVariant: ["tabular-nums"] } : {}),
-        ...(props.tracking
-          ? { letterSpacing: tracking[props.tracking] * face().size }
+        ...(resolvedTabular() ? { fontVariant: ["tabular-nums"] } : {}),
+        ...(resolvedTracking() && props.style?.letterSpacing === undefined
+          ? { letterSpacing: tracking[resolvedTracking()!] * resolvedSize() }
           : {}),
         ...props.style,
         fontWeight: resolvedWeight(),

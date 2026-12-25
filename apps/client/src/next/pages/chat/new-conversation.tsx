@@ -94,6 +94,7 @@ export function NextNewConversation(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const fonts = Fonts();
   const text = useText();
   const picker = usePlaceFlow();
@@ -382,6 +383,9 @@ export function NextNewConversation(props: {
                             ? undefined
                             : { backgroundColor: c().selected }
                         }
+                        activeStyle={
+                          !online() ? undefined : { opacity: opacity.hover }
+                        }
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           ...row,
@@ -389,9 +393,7 @@ export function NextNewConversation(props: {
                           height: isPhone() ? control.lg : control.sm,
                           paddingHorizontal: space[12],
                           borderRadius: radius.pill,
-                          ...(active()
-                            ? nextElevation(c()).cardStyle
-                            : nextElevation(c()).surfaceStyle),
+                          ...(active() ? el().cardStyle : el().surfaceStyle),
                           opacity: online() ? 1 : opacity.disabled,
                           cursor: online() ? "pointer" : "default",
                         }}
@@ -497,15 +499,19 @@ export function NextNewConversation(props: {
                                 : null;
                               if (up) updateSearchQuery(up);
                             }}
-                            hoverStyle={{ backgroundColor: c().selected }}
+                            hoverStyle={{ backgroundColor: el().cardHover }}
+                            activeStyle={{
+                              backgroundColor: el().cardHover,
+                              opacity: opacity.hover,
+                            }}
                             focusVisibleStyle={focusRing(c())}
                             style={{
                               height: isPhone() ? control.lg : control.sm,
                               paddingHorizontal: isPhone()
                                 ? space[12]
                                 : space[8],
-                              borderRadius: isPhone() ? radius.md : radius.sm,
-                              ...nextElevation(c()).cardStyle,
+                              borderRadius: radius.md,
+                              ...el().cardStyle,
                               ...row,
                               gap: space[4],
                               cursor: "pointer",
@@ -526,15 +532,19 @@ export function NextNewConversation(props: {
                               mkdirOpen.update((v) => !v);
                               mkdirName.set("");
                             }}
-                            hoverStyle={{ backgroundColor: c().selected }}
+                            hoverStyle={{ backgroundColor: el().cardHover }}
+                            activeStyle={{
+                              backgroundColor: el().cardHover,
+                              opacity: opacity.hover,
+                            }}
                             focusVisibleStyle={focusRing(c())}
                             style={{
                               height: isPhone() ? control.lg : control.sm,
                               paddingHorizontal: isPhone()
                                 ? space[12]
                                 : space[8],
-                              borderRadius: isPhone() ? radius.md : radius.sm,
-                              ...nextElevation(c()).cardStyle,
+                              borderRadius: radius.md,
+                              ...el().cardStyle,
                               ...row,
                               gap: space[4],
                               cursor: "pointer",
@@ -552,11 +562,13 @@ export function NextNewConversation(props: {
                             role="button"
                             accessibilityLabel={uiText("useThisDirectory")}
                             onPress={() => picker.chooseCurrentFolder()}
+                            hoverStyle={{ opacity: opacity.hover }}
+                            activeStyle={{ opacity: opacity.muted }}
                             focusVisibleStyle={focusRing(c())}
                             style={{
                               height: isPhone() ? control.lg : control.sm,
                               paddingHorizontal: space[12],
-                              borderRadius: isPhone() ? radius.md : radius.sm,
+                              borderRadius: radius.md,
                               backgroundColor: c().button,
                               ...row,
                               cursor: "pointer",
@@ -621,11 +633,21 @@ export function NextNewConversation(props: {
                           disabled: !mkdirName().trim() || picker.busy(),
                         }}
                         onPress={() => void submitInlineMkdir()}
+                        hoverStyle={
+                          mkdirName().trim() && !picker.busy()
+                            ? { opacity: opacity.hover }
+                            : undefined
+                        }
+                        activeStyle={
+                          mkdirName().trim() && !picker.busy()
+                            ? { opacity: opacity.muted }
+                            : undefined
+                        }
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           height: isPhone() ? control.lg : control.sm,
                           paddingHorizontal: space[12],
-                          borderRadius: radius.sm,
+                          borderRadius: radius.md,
                           backgroundColor: c().button,
                           ...row,
                           opacity:
@@ -695,6 +717,10 @@ export function NextNewConversation(props: {
                                     }
                                     hoverStyle={{
                                       backgroundColor: c().selected,
+                                    }}
+                                    activeStyle={{
+                                      backgroundColor: c().selected,
+                                      opacity: opacity.hover,
                                     }}
                                     focusVisibleStyle={focusRing(c())}
                                     style={{
@@ -811,6 +837,14 @@ export function NextNewConversation(props: {
                                       ? undefined
                                       : { backgroundColor: c().selected }
                                   }
+                                  activeStyle={
+                                    entry().disabled
+                                      ? undefined
+                                      : {
+                                          backgroundColor: c().selected,
+                                          opacity: opacity.hover,
+                                        }
+                                  }
                                   focusVisibleStyle={focusRing(c())}
                                   style={{
                                     ...row,
@@ -882,7 +916,11 @@ export function NextNewConversation(props: {
                                       accessibilityLabel={entry().action}
                                       onPress={() => chooseFn()()}
                                       hoverStyle={{
-                                        backgroundColor: c().selected,
+                                        backgroundColor: el().cardHover,
+                                      }}
+                                      activeStyle={{
+                                        backgroundColor: el().cardHover,
+                                        opacity: opacity.hover,
                                       }}
                                       focusVisibleStyle={focusRing(c())}
                                       style={{
@@ -892,8 +930,8 @@ export function NextNewConversation(props: {
                                         paddingVertical: isPhone()
                                           ? space[8]
                                           : space[4],
-                                        borderRadius: radius.sm,
-                                        ...nextElevation(c()).cardStyle,
+                                        borderRadius: radius.md,
+                                        ...el().cardStyle,
                                         flexShrink: 0,
                                         cursor: "pointer",
                                       }}
@@ -952,7 +990,15 @@ export function NextNewConversation(props: {
                             hoverStyle={
                               entry().disabled
                                 ? undefined
-                                : { backgroundColor: c().selected }
+                                : { backgroundColor: el().cardHover }
+                            }
+                            activeStyle={
+                              entry().disabled
+                                ? undefined
+                                : {
+                                    backgroundColor: el().cardHover,
+                                    opacity: opacity.hover,
+                                  }
                             }
                             focusVisibleStyle={focusRing(c())}
                             style={{
@@ -962,7 +1008,7 @@ export function NextNewConversation(props: {
                               paddingHorizontal: space[12],
                               borderRadius: isPhone() ? radius.lg : radius.md,
                               borderCurve: "continuous",
-                              ...nextElevation(c()).cardStyle,
+                              ...el().cardStyle,
                               opacity: entry().disabled ? opacity.disabled : 1,
                               cursor: entry().disabled ? "default" : "pointer",
                             }}
@@ -1030,13 +1076,25 @@ export function NextNewConversation(props: {
                       accessibilityLabel={uiText("newConvCancelClone")}
                       accessibilityState={{ disabled: picker.cancelling() }}
                       onPress={() => void picker.cancelClone()}
-                      hoverStyle={{ backgroundColor: c().selected }}
+                      hoverStyle={
+                        picker.cancelling()
+                          ? undefined
+                          : { backgroundColor: el().cardHover }
+                      }
+                      activeStyle={
+                        picker.cancelling()
+                          ? undefined
+                          : {
+                              backgroundColor: el().cardHover,
+                              opacity: opacity.hover,
+                            }
+                      }
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         height: isPhone() ? control.lg : control.sm,
                         paddingHorizontal: space[12],
-                        borderRadius: radius.sm,
-                        ...nextElevation(c()).cardStyle,
+                        borderRadius: radius.md,
+                        ...el().cardStyle,
                         ...row,
                         opacity: picker.cancelling() ? opacity.disabled : 1,
                         cursor: picker.cancelling() ? "default" : "pointer",
@@ -1152,6 +1210,11 @@ export function NextNewConversation(props: {
                                 ? undefined
                                 : { backgroundColor: c().selected }
                             }
+                            activeStyle={
+                              disabled()
+                                ? undefined
+                                : { opacity: opacity.hover }
+                            }
                             focusVisibleStyle={focusRing(c())}
                             style={{
                               ...row,
@@ -1224,6 +1287,7 @@ export function NextNewConversation(props: {
                                 steward.set(isSteward() ? null : agent().id)
                               }
                               hoverStyle={{ backgroundColor: c().selected }}
+                              activeStyle={{ opacity: opacity.hover }}
                               focusVisibleStyle={focusRing(c())}
                               style={{
                                 height: isPhone() ? control.md : control.sm,
@@ -1232,12 +1296,14 @@ export function NextNewConversation(props: {
                                   : space[8],
                                 borderRadius: isPhone()
                                   ? radius.pill
-                                  : radius.sm,
+                                  : radius.md,
                                 backgroundColor: isSteward()
                                   ? c().blueFill
                                   : "transparent",
-                                borderWidth: isSteward() ? 0 : 1,
-                                borderColor: c().border,
+                                borderWidth: border.hair,
+                                borderColor: isSteward()
+                                  ? "transparent"
+                                  : c().border,
                                 ...row,
                                 flexShrink: 0,
                                 cursor: "pointer",
@@ -1335,13 +1401,17 @@ export function NextNewConversation(props: {
                     role="button"
                     accessibilityLabel={text("back")}
                     onPress={() => void handleBack()}
-                    hoverStyle={{ backgroundColor: c().selected }}
+                    hoverStyle={{ backgroundColor: el().cardHover }}
+                    activeStyle={{
+                      backgroundColor: el().cardHover,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       height: control.md,
                       paddingHorizontal: space[12],
                       borderRadius: radius.md,
-                      ...nextElevation(c()).cardStyle,
+                      ...el().cardStyle,
                       ...row,
                       gap: space[4],
                       cursor: "pointer",
@@ -1364,13 +1434,17 @@ export function NextNewConversation(props: {
                   role="button"
                   accessibilityLabel={text("nextCancel")}
                   onPress={handleClose}
-                  hoverStyle={{ backgroundColor: c().selected }}
+                  hoverStyle={{ backgroundColor: el().cardHover }}
+                  activeStyle={{
+                    backgroundColor: el().cardHover,
+                    opacity: opacity.hover,
+                  }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     height: control.md,
                     paddingHorizontal: space[12],
                     borderRadius: radius.md,
-                    ...nextElevation(c()).cardStyle,
+                    ...el().cardStyle,
                     ...row,
                     cursor: "pointer",
                   }}
@@ -1386,6 +1460,12 @@ export function NextNewConversation(props: {
                     accessibilityLabel={text("nextCreate")}
                     accessibilityState={{ disabled: !canCreate() }}
                     onPress={create}
+                    hoverStyle={
+                      canCreate() ? { opacity: opacity.hover } : undefined
+                    }
+                    activeStyle={
+                      canCreate() ? { opacity: opacity.muted } : undefined
+                    }
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       height: control.md,
@@ -1441,6 +1521,12 @@ export function NextNewConversation(props: {
                 accessibilityLabel={text("nextCreate")}
                 accessibilityState={{ disabled: !canCreate() }}
                 onPress={create}
+                hoverStyle={
+                  canCreate() ? { opacity: opacity.hover } : undefined
+                }
+                activeStyle={
+                  canCreate() ? { opacity: opacity.muted } : undefined
+                }
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   height: control.touch,
@@ -1496,11 +1582,15 @@ export function NextNewConversation(props: {
                     accessibilityLabel={text("nextCancel")}
                     onPress={close}
                     hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    activeStyle={{
+                      backgroundColor: c().selectedSoft,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
                       height: control.touch,
-                      paddingHorizontal: space[8],
+                      paddingHorizontal: space[12],
                       borderRadius: radius.md,
                       cursor: "pointer",
                     }}
@@ -1522,11 +1612,15 @@ export function NextNewConversation(props: {
                   accessibilityLabel={text("back")}
                   onPress={() => void handleBack()}
                   hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  activeStyle={{
+                    backgroundColor: c().selectedSoft,
+                    opacity: opacity.hover,
+                  }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     ...row,
                     height: control.touch,
-                    paddingHorizontal: space[8],
+                    paddingHorizontal: space[12],
                     gap: space[4],
                     borderRadius: radius.md,
                     cursor: "pointer",
@@ -1563,6 +1657,10 @@ export function NextNewConversation(props: {
                 accessibilityLabel={text("close")}
                 onPress={close}
                 hoverStyle={{ backgroundColor: c().selectedSoft }}
+                activeStyle={{
+                  backgroundColor: c().selectedSoft,
+                  opacity: opacity.hover,
+                }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   width: control.touch,

@@ -943,6 +943,7 @@ export function NextTasksPlanBoard(props: {
                   variant="small"
                   tone="mutedInk"
                   weight={weight.medium}
+                  tabular
                 >
                   {uiText("completedPlans", { count: completedCount() })}
                 </NextText>

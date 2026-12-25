@@ -163,15 +163,17 @@ export function passing() {
     style: (): ViewStyle => (playing() ? moving.style : {}),
     async play(spec: MotionSpec, afterMount = false) {
       const run = ++runs;
-      if (afterMount && !reduceMotion()) {
+      if (!reduceMotion()) {
         for (const [channel, frames] of Object.entries(spec.keyframes)) {
           const first = (frames as KeyframeValue[])[0];
           if (typeof first === "number")
             moving[channel as "opacity"].set(first);
         }
         playing.set(true);
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        if (run !== runs) return { finished: false };
+        if (afterMount) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (run !== runs) return { finished: false };
+        }
       }
       playing.set(true);
       const result = await moving.play(spec);
@@ -262,8 +264,16 @@ export function dialogPresence(
   pace: DialogPace,
   animated: boolean,
 ) {
-  const scrim = createMotion();
-  const panel = createMotion();
+  const willAnimate = animated && !reduceMotion();
+  const [awayChannel, awayStart] = away(from);
+  const scrim = createMotion(
+    willAnimate ? { initial: { opacity: 0 } } : undefined,
+  );
+  const panel = createMotion(
+    willAnimate
+      ? { initial: { opacity: 0, [awayChannel]: awayStart } }
+      : undefined,
+  );
   const scrimPlaying = signal(false);
   const panelPlaying = signal(false);
   let runs = 0;
@@ -284,16 +294,18 @@ export function dialogPresence(
     void panel.stop();
   });
 
-  if (animated && !reduceMotion()) {
+  if (willAnimate) {
     const enterRun = ++runs;
     scrimPlaying.set(true);
     panelPlaying.set(true);
     void Promise.all([
-      scrim.play(fade(1, motion.dialogIn[pace])).then(() => {
-        if (!disposed && enterRun === runs) scrimPlaying.set(false);
+      scrim.play(fade(1, motion.dialogIn[pace])).then((result) => {
+        if (result.finished && !disposed && enterRun === runs)
+          scrimPlaying.set(false);
       }),
-      panel.play(fadeIn(from, motion.dialogIn[pace])).then(() => {
-        if (!disposed && enterRun === runs) panelPlaying.set(false);
+      panel.play(fadeIn(from, motion.dialogIn[pace])).then((result) => {
+        if (result.finished && !disposed && enterRun === runs)
+          panelPlaying.set(false);
       }),
     ]);
   }

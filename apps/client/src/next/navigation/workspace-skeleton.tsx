@@ -56,6 +56,7 @@ const rightTabs = [40, 40, 40, 40, 40] as const;
 const SkeletonSweep = context<ViewStyle["transform"] | undefined>(undefined);
 
 function SkeletonPill(props: {
+  testID?: string;
   width: ViewStyle["width"];
   height: number;
   pill?: boolean;
@@ -66,6 +67,7 @@ function SkeletonPill(props: {
 
   return (
     <View
+      testID={props.testID}
       style={{
         width: props.width,
         maxWidth: "100%",
@@ -247,7 +249,10 @@ export function NextWorkspaceSkeleton(props: { backdrop?: boolean }) {
         </View>
 
         {/* Main chat canvas + floating composer */}
-        <View style={{ ...grow, backgroundColor: c().canvas }}>
+        <View
+          testID={props.backdrop ? undefined : "next-workspace-skeleton-canvas"}
+          style={{ ...grow, overflow: "hidden", backgroundColor: c().canvas }}
+        >
           <View
             style={{
               ...row,
@@ -257,9 +262,30 @@ export function NextWorkspaceSkeleton(props: { backdrop?: boolean }) {
               flexShrink: 0,
             }}
           >
-            <SkeletonPill width={titleBarWidth} height={lineHeight} />
-            <SkeletonPill width={chipWidth} height={control.sm} />
-            <SkeletonPill width={sendBtnWidth} height={control.sm} />
+            <SkeletonPill
+              testID={
+                props.backdrop ? undefined : "next-workspace-skeleton-title"
+              }
+              width={titleBarWidth}
+              height={lineHeight}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            />
+            <SkeletonPill
+              testID={
+                props.backdrop ? undefined : "next-workspace-skeleton-chip"
+              }
+              width={chipWidth}
+              height={control.sm}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            />
+            <SkeletonPill
+              testID={
+                props.backdrop ? undefined : "next-workspace-skeleton-action"
+              }
+              width={sendBtnWidth}
+              height={control.sm}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            />
           </View>
 
           <View

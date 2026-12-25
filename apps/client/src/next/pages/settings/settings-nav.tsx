@@ -203,7 +203,12 @@ export function SettingsNav(props: {
                   paddingHorizontal: space[8],
                 }}
               >
-                <NextText variant="caption" tone="faint" weight={weight.strong}>
+                <NextText
+                  variant="caption"
+                  tone="faint"
+                  weight={weight.strong}
+                  tabular
+                >
                   {lang() === "zh"
                     ? `匹配设置项 (${rowMatches().length})`
                     : `Matching Settings (${rowMatches().length})`}

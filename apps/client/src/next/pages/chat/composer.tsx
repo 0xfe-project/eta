@@ -184,6 +184,7 @@ function NextComposerBody(
                 )}
                 onPress={() => props.onResolveBlock?.()}
                 hoverStyle={{ opacity: opacity.hover }}
+                activeStyle={{ opacity: opacity.muted }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   ...row,
@@ -258,6 +259,7 @@ function NextComposerBody(
                   ? undefined
                   : { backgroundColor: nextElevation(c()).cardHover }
               }
+              activeStyle={{ opacity: opacity.hover }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -306,6 +308,7 @@ function NextComposerBody(
                         ? undefined
                         : { backgroundColor: nextElevation(c()).cardHover }
                     }
+                    activeStyle={{ opacity: opacity.hover }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,

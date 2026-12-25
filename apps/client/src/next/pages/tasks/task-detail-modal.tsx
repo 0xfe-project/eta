@@ -419,6 +419,10 @@ export function NextTaskDetailModal(props: {
                         }).catch(() => undefined)
                       }
                       hoverStyle={{ backgroundColor: c().selected }}
+                      activeStyle={{
+                        backgroundColor: c().selected,
+                        opacity: opacity.hover,
+                      }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -444,6 +448,10 @@ export function NextTaskDetailModal(props: {
                       editingTitle.set(!editingTitle());
                     }}
                     hoverStyle={{ backgroundColor: c().selected }}
+                    activeStyle={{
+                      backgroundColor: c().selected,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
@@ -474,6 +482,10 @@ export function NextTaskDetailModal(props: {
                       hoverStyle={{
                         backgroundColor: nextElevation(c()).cardHover,
                       }}
+                      activeStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                        opacity: opacity.hover,
+                      }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -497,6 +509,10 @@ export function NextTaskDetailModal(props: {
                         role="button"
                         onPress={() => void rerunTask()}
                         hoverStyle={{ backgroundColor: c().selected }}
+                        activeStyle={{
+                          backgroundColor: c().selected,
+                          opacity: opacity.hover,
+                        }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           ...row,
@@ -521,6 +537,10 @@ export function NextTaskDetailModal(props: {
                         void toggleArchive(Boolean(item().archivedAt))
                       }
                       hoverStyle={{ backgroundColor: c().selected }}
+                      activeStyle={{
+                        backgroundColor: c().selected,
+                        opacity: opacity.hover,
+                      }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -542,6 +562,10 @@ export function NextTaskDetailModal(props: {
                       role="button"
                       onPress={() => confirmDelete.set(!confirmDelete())}
                       hoverStyle={{ backgroundColor: c().redFill }}
+                      activeStyle={{
+                        backgroundColor: c().redFill,
+                        opacity: opacity.hover,
+                      }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -572,6 +596,10 @@ export function NextTaskDetailModal(props: {
                         hoverStyle={{
                           backgroundColor: nextElevation(c()).cardHover,
                         }}
+                        activeStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                          opacity: opacity.hover,
+                        }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           ...row,
@@ -596,6 +624,7 @@ export function NextTaskDetailModal(props: {
                           });
                         }}
                         hoverStyle={{ opacity: opacity.hover }}
+                        activeStyle={{ opacity: opacity.muted }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           ...row,
@@ -625,6 +654,10 @@ export function NextTaskDetailModal(props: {
                       onPress={props.onClose}
                       hoverStyle={{
                         backgroundColor: nextElevation(c()).cardHover,
+                      }}
+                      activeStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                        opacity: opacity.hover,
                       }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
@@ -672,6 +705,8 @@ export function NextTaskDetailModal(props: {
                       testID="next-modal-title-save"
                       role="button"
                       onPress={() => void saveTitle()}
+                      hoverStyle={{ opacity: opacity.hover }}
+                      activeStyle={{ opacity: opacity.muted }}
                       style={{
                         ...row,
                         height: control.md,
@@ -849,6 +884,10 @@ export function NextTaskDetailModal(props: {
                           editingDesc.set(!editingDesc());
                         }}
                         hoverStyle={{ backgroundColor: c().selectedSoft }}
+                        activeStyle={{
+                          backgroundColor: c().selected,
+                          opacity: opacity.hover,
+                        }}
                         style={{
                           paddingVertical: space[2],
                           paddingHorizontal: space[8],
@@ -919,9 +958,15 @@ export function NextTaskDetailModal(props: {
                         <View
                           role="button"
                           onPress={() => editingDesc.set(false)}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             paddingVertical: space[4],
                             paddingHorizontal: space[8],
+                            borderRadius: radius.md,
                             cursor: "pointer",
                           }}
                         >
@@ -933,6 +978,8 @@ export function NextTaskDetailModal(props: {
                           testID="next-modal-desc-save"
                           role="button"
                           onPress={() => void saveDescription()}
+                          hoverStyle={{ opacity: opacity.hover }}
+                          activeStyle={{ opacity: opacity.muted }}
                           style={{
                             paddingVertical: space[4],
                             paddingHorizontal: space[12],
@@ -979,6 +1026,10 @@ export function NextTaskDetailModal(props: {
                             createSub()(item().id);
                           }}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             ...row,
                             gap: space[4],
@@ -1080,6 +1131,10 @@ export function NextTaskDetailModal(props: {
                           accessibilityLabel={text("nextAddDependency")}
                           accessibilityState={{ expanded: depPickerOpen() }}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             ...row,
                             gap: space[4],
@@ -1258,6 +1313,10 @@ export function NextTaskDetailModal(props: {
                                 hoverStyle={{
                                   backgroundColor: c().selectedSoft,
                                 }}
+                                activeStyle={{
+                                  backgroundColor: c().selected,
+                                  opacity: opacity.hover,
+                                }}
                                 focusVisibleStyle={focusRing(c())}
                                 style={{
                                   ...row,
@@ -1305,6 +1364,10 @@ export function NextTaskDetailModal(props: {
                                   void removeDependency(dep().taskId)
                                 }
                                 hoverStyle={{ backgroundColor: c().redFill }}
+                                activeStyle={{
+                                  backgroundColor: c().redFill,
+                                  opacity: opacity.hover,
+                                }}
                                 style={{
                                   padding: space[2],
                                   borderRadius: radius.sm,
@@ -1473,6 +1536,10 @@ export function NextTaskDetailModal(props: {
                                     }).catch(() => undefined)
                                   }
                                   hoverStyle={{ backgroundColor: c().selected }}
+                                  activeStyle={{
+                                    backgroundColor: c().selected,
+                                    opacity: opacity.hover,
+                                  }}
                                   focusVisibleStyle={focusRing(c(), "inset")}
                                   style={{
                                     width: control.sm,
@@ -1604,6 +1671,7 @@ export function NextTaskDetailModal(props: {
                       variant="caption"
                       tone="muted"
                       weight={weight.strong}
+                      tabular
                     >
                       {`${text("nextActiveRuns")} · ${activeRuns().length}`}
                     </NextText>
@@ -1659,6 +1727,10 @@ export function NextTaskDetailModal(props: {
                               role="button"
                               onPress={() => void stopRun(run().id)}
                               hoverStyle={{ backgroundColor: c().redFill }}
+                              activeStyle={{
+                                backgroundColor: c().redFill,
+                                opacity: opacity.hover,
+                              }}
                               focusVisibleStyle={focusRing(c())}
                               style={{
                                 paddingVertical: space[2],
@@ -1717,6 +1789,10 @@ export function NextTaskDetailModal(props: {
                           accessibilityLabel={uiText("dontWaitStartNow")}
                           onPress={() => void clearCancelledWaits()}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             ...row,
                             alignSelf: "flex-start",
@@ -1737,6 +1813,10 @@ export function NextTaskDetailModal(props: {
                           accessibilityLabel={uiText("waitForAnotherTask")}
                           onPress={openReplaceWait}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             ...row,
                             alignSelf: "flex-start",
@@ -1757,6 +1837,10 @@ export function NextTaskDetailModal(props: {
                           accessibilityLabel={uiText("cancelThisTask")}
                           onPress={() => confirmCancel.set(true)}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             ...row,
                             alignSelf: "flex-start",

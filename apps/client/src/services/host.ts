@@ -648,7 +648,7 @@ export function follow(target: () => string | undefined) {
   };
 }
 
-/** Sessions a host has been asked to open, per host. */
+/** Sessions a connection has been asked to open, per wire (or host before one starts). */
 const openedSessions = new WeakMap<object, Set<string>>();
 
 /**
@@ -658,12 +658,26 @@ const openedSessions = new WeakMap<object, Set<string>>();
  */
 export function followSession(session: () => string | undefined) {
   const host = useHost();
-  const opened = openedSessions.get(host) ?? new Set<string>();
-  openedSessions.set(host, opened);
   const ready = signal<string | undefined>(undefined);
+  let lastWire: Wire | undefined;
   effect(() => {
     const id = session();
-    if (!id || opened.has(id)) {
+    const wire = host.subscriptionWire();
+    if (wire !== lastWire) {
+      lastWire = wire;
+      ready.set(undefined);
+    }
+    if (!id || (wire === undefined && !untracked(host.address))) {
+      ready.set(undefined);
+      return;
+    }
+    const key: object = wire ?? host;
+    let opened = openedSessions.get(key);
+    if (!opened) {
+      opened = new Set<string>();
+      openedSessions.set(key, opened);
+    }
+    if (opened.has(id)) {
       ready.set(id);
       return;
     }
@@ -674,7 +688,11 @@ export function followSession(session: () => string | undefined) {
         () => {},
       )
       .finally(() => {
-        if (untracked(session) === id) ready.set(id);
+        if (
+          untracked(session) === id &&
+          untracked(host.subscriptionWire) === wire
+        )
+          ready.set(id);
       });
   });
   follow(() => {

@@ -104,7 +104,8 @@ function EmbeddedShell(props: { projectId: string }) {
 
   effect(() => {
     const id = terminalId();
-    if (!id) return;
+    const wire = host.subscriptionWire();
+    if (!id || !wire) return;
     const unsub = host.onEvent(`projects.terminals.${id}`, (ev) => {
       if (ev.name === "data") {
         if (!isTerminalEventData(ev.data)) return;
