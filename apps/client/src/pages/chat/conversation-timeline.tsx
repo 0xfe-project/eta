@@ -29,7 +29,6 @@ import {
 } from "../../components";
 import { EmptyState } from "../../components/empty-state";
 import { settled, shownWhile } from "../../components/pending";
-import { wheelScroll } from "../../components/scroll-follow";
 import { Spinner } from "../../components/spinner";
 import { control, icon, opacity, shadow, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
@@ -197,11 +196,6 @@ export function ConversationTimeline(props: {
     onQuote: (conversationId, text) => props.onQuote(conversationId, text),
   });
   cleanup(() => quoteSelection.dispose());
-  // On Windows the wheel scrolls the list itself, so mouse notches can glide;
-  // elsewhere the system already scrolls smoothly and the list keeps it.
-  const glide = wheelScroll((offset, animated) =>
-    transcriptList?.scrollToOffset({ offset, animated }),
-  );
   props.revealer?.((replyId) => {
     const index =
       replyId === null
@@ -425,11 +419,10 @@ export function ConversationTimeline(props: {
           }
           // design-value: a virtual list's first guess at a row's height, not a drawn size
           estimatedItemSize={134}
-          scrollEventThrottle={onWindows ? 16 : undefined}
-          onScroll={(event) => {
+          smoothWheel={onWindows}
+          onScroll={() => {
             // The button was placed against the selection where it was.
             quoteSelection.dismiss();
-            if (onWindows) glide.onScroll(event);
           }}
           onViewableItemsChange={({ viewableItems }) => {
             firstVisibleId.set(viewableItems[0]?.item.primary.id);
@@ -641,7 +634,7 @@ export function ConversationTimeline(props: {
                   transitionTimingFunction: "ease-out",
                 }}
               >
-                {onWindows ? <View onWheel={glide.onWheel}>{row}</View> : row}
+                {row}
               </View>
             );
           }}

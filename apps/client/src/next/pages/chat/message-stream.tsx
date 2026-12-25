@@ -54,6 +54,7 @@ import {
   signal,
   View,
 } from "nsh";
+import { onWindows } from "../../../app/platform";
 import { createQuoteSelection } from "../../../app/quote-selection";
 import { uiText, useText } from "../../../i18n";
 import { AttachmentFiles } from "../../../services/attachment-files";
@@ -130,7 +131,7 @@ import {
   shownProcessSteps,
 } from "../../../shared/process-helpers";
 import { routineReportDeliveryOf } from "../../../shared/routines/automations";
-import { animateFollow, wheelScroll } from "../../../shared/scroll-follow";
+import { animateFollow } from "../../../shared/scroll-follow";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { showToast } from "../../../shared/toast-store";
@@ -2448,7 +2449,6 @@ export function NextMessageStream(props: {
     (props.chatWidth ?? "standard") === "standard"
       ? standardProseMaxWidth
       : undefined;
-  const onWindows = platform.os === "windows";
   let listRef: ListRef | undefined;
   let lastConv = props.conversationId;
   let lastCount = 0;
@@ -2491,10 +2491,6 @@ export function NextMessageStream(props: {
     highlighted()?.cardKey === cardKey;
   const isMessageHighlighted = (messageId: string) =>
     highlighted()?.messageId === messageId;
-
-  const glide = wheelScroll((offset, animated) =>
-    listRef?.scrollToOffset({ offset, animated }),
-  );
 
   const mentionRefs = computed<MentionRef[]>(() => {
     const members = props.members ?? [];
@@ -3070,10 +3066,10 @@ export function NextMessageStream(props: {
         }
         // design-value: a virtual list's first guess at a row's height, not a drawn size
         estimatedItemSize={134}
+        smoothWheel={onWindows}
         scrollEventThrottle={16}
         onScroll={(event) => {
           quoteSelection.dismiss();
-          if (onWindows) glide.onScroll(event);
           const scrolledUp = event.offset.y < lastOffsetY;
           if (
             event.contentSize.height > event.size.height &&
@@ -3447,11 +3443,7 @@ export function NextMessageStream(props: {
               </If>
             </View>
           );
-          return onWindows ? (
-            <View onWheel={glide.onWheel}>{rowContent}</View>
-          ) : (
-            rowContent
-          );
+          return rowContent;
         }}
       </List>
       <If when={awayFromBottom() || Boolean(props.detached)}>

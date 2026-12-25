@@ -1,22 +1,31 @@
 import type { ViewRef } from "nsh";
 import { mount, signal, Text, View } from "nsh";
 import { SmoothScroll } from "../../src/components/smooth-scroll";
+import { NextScroll } from "../../src/next/ui/scroll";
 
-// A SmoothScroll whose style reads signals, as the app's call sites do: a
-// menu's `maxHeight: room()` (undefined until the menu is placed), the
-// workspace board's `tablet() ? 8 : 7`, a process step's `height`. The
-// buttons change them; "box: ..." says where the scroll view was laid out.
+// SmoothScroll and NextScroll follow the props they are given as signals
+// change, as Scroll does: a menu's `maxHeight: room()` (undefined until the
+// menu is placed), the workspace board's `tablet() ? 8 : 7`, a process step's
+// `height`. The buttons change them; "box: ..." and "next-box: ..." report
+// where each scroll view was laid out.
 function Fixture() {
   const room = signal<number | undefined>(undefined);
   const tablet = signal(false);
   const height = signal<number | undefined>(undefined);
   const box = signal("");
-  let node: ViewRef | undefined;
+  const nextBox = signal("");
+  let smoothNode: ViewRef | undefined;
+  let nextNode: ViewRef | undefined;
   const look = async () => {
-    const at = await node?.measure();
-    if (at)
+    const smoothAt = await smoothNode?.measure();
+    if (smoothAt)
       box.set(
-        `box: top ${Math.round(at.pagePosition.y)} height ${Math.round(at.bounds.size.height)}`,
+        `box: top ${Math.round(smoothAt.pagePosition.y)} height ${Math.round(smoothAt.bounds.size.height)}`,
+      );
+    const nextAt = await nextNode?.measure();
+    if (nextAt)
+      nextBox.set(
+        `next-box: top ${Math.round(nextAt.pagePosition.y)} height ${Math.round(nextAt.bounds.size.height)}`,
       );
   };
   const later = () => setTimeout(() => void look(), 50);
@@ -37,22 +46,40 @@ function Fixture() {
           <Text>height 90</Text>
         </View>
       </View>
-      <View style={{ height: 600, alignItems: "stretch" }}>
-        <SmoothScroll
-          ref={(view) => {
-            node = view;
-          }}
-          style={{
-            maxHeight: room(),
-            height: height(),
-            marginTop: tablet() ? 8 : 7,
-            flexShrink: 0,
-          }}
-        >
-          <View style={{ height: 1000 }} />
-        </SmoothScroll>
+      <View style={{ flexDirection: "row", height: 600 }}>
+        <View style={{ flex: 1, alignItems: "stretch" }}>
+          <SmoothScroll
+            ref={(view) => {
+              smoothNode = view;
+            }}
+            style={{
+              maxHeight: room(),
+              height: height(),
+              marginTop: tablet() ? 8 : 7,
+              flexShrink: 0,
+            }}
+          >
+            <View style={{ height: 1000 }} />
+          </SmoothScroll>
+        </View>
+        <View style={{ flex: 1, alignItems: "stretch" }}>
+          <NextScroll
+            ref={(view) => {
+              nextNode = view;
+            }}
+            style={{
+              maxHeight: room(),
+              height: height(),
+              marginTop: tablet() ? 8 : 7,
+              flexShrink: 0,
+            }}
+          >
+            <View style={{ height: 1000 }} />
+          </NextScroll>
+        </View>
       </View>
       <Text>{box()}</Text>
+      <Text>{nextBox()}</Text>
     </View>
   );
 }
