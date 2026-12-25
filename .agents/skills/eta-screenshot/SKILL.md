@@ -1,52 +1,46 @@
 ---
 name: eta-screenshot
-description: Capture real nsh/eta UI screenshots and human-readable UI videos using scripts/capture-ui.ts and scripts/video-helpers.ts against an isolated host and built web bundle, with HTML artifact generation, H.264 transcoding, pre-upload keyframe checks, and gh --attach PR delivery.
+description: Capture real nsh/eta UI screenshots and human-readable UI videos using bun run ui:snap (capture-ui.ts --build --attach-pr) and scripts/video-helpers.ts against an isolated host and incrementally built web bundle, with HTML artifact generation, H.264 transcoding, pre-upload keyframe checks, and gh --attach PR delivery.
 ---
 
 # Capturing nsh / eta UI Screenshots
 
-Use this skill whenever you need real screenshots of the `eta` client UI (for task/group review artifacts or PR descriptions). Always prefer the reusable [`scripts/capture-ui.ts`](scripts/capture-ui.ts) CLI over writing ad-hoc Playwright scripts.
+Use this skill whenever you need real screenshots of the `eta` client UI (for task/group review artifacts or PR descriptions). Always use `bun run ui:snap` (backed by [`scripts/capture-ui.ts`](scripts/capture-ui.ts) and `scripts/ui-snap.ts`) over writing ad-hoc Playwright scripts.
 
-## Prerequisites & Warm Build Caches
+## Prerequisites & Automatic Warm Build Caches
 
-- `bun` (repo package manager) and pinned `nsh` from `.nsh_version` via `nshvm` (install first with `nshvm install "$(cat .nsh_version)"` if missing; override binary with `ETA_NSH`). **Never** skip `package:web` or UI PR screenshots as a GAP due to a stale default `nsh` binary.
-- **Always preserve warm caches** (`NSH_HOME` and `sccache`) before running `package:web` or isolating `HOME`:
-  - **Never** set `NSH_HOME=/tmp/...` — doing so forces cold Rust/Cargo/nshm rebuilds (2+ minutes).
-  - Preserve `export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"` before overriding `HOME`.
-  - Enable `RUSTC_WRAPPER="$(command -v sccache || true)"` when `sccache` is installed.
-- On Linux, `package:web` compiles `wasm32-unknown-unknown` and needs `llvm-ar` (often version-suffixed):
-
-```bash
-eval "$(nshvm env)" && nshvm use
-export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"
-AR_BIN="$(command -v llvm-ar || { ls /usr/bin/llvm-ar-[0-9]* /usr/lib/llvm-*/bin/llvm-ar 2>/dev/null || true; } | sort -V | tail -n1)"
-RUSTC_WRAPPER="$(command -v sccache || true)" AR_wasm32_unknown_unknown="$AR_BIN" \
-  bun run --cwd apps/client package:web
-```
-
+- `bun` (repo package manager) and pinned `nsh` from `.nsh_version` via `nshvm` (override binary with `ETA_NSH`). **Never** skip `package:web` or UI PR screenshots as a GAP due to a stale default `nsh` binary.
+- `bun run ui:snap` automatically:
+  - Resolves the pinned `.nsh_version` binary via `nshvm` (failing fast with the exact `nshvm install` command if missing).
+  - Preserves warm caches by defaulting `NSH_HOME="${NSH_HOME:-$HOME/.nsh}"` (never `/tmp/...`), enabling `RUSTC_WRAPPER=sccache` (+ shared `SCCACHE_DIR`) when installed, and auto-detecting Linux `llvm-ar` for `AR_wasm32_unknown_unknown`.
+  - Checks whether `apps/client/dist/Eta` is fresh relative to `apps/client/src`, `apps/client/assets`, `packages/client-contracts/src`, `packages/client-wire-proto/src`, and `.nsh_version`, skipping redundant `package:web` builds when already up-to-date (`--rebuild` to force, `--no-build` to skip).
+- If you ever run `package:web` manually on Linux, keep `NSH_HOME="${NSH_HOME:-$HOME/.nsh}"`, `RUSTC_WRAPPER="$(command -v sccache || true)"`, and version-suffixed `llvm-ar` for `AR_wasm32_unknown_unknown`.
 - Output is written to `apps/client/dist/Eta` (`index.html` and `assets/`), **not** `apps/client/dist`.
 - Always save screenshots outside the repository (e.g. `/tmp/eta-shots/...`) so images are never staged or committed to a code branch.
 
-## 1. One-Command Capture (`scripts/capture-ui.ts`)
+## 1. One-Command Capture (`bun run ui:snap` / `scripts/capture-ui.ts`)
 
-[`scripts/capture-ui.ts`](scripts/capture-ui.ts) boots an isolated `HOME` host (`--no-llm --no-web` with preserved `NSH_HOME`), seeds sample agents/project/group/messages/tasks/routines over WS RPC (`op: "call"`), skips onboarding, captures screenshots in ~15-20s via Playwright Chromium, optionally builds a self-contained `index.html` gallery (`--html`) ready for `publish_artifact`, and cleans up all processes and temp directories on exit.
+`bun run ui:snap` invokes [`scripts/capture-ui.ts`](scripts/capture-ui.ts) with `--build`: it incrementally builds `apps/client/dist/Eta` when missing or stale, boots an isolated `HOME` host (`--no-llm --no-web` with preserved `NSH_HOME`), seeds sample agents/project/group/messages/tasks/routines over WS RPC (`op: "call"`), skips onboarding, captures screenshots in ~15-20s via Playwright Chromium, optionally builds a self-contained `index.html` gallery (`--html`) ready for `publish_artifact`, optionally merges and uploads inline PR screenshots (`--attach-pr <number>`), and cleans up all processes and temp directories on exit.
 
 ### Quickstart
 
 ```bash
-bun .agents/skills/eta-screenshot/scripts/capture-ui.ts \
+# Build (only if missing/stale), capture, generate HTML gallery, and attach inline to a PR
+bun run ui:snap -- \
   --out /tmp/eta-shots/my-feature \
   --routes chat,tasks \
   --widths 1280x800,390x844 \
   --themes light,dark \
   --seed rich \
-  --html
+  --html \
+  --attach-pr <number>
 ```
 
 If `playwright-core` is not resolvable from the repo root or local cache, run with `bunx`:
 
 ```bash
 bunx -p playwright-core bun .agents/skills/eta-screenshot/scripts/capture-ui.ts \
+  --build \
   --out /tmp/eta-shots/my-feature \
   --routes chat,tasks \
   --widths 1280x800,390x844 \
@@ -57,30 +51,38 @@ bunx -p playwright-core bun .agents/skills/eta-screenshot/scripts/capture-ui.ts 
 
 ### CLI Options
 
-| Flag                  | Default                       | Description                                                                                                                     |
-| --------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `--web-dir <dir>`     | `apps/client/dist/Eta`        | Built web bundle directory containing `index.html`.                                                                             |
-| `--out <dir>`         | `/tmp/eta-shots/capture-<ts>` | Output folder for PNGs, `manifest.json`, and optional `index.html`.                                                             |
-| `--routes <csv>`      | `chat`                        | Routes (`chat`, `tasks`, `routines`, `plugins`, `market`, `usage`, `settings`, `captain`, `pending`, `more`, or `/path?query`). |
-| `--widths <csv>`      | `1280x800`                    | Viewports: `desktop` (`1280x800`), `wide` (`1440x900`), `tablet` (`1024x768`), `phone` (`390x844`), `WxH`, or bare width.       |
-| `--themes <csv>`      | `light,dark`                  | Color schemes (`light`, `dark`, or `light,dark`).                                                                               |
-| `--shots <csv>`       | —                             | Explicit shot list overriding `--routes`: `name:route[@WxH][@light\|dark][@legacy\|next]`.                                      |
-| `--ui <legacy\|next>` | `legacy`                      | Default client UI version (`legacy` Minimalist or `next` Colorful).                                                             |
-| `--scale <number>`    | `2`                           | Device pixel scale factor.                                                                                                      |
-| `--seed <preset>`     | `basic`                       | WS RPC seed preset: `none`, `basic` (project + 2 agents + group + messages), or `rich` (+ tasks + routine).                     |
-| `--html`              | `false`                       | Generate a sandbox-safe single-page `<out>/index.html` gallery for `publish_artifact`.                                          |
-| `--title <text>`      | `"Eta UI Captures"`           | Title rendered in `<out>/index.html`.                                                                                           |
-| `--full-page`         | `false`                       | Capture the full scrollable page instead of only the viewport.                                                                  |
-| `--wait-ms <ms>`      | `400`                         | Settle delay after render & font readiness checks.                                                                              |
-| `--port <number>`     | `0`                           | Host port (`0` picks an ephemeral free port to avoid collisions).                                                               |
-| `--timeout-ms <ms>`   | `30000`                       | Host startup and page readiness timeout.                                                                                        |
-| `--keep-home`         | `false`                       | Keep the temporary isolated `SHOT_HOME` directory for debugging.                                                                |
+| Flag                        | Default                       | Description                                                                                                                     |
+| --------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `--web-dir <dir>`           | `apps/client/dist/Eta`        | Built web bundle directory containing `index.html` (use with `--no-build` for custom dirs).                                     |
+| `--out <dir>`               | `/tmp/eta-shots/capture-<ts>` | Output folder for PNGs, `manifest.json`, and optional `index.html`.                                                             |
+| `--build`                   | `false` (`true` in `ui:snap`) | Auto-activate `.nsh_version`, wire caches, and build `apps/client/dist/Eta` if missing or stale.                                |
+| `--rebuild`                 | `false`                       | Force a clean `package:web` rebuild before capturing.                                                                           |
+| `--no-build`                | `false`                       | Skip build/freshness check (overrides `--build`).                                                                               |
+| `--routes <csv>`            | `chat`                        | Routes (`chat`, `tasks`, `routines`, `plugins`, `market`, `usage`, `settings`, `captain`, `pending`, `more`, or `/path?query`). |
+| `--widths <csv>`            | `1280x800`                    | Viewports: `desktop` (`1280x800`), `wide` (`1440x900`), `tablet` (`1024x768`), `phone` (`390x844`), `WxH`, or bare width.       |
+| `--themes <csv>`            | `light,dark`                  | Color schemes (`light`, `dark`, or `light,dark`).                                                                               |
+| `--shots <csv>`             | —                             | Explicit shot list overriding `--routes`: `name:route[@WxH][@light\|dark][@legacy\|next]`.                                      |
+| `--ui <legacy\|next>`       | `legacy`                      | Default client UI version (`legacy` Minimalist or `next` Colorful).                                                             |
+| `--click, --clicks <spec>`  | —                             | Repeatable click selector before capture: `[shotName:]selector`.                                                                |
+| `--scale <number>`          | `2`                           | Device pixel scale factor.                                                                                                      |
+| `--seed <preset>`           | `basic`                       | WS RPC seed preset: `none`, `basic`, `rich`, `inbox`, `markdown-blocks`, `reply-watches`, or `plugins`.                         |
+| `--html`                    | `false`                       | Generate a sandbox-safe single-page `<out>/index.html` gallery for `publish_artifact`.                                          |
+| `--title <text>`            | `"Eta UI Captures"`           | Title rendered in `<out>/index.html`.                                                                                           |
+| `--full-page`               | `false`                       | Capture the full scrollable page instead of only the viewport.                                                                  |
+| `--wait-ms <ms>`            | `400`                         | Settle delay after render & font readiness checks.                                                                              |
+| `--port <number>`           | `0`                           | Host port (`0` picks an ephemeral free port to avoid collisions).                                                               |
+| `--timeout-ms <ms>`         | `30000`                       | Host startup and page readiness timeout.                                                                                        |
+| `--keep-home`               | `false`                       | Keep the temporary isolated `SHOT_HOME` directory for debugging.                                                                |
+| `--attach-pr <number>`      | —                             | Merge a `## Screenshots` Markdown table into the PR body and upload captured PNGs inline via `gh pr edit --attach`.             |
+| `--pr-repo <owner/repo>`    | `"0xfe-project/eta"`          | Target GitHub repository for `--attach-pr`.                                                                                     |
+| `--pr-section-title <text>` | `"Screenshots"`               | Heading title for the merged PR screenshot section.                                                                             |
+| `--dry-run`                 | `false`                       | Preview the merged `--attach-pr` Markdown section and `gh pr edit` command without mutating the PR.                             |
 
 ### Custom `--shots` Examples
 
 ```bash
 # Capture specific route/viewport/theme/UI combinations in one run
-bun .agents/skills/eta-screenshot/scripts/capture-ui.ts \
+bun run ui:snap -- \
   --out /tmp/eta-shots/settings-audit \
   --seed basic \
   --html \
@@ -93,12 +95,12 @@ bun .agents/skills/eta-screenshot/scripts/capture-ui.ts \
 
 ## 2. Delivering Screenshots (No Orphan Preview Branches)
 
+**Every PR modifying visible UI in `apps/client` MUST attach inline screenshots in the PR body under `## Screenshots`** (no Tier S visual skip, and publishing a task artifact alone does **not** replace PR body screenshots).
+
 **Never commit PNG files to git and never create `previews/*` orphan branches.** Always use the two supported delivery channels:
 
-1. **Task & group review (`publish_artifact`)**:
-   Run `capture-ui.ts` with `--html` and pass `--out` directly to `publish_artifact` (`path: "/tmp/eta-shots/my-feature"`). The generated `index.html` uses relative image paths and zero forbidden APIs (`localStorage`, cookies, IndexedDB).
-2. **Pull request descriptions (`gh pr edit --attach`)**:
-   Attach PNGs directly to the PR using `gh pr edit` (up to 50 files per call; `gh` uploads them and rewrites matching Markdown references in `--body-file` or appends them with `#<alt text>`):
+1. **Pull request descriptions (`bun run ui:snap -- ... --attach-pr <number>`, preferred)**:
+   Pass `--attach-pr <number>` (optionally `--dry-run` first to preview) to `ui:snap` so captured PNGs are formatted into a `## Screenshots` table, merged into the existing PR body without clobbering `## Summary` / `## Verification`, and uploaded inline via native `gh pr edit --attach` (up to 50 files per call). For custom captures or videos, invoke `gh pr edit --attach` directly:
 
    ```bash
    gh pr edit <number> -R 0xfe-project/eta \
@@ -106,6 +108,9 @@ bun .agents/skills/eta-screenshot/scripts/capture-ui.ts \
      --attach '/tmp/eta-shots/my-feature/01-chat-1280x800-light.png#Desktop light (1280x800)' \
      --attach '/tmp/eta-shots/my-feature/02-chat-1280x800-dark.png#Desktop dark (1280x800)'
    ```
+
+2. **Task & group review (`publish_artifact`)**:
+   Run `ui:snap` with `--html` and pass `--out` directly to `publish_artifact` (`path: "/tmp/eta-shots/my-feature"`). The generated `index.html` uses relative image paths and zero forbidden APIs (`localStorage`, cookies, IndexedDB). Remember: `publish_artifact` complements, and does **not** replace, PR body screenshots.
 
 Clean up `/tmp/eta-shots/my-feature` once `publish_artifact` and `gh pr edit --attach` complete.
 

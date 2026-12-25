@@ -51,18 +51,35 @@ If your branch is based on another unmerged PR branch (not `main`):
   - `chore(skills): add project skills for screenshots, commits, and PRs`
 - **Body**: Write the body to a temporary file (e.g. `/tmp/pr-body.md`) and pass `--body-file` to avoid shell-quoting issues. Include:
   - `## Summary` / `## What`: concise bullets describing the behavior change and explicit out-of-scope items when relevant.
-  - `## Screenshots` (required for UI changes): setup details (web build + host, viewports, light/dark) and inline Markdown images (`![alt](url)`).
+  - `## Screenshots` (required for **every** PR modifying visible UI in `apps/client`, including Tier S tweaks): setup details (web build + host, viewports, light/dark) and inline Markdown images (`![alt](url)`). Publishing a task artifact alone does not replace inline PR screenshots.
   - `## Verification` / `## Testing`: exact commands run and observed results (counts, checks passed, or anything not run locally and why).
   - Issue/task reference if applicable (`Refs #<number>` or `Closes #<number>`).
 
 ## 3. Attaching Real Screenshots for UI Changes
 
-Capture clean screenshots first using `.agents/skills/eta-screenshot/scripts/capture-ui.ts` (saved outside the repo, e.g. `/tmp/eta-shots/`). **Never create `previews/*` orphan git branches** or temporary preview worktrees — use the two sanctioned delivery channels below:
+**Every PR modifying visible UI in `apps/client` MUST include inline screenshots in the PR body under `## Screenshots`** — there is no Tier S visual skip, and publishing a task artifact via `publish_artifact` alone does **not** replace PR body screenshots.
 
-- **Task & group acceptance**: pass `--html` to `capture-ui.ts` and publish the output directory directly with `publish_artifact`.
-- **PR description images**: upload directly with `gh pr edit --attach` (or `gh pr create --attach`).
+**Never create `previews/*` orphan git branches** or temporary preview worktrees — use the two sanctioned delivery channels below:
 
-### Method A: Native `gh pr edit --attach` (CLI-friendly, recommended)
+- **PR description images (default: one-command `bun run ui:snap -- ... --attach-pr <number>`)**: automatically activates `.nsh_version` via `nshvm`, wires `NSH_HOME` / `sccache` / Linux `llvm-ar`, skips `package:web` when `apps/client/dist/Eta` is fresh, merges a `## Screenshots` table without clobbering `## Summary` / `## Verification`, and uploads PNGs inline via native `gh pr edit --attach`.
+- **Task & group acceptance**: add `--html` to `ui:snap` and publish the output directory directly with `publish_artifact`.
+
+### Method A: One-command `bun run ui:snap -- ... --attach-pr` (recommended)
+
+```bash
+bun run ui:snap -- \
+  --out /tmp/eta-shots/pr-<number> \
+  --routes chat,tasks \
+  --widths 1280x800,390x844 \
+  --themes light,dark \
+  --seed rich \
+  --html \
+  --attach-pr <number>
+```
+
+Pass `--dry-run` to preview the merged `## Screenshots` table and `gh pr edit` command before mutating the PR, `--rebuild` to force a clean `package:web` build, or `--no-build` to reuse an existing bundle as-is.
+
+### Method B: Direct `gh pr edit --attach` (custom captures & videos)
 
 `gh` natively supports uploading up to 50 images or videos per `--attach` command and hosts them as GitHub attachments (`user-attachments/assets`) without touching git branches:
 
@@ -78,13 +95,13 @@ gh pr edit <number> -R 0xfe-project/eta \
 
 You can also pass `--attach` directly to `gh pr create` when opening a PR.
 
-### Method B: GitHub web UI uploads
+### Method C: GitHub web UI uploads
 
 If you upload images in the GitHub web editor, GitHub hosts them at `https://github.com/user-attachments/assets/<uuid>` and inserts `![alt](https://github.com/user-attachments/assets/<uuid>)` automatically.
 
 ### Screenshot & Video Hygiene
 
-- Follow `eta-fast-ship`: capture After screenshots with `capture-ui.ts` for Tier M UI changes (only capture a Before baseline when fixing a visual regression).
+- Follow `eta-fast-ship`: capture After screenshots with `bun run ui:snap` for **every** PR modifying visible UI (Tier S and Tier M alike; only capture a Before baseline when fixing a visual regression). Publishing a task artifact alone does not replace PR body screenshots.
 - Cover desktop + phone (and tablet when layout changes) in both light and dark themes.
 - **Video-bearing PRs**: follow the mandatory **Recording Human-Readable UI Videos** section in `.agents/skills/eta-screenshot/SKILL.md` and use `.agents/skills/eta-screenshot/scripts/video-helpers.ts` (exact `nsh:dev.eta.client:` keys, realistic seeded data, PR-specific interactions, cursor/ripple/caption overlay, H.264 `.mp4` transcode, and **mandatory pre-upload keyframe inspection via `read_file`** before running `gh pr comment --attach` / `gh pr edit --attach`).
 - Redact any private data (conversations, API keys, hostnames, tokens).
