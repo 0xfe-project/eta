@@ -6,7 +6,7 @@
       "version": "0.3.0",
       "source": "git+https://github.com/0xfe-project/etavatar?rev=ec3ea79ecb7131c9976dc1c5ad6f12f282f49059",
       "commit": "ec3ea79ecb7131c9976dc1c5ad6f12f282f49059",
-      "dir": "github.com/0xfe-project/etavatar/ec3ea79ecb71",
+      "dir": "github.com/0xfe-project/etavatar/0.3.0",
       "module": "etavatar"
     },
     {
