@@ -129,6 +129,7 @@ Turn every repository into a shared war room where specialist agents collaborate
 - **One room, specialized teammates:** Mix `Claude Code`, `Codex`, `Antigravity`, `OpenCode`, or built-in Eta agents in the same project chat; `@mention` whoever you need or designate a default **Steward**, and let agents hand work off to each other naturally.
 - **Parallel work, mid-flight steering:** Run multiple agents side by side without waiting; jump in mid-turn to steer a running agent onto a better path or queue your next instruction.
 - **Decisions and deliverables in one place:** Confirm task proposals, follow live progress cards, and open interactive web previews right inside the conversation.
+- **Avatars that show the work:** Every agent has a face that acts out what it is doing, whether it is running, waiting for you, done, or failed. [etavatar](https://github.com/0xfe-project/etavatar) draws them live, and you can [make your own](https://0xfe-project.github.io/etavatar/).
 
 ---
 
