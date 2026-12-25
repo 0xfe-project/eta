@@ -20,7 +20,7 @@ export interface ViewDeps {
   timeline: Timeline;
   /** What members' sessions run in the background; without it, members show none. */
   pending?: MemberPending;
-  /** Active conversation watches (`wait_external`); without it, conversations expose `[]`. */
+  /** Active conversation watches (`wait_for`); without it, conversations expose `[]`. */
   watches?: Pick<WatchStore, "activeForOwner" | "onChange">;
 }
 

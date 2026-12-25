@@ -1,5 +1,5 @@
 /**
- * The `watch` `wait_external` advertises to whatever runtime calls it: MCP `tools/list` shows it
+ * The `watch` `wait_for` (conversations) and `wait_external` (tasks) advertise to whatever runtime calls it: MCP `tools/list` shows it
  * verbatim, and the harness compiles it to check a call before the tool body runs.
  *
  * The shape lives here, once, built from the very constants the validators check against
@@ -546,7 +546,7 @@ function watchSchemaFor(options: WatchSchemaOptions): TSchema {
   return Type.Unsafe<WatchInput>(schema as never);
 }
 
-/** What a conversation's `wait_external` takes: timeouts and probe failures have defaults there. */
+/** What a conversation's `wait_for` takes: timeouts and probe failures have defaults there. */
 export const conversationWatchSchema = watchSchemaFor({
   timeoutRequired: false,
   timerOnTimeout: false,

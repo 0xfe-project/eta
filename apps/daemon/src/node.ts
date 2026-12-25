@@ -303,18 +303,20 @@ export class DaemonNode {
       },
       sessionAttach: ({ meta, session }) => {
         const opening = this.#openingOf(meta);
-        if (
-          opening !== undefined &&
-          !opening.tools.some((spec) => spec.name === "web_search")
-        ) {
-          const pinned = session.kernel.config.read("activeToolNames");
-          if (pinned.includes("web_search")) {
-            session.kernel.config.update({
-              activeToolNames: pinned.filter((name) => name !== "web_search"),
-            });
-            warn(
-              `[eta-daemon] session ${meta.id}: took disabled web_search off its pin`,
-            );
+        if (opening !== undefined) {
+          for (const stale of ["web_search", "wait_external"] as const) {
+            if (opening.tools.some((spec) => spec.name === stale)) continue;
+            const pinned = session.kernel.config.read("activeToolNames");
+            if (pinned.includes(stale)) {
+              session.kernel.config.update({
+                activeToolNames: pinned.filter((name) => name !== stale),
+              });
+              warn(
+                stale === "web_search"
+                  ? `[eta-daemon] session ${meta.id}: took disabled web_search off its pin`
+                  : `[eta-daemon] session ${meta.id}: took renamed wait_external off its pin`,
+              );
+            }
           }
         }
         return Promise.resolve();

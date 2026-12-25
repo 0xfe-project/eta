@@ -13,7 +13,7 @@ Use this skill whenever opening or updating a pull request in `0xfe-project/eta`
 2. **Always specify `-R 0xfe-project/eta`** on `gh pr` commands. Worktrees often have multiple remotes (forks + `origin`), and `gh` will fail with `No default remote repository has been set` if `-R` is omitted.
 3. **Never merge a PR** (`gh pr merge`) unless the user explicitly instructs you to merge it (or `draft_task` explicitly sets `merge: auto-on-green`).
 4. **Never commit screenshots to the PR's code branch and never create `previews/*` (or any other) orphan git branches.** Keep the code diff clean and upload images via `gh pr edit --attach` (for PR descriptions) or `publish_artifact` (for task/group review).
-5. **Always watch CI after opening or updating a PR and fix basic CI failures before handing off for review.** Inside Eta (`wait_external` available), wait non-blockingly with `wait_external` (never hold a slot with `gh pr checks --watch`, `gh run watch`, or `sleep` polling loops). Outside Eta (no `wait_external` tool), start CI watching as a background job rather than ignoring CI or blocking foreground work.
+5. **Always watch CI after opening or updating a PR and fix basic CI failures before handing off for review.** Inside Eta (`wait_for` in conversations / `wait_external` in tasks), wait non-blockingly with Eta's wait tool (never hold a slot with `gh pr checks --watch`, `gh run watch`, or `sleep` polling loops). Outside Eta (neither tool available), start CI watching as a background job rather than ignoring CI or blocking foreground work.
 
 ## 1. Verify Branch, Base, and Checks
 
@@ -126,14 +126,14 @@ gh pr view -R 0xfe-project/eta <number> --json url,title,baseRefName,headRefName
 
 Do not stop immediately after pushing or creating a PR. Watch CI to completion and fix basic failures before handing the PR off for review.
 
-### Mode A: When Running in Eta (`wait_external` Available)
+### Mode A: When Running in Eta (`wait_for` or `wait_external` Available)
 
-Use Eta's `wait_external` (possibly prefixed as `mcp__eta__wait_external`) to wait non-blockingly for CI. Do **not** hold an active slot with `gh pr checks --watch`, `gh run watch`, `sleep`, shell polling loops, or runtime-local timers.
+Use Eta's `wait_for` (conversations, possibly prefixed as `mcp__eta__wait_for`) or `wait_external` (tasks, possibly prefixed as `mcp__eta__wait_external`) to wait non-blockingly for CI. Do **not** hold an active slot with `gh pr checks --watch`, `gh run watch`, `sleep`, shell polling loops, or runtime-local timers.
 
 Choose the call shape for your session type:
 
-- **Conversation / coordinator sessions** (`list_watches` and `cancel_watch` available): pass a top-level `dedupeKey` such as `"pr:<number>"` alongside `summary` and `watch`. Calling `wait_external` again with the same `dedupeKey` after pushing a fix atomically replaces the previous active watch for that PR, and the call returns immediately without blocking the conversation.
-- **Task sessions** (`finish_task` available): pass `{ "summary", "watch" }` only (a task holds a single active watch and does not accept `dedupeKey`). Unless the initial probe already matches a `wake: true` state, end your turn right away without calling `finish_task` so your active slot is released until Eta wakes this same session and workspace.
+- **Conversation / coordinator sessions** (`wait_for`, `list_watches`, and `cancel_watch` available): pass a top-level `dedupeKey` such as `"pr:<number>"` alongside `summary` and `watch`. Calling `wait_for` again with the same `dedupeKey` after pushing a fix atomically replaces the previous active watch for that PR, and the call returns immediately without blocking the conversation.
+- **Task sessions** (`wait_external` and `finish_task` available): pass `{ "summary", "watch" }` only (a task holds a single active watch and does not accept `dedupeKey`). Unless the initial probe already matches a `wake: true` state, end your turn right away without calling `finish_task` so your active slot is released until Eta wakes this same session and workspace.
 - **Never place `dedupeKey` inside `watch`** — declarative watches only permit `mode`, `probe`, `initial`, `states`, `handoff`, `timeoutMs`, `onTimeout`, and `maxProbeFailures`.
 
 Use `mode: "declarative"` with `probe: { "adapter": "github_pr", "repo": "0xfe-project/eta", "number": <number> }` for PR CI and mergeability (use `mode: "event"` with `condition: { "kind": "task_status" | "reply" | "subtasks_done" }` when waiting on Eta board or group state around a PR):
@@ -197,16 +197,16 @@ Use `mode: "declarative"` with `probe: { "adapter": "github_pr", "repo": "0xfe-p
 
 _(Omit the top-level `dedupeKey` field in task sessions.)_
 
-### Mode B: When Contributing Outside Eta (No `wait_external` Tool)
+### Mode B: When Contributing Outside Eta (No `wait_for` / `wait_external` Tool)
 
-When working in an environment without `wait_external`, start CI watching as a **background job** right after pushing or opening the PR instead of ignoring CI or blocking foreground work synchronously:
+When working in an environment without `wait_for` or `wait_external`, start CI watching as a **background job** right after pushing or opening the PR instead of ignoring CI or blocking foreground work synchronously:
 
 - Launch `gh pr checks <number> -R 0xfe-project/eta --watch --fail-fast` (or `gh run watch <run-id> -R 0xfe-project/eta --exit-status`) via your agent runtime's background command/task runner so foreground work is not blocked.
 - Wait for the background job to report back, then diagnose and fix any basic CI failures before leaving the PR for review.
 
 ### Diagnosing and Fixing Basic CI Failures
 
-When woken by `wait_external` or notified by the background watch job that checks failed (or hit a merge conflict), inspect the status and failed logs:
+When woken by `wait_for` / `wait_external` or notified by the background watch job that checks failed (or hit a merge conflict), inspect the status and failed logs:
 
 ```bash
 gh pr checks <number> -R 0xfe-project/eta
@@ -222,6 +222,6 @@ Fix basic CI errors locally before pushing:
 - **Test regressions**: run the failing Vitest or `nsh test` file locally, fix the regression, and re-verify.
 - **Rebase / merge drift (`conflict` / `dirty`)**: run `git fetch origin main && git rebase origin/main` (or the parent branch for stacked PRs), resolve conflicts, re-run affected checks, and push with `git push --force-with-lease`.
 
-Commit cleanly (following `eta-commit`; never use `--no-verify`), push, and re-watch (`wait_external` inside Eta, or a fresh background `gh pr checks --watch` job outside Eta) until CI is green.
+Commit cleanly (following `eta-commit`; never use `--no-verify`), push, and re-watch (`wait_for` / `wait_external` inside Eta, or a fresh background `gh pr checks --watch` job outside Eta) until CI is green.
 
 Once checks pass, leave the PR open for review. Per Core Rule #3, never run `gh pr merge` unless the user explicitly instructed you to merge it (or `merge: auto-on-green` was explicitly authorized).

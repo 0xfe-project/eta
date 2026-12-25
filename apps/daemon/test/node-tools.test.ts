@@ -225,6 +225,96 @@ describe("daemon session web_search / web_fetch pin repair", () => {
     await node2.close();
   });
 
+  it("strips stale wait_external pin when reopened with wait_for and keeps it when offered", async () => {
+    const dataDir = await scratch();
+    const cwd = await scratch();
+    const warnings: string[] = [];
+    const seenTools: string[][] = [];
+
+    const baseModel = fakeModels([]).getModel("fake", "fake-model")!;
+    const modelSpec = modelSpecOf(baseModel, {
+      provider: "fake",
+      id: "fake-model",
+    });
+
+    const waitExternalSpec = {
+      name: "wait_external",
+      description: "Task external wait.",
+      parameters: { type: "object", properties: {} },
+    };
+    const waitForSpec = {
+      name: "wait_for",
+      description: "Conversation non-blocking wait.",
+      parameters: { type: "object", properties: {} },
+    };
+
+    const baseArgs: Omit<OpenSessionArgs, "stamp" | "tools"> = {
+      cwd,
+      title: "Wait pin check",
+      agentId: "agent-1",
+      conversationId: "conv-1",
+      model: "fake:fake-model",
+      modelSpec,
+      agentPrompt: "You are Ada.",
+    };
+
+    // 1. Conversation session opened on an older build pinned `wait_external`.
+    const node1 = new DaemonNode({
+      dataDir,
+      home: dataDir,
+      version: "test",
+      warn: (msg) => warnings.push(msg),
+    });
+    await node1.start();
+    const primary1 = connectPrimary(node1, seenTools);
+    const { session: convSession } = await primary1.open({
+      ...baseArgs,
+      stamp: "v1:wait-external",
+      tools: [waitExternalSpec],
+    });
+    expect((await primary1.run(convSession, "first")).status).toBe("completed");
+    expect(seenTools[0]).toContain("wait_external");
+    primary1.close();
+    await node1.close();
+
+    // 2. Reopen with `wait_for` only -> strips stale `wait_external` without configured_tools_unavailable.
+    const node2 = new DaemonNode({
+      dataDir,
+      home: dataDir,
+      version: "test",
+      warn: (msg) => warnings.push(msg),
+    });
+    await node2.start();
+    const primary2 = connectPrimary(node2, seenTools);
+    await primary2.open({
+      ...baseArgs,
+      session: convSession,
+      stamp: "v1:wait-for",
+      tools: [waitForSpec],
+    });
+    expect((await primary2.run(convSession, "second")).status).toBe(
+      "completed",
+    );
+    expect(seenTools[1]).toContain("wait_for");
+    expect(seenTools[1]).not.toContain("wait_external");
+    expect(warnings.join("\n")).toContain(
+      "took renamed wait_external off its pin",
+    );
+
+    // 3. A task session that still offers `wait_external` keeps it pinned and runnable.
+    const { session: taskSession } = await primary2.open({
+      ...baseArgs,
+      conversationId: "task-run-1",
+      stamp: "v1:task-wait",
+      tools: [waitExternalSpec],
+    });
+    expect((await primary2.run(taskSession, "third")).status).toBe("completed");
+    expect(seenTools[2]).toContain("wait_external");
+
+    primary2.close();
+    await node2.close();
+  });
+
   it("treats pluginHave/pluginPut as zero-write no-ops and renders etaPlatform without host paths", async () => {
     const dataDir = await scratch();
     const cwd = await scratch();

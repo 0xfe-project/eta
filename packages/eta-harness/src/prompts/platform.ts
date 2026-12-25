@@ -43,8 +43,8 @@ export interface PlatformPromptInfo {
    * (`draft_task`, `create_task`, `create_subtask`, `update_task`, `comment_task`, `finish_task`,
    * and the `comment_task` `wake: false` note) is gated on the tools present, while omitting `tools`
    * preserves all board guidance for backward compatibility. The paragraphs on artifacts and
-   * `wait_external` are only written when `publish_artifact` / `wait_external` are among them;
-   * absent means none.
+   * `wait_for` / `wait_external` are only written when `publish_artifact` / `wait_for` /
+   * `wait_external` are among them; absent means none.
    */
   tools?: readonly string[];
   /** Concise baseline rules and dynamic skill manifest from built-in `Eta Platform`. */
@@ -202,22 +202,24 @@ function artifactLines(tools: readonly string[]): string[] {
 }
 
 /**
- * How eta expects a task session to wait on external state: release the active slot via
- * `wait_external` instead of polling in a shell or holding a runtime timer. Written only when
- * `wait_external` is among the session's tools; external runtimes that lazy-load MCP tool
- * schemas never see `waitExternalDescription()` unless they open it, so this carries the rule.
+ * How eta expects a session to wait on time, external state, or internal events:
+ * `wait_for` in conversations (non-blocking) or `wait_external` in tasks (releases the active
+ * slot) instead of polling in a shell or holding a runtime timer. Written only when `wait_for`
+ * or `wait_external` is among the session's tools; external runtimes that lazy-load MCP tool
+ * schemas never see the tool description unless they open it, so this carries the rule.
  */
-function waitExternalLines(tools: readonly string[]): string[] {
-  if (!tools.includes("wait_external")) return [];
-  if (tools.includes("cancel_watch")) {
+function waitLines(tools: readonly string[]): string[] {
+  if (tools.includes("wait_for")) {
     return [
-      "Waiting on external state (`wait_external`):",
-      "- In a conversation, `wait_external` (possibly prefixed like `mcp__eta__wait_external`) starts a **non-blocking** background watch and returns immediately so the conversation carries on normally.",
+      "Waiting on time, external state, or events (`wait_for`):",
+      "- In a conversation, `wait_for` (possibly prefixed like `mcp__eta__wait_for`; inspect its schema if lazy-loaded) starts a **non-blocking** one-shot background wait and returns immediately so the conversation carries on normally.",
+      "- Supports three general wait primitives in `watch`: time via `timer` (`delaySeconds` or `wakeAt`), external state polling via `declarative` or `esm` (GitHub PRs, HTTP checks), and internal Eta `event` triggers (`task_status`, `reply`).",
+      "- `wait_for` vs `draft_routine`: use `wait_for` for a one-shot non-blocking wait that wakes you back in this conversation; use `draft_routine` for recurring scheduled or persistent trigger-driven Automations.",
       "- Do NOT hold a slot with `gh run watch`, `gh pr checks --watch`, `sleep`, shell polling loops, or runtime-local `schedule`/timer tools.",
-      "- Pass `summary`, `watch` (`declarative`, `esm`, or `event`), optional `dedupeKey` (to atomically replace an older watch on the same target), and optional `notifyOnTimeout` (default `false`: silent expiry). Only you are woken privately with `handoff` and `lastResult` if it triggers.",
-      "- Use `list_watches` and `cancel_watch` to inspect or stop your watches — for example, when the user asks to stop watching something listed in `[active watches ...]`.",
+      "- Pass `summary`, `watch`, optional `dedupeKey` (to atomically replace an older watch on the same target), and optional `notifyOnTimeout` (default `false`: silent expiry; timers always wake when due). Only you are woken privately with `handoff` and `lastResult` when it triggers. Use `list_watches` and `cancel_watch` to inspect or stop active watches (such as `[active watches ...]`).",
     ];
   }
+  if (!tools.includes("wait_external")) return [];
   return [
     "Waiting on external state (`wait_external`):",
     "- When waiting on anything outside the task — a PR's CI checks, a deploy, an external API/service state, or a board/group `reply`, `task_status`, or `subtasks_done` event — call `wait_external` (possibly prefixed like `mcp__eta__wait_external`; inspect its schema if lazy-loaded) to release your active slot. The host watches/polls for you and wakes this same session and workspace when it settles.",
@@ -339,8 +341,8 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   const artifacts = artifactLines(info.tools ?? []);
   if (artifacts.length > 0) lines.push("", ...artifacts);
   lines.push("", ...markdownBlockLines(info.tools));
-  const waitExternal = waitExternalLines(info.tools ?? []);
-  if (waitExternal.length > 0) lines.push("", ...waitExternal);
+  const wait = waitLines(info.tools ?? []);
+  if (wait.length > 0) lines.push("", ...wait);
   const etaPlatform = etaPlatformLines(info.etaPlatform, info.tools);
   if (etaPlatform.length > 0) lines.push("", ...etaPlatform);
   if (info.realm === true) lines.push("", ...realmLines(info.mcpServers ?? []));
@@ -385,7 +387,7 @@ export function renderRuntimePlatformBlock(
         ]
       : [];
   const artifacts = artifactLines(info.tools);
-  const waitExternal = waitExternalLines(info.tools);
+  const wait = waitLines(info.tools);
   const etaPlatform = etaPlatformLines(info.etaPlatform, info.tools);
   const memory =
     info.memoryPaused === true
@@ -402,7 +404,7 @@ export function renderRuntimePlatformBlock(
     paths.length > 0 ||
     board.length > 0 ||
     artifacts.length > 0 ||
-    waitExternal.length > 0 ||
+    wait.length > 0 ||
     etaPlatform.length > 0 ||
     memory.length > 0 ||
     info.tools.includes("show_html");
@@ -418,7 +420,7 @@ export function renderRuntimePlatformBlock(
     ...(artifacts.length === 0 ? [] : ["", ...artifacts]),
     "",
     ...markdownBlocks,
-    ...(waitExternal.length === 0 ? [] : ["", ...waitExternal]),
+    ...(wait.length === 0 ? [] : ["", ...wait]),
     ...(etaPlatform.length === 0 ? [] : ["", ...etaPlatform]),
     ...(memory.length === 0 ? [] : ["", ...memory]),
     "</platform>",

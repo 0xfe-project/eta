@@ -266,7 +266,7 @@ function NextReplyWatchRow(props: {
 
 /**
  * Colorful Next UI inline trigger attached directly beneath the agent reply that
- * registered one or more non-blocking conversation watches (`wait_external`).
+ * registered one or more non-blocking conversation watches (`wait_for`).
  * Strictly 0px / zero DOM and zero timers when the reply has no active watches.
  */
 export function NextReplyWatches(props: {
