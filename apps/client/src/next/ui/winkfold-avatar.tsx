@@ -67,7 +67,7 @@ export function CaptainBloomAvatar(props: {
  * Overlapping 20px circular avatar stack matching concept v73 `.av-stack`:
  * - Ring color matches row ground (`canvas` when active, `surface` at rest).
  * - Spreads slightly from `-6px` to `-3px` when the parent row is hovered.
- * - A face at work moves, out of its ring.
+ * - A face at work moves, out of its ring and in front of the faces at rest.
  */
 export function WinkfoldAvatarStack(props: {
   faces: readonly { seed: string; state?: LifecycleStateId }[];
@@ -104,6 +104,7 @@ export function WinkfoldAvatarStack(props: {
                   : props.hovered
                     ? stackOverlapHover
                     : stackOverlapRest,
+              zIndex: (face().state ?? "idle") === "idle" ? 0 : 1,
               borderRadius: radius.pill,
               // design-value: 1.5px ring around overlapping avatars in concept v73 .av-stack
               borderWidth: 1.5,

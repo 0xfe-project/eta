@@ -1339,7 +1339,7 @@ export function Message(props: {
                   ? resolveCaptainAvatarSeed(host)
                   : undefined
               }
-              size={props.phone ? avatar.sm : avatar.sm}
+              size={avatar.md}
               state={faceState()}
             />
             <Label variant="small" weight={weight.strong}>
