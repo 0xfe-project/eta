@@ -1,5 +1,6 @@
 import type { Platform } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+import { fontFamily } from "../src/shared/theme";
 
 const fixture = "./fixtures/ui-select.tsx";
 const platforms: Platform[] = ["ios", "android", "web", "linux"];
@@ -129,4 +130,45 @@ test("typing in an open LayoutSelect sheet moves to a choice, and Enter takes it
 
   await app.keyboard.press("enter");
   await app.waitFor("text:phone:gamma");
+});
+
+test("LayoutSelect applies per-option fontFamily in desktop native and phone sheet modes without jitter", async () => {
+  const desktop = await open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    platform: "linux",
+  });
+  await desktop.press("label:Desktop select");
+  await desktop.waitFor("text:Beta");
+  expect(desktop.spanStyle("text:Alpha").fontFamily).toBe(fontFamily(""));
+  expect(desktop.spanStyle("text:Beta").fontFamily).toBe(fontFamily("Menlo"));
+  expect(
+    Math.abs(
+      desktop.layout("text:Alpha")!.height -
+        desktop.layout("text:Beta")!.height,
+    ),
+  ).toBeLessThan(0.5);
+  desktop.dispose();
+
+  const phone = await open(fixture, {
+    width: 393,
+    height: 852,
+    safeArea: { top: 59, bottom: 34 },
+    locale: "en-US",
+    platform: "ios",
+  });
+  await phone.press("label:Phone select");
+  await phone.waitFor("label:Beta");
+  expect(phone.spanStyle("label:Alpha >> text:Alpha").fontFamily).toBe(
+    fontFamily(""),
+  );
+  expect(phone.spanStyle("label:Beta >> text:Beta").fontFamily).toBe(
+    fontFamily("Menlo"),
+  );
+  expect(
+    Math.abs(
+      phone.layout("label:Alpha")!.height - phone.layout("label:Beta")!.height,
+    ),
+  ).toBeLessThan(0.5);
 });

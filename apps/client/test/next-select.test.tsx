@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { fontFamily, nextSansFont } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-select.tsx";
 
@@ -238,4 +239,68 @@ test("an option pressed while the list is leaving reports nothing more", async (
   await app.press("id:pick-popup >> label:Delta").catch(() => {});
   await closed(app);
   expect(app.shows("text:changes: zeta")).toBe(true);
+});
+
+test("SetSelect applies per-option fontFamily to labels and trigger while keeping badges in sans", async () => {
+  const app = await open(fixture, {
+    platform: "linux",
+    width: 800,
+    height: 600,
+    storage: { fonts: "on" },
+    clock: {},
+  });
+  await app.waitFor("id:pick");
+  const triggerHeightBefore = app.layout("id:pick")!.height;
+  expect(app.spanStyle("id:pick >> text:Default").fontFamily).toBe(
+    nextSansFont,
+  );
+
+  await app.press("id:pick");
+  await app.waitFor("label:Serif Face");
+  expect(app.spanStyle("label:Default >> text:Default").fontFamily).toBe(
+    nextSansFont,
+  );
+  expect(app.spanStyle("label:Default >> text:System").fontFamily).toBe(
+    nextSansFont,
+  );
+  expect(app.spanStyle("label:Serif Face >> text:Serif Face").fontFamily).toBe(
+    fontFamily("Georgia", nextSansFont),
+  );
+  expect(app.spanStyle("label:Serif Face >> text:Editorial").fontFamily).toBe(
+    nextSansFont,
+  );
+  expect(app.spanStyle("label:Mono Face >> text:Mono Face").fontFamily).toBe(
+    fontFamily("Menlo", nextSansFont),
+  );
+  expect(
+    Math.abs(
+      app.layout("label:Default")!.height -
+        app.layout("label:Serif Face")!.height,
+    ),
+  ).toBeLessThan(0.5);
+  expect(
+    Math.abs(
+      app.layout("label:Serif Face")!.height -
+        app.layout("label:Mono Face")!.height,
+    ),
+  ).toBeLessThan(0.5);
+
+  await app.press("label:Mono Face");
+  await app.waitFor("text:value: mono");
+  await app.waitUntil(() => !app.shows("label:Serif Face"));
+  expect(app.spanStyle("id:pick >> text:Mono Face").fontFamily).toBe(
+    fontFamily("Menlo", nextSansFont),
+  );
+  expect(
+    Math.abs(app.layout("id:pick")!.height - triggerHeightBefore),
+  ).toBeLessThan(0.5);
+
+  await app.press("id:pick");
+  await app.waitFor("label:Default");
+  await app.press("label:Default");
+  await app.waitFor("text:value: default");
+  await app.waitUntil(() => !app.shows("label:Serif Face"));
+  expect(app.spanStyle("id:pick >> text:Default").fontFamily).toBe(
+    nextSansFont,
+  );
 });

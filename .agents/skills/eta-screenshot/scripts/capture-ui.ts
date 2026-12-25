@@ -174,6 +174,7 @@ interface PlaywrightBrowser {
     reducedMotion: "reduce";
     locale: string;
     hasTouch?: boolean;
+    permissions?: string[];
   }) => Promise<PlaywrightContext>;
   close: () => Promise<void>;
 }
@@ -2800,17 +2801,20 @@ async function main(): Promise<void> {
 
     const captured: CapturedShot[] = [];
     for (const [idx, shot] of config.shots.entries()) {
-      const context = await browser.newContext({
+      const contextOptions = {
         viewport: {
           width: shot.viewport.width,
           height: shot.viewport.height,
         },
         deviceScaleFactor: config.scale,
         colorScheme: shot.theme,
-        reducedMotion: "reduce",
+        reducedMotion: "reduce" as const,
         locale: config.locale,
         ...(shot.touch ? { hasTouch: true } : {}),
-      });
+      };
+      const context = await browser
+        .newContext({ ...contextOptions, permissions: ["local-fonts"] })
+        .catch(() => browser!.newContext(contextOptions));
       try {
         await context.addInitScript(
           (entries: Record<string, string>) => {
