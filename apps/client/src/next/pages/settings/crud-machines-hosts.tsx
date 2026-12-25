@@ -757,7 +757,11 @@ export function MachinesSection() {
             </If>
             <If when={status().enabled || status().holderStatus === "ours"}>
               <SetRow divider>
-                <NextText variant="small" tone="muted">
+                <NextText
+                  variant="small"
+                  tone="muted"
+                  style={{ flex: 1, minWidth: 0 }}
+                >
                   {uiText("tailscaleHttpsTokenHint")}
                 </NextText>
               </SetRow>
