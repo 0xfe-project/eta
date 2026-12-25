@@ -1,5 +1,6 @@
 export { GIT_TWIG_PROMPT, gitTwigAdapter } from "./git-twig";
 export { GIT_WORKTREE_PROMPT, gitWorktreeAdapter } from "./git-worktree";
+export { JJ_PROMPT, jjAdapter } from "./jj";
 export {
   LAYERFS_PROMPT,
   layerfsAdapter,

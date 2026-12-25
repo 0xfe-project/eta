@@ -1281,6 +1281,7 @@ export class TaskRunner implements TaskRuns {
       .then((adapter) =>
         adapter.remove(transport, {
           projectPath: project.path,
+          projectId: project.id,
           path: task.worktreePath!,
           number: task.number,
           shortId: shortTaskId(task.id),
