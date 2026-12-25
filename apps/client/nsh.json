@@ -114,7 +114,7 @@
     },
     "etavatar": {
       "github": "0xfe-project/etavatar",
-      "tag": "v0.3.0"
+      "rev": "ec3ea79ecb7131c9976dc1c5ad6f12f282f49059"
     },
     "nsh-ui-sdk": {
       "github": "realmorrisliu/nsh-ui-sdk",
