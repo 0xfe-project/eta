@@ -310,6 +310,7 @@ function DraggableRightTab(props: {
           ? undefined
           : { backgroundColor: el().isDark ? el().cardHover : c().selected }
       }
+      activeStyle={{ opacity: opacity.hover }}
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
         ...row,
@@ -324,9 +325,9 @@ function DraggableRightTab(props: {
         borderRadius: radius.md,
         ...(props.active
           ? props.hasThumb
-            ? { backgroundColor: "transparent" }
+            ? el().cardGhostStyle
             : el().cardStyle
-          : { backgroundColor: "transparent" }),
+          : el().cardGhostStyle),
         opacity: props.dragDimmed ? opacity.disabled : undefined,
         cursor: "pointer",
       }}

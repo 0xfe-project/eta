@@ -123,13 +123,17 @@ export function NextTasksHeader(props: {
       accessibilityState={{ expanded: props.displayOpen }}
       onPress={onPress}
       hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+      activeStyle={{
+        backgroundColor: nextElevation(c()).cardActive,
+        opacity: opacity.hover,
+      }}
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
         gap: space[4],
         height: compactControlHeight,
         paddingHorizontal: space[8],
-        borderRadius: radius.lg,
+        borderRadius: radius.md,
         ...nextElevation(c()).cardStyle,
         ...(props.displayOpen
           ? { backgroundColor: nextElevation(c()).cardActive }
@@ -159,6 +163,12 @@ export function NextTasksHeader(props: {
           role="button"
           accessibilityState={{ selected: props.view === "list" }}
           onPress={() => props.onViewChange("list")}
+          hoverStyle={
+            props.view === "list"
+              ? undefined
+              : { backgroundColor: nextElevation(c()).cardHover }
+          }
+          activeStyle={{ opacity: opacity.hover }}
           focusVisibleStyle={focusRing(c())}
           style={{
             flex: 1,
@@ -191,6 +201,12 @@ export function NextTasksHeader(props: {
             props.onViewChange("board");
             props.onFilterChange("all");
           }}
+          hoverStyle={
+            props.view === "board"
+              ? undefined
+              : { backgroundColor: nextElevation(c()).cardHover }
+          }
+          activeStyle={{ opacity: opacity.hover }}
           focusVisibleStyle={focusRing(c())}
           style={{
             flex: 1,
@@ -223,6 +239,12 @@ export function NextTasksHeader(props: {
             props.onViewChange("plan");
             props.onFilterChange("all");
           }}
+          hoverStyle={
+            props.view === "plan"
+              ? undefined
+              : { backgroundColor: nextElevation(c()).cardHover }
+          }
+          activeStyle={{ opacity: opacity.hover }}
           focusVisibleStyle={focusRing(c())}
           style={{
             flex: 1,
@@ -276,6 +298,8 @@ export function NextTasksHeader(props: {
           role="button"
           accessibilityState={{ checked: props.showDone }}
           onPress={() => props.onShowDoneChange(!props.showDone)}
+          hoverStyle={{ opacity: opacity.hover }}
+          activeStyle={{ opacity: opacity.muted }}
           focusVisibleStyle={focusRing(c())}
           style={{
             paddingVertical: space[4],
@@ -307,6 +331,8 @@ export function NextTasksHeader(props: {
           role="button"
           accessibilityState={{ checked: props.showArchived }}
           onPress={() => props.onShowArchivedChange(!props.showArchived)}
+          hoverStyle={{ opacity: opacity.hover }}
+          activeStyle={{ opacity: opacity.muted }}
           focusVisibleStyle={focusRing(c())}
           style={{
             paddingVertical: space[4],
@@ -357,6 +383,8 @@ export function NextTasksHeader(props: {
                   role="button"
                   accessibilityState={{ checked: active() }}
                   onPress={() => props.onToggleProp(entry().key)}
+                  hoverStyle={{ opacity: opacity.hover }}
+                  activeStyle={{ opacity: opacity.muted }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     paddingVertical: space[4],
@@ -455,6 +483,7 @@ export function NextTasksHeader(props: {
                           ? nextElevation(c()).card
                           : nextElevation(c()).cardHover,
                       }}
+                      activeStyle={{ opacity: opacity.hover }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -527,6 +556,8 @@ export function NextTasksHeader(props: {
                       onPress={() =>
                         props.onAgentFilterChange(active() ? "" : aid())
                       }
+                      hoverStyle={{ opacity: 1 }}
+                      activeStyle={{ opacity: opacity.hover }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         width: control.sm,
@@ -658,6 +689,7 @@ export function NextTasksHeader(props: {
                         accessibilityLabel={text("close")}
                         onPress={close}
                         hoverStyle={{ opacity: opacity.hover }}
+                        activeStyle={{ opacity: opacity.muted }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           height: control.touch,
@@ -706,6 +738,7 @@ export function NextTasksHeader(props: {
             accessibilityLabel={text("nextNewTask")}
             onPress={props.onCreateTask}
             hoverStyle={{ opacity: opacity.hover }}
+            activeStyle={{ opacity: opacity.muted }}
             focusVisibleStyle={focusRing(c())}
             style={{
               ...row,
@@ -749,6 +782,7 @@ export function NextTasksHeader(props: {
                   hoverStyle={{
                     backgroundColor: active() ? c().selected : c().selectedSoft,
                   }}
+                  activeStyle={{ opacity: opacity.hover }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     ...row,
@@ -756,7 +790,9 @@ export function NextTasksHeader(props: {
                     paddingVertical: space[4],
                     paddingHorizontal: space[8],
                     borderRadius: radius.lg,
-                    backgroundColor: active() ? c().selected : "transparent",
+                    ...(active()
+                      ? { backgroundColor: c().selected }
+                      : nextElevation(c()).cardGhostStyle),
                     cursor: "pointer",
                   }}
                 >

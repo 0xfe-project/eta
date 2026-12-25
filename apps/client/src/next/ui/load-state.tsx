@@ -149,6 +149,7 @@ function ActionPill(props: {
   spinning: boolean;
 }) {
   const c = colors();
+  const el = () => nextElevation(c());
   const shadow = () => nextShadowFor(c());
 
   return (
@@ -164,10 +165,16 @@ function ActionPill(props: {
       hoverStyle={
         props.spinning
           ? undefined
-          : {
-              opacity: opacity.hover,
-              backgroundColor: props.primary ? c().button : c().selected,
-            }
+          : props.primary
+            ? { opacity: opacity.hover }
+            : { backgroundColor: el().cardHover }
+      }
+      activeStyle={
+        props.spinning
+          ? undefined
+          : props.primary
+            ? { opacity: opacity.muted }
+            : { backgroundColor: el().cardHover, opacity: opacity.hover }
       }
       focusVisibleStyle={focusRing(c())}
       style={{
@@ -176,14 +183,14 @@ function ActionPill(props: {
         height: control.md,
         paddingHorizontal: space[12],
         borderRadius: radius.md,
-        backgroundColor: props.spinning
-          ? c().selected
+        ...(props.spinning
+          ? { backgroundColor: c().selected }
           : props.primary
-            ? c().button
-            : c().canvas,
-        boxShadow: props.spinning
-          ? undefined
-          : [...(props.primary ? shadow().primary : shadow().btn)],
+            ? {
+                backgroundColor: c().button,
+                boxShadow: [...shadow().primary],
+              }
+            : el().cardStyle),
         opacity: props.spinning ? opacity.disabled : 1,
         cursor: props.spinning ? "default" : "pointer",
       }}

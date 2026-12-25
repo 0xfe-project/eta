@@ -3,7 +3,7 @@ import type {
   TaskResults,
   TaskWorkspaceMode,
 } from "@eta/client-contracts";
-import { effect, signal, View } from "nsh";
+import { effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useSubmit } from "../../../api/use-submit";
@@ -77,6 +77,7 @@ export function CreateTaskModal(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const fonts = Fonts();
   const text = useText();
 
@@ -169,7 +170,13 @@ export function CreateTaskModal(props: {
         conversationId: conv,
       })
       .then((res) => {
-        if (res?.mode) workspaceMode.set(res.mode);
+        if (
+          !untracked(workspaceTouched) &&
+          res?.mode &&
+          res.mode !== untracked(workspaceMode)
+        ) {
+          workspaceMode.set(res.mode);
+        }
       })
       .catch(() => {});
   });
@@ -253,7 +260,11 @@ export function CreateTaskModal(props: {
               testID="next-create-cancel"
               role="button"
               onPress={props.onClose}
-              hoverStyle={{ backgroundColor: c().selected }}
+              hoverStyle={{ backgroundColor: el().cardHover }}
+              activeStyle={{
+                backgroundColor: el().cardHover,
+                opacity: opacity.hover,
+              }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -273,6 +284,7 @@ export function CreateTaskModal(props: {
               accessibilityState={{ disabled: !canSubmit() }}
               onPress={() => void submit()}
               hoverStyle={canSubmit() ? { opacity: opacity.hover } : undefined}
+              activeStyle={canSubmit() ? { opacity: opacity.muted } : undefined}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -371,15 +383,20 @@ export function CreateTaskModal(props: {
                     onLayout={({ bounds }) =>
                       setPickerWidth("agent", bounds.size.width)
                     }
+                    hoverStyle={{ backgroundColor: el().cardHover }}
+                    activeStyle={{
+                      backgroundColor: el().cardHover,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
                       justifyContent: "space-between",
                       gap: space[8],
                       height: control.md,
-                      paddingHorizontal: space[8],
+                      paddingHorizontal: space[12],
                       borderRadius: radius.md,
-                      ...nextElevation(c()).cardStyle,
+                      ...el().cardStyle,
                       cursor: "pointer",
                     }}
                   >
@@ -420,6 +437,10 @@ export function CreateTaskModal(props: {
                             openPicker.set(null);
                           }}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             ...row,
                             justifyContent: "space-between",
@@ -478,15 +499,20 @@ export function CreateTaskModal(props: {
                     onLayout={({ bounds }) =>
                       setPickerWidth("conv", bounds.size.width)
                     }
+                    hoverStyle={{ backgroundColor: el().cardHover }}
+                    activeStyle={{
+                      backgroundColor: el().cardHover,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
                       justifyContent: "space-between",
                       gap: space[8],
                       height: control.md,
-                      paddingHorizontal: space[8],
+                      paddingHorizontal: space[12],
                       borderRadius: radius.md,
-                      ...nextElevation(c()).cardStyle,
+                      ...el().cardStyle,
                       cursor: "pointer",
                     }}
                   >
@@ -511,6 +537,10 @@ export function CreateTaskModal(props: {
                       openPicker.set(null);
                     }}
                     hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    activeStyle={{
+                      backgroundColor: c().selected,
+                      opacity: opacity.hover,
+                    }}
                     style={{
                       ...row,
                       justifyContent: "space-between",
@@ -546,6 +576,10 @@ export function CreateTaskModal(props: {
                             openPicker.set(null);
                           }}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             ...row,
                             justifyContent: "space-between",
@@ -671,15 +705,20 @@ export function CreateTaskModal(props: {
                     onLayout={({ bounds }) =>
                       setPickerWidth("parent", bounds.size.width)
                     }
+                    hoverStyle={{ backgroundColor: el().cardHover }}
+                    activeStyle={{
+                      backgroundColor: el().cardHover,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
                       justifyContent: "space-between",
                       gap: space[8],
                       height: control.md,
-                      paddingHorizontal: space[8],
+                      paddingHorizontal: space[12],
                       borderRadius: radius.md,
-                      ...nextElevation(c()).cardStyle,
+                      ...el().cardStyle,
                       cursor: "pointer",
                     }}
                   >
@@ -705,6 +744,10 @@ export function CreateTaskModal(props: {
                       openPicker.set(null);
                     }}
                     hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    activeStyle={{
+                      backgroundColor: c().selected,
+                      opacity: opacity.hover,
+                    }}
                     style={{
                       ...row,
                       justifyContent: "space-between",
@@ -737,6 +780,10 @@ export function CreateTaskModal(props: {
                             openPicker.set(null);
                           }}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             ...row,
                             justifyContent: "space-between",
@@ -806,15 +853,20 @@ export function CreateTaskModal(props: {
                     onLayout={({ bounds }) =>
                       setPickerWidth("deps", bounds.size.width)
                     }
+                    hoverStyle={{ backgroundColor: el().cardHover }}
+                    activeStyle={{
+                      backgroundColor: el().cardHover,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
                       justifyContent: "space-between",
                       gap: space[8],
                       height: control.md,
-                      paddingHorizontal: space[8],
+                      paddingHorizontal: space[12],
                       borderRadius: radius.md,
-                      ...nextElevation(c()).cardStyle,
+                      ...el().cardStyle,
                       cursor: "pointer",
                     }}
                   >
@@ -844,6 +896,10 @@ export function CreateTaskModal(props: {
                           role="button"
                           onPress={() => toggleDep(t().id)}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           style={{
                             ...row,
                             justifyContent: "space-between",

@@ -11,7 +11,7 @@ import { floatingMaterial } from "../../desktop/material";
 import { localizedText, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
-import { control, radius, space, weight } from "../../shared/tokens";
+import { control, opacity, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon, NextPopover, NextText } from "../ui";
 
 // design-value: popover width matching sidebar width minus edge padding
@@ -85,6 +85,10 @@ export function NextHostSwitcher(props: {
           })}
           accessibilityState={{ expanded: open() }}
           hoverStyle={{ backgroundColor: c().selected }}
+          activeStyle={{
+            backgroundColor: c().selected,
+            opacity: opacity.hover,
+          }}
           focusVisibleStyle={focusRing(c())}
           style={{
             ...row,
@@ -159,6 +163,10 @@ export function NextHostSwitcher(props: {
                 accessibilityState={{ checked: current() }}
                 onPress={() => choose(item())}
                 hoverStyle={{ backgroundColor: el().cardHover }}
+                activeStyle={{
+                  backgroundColor: el().cardHover,
+                  opacity: opacity.hover,
+                }}
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
@@ -229,6 +237,10 @@ export function NextHostSwitcher(props: {
               props.onAddHost();
             }}
             hoverStyle={{ backgroundColor: c().selectedSoft }}
+            activeStyle={{
+              backgroundColor: c().selected,
+              opacity: opacity.hover,
+            }}
             focusVisibleStyle={focusRing(c(), "inset")}
             style={{
               ...row,
@@ -254,6 +266,10 @@ export function NextHostSwitcher(props: {
               props.onManageHosts();
             }}
             hoverStyle={{ backgroundColor: c().selectedSoft }}
+            activeStyle={{
+              backgroundColor: c().selected,
+              opacity: opacity.hover,
+            }}
             focusVisibleStyle={focusRing(c(), "inset")}
             style={{
               ...row,

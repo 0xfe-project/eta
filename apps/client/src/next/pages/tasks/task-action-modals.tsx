@@ -111,10 +111,14 @@ function EditModalBody(props: {
               accessibilityLabel={text("nextCancel")}
               onPress={props.onClose}
               hoverStyle={{ backgroundColor: el().cardHover }}
+              activeStyle={{
+                backgroundColor: el().cardHover,
+                opacity: opacity.hover,
+              }}
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 ...row,
-                height: control.sm,
+                height: control.md,
                 paddingHorizontal: space[12],
                 borderRadius: radius.md,
                 ...el().cardGhostStyle,
@@ -132,11 +136,12 @@ function EditModalBody(props: {
               accessibilityState={{ disabled: !canSave(), busy: saving() }}
               onPress={() => void save()}
               hoverStyle={canSave() ? { opacity: opacity.hover } : undefined}
+              activeStyle={canSave() ? { opacity: opacity.muted } : undefined}
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 ...row,
-                height: control.sm,
-                paddingHorizontal: space[16],
+                height: control.md,
+                paddingHorizontal: space[12],
                 borderRadius: radius.md,
                 backgroundColor: c().button,
                 opacity: canSave() ? 1 : opacity.disabled,
@@ -288,10 +293,14 @@ export function NextTaskDeleteModal(props: {
                 accessibilityLabel={text("nextCancel")}
                 onPress={props.onClose}
                 hoverStyle={{ backgroundColor: el().cardHover }}
+                activeStyle={{
+                  backgroundColor: el().cardHover,
+                  opacity: opacity.hover,
+                }}
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
-                  height: control.sm,
+                  height: control.md,
                   paddingHorizontal: space[12],
                   borderRadius: radius.md,
                   ...el().cardGhostStyle,
@@ -308,12 +317,15 @@ export function NextTaskDeleteModal(props: {
                 accessibilityLabel={text("nextConfirmDeleteAction")}
                 accessibilityState={{ busy: deleting() }}
                 onPress={() => void remove(task())}
-                hoverStyle={{ opacity: opacity.hover }}
+                hoverStyle={deleting() ? undefined : { opacity: opacity.hover }}
+                activeStyle={
+                  deleting() ? undefined : { opacity: opacity.muted }
+                }
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
-                  height: control.sm,
-                  paddingHorizontal: space[16],
+                  height: control.md,
+                  paddingHorizontal: space[12],
                   borderRadius: radius.md,
                   backgroundColor: c().red,
                   opacity: deleting() ? opacity.disabled : 1,
@@ -397,10 +409,14 @@ export function NextTaskArchiveModal(props: {
                 accessibilityLabel={uiText("keepIt")}
                 onPress={props.onClose}
                 hoverStyle={{ backgroundColor: el().cardHover }}
+                activeStyle={{
+                  backgroundColor: el().cardHover,
+                  opacity: opacity.hover,
+                }}
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
-                  height: control.sm,
+                  height: control.md,
                   paddingHorizontal: space[12],
                   borderRadius: radius.md,
                   ...el().cardGhostStyle,
@@ -417,12 +433,15 @@ export function NextTaskArchiveModal(props: {
                 accessibilityLabel={confirmLabel()}
                 accessibilityState={{ busy: props.busy }}
                 onPress={() => props.onConfirm(targets().length > 0)}
-                hoverStyle={{ opacity: opacity.hover }}
+                hoverStyle={props.busy ? undefined : { opacity: opacity.hover }}
+                activeStyle={
+                  props.busy ? undefined : { opacity: opacity.muted }
+                }
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
-                  height: control.sm,
-                  paddingHorizontal: space[16],
+                  height: control.md,
+                  paddingHorizontal: space[12],
                   borderRadius: radius.md,
                   backgroundColor: c().button,
                   opacity: props.busy ? opacity.disabled : 1,
@@ -481,10 +500,14 @@ export function NextTaskCancelModal(props: {
                 accessibilityLabel={text("nextCancel")}
                 onPress={props.onClose}
                 hoverStyle={{ backgroundColor: el().cardHover }}
+                activeStyle={{
+                  backgroundColor: el().cardHover,
+                  opacity: opacity.hover,
+                }}
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
-                  height: control.sm,
+                  height: control.md,
                   paddingHorizontal: space[12],
                   borderRadius: radius.md,
                   ...el().cardGhostStyle,
@@ -501,12 +524,15 @@ export function NextTaskCancelModal(props: {
                 accessibilityLabel={uiText("cancelTask")}
                 accessibilityState={{ busy: props.busy }}
                 onPress={props.onConfirm}
-                hoverStyle={{ opacity: opacity.hover }}
+                hoverStyle={props.busy ? undefined : { opacity: opacity.hover }}
+                activeStyle={
+                  props.busy ? undefined : { opacity: opacity.muted }
+                }
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
-                  height: control.sm,
-                  paddingHorizontal: space[16],
+                  height: control.md,
+                  paddingHorizontal: space[12],
                   borderRadius: radius.md,
                   backgroundColor: c().red,
                   opacity: props.busy ? opacity.disabled : 1,

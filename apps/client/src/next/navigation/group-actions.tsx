@@ -60,6 +60,11 @@ export function NextRenameGroupModal(props: {
               hoverStyle={
                 busy() ? undefined : { backgroundColor: el().cardHover }
               }
+              activeStyle={
+                busy()
+                  ? undefined
+                  : { backgroundColor: el().cardHover, opacity: opacity.hover }
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -80,6 +85,12 @@ export function NextRenameGroupModal(props: {
               accessibilityLabel={uiText("save")}
               disabled={busy() || !valid()}
               onPress={save}
+              hoverStyle={
+                busy() || !valid() ? undefined : { opacity: opacity.hover }
+              }
+              activeStyle={
+                busy() || !valid() ? undefined : { opacity: opacity.muted }
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -176,6 +187,11 @@ export function NextResetConversationContextModal(props: {
               hoverStyle={
                 busy() ? undefined : { backgroundColor: el().cardHover }
               }
+              activeStyle={
+                busy()
+                  ? undefined
+                  : { backgroundColor: el().cardHover, opacity: opacity.hover }
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -196,6 +212,8 @@ export function NextResetConversationContextModal(props: {
               accessibilityLabel={uiText("resetContextConfirm")}
               disabled={disabled()}
               onPress={reset}
+              hoverStyle={disabled() ? undefined : { opacity: opacity.hover }}
+              activeStyle={disabled() ? undefined : { opacity: opacity.muted }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -258,6 +276,11 @@ export function NextArchiveGroupModal(props: {
               hoverStyle={
                 busy() ? undefined : { backgroundColor: el().cardHover }
               }
+              activeStyle={
+                busy()
+                  ? undefined
+                  : { backgroundColor: el().cardHover, opacity: opacity.hover }
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -278,6 +301,8 @@ export function NextArchiveGroupModal(props: {
               accessibilityLabel={uiText("archive")}
               disabled={busy()}
               onPress={archive}
+              hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
+              activeStyle={busy() ? undefined : { opacity: opacity.muted }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,

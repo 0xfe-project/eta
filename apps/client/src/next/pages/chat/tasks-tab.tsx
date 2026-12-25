@@ -136,6 +136,10 @@ function DockedEdgeSection(props: {
                 accessibilityLabel={`#${edge().number} ${edge().title}`}
                 onPress={() => props.onSelectTask(edge().taskId)}
                 hoverStyle={{ backgroundColor: c().selectedSoft }}
+                activeStyle={{
+                  backgroundColor: c().selected,
+                  opacity: opacity.hover,
+                }}
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
@@ -313,13 +317,16 @@ function DockedTaskDetail(props: {
               accessibilityLabel={text("tasks")}
               onPress={props.onBack}
               hoverStyle={{ backgroundColor: c().selected }}
+              activeStyle={{
+                backgroundColor: c().selected,
+                opacity: opacity.hover,
+              }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
                 gap: space[2],
-                paddingVertical: space[2],
-                paddingLeft: 0,
-                paddingRight: space[4],
+                height: control.sm,
+                paddingHorizontal: space[4],
                 borderRadius: radius.md,
                 cursor: "pointer",
               }}
@@ -425,13 +432,16 @@ function DockedTaskDetail(props: {
                   accessibilityLabel={text("tasks")}
                   onPress={props.onBack}
                   hoverStyle={{ backgroundColor: c().selected }}
+                  activeStyle={{
+                    backgroundColor: c().selected,
+                    opacity: opacity.hover,
+                  }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     ...row,
                     gap: space[2],
-                    paddingVertical: space[2],
-                    paddingLeft: 0,
-                    paddingRight: space[4],
+                    height: control.sm,
+                    paddingHorizontal: space[4],
                     borderRadius: radius.md,
                     cursor: "pointer",
                   }}
@@ -480,6 +490,10 @@ function DockedTaskDetail(props: {
                       }).catch(() => undefined)
                     }
                     hoverStyle={{ backgroundColor: c().selected }}
+                    activeStyle={{
+                      backgroundColor: c().selected,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       width: control.sm,
@@ -505,6 +519,10 @@ function DockedTaskDetail(props: {
                       accessibilityLabel={uiText("taskActions")}
                       accessibilityState={{ expanded: actionsOpen() }}
                       hoverStyle={{ backgroundColor: c().selected }}
+                      activeStyle={{
+                        backgroundColor: c().selected,
+                        opacity: opacity.hover,
+                      }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         width: control.sm,
@@ -533,6 +551,10 @@ function DockedTaskDetail(props: {
                       hoverStyle={{
                         backgroundColor: nextElevation(c()).cardHover,
                       }}
+                      activeStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                        opacity: opacity.hover,
+                      }}
                       style={{
                         paddingVertical: space[4],
                         paddingHorizontal: space[8],
@@ -559,6 +581,10 @@ function DockedTaskDetail(props: {
                         hoverStyle={{
                           backgroundColor: nextElevation(c()).cardHover,
                         }}
+                        activeStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                          opacity: opacity.hover,
+                        }}
                         style={{
                           paddingVertical: space[4],
                           paddingHorizontal: space[8],
@@ -583,6 +609,10 @@ function DockedTaskDetail(props: {
                             hoverStyle={{
                               backgroundColor: nextElevation(c()).cardHover,
                             }}
+                            activeStyle={{
+                              backgroundColor: nextElevation(c()).cardHover,
+                              opacity: opacity.hover,
+                            }}
                             style={{
                               paddingVertical: space[4],
                               paddingHorizontal: space[8],
@@ -602,6 +632,10 @@ function DockedTaskDetail(props: {
                         role="button"
                         onPress={() => void interruptTask(activeRuns()[0]?.id)}
                         hoverStyle={{ backgroundColor: c().redFill }}
+                        activeStyle={{
+                          backgroundColor: c().redFill,
+                          opacity: opacity.hover,
+                        }}
                         style={{
                           paddingVertical: space[4],
                           paddingHorizontal: space[8],
@@ -621,6 +655,10 @@ function DockedTaskDetail(props: {
                       onPress={() => toggleArchive(Boolean(item().archivedAt))}
                       hoverStyle={{
                         backgroundColor: nextElevation(c()).cardHover,
+                      }}
+                      activeStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                        opacity: opacity.hover,
                       }}
                       style={{
                         paddingVertical: space[4],
@@ -646,6 +684,10 @@ function DockedTaskDetail(props: {
                       hoverStyle={{
                         backgroundColor: nextElevation(c()).cardHover,
                       }}
+                      activeStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                        opacity: opacity.hover,
+                      }}
                       style={{
                         paddingVertical: space[4],
                         paddingHorizontal: space[8],
@@ -666,6 +708,10 @@ function DockedTaskDetail(props: {
                         confirmDelete.set(true);
                       }}
                       hoverStyle={{ backgroundColor: c().redFill }}
+                      activeStyle={{
+                        backgroundColor: c().redFill,
+                        opacity: opacity.hover,
+                      }}
                       style={{
                         paddingVertical: space[4],
                         paddingHorizontal: space[8],
@@ -759,6 +805,8 @@ function DockedTaskDetail(props: {
                       testID="next-docked-goal-toggle"
                       role="button"
                       onPress={() => fullGoal.set(!fullGoal())}
+                      hoverStyle={{ opacity: opacity.hover }}
+                      activeStyle={{ opacity: opacity.muted }}
                       style={{ cursor: "pointer", alignSelf: "flex-start" }}
                     >
                       <NextText
@@ -809,6 +857,10 @@ function DockedTaskDetail(props: {
                               void host.action(() => openUrl(pr().url))
                             }
                             hoverStyle={{ backgroundColor: c().selectedSoft }}
+                            activeStyle={{
+                              backgroundColor: c().selected,
+                              opacity: opacity.hover,
+                            }}
                             focusVisibleStyle={focusRing(c(), "inset")}
                             style={{
                               ...row,
@@ -866,6 +918,10 @@ function DockedTaskDetail(props: {
                                 }).catch(() => undefined)
                               }
                               hoverStyle={{ backgroundColor: c().selected }}
+                              activeStyle={{
+                                backgroundColor: c().selected,
+                                opacity: opacity.hover,
+                              }}
                               focusVisibleStyle={focusRing(c(), "inset")}
                               style={{
                                 width: control.sm,
@@ -903,6 +959,10 @@ function DockedTaskDetail(props: {
                       role="button"
                       onPress={() => props.onSelectTask(parent().taskId)}
                       hoverStyle={{ backgroundColor: c().selectedSoft }}
+                      activeStyle={{
+                        backgroundColor: c().selected,
+                        opacity: opacity.hover,
+                      }}
                       focusVisibleStyle={focusRing(c(), "inset")}
                       style={{
                         ...row,
@@ -943,6 +1003,10 @@ function DockedTaskDetail(props: {
                           role="button"
                           onPress={() => props.onSelectTask(ch().taskId)}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           focusVisibleStyle={focusRing(c(), "inset")}
                           style={{
                             ...row,
@@ -1238,6 +1302,10 @@ function TaskTreeRow(props: {
             accessibilityState={{ expanded: props.entry.open }}
             onPress={() => setParentOpen(t().id, !props.entry.open)}
             hoverStyle={{ backgroundColor: c().selected }}
+            activeStyle={{
+              backgroundColor: c().selected,
+              opacity: opacity.hover,
+            }}
             focusVisibleStyle={focusRing(c())}
             style={{
               width: chevronButtonSize,
@@ -1457,6 +1525,10 @@ export function NextTasksTab(props: {
                     accessibilityLabel={uiText("tasksSortBy")}
                     accessibilityState={{ expanded: sortOpen() }}
                     hoverStyle={{ backgroundColor: el().cardHover }}
+                    activeStyle={{
+                      backgroundColor: el().cardHover,
+                      opacity: opacity.hover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
@@ -1465,7 +1537,7 @@ export function NextTasksTab(props: {
                       gap: space[4],
                       height: control.md,
                       paddingHorizontal: space[8],
-                      borderRadius: radius.lg,
+                      borderRadius: radius.md,
                       ...el().cardStyle,
                       cursor: "pointer",
                       minWidth: 0,
@@ -1503,6 +1575,10 @@ export function NextTasksTab(props: {
                             sortOpen.set(false);
                           }}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          activeStyle={{
+                            backgroundColor: c().selected,
+                            opacity: opacity.hover,
+                          }}
                           focusVisibleStyle={focusRing(c())}
                           style={{
                             ...row,
@@ -1545,13 +1621,14 @@ export function NextTasksTab(props: {
                 accessibilityLabel={text("nextNewTask")}
                 onPress={props.onCreateTask}
                 hoverStyle={{ opacity: opacity.hover }}
+                activeStyle={{ opacity: opacity.muted }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   ...row,
                   gap: space[4],
                   height: control.md,
                   paddingHorizontal: space[12],
-                  borderRadius: radius.lg,
+                  borderRadius: radius.md,
                   backgroundColor: c().button,
                   cursor: "pointer",
                   flexShrink: 0,
@@ -1702,6 +1779,10 @@ export function NextTasksTab(props: {
                             )
                           }
                           hoverStyle={{ backgroundColor: el().cardHover }}
+                          activeStyle={{
+                            backgroundColor: el().cardHover,
+                            opacity: opacity.hover,
+                          }}
                           focusVisibleStyle={focusRing(c(), "inset")}
                           style={{
                             ...row,
