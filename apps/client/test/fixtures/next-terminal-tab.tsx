@@ -1,4 +1,5 @@
 import type { MachineView, ProjectView } from "@eta/client-contracts";
+import type { Wire } from "@eta/client-contracts/wire";
 import type { NextRightTab } from "../../src/next/pages/chat/right-sidebar";
 import { mount, signal, Text, View } from "nsh";
 import { NextRightSidebar } from "../../src/next/pages/chat/right-sidebar";
@@ -48,12 +49,40 @@ function Fixture() {
   const listMode = signal<"exitedOnly" | "hasOpen">("exitedOnly");
   const machineStatus = signal<MachineView["status"]>("online");
   const calls = signal<string[]>([]);
-  const listeners = new Map<
-    string,
-    Set<(event: { name: string; data: unknown }) => void>
-  >();
+  const wireIndex = signal(0);
+  const eventUnsubCount = signal(0);
   let openCounter = 0;
   let activeId = "";
+
+  type EventListener = (event: { name: string; data: unknown }) => void;
+  const makeWire = (id: number) => {
+    const listeners = new Map<string, Set<EventListener>>();
+    return {
+      id,
+      subscribe: () => () => {},
+      onEvent(target: string, listener: EventListener) {
+        let set = listeners.get(target);
+        if (!set) {
+          set = new Set();
+          listeners.set(target, set);
+        }
+        set.add(listener);
+        return () => {
+          eventUnsubCount.update((n) => n + 1);
+          set?.delete(listener);
+        };
+      },
+      emit(target: string, name: string, data: unknown) {
+        for (const listener of listeners.get(target) ?? []) {
+          listener({ name, data });
+        }
+      },
+    };
+  };
+  let currentWire = makeWire(1);
+  let previousWire: ReturnType<typeof makeWire> | undefined;
+  wireIndex.set(currentWire.id);
+  host.subscriptionWire.set(currentWire as unknown as Wire);
 
   const list = <T,>(items: T[]) => ({
     sections: { list: items },
@@ -85,22 +114,11 @@ function Fixture() {
 
   syncMachines("online");
   host.address.set({ origin: "http://example.invalid" });
-  host.onEvent = (target, listener) => {
-    let set = listeners.get(target);
-    if (!set) {
-      set = new Set();
-      listeners.set(target, set);
-    }
-    set.add(listener as (event: { name: string; data: unknown }) => void);
-    return () => {
-      set?.delete(listener as (event: { name: string; data: unknown }) => void);
-    };
-  };
+  host.onEvent = (target, listener) =>
+    currentWire.onEvent(target, listener as EventListener);
 
   const emit = (target: string, name: string, data: unknown) => {
-    for (const listener of listeners.get(target) ?? []) {
-      listener({ name, data });
-    }
+    currentWire.emit(target, name, data);
   };
 
   host.call = (async (_target: string, action: string, args?: unknown) => {
@@ -190,6 +208,35 @@ function Fixture() {
                 <NextText variant="small">Emit reattach</NextText>
               </View>
               <View
+                testID="test-rotate-wire"
+                role="button"
+                onPress={() => {
+                  previousWire = currentWire;
+                  currentWire = makeWire(currentWire.id + 1);
+                  wireIndex.set(currentWire.id);
+                  host.subscriptionWire.set(currentWire as unknown as Wire);
+                }}
+              >
+                <NextText variant="small">Rotate wire</NextText>
+              </View>
+              <View
+                testID="test-emit-old-wire-exit"
+                role="button"
+                onPress={() => {
+                  if (activeId && previousWire) {
+                    previousWire.emit(
+                      `projects.terminals.${activeId}`,
+                      "exit",
+                      {
+                        code: 9,
+                      },
+                    );
+                  }
+                }}
+              >
+                <NextText variant="small">Emit old wire exit</NextText>
+              </View>
+              <View
                 testID="test-toggle-offline"
                 role="button"
                 onPress={() => {
@@ -202,6 +249,7 @@ function Fixture() {
                 <NextText variant="small">Toggle offline</NextText>
               </View>
             </View>
+            <Text testID="test-wire-status">{`wire=${wireIndex()} unsub=${eventUnsubCount()}`}</Text>
             <Text testID="test-calls">{calls().join("\n")}</Text>
           </View>
           <NextRightSidebar
