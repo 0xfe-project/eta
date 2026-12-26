@@ -348,6 +348,53 @@ describe("the host's tools", () => {
     });
   });
 
+  it("restores only matching host widget results, once and within one prompt", async () => {
+    const widget = {
+      name: "show_html",
+      description: "Draw a card",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          widget_code: { type: "string" },
+        },
+      },
+      execute: (args: { title: string; widget_code: string }) => ({
+        content: [{ type: "text", text: "Drew Review" }],
+        details: args,
+      }),
+    } as unknown as KernelTool;
+    const { manager } = setup({}, { sessionTools: () => [widget] });
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    for (const prompt of [
+      "foreign",
+      "unbacked",
+      "malformed",
+      "failed",
+      "valid",
+      "encoded",
+      "direct",
+    ]) {
+      await run(managed, `${prompt} widget gateway`);
+      const results = managed.session.journaling
+        .transcript()
+        .filter((message) => message.role === "toolResult")
+        .slice(-2);
+      expect(results).toHaveLength(2);
+      const winner = prompt === "failed" ? 1 : 0;
+      if (["valid", "encoded", "direct", "failed"].includes(prompt)) {
+        expect(results[winner]).toMatchObject({
+          details: {
+            title: "Review",
+            widget_code: `<p>${"a".repeat(600)}</p>`,
+            acp: { rawOutput: "Drew Review" },
+          },
+        });
+      } else expect(results[0]).not.toHaveProperty("details.widget_code");
+      expect(results[1 - winner]).not.toHaveProperty("details.widget_code");
+    }
+  });
+
   it("are refused where the host's policy refuses them", async () => {
     const { manager } = setup(
       {},

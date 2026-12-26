@@ -730,6 +730,56 @@ const app = acp
     });
     await say("heard: ");
     await say(text);
+    if (asked.includes("widget gateway")) {
+      const args = {
+        title: "Review",
+        widget_code: `<p>${"a".repeat(600)}</p>`,
+      };
+      const server = asked.includes("foreign") ? "other" : "eta";
+      for (const id of ["first", "duplicate"]) {
+        await client.notify(methods.client.session.update, {
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: id,
+            title: asked.includes("direct")
+              ? "mcp_eta_show_html"
+              : "call_mcp_tool",
+            status: "in_progress",
+            rawInput: asked.includes("direct")
+              ? args
+              : {
+                  ServerName: server,
+                  ToolName: "show_html",
+                  Arguments: asked.includes("malformed")
+                    ? "{"
+                    : asked.includes("encoded")
+                      ? JSON.stringify(args)
+                      : args,
+                },
+          },
+        });
+        if (id === "first" && !asked.includes("unbacked"))
+          await etaRequest(sessionId, stored, "tools/call", {
+            name: "show_html",
+            arguments: args,
+          });
+        await client.notify(methods.client.session.update, {
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: id,
+            title: "MCP Tool show_html",
+            status:
+              asked.includes("failed") && id === "first"
+                ? "failed"
+                : "completed",
+            rawOutput: "Drew Review",
+          },
+        });
+      }
+      return { stopReason: "end_turn" };
+    }
     if (asked.includes("board")) {
       // One of the host's tools, called the way an agent does: over the MCP server it was given.
       await client.notify(methods.client.session.update, {

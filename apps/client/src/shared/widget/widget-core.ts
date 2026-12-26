@@ -48,12 +48,19 @@ const WIDGET_TOOL_NAMES = new Set([
 
 /** Extracts a renderable `show_html` (or legacy `show_widget`) specification from a run block, if valid. */
 export function widgetFrom(block: RunBlock): WidgetSpec | undefined {
+  if (block.type !== "tool" || block.status === "failed") return;
   if (
-    block.type !== "tool" ||
-    !WIDGET_TOOL_NAMES.has(block.name) ||
-    block.status === "failed"
+    !WIDGET_TOOL_NAMES.has(block.name) &&
+    !(block.name === "mcp_eta_show_html" && block.status === "completed")
   ) {
-    return undefined;
+    // Antigravity reports the gateway name. Render only the completed
+    // host result, never the gateway's (possibly truncated) arguments.
+    if (block.name !== "call_mcp_tool" || block.status !== "completed") return;
+    const input = block.input as {
+      ServerName?: unknown;
+      ToolName?: unknown;
+    } | null;
+    if (input?.ServerName !== "eta" || input.ToolName !== "show_html") return;
   }
   const source = (block.status === "completed" ? block.details : block.input) as
     | { widget_code?: unknown; title?: unknown }
