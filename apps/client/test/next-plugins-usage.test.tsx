@@ -90,6 +90,24 @@ test("Next Plugins page switches Installed and Market, filters sources, and open
   await app.press("label:关闭");
 });
 
+test("Market preview names the command a plugin runs on the host with the technical details closed", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.press("label:More");
+  await app.waitFor("label:Plugins");
+  await app.press("label:Plugins");
+  await app.press("label:Market");
+  await app.press("id:next-market-card:figma-mcp");
+  await app.waitFor("text:FIGMA_API_KEY");
+
+  expect(app.count("id:next-preview-copy-sha")).toBe(0);
+  expect(app.count("id:next-preview-host-commands")).toBe(1);
+  expect(app.texts()).toContain("FIGMA_READONLY=1 npx -y figma-developer-mcp");
+});
+
 test("Tablet (834x820) uses push-stack Installed Plugins and 2-column Market with overflow menu", async () => {
   const app = await open(fixture, {
     width: 834,
