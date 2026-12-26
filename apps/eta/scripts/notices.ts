@@ -11,7 +11,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 
 /** What goes into a compiled host. The phone app is built apart, and devDependencies are not in it. */
-const SHIPPED = ["apps/eta", "apps/daemon", "apps/client"];
+const SHIPPED = ["apps/eta", "apps/daemon", "apps/client", "apps/tui"];
 
 /** A package's own legal files. `THIRD-PARTY-NOTICES.md` is where a prebuilt binary names its source. */
 const LEGAL_FILE = /^(?:licen[cs]e|copying|notice|third-party-notices)/i;

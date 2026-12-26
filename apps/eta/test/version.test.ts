@@ -84,6 +84,7 @@ describe("in-process CLI options, usage, version JSON and upgrade validation", (
       });
       expect(parsed.values.help).toBe(true);
       expect(USAGE).toContain("eta-host upgrade [version]");
+      expect(USAGE).toMatch(/^ {2}eta-host tui /m);
       expect(USAGE).toContain("--tunnel");
       expect(USAGE).toContain("--tunnel-token");
       expect(USAGE).not.toContain("github");

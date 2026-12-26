@@ -91,6 +91,9 @@ describe("thirdPartyNotices", () => {
     expect(notices).toContain("## Eta Sans (font)");
     expect(notices).toContain("## npm packages in this build");
     expect(notices).toContain("### @botiverse/oar ");
+    // The terminal interface, which `eta-host tui` carries.
+    expect(notices).toContain("### @earendil-works/pi-tui ");
+    expect(notices).toContain("### lowlight ");
   });
 
   // The other platforms' prebuilt SearXNG is optional, and some have none.

@@ -6,9 +6,11 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const main = resolve(import.meta.dirname, "../src/main.ts");
+const fromHost = resolve(import.meta.dirname, "fixtures/launch-from-host.ts");
+const launch = resolve(import.meta.dirname, "../src/launch.ts");
 const homes: string[] = [];
 
-function run(args: string[]) {
+function run(args: string[], entry = [main], lang = "C") {
   const home = mkdtempSync(join(tmpdir(), "eta-tui-main-"));
   homes.push(home);
   const env: NodeJS.ProcessEnv = {
@@ -19,13 +21,13 @@ function run(args: string[]) {
     APPDATA: join(home, "AppData"),
     LOCALAPPDATA: join(home, "LocalAppData"),
     XDG_CONFIG_HOME: join(home, "xdg"),
-    LANG: "C",
+    LANG: lang,
     // Bun itself caches transpiled source under ~/.bun when it runs a .tsx file; that is the
     // runtime, not eta, and a compiled eta does not do it.
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   };
   // Pipes, not a terminal: stdin and stdout are not TTYs.
-  const result = spawnSync(process.execPath, [main, ...args], {
+  const result = spawnSync(process.execPath, [...entry, ...args], {
     env,
     encoding: "utf8",
     timeout: 20_000,
@@ -76,7 +78,56 @@ describe("eta entry point", () => {
     const result = run([]);
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toMatch(/terminal/i);
+    expect(result.stderr).toMatch(/^eta needs to run in a terminal/);
+    expect(readdirSync(result.home)).toEqual([]);
+  });
+});
+
+describe("the interface started from the host", () => {
+  it("names itself eta-host tui when it needs a terminal", () => {
+    const result = run([], [fromHost]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/^eta-host tui needs /);
+  });
+
+  it("--version prints the same line as eta", () => {
+    const result = run(["--version"], [fromHost]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("eta dev\n");
+  });
+
+  it.each([
+    ["C", "Usage: eta-host tui [", "eta-host tui: unknown argument --frob"],
+    [
+      "zh_CN.UTF-8",
+      "用法：eta-host tui [",
+      "eta-host tui：不认识的参数 --frob",
+    ],
+  ])("names itself eta-host tui in %s", (lang, usage, unknown) => {
+    expect(run(["--help"], [fromHost], lang).stdout).toContain(usage);
+    const refused = run(["--frob"], [fromHost], lang);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain(unknown);
+    expect(refused.stderr).toContain(usage);
+  });
+
+  it.each([
+    ["C", "Usage: eta [", "eta: unknown argument --frob"],
+    ["zh_CN.UTF-8", "用法：eta [", "eta：不认识的参数 --frob"],
+  ])("while eta still names itself eta in %s", (lang, usage, unknown) => {
+    const refused = run(["--frob"], [main], lang);
+    expect(refused.stderr).toContain(unknown);
+    expect(refused.stderr).toContain(usage);
+  });
+
+  it("does nothing when only imported", () => {
+    const result = run(
+      ["--version"],
+      ["-e", `await import(${JSON.stringify(launch)})`, "--"],
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe("");
     expect(readdirSync(result.home)).toEqual([]);
   });
 });

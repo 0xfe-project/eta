@@ -17,6 +17,9 @@
  *
  * and the worker threads' modules, each an entry of the compile beside the host's.
  *
+ * The terminal interface (`apps/tui`) is compiled in too, for `eta-host tui`, at the host's version
+ * and with the native module `apps/tui/scripts/native-platform.ts` names for this platform.
+ *
  * The daemons themselves are not in the file (`apps/eta/src/machines/builds.ts`). A release builds
  * them once and publishes each beside the host, and its hosts are built with `ETA_DAEMON_DIST`
  * naming the directory that has their manifest (`apps/daemon/scripts/build.ts --all --assets`): a
@@ -49,12 +52,16 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { parseUpstream } from "@eta/releases";
 import { $ } from "bun";
-import { bunExecutable } from "./bun-executable";
+import {
+  addonFor,
+  buildWithNativePlatform,
+} from "../../tui/scripts/native-platform";
 import { ptyFiles, writeEmbedded } from "./embed";
 import { thirdPartyNotices } from "./notices";
 
 const root = resolve(import.meta.dir, "../../..");
 const app = join(root, "apps", "eta");
+const tui = join(root, "apps", "tui");
 const out = resolve(process.argv[2] ?? join(app, "out", "host"));
 
 const selectedWeb = process.env.ETA_WEB_DIR?.trim();
@@ -75,6 +82,9 @@ mkdirSync(out, { recursive: true });
 
 // With the page, so the one file carries its notices and the host serves them.
 writeFileSync(join(web, "THIRD_PARTY_NOTICES.md"), thirdPartyNotices(root));
+
+// The terminal interface's feature registry, which is generated and not in git.
+await $`bun run --cwd ${tui} gen`;
 
 // The daemon for every platform it runs on: what this host keeps its machines at and installs new
 // ones from (`apps/eta/src/machines/builds.ts`).
@@ -141,29 +151,25 @@ const entries = await writeEmbedded({
   pty,
 });
 
-const externals = [
+const external = [
   "darwin",
   "win32",
   "linux",
   "freebsd",
   "openbsd",
   "netbsd",
-].flatMap((os) => [
-  "--external",
-  `@cpajs/${os}-*`,
-  "--external",
-  `@cpajs/lite-${os}-*`,
-]);
-externals.push("--external", "node-pty");
+].flatMap((os) => [`@cpajs/${os}-*`, `@cpajs/lite-${os}-*`]);
+external.push("node-pty");
 const upstream = process.env.ETA_HOST_UPSTREAM?.trim();
-const defines = [
-  `ETA_HOST_VERSION=${JSON.stringify(version)}`,
-  `ETA_HOST_COMMIT=${JSON.stringify(commit)}`,
+const define = {
+  ETA_HOST_VERSION: JSON.stringify(version),
+  ETA_HOST_COMMIT: JSON.stringify(commit),
+  ETA_TUI_VERSION: JSON.stringify(version),
   // Read now: a build that cannot upgrade would only find out in the field.
   ...(upstream
-    ? [`ETA_HOST_UPSTREAM=${JSON.stringify(parseUpstream(upstream).api)}`]
-    : []),
-].flatMap((define) => ["--define", define]);
+    ? { ETA_HOST_UPSTREAM: JSON.stringify(parseUpstream(upstream).api) }
+    : {}),
+};
 const outfile = process.platform === "win32" ? "eta-host.exe" : "eta-host";
 // Minified whole: the host's own code is 28 MB as written and 16 MB like this. Whitespace and
 // syntax alone leave 4.8 MB of that on the table, which is why identifiers go too. An error still
@@ -171,9 +177,23 @@ const outfile = process.platform === "win32" ? "eta-host.exe" : "eta-host";
 // `at qEt (/$bunfs/root/main-pqcterr9.js:2694:3580)` where it read `at backgroundCommand`.
 //
 // Split, so that a start parses only the modules it runs: what the host loads with `import()` waits
-// until then, and the service shells load none of it. The file is smaller too: Bun keeps a script
-// with any character outside ASCII at two bytes a character, and one `©` in a license comment did
-// that to the whole host; now it does it to one chunk.
-await $`${bunExecutable()} build --compile --minify --splitting --target=bun ${defines} ${externals} ${entries} --outfile ${join(out, outfile)}`;
+// until then, the service shells and the terminal interface load none of it, and the host none of
+// the interface. The file is smaller too: Bun keeps a script with any character outside ASCII at two
+// bytes a character, and one `©` in a license comment did that to the whole host; now it does it to
+// one chunk.
+await buildWithNativePlatform(
+  {
+    entrypoints: entries,
+    target: "bun",
+    minify: true,
+    splitting: true,
+    // Each chunk under its module's name, as `bun build` names them.
+    naming: { chunk: "[name]-[hash].[ext]" },
+    define,
+    external,
+    compile: { outfile: join(out, outfile) },
+  },
+  addonFor(process.platform, process.arch),
+);
 
 console.log(`built the host ${version} in ${out}`);

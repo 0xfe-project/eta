@@ -396,6 +396,7 @@ export const TOOL_WORDS: Readonly<Record<string, ToolWords>> = {
     text("name"),
   ),
   wait_external: detailed("waitExternal", "waitExternalOf", text("summary")),
+  wait_for: detailed("waitExternal", "waitExternalOf", text("summary")),
   list_watches: plain("listWatches"),
   cancel_watch: plain("cancelWatch"),
   list_tasks: plain("listTasks"),

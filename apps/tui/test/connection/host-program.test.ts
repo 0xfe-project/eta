@@ -54,6 +54,30 @@ describe("findHostProgram", () => {
     ).toBeUndefined();
   });
 
+  it("takes the host the interface is part of over PATH and the home, but not over ETA_HOST_BIN", async () => {
+    const root = await tempDir();
+    const onPath = join(root, "bin");
+    await program(onPath, exe("eta-host"));
+    const home = join(root, "home");
+    await program(join(home, ".eta", "bin"), exe("eta-host"));
+    const own = join(root, "running-host");
+    const pinned = await program(join(root, "pinned"), "my-host");
+    const find = (values: Record<string, string>) =>
+      findHostProgram({
+        env: env({ PATH: onPath, ...values }),
+        platform,
+        home,
+        own,
+      });
+    expect(find({})).toEqual({ command: own, args: [] });
+    expect(find({ ETA_HOST_BIN: "" })).toEqual({ command: own, args: [] });
+    expect(find({ ETA_HOST_BIN: pinned })).toEqual({
+      command: pinned,
+      args: [],
+    });
+    expect(find({ ETA_HOST_BIN: join(root, "gone") })).toBeUndefined();
+  });
+
   it("looks on PATH next, when ETA_HOST_BIN is empty or absent", async () => {
     const root = await tempDir();
     const onPath = join(root, "bin");

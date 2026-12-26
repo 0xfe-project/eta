@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -24,6 +25,7 @@ import {
 import { tempDir } from "./support/host";
 
 const RESOURCES = resolve(import.meta.dirname, "../src/resources.ts");
+const TUI = resolve(import.meta.dirname, "../../tui");
 
 /** A tree with a page, a stray `.env` and one in a dot directory. */
 async function web(): Promise<string> {
@@ -141,6 +143,154 @@ describe("the generated table", () => {
       generated.indexOf("src/main.ts"),
     );
   });
+});
+
+describe("the generated entry, run from source", () => {
+  /** Generate the entries once; `run` then runs the host's, in a home of its own. */
+  async function generated() {
+    // The interface's feature registry is not in git, and this package's tasks do not write it.
+    const gen = Bun.spawnSync([process.execPath, "scripts/gen-extensions.ts"], {
+      cwd: TUI,
+    });
+    expect(gen.exitCode).toBe(0);
+    const dir = await tempDir("eta-entry-");
+    const home = await tempDir("eta-home-");
+    const daemons = await tempDir("eta-builds-");
+    writeFileSync(join(daemons, "manifest.json"), '{"version":"v1"}');
+    const cpa = join(dir, "cli-proxy-api");
+    writeFileSync(cpa, "cpa");
+    const [entry] = await writeEmbedded({
+      out: join(dir, "embed"),
+      web: await web(),
+      daemonManifest: join(daemons, "manifest.json"),
+      cpa: [cpa],
+    });
+    const log = join(dir, "loaded");
+    const record = join(dir, "record.ts");
+    writeFileSync(
+      record,
+      `import { plugin } from "bun";
+import { appendFileSync } from "node:fs";
+plugin({
+  name: "record",
+  setup(build) {
+    build.onLoad(
+      { filter: /[\\\\/]apps[\\\\/](eta|tui)[\\\\/]src[\\\\/].*[.]ts$/ },
+      async ({ path }) => {
+        appendFileSync(${JSON.stringify(log)}, path + "\\n");
+        return { contents: await Bun.file(path).text(), loader: "ts" };
+      },
+    );
+  },
+});
+`,
+    );
+    const command = (args: string[]) => [
+      process.execPath,
+      "--preload",
+      record,
+      entry!,
+      ...args,
+    ];
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: join(home, "AppData"),
+      XDG_CONFIG_HOME: join(home, "xdg"),
+      LANG: "C",
+    };
+    delete env.LC_ALL;
+    delete env.LC_MESSAGES;
+    delete env.ETA_HOST_BIN;
+    delete env.ETA_TUI_CONFIG;
+
+    /** The output of a run, and the sources of the host and the interface it loaded. */
+    const run = (args: string[]) => {
+      writeFileSync(log, "");
+      const child = Bun.spawnSync(command(args), {
+        env,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const loaded = readFileSync(log, "utf8")
+        .replaceAll("\\", "/")
+        .split("\n")
+        .flatMap(
+          (path) => /\/apps\/((?:eta|tui)\/src\/.+)$/.exec(path)?.[1] ?? [],
+        );
+      return {
+        status: child.exitCode,
+        stdout: child.stdout.toString(),
+        stderr: child.stderr.toString(),
+        loaded,
+      };
+    };
+    return { dir, env, command, run };
+  }
+
+  it("opens the terminal interface for tui, and loads none of the host", async () => {
+    const { run } = await generated();
+    const version = run(["tui", "--version"]);
+    expect(version.stderr).toBe("");
+    expect(version.stdout).toBe("eta dev\n");
+    expect(version.status).toBe(0);
+    expect(version.loaded).toContain("tui/src/launch.ts");
+    // `resources.ts` takes the table of embedded files in every process.
+    expect(version.loaded.filter((path) => path.startsWith("eta/"))).toEqual([
+      "eta/src/resources.ts",
+    ]);
+
+    expect(run(["tui", "--help"]).stdout).toContain("Usage: eta-host tui [");
+
+    const refused = run(["tui", "--frobnicate"]);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain(
+      "eta-host tui: unknown argument --frobnicate",
+    );
+  }, 120_000);
+
+  it("has the interface start the program it is part of as eta-host", async () => {
+    const { dir, env, command } = await generated();
+    // The program is Bun here, so what the interface runs as `eta-host running` is this file.
+    const cwd = join(dir, "cwd");
+    mkdirSync(cwd);
+    const asked = join(cwd, "asked");
+    writeFileSync(
+      join(cwd, "running"),
+      `require("node:fs").writeFileSync(${JSON.stringify(asked)}, "");\n`,
+    );
+    let screen = "";
+    const child = Bun.spawn(command(["tui"]), {
+      cwd,
+      env,
+      terminal: {
+        cols: 100,
+        rows: 30,
+        data: (_terminal, data) => {
+          screen += new TextDecoder().decode(data);
+        },
+      },
+    });
+    try {
+      for (let i = 0; i < 600 && !existsSync(asked); i += 1)
+        await Bun.sleep(100);
+      expect(existsSync(asked), screen).toBe(true);
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  }, 120_000);
+
+  it("runs the host otherwise, and loads none of the terminal interface", async () => {
+    const { run } = await generated();
+    const help = run(["--help"]);
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain("eta-host tui ");
+    expect(help.loaded).toContain("eta/src/main.ts");
+    expect(help.loaded.filter((path) => path.startsWith("tui/"))).toEqual([]);
+  }, 120_000);
 });
 
 describe("a compiled executable", () => {

@@ -10,6 +10,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  addonFor,
+  buildWithNativePlatform,
   NATIVE_PLATFORM_FILE,
   nativePlatformModule,
   TARGETS,
@@ -74,5 +76,45 @@ describe("the native module a compiled eta carries", () => {
       ),
     ).toThrow(/added/);
     expect(() => nativePlatformModule("", undefined)).toThrow();
+  });
+
+  it.each([
+    ["win32", "x64", "bun-windows-x64"],
+    ["darwin", "arm64", "bun-darwin-arm64"],
+  ] as const)("gives a build on %s %s its addon", (platform, arch, target) => {
+    const addon = TARGETS.find((t) => t.target === target)?.addon;
+    expect(addon).toBeDefined();
+    expect(addonFor(platform, arch)).toBe(addon);
+  });
+
+  it.each([
+    ["linux", "x64"],
+    ["linux", "arm64"],
+    ["darwin", "x64"],
+  ] as const)("gives a build on %s %s none", (platform, arch) => {
+    expect(addonFor(platform, arch)).toBeUndefined();
+  });
+
+  it("fails a bundle that does not carry pi-tui's file, and leaves nothing of it", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "eta-native-"));
+    try {
+      const entry = join(folder, "entry.ts");
+      const outdir = join(folder, "out");
+      const bundle = () =>
+        buildWithNativePlatform(
+          { entrypoints: [entry], target: "bun", outdir },
+          undefined,
+        );
+
+      writeFileSync(entry, `import ${JSON.stringify(original)};\n`);
+      await bundle();
+      expect(existsSync(join(outdir, "entry.js"))).toBe(true);
+
+      writeFileSync(entry, "console.log(1);\n");
+      await expect(bundle()).rejects.toThrow(/native-platform/);
+      expect(existsSync(join(outdir, "entry.js"))).toBe(false);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });

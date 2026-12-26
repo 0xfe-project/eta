@@ -23,19 +23,22 @@ function pathVariable(
 }
 
 /**
- * Where `eta-host` is: `ETA_HOST_BIN`, else `eta-host` on `PATH`, else `~/.eta/bin/eta-host`
- * (`eta-host.exe` on Windows). A non-empty `ETA_HOST_BIN` is the only place looked at: when it
- * names no file the answer is undefined, not a program found elsewhere.
+ * Where `eta-host` is: `ETA_HOST_BIN`, else `own` (the host this interface is part of), else
+ * `eta-host` on `PATH`, else `~/.eta/bin/eta-host` (`eta-host.exe` on Windows). A non-empty
+ * `ETA_HOST_BIN` is the only place looked at: when it names no file the answer is undefined, not
+ * a program found elsewhere.
  */
 export function findHostProgram(options: {
   env: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
   home: string;
+  own?: string;
 }): HostProgram | undefined {
-  const { env, platform, home } = options;
+  const { env, platform, home, own } = options;
   const pinned = env.ETA_HOST_BIN;
   if (pinned !== undefined && pinned !== "")
     return isFile(pinned) ? { command: pinned, args: [] } : undefined;
+  if (own !== undefined) return { command: own, args: [] };
   const onPath = Bun.which(PROGRAM, { PATH: pathVariable(env, platform) });
   if (onPath !== null) return { command: onPath, args: [] };
   const path = platform === "win32" ? win32 : posix;

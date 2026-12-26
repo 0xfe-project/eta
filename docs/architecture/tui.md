@@ -1,6 +1,6 @@
 # TUI
 
-`apps/tui` is eta's terminal interface; the command is `eta`. It is a separate program that, like the web UI, reads and writes only through one WebSocket to the host (`/ws`, see [Wire protocol](wire-protocol.md)) and does not touch `~/.eta`. The one exception is reading the token file named by `eta-host running` (see "Which host"). The interface is drawn with `@earendil-works/pi-tui` on the terminal's alternate screen (filling the window like vim or htop, and restoring the earlier terminal content on exit).
+`apps/tui` is eta's terminal interface; the command is `eta`, and `eta-host tui` is the same interface compiled into the host. Either way it is a client that, like the web UI, reads and writes only through one WebSocket to the host (`/ws`, see [Wire protocol](wire-protocol.md)) and does not touch `~/.eta`. The one exception is reading the token file named by `eta-host running` (see "Which host"). The interface is drawn with `@earendil-works/pi-tui` on the terminal's alternate screen (filling the window like vim or htop, and restoring the earlier terminal content on exit).
 
 Guideline: do not copy the desktop app. Show one thing at a time; bring up anything else on demand and put it away when done. Completeness is the desktop app's job.
 
@@ -8,7 +8,8 @@ Guideline: do not copy the desktop app. Show one thing at a time; bring up anyth
 
 ```text
 apps/tui/
-  src/main.ts           entry: arguments, reading settings, creating the controller and the screen, exit and crash handling
+  src/main.ts           entry of `eta`
+  src/launch.ts         arguments, reading settings, creating the controller and the screen, exit and crash handling
   src/config/           settings and state files: paths, defaults, per-key validation, writing
   src/connection/       connection layer: wire, finding eta-host, temporary host, service install, probing, controller
   src/extensions/       extension types, registry, parsing and running slash commands, the base classes of views
@@ -30,7 +31,7 @@ When the settings have `connection`, the TUI connects as it says and does not as
 2. **Temporary host**: start `eta-host` locally, living and dying with the TUI, like the desktop app's local mode.
 3. **Install a resident host**: run `eta-host install-service`, wait until the local `/up` answers, then connect.
 
-`eta-host` is looked for in this order: the `ETA_HOST_BIN` environment variable, `PATH`, `~/.eta/bin/eta-host` (`%USERPROFILE%\.eta\bin\eta-host.exe` on Windows). When `ETA_HOST_BIN` is set, only it counts, and the search does not go on even if the file it points to does not exist. When none is found, the TUI tells the user how to install it and does not download it for them.
+`eta` looks for `eta-host` in this order: the `ETA_HOST_BIN` environment variable, `PATH`, `~/.eta/bin/eta-host` (`%USERPROFILE%\.eta\bin\eta-host.exe` on Windows). Under `eta-host tui` it is `ETA_HOST_BIN`, else the running program itself; `PATH` and `~/.eta/bin` are not searched. When `ETA_HOST_BIN` is set, only it counts, and the search does not go on even if the file it points to does not exist. When none is found, the TUI tells the user how to install it and does not download it for them.
 
 Two hosts cannot use the same `~/.eta` at the same time, and the desktop app's host runs under `~/.eta/desktop/host/` on a free port, where probing 8787 cannot find it. So every time before starting a host locally (choosing a temporary host or installing a resident host on first run, a start with the temporary host set in the settings, "Use a temporary host" in the disconnect menu, and installing the service during the `/install-service` handover plus restarting the temporary host when that install fails), the TUI first runs `eta-host running` (`apps/eta/src/running.ts`), as the desktop app does. It reads `~/.eta/running-host.json` (the process must be alive and `/up` must answer), then checks the local system service, and prints one line of JSON: `{ address, tokenFile, from }` or `null`. The TUI takes the last non-empty line of the output and ignores `from`: the current `eta-host` writes this record every time it starts, including when started by the system service, so `from` cannot tell the desktop app's host apart from the system service.
 
@@ -475,6 +476,8 @@ Parts shared by the commands are in `src/ext/kit/` (it has no `index`, so it is 
 ## Build
 
 `bun run --cwd apps/tui build:binaries` cross-compiles `apps/tui/out/eta-linux-x64`, `eta-darwin-arm64` and `eta-windows-x64.exe`, each with a gzip (level 9) copy beside it (`<file>.gz`); with a platform after it (`windows-x64`), only that one. The version number is written into the program (`eta --version` prints `eta <version>`), taken from the `ETA_TUI_VERSION` environment variable, then `ETA_DAEMON_VERSION`, and `dev` when neither is set. The script uses `Bun.build`'s compile and replaces pi-tui's `dist/native-platform.js` (`scripts/native-platform.ts`): pi-tui loads its native module by a computed path, which a single file cannot carry, so each target imports its own `.node` file by name (Windows x64 and macOS arm64; Linux gets none, its one needing X11). The module gives Shift+Enter and Shift+Tab on Windows and the system clipboard. The build fails when pi-tui's file is not replaced or exports something else. The build does not minify: a crash prints `error.stack` with the bundle's own function names and line numbers, which minifying turns into short names and columns on lines about 1000 characters long, to save 0.1 MB of the gzipped Windows file.
+
+A compiled host carries the interface too (`apps/eta/scripts/build-host.ts`): the generated entry (`apps/eta/scripts/embed.ts`) imports `src/launch.ts` when the first argument is `tui`, so the host and the interface do not load each other's modules. It is built with the same replacement of `native-platform.js`, its version is the host's, its usage and argument errors name it `eta-host tui`, and the host's third-party notices include its packages. A host run from source has no `tui` subcommand.
 
 During development, `bun run --cwd apps/tui dev` runs from source.
 
