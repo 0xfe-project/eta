@@ -111,6 +111,8 @@ export function Workspace(props: {
   onChatWidth: (width: ChatWidth) => void;
   chatRail: boolean;
   onChatRail: (on: boolean) => void;
+  scrollableTiling?: boolean;
+  onScrollableTiling?: (on: boolean) => void;
   onFonts: (fonts: { interface: string; mono: string }) => void;
   uiVersion?: UiVersion;
   onUiVersion?: (version: UiVersion) => void;
@@ -740,6 +742,8 @@ export function Workspace(props: {
       onChatWidth={props.onChatWidth}
       chatRail={props.chatRail}
       onChatRail={props.onChatRail}
+      scrollableTiling={props.scrollableTiling}
+      onScrollableTiling={props.onScrollableTiling}
       onFonts={props.onFonts}
       uiVersion={props.uiVersion}
       onUiVersion={props.onUiVersion}

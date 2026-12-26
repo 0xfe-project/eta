@@ -758,6 +758,7 @@ interface SidebarProps {
   page: Page;
   selectedConversation: string;
   collapsed: boolean;
+  hideGroups?: boolean;
   previewStyle?: ViewStyle;
   onToggleCollapse: () => void;
   onNavigate: (page: Page) => void;
@@ -1523,32 +1524,143 @@ export function NextSidebar(props: SidebarProps) {
           </If>
         </View>
 
-        {/* Group chats section header + scrollable list */}
+        {/* Group chats section: in Scrollable Tiling mode, keep a single nav button to return to Chat UI while the group tabs live above Chat */}
         <If
-          when={!props.collapsed}
+          when={!props.hideGroups}
           else={
-            <View style={{ ...grow, alignItems: "center", gap: space[4] }}>
-              <If when={props.onCreateGroup}>
-                <SidebarIconBtn
-                  testID="next-sidebar-collapsed-new-group-btn"
-                  icon="plus"
-                  sm
-                  showTooltip
-                  label={text("newGroup")}
-                  onPress={() => props.onCreateGroup?.()}
-                />
-              </If>
-              <NextScroll style={{ ...grow, width: "100%" }} scrollbar={false}>
-                <View
-                  style={{
-                    gap: space[4],
-                    paddingVertical: space[2],
-                    alignItems: "center",
-                  }}
+            <View style={{ ...grow, gap: space[2] }}>
+              <SidebarNavItem
+                testID="next-nav-groups"
+                icon="chat"
+                label={text("nextGroupsHeader")}
+                active={props.page === "chat"}
+                collapsed={props.collapsed}
+                onPress={() => props.onNavigate("chat")}
+              />
+            </View>
+          }
+        >
+          <If
+            when={!props.collapsed}
+            else={
+              <View style={{ ...grow, alignItems: "center", gap: space[4] }}>
+                <If when={props.onCreateGroup}>
+                  <SidebarIconBtn
+                    testID="next-sidebar-collapsed-new-group-btn"
+                    icon="plus"
+                    sm
+                    showTooltip
+                    label={text("newGroup")}
+                    onPress={() => props.onCreateGroup?.()}
+                  />
+                </If>
+                <NextScroll
+                  style={{ ...grow, width: "100%" }}
+                  scrollbar={false}
+                >
+                  <View
+                    style={{
+                      gap: space[4],
+                      paddingVertical: space[2],
+                      alignItems: "center",
+                    }}
+                  >
+                    <Each of={groups()} key={(item) => item.id}>
+                      {(group) => (
+                        <CollapsedGroupRow
+                          group={group()}
+                          active={
+                            props.page === "chat" &&
+                            props.selectedConversation === group().id
+                          }
+                          onPress={() => props.onSelectConversation(group().id)}
+                          onContextMenu={(e) =>
+                            handleGroupContextMenu(group(), e)
+                          }
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </NextScroll>
+              </View>
+            }
+          >
+            <View
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                paddingTop: space[4],
+                paddingLeft: space[8],
+                paddingRight: space[4],
+                flexShrink: 0,
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone="faint"
+                mono
+                weight={weight.strong}
+                tracking="caps"
+                style={{ textTransform: "uppercase" }}
+              >
+                {text("nextGroupsHeader")}
+              </NextText>
+              <View style={{ ...row, gap: space[2] }}>
+                <If when={!desktopWindow && props.onSearch}>
+                  <SidebarIconBtn
+                    testID="next-sidebar-search-btn"
+                    icon="search"
+                    sm
+                    label={text("searchConversations")}
+                    onPress={() => props.onSearch?.()}
+                  />
+                </If>
+                <If when={props.onCreateGroup}>
+                  <SidebarIconBtn
+                    testID="next-sidebar-new-group-btn"
+                    icon="plus"
+                    sm
+                    label={text("newGroup")}
+                    onPress={() => props.onCreateGroup?.()}
+                  />
+                </If>
+              </View>
+            </View>
+            <NextScroll
+              style={{ ...grow, marginHorizontal: -space[8] }}
+              scrollbar={false}
+            >
+              <View
+                style={{
+                  gap: space[4],
+                  paddingHorizontal: space[8],
+                  paddingTop: space[4],
+                  paddingBottom: space[8],
+                }}
+              >
+                <If
+                  when={groups().length > 0}
+                  else={
+                    <NextEmptyState
+                      testID="next-sidebar-groups-empty"
+                      size="row"
+                      load={groupsLoad}
+                      loading={
+                        <NextListSkeleton
+                          label={uiText("loadingConversations")}
+                          compact
+                          rows={4}
+                        />
+                      }
+                      empty={{
+                        title: text("nextNoGroups"),
+                      }}
+                    />
+                  }
                 >
                   <Each of={groups()} key={(item) => item.id}>
                     {(group) => (
-                      <CollapsedGroupRow
+                      <GroupChatRow
                         group={group()}
                         active={
                           props.page === "chat" &&
@@ -1561,100 +1673,10 @@ export function NextSidebar(props: SidebarProps) {
                       />
                     )}
                   </Each>
-                </View>
-              </NextScroll>
-            </View>
-          }
-        >
-          <View
-            style={{
-              ...row,
-              justifyContent: "space-between",
-              paddingTop: space[4],
-              paddingLeft: space[8],
-              paddingRight: space[4],
-              flexShrink: 0,
-            }}
-          >
-            <NextText
-              variant="caption"
-              tone="faint"
-              mono
-              weight={weight.strong}
-              tracking="caps"
-              style={{ textTransform: "uppercase" }}
-            >
-              {text("nextGroupsHeader")}
-            </NextText>
-            <View style={{ ...row, gap: space[2] }}>
-              <If when={!desktopWindow && props.onSearch}>
-                <SidebarIconBtn
-                  testID="next-sidebar-search-btn"
-                  icon="search"
-                  sm
-                  label={text("searchConversations")}
-                  onPress={() => props.onSearch?.()}
-                />
-              </If>
-              <If when={props.onCreateGroup}>
-                <SidebarIconBtn
-                  testID="next-sidebar-new-group-btn"
-                  icon="plus"
-                  sm
-                  label={text("newGroup")}
-                  onPress={() => props.onCreateGroup?.()}
-                />
-              </If>
-            </View>
-          </View>
-          <NextScroll
-            style={{ ...grow, marginHorizontal: -space[8] }}
-            scrollbar={false}
-          >
-            <View
-              style={{
-                gap: space[4],
-                paddingHorizontal: space[8],
-                paddingTop: space[4],
-                paddingBottom: space[8],
-              }}
-            >
-              <If
-                when={groups().length > 0}
-                else={
-                  <NextEmptyState
-                    testID="next-sidebar-groups-empty"
-                    size="row"
-                    load={groupsLoad}
-                    loading={
-                      <NextListSkeleton
-                        label={uiText("loadingConversations")}
-                        compact
-                        rows={4}
-                      />
-                    }
-                    empty={{
-                      title: text("nextNoGroups"),
-                    }}
-                  />
-                }
-              >
-                <Each of={groups()} key={(item) => item.id}>
-                  {(group) => (
-                    <GroupChatRow
-                      group={group()}
-                      active={
-                        props.page === "chat" &&
-                        props.selectedConversation === group().id
-                      }
-                      onPress={() => props.onSelectConversation(group().id)}
-                      onContextMenu={(e) => handleGroupContextMenu(group(), e)}
-                    />
-                  )}
-                </Each>
-              </If>
-            </View>
-          </NextScroll>
+                </If>
+              </View>
+            </NextScroll>
+          </If>
         </If>
 
         {/* Footer: Settings */}
