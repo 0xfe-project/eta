@@ -18,7 +18,6 @@ import type {
   InteractionView,
   MessageView,
   ModelThinking,
-  TaskWorkspaceMode,
   ThinkingLevel,
 } from "@eta/client-contracts";
 import type { SessionMeta } from "@eta/server";
@@ -45,6 +44,7 @@ import type { TaskRunner } from "../tasks/runner";
 import type { TaskRunStore } from "../tasks/runs";
 import type { TaskStore } from "../tasks/store";
 import type { WorkspaceChoice } from "../tasks/tools";
+import type { WorkspaceResolver } from "../tasks/workspace";
 import type { CaptainAudit } from "./audit";
 import type {
   BudgetCheckpoint,
@@ -145,6 +145,7 @@ export interface CaptainServiceDeps {
   runs: TaskRunStore;
   runner: TaskRunner;
   workspaceFor: WorkspaceChoice;
+  workspaceResolve?: WorkspaceResolver | undefined;
   changed: (conversationIds?: readonly string[]) => void;
   warn: (message: string) => void;
   /** A typed path by the machine's own rules, and what is there (`places/on-machine.ts`). */
@@ -1063,7 +1064,7 @@ export class CaptainService {
     description: string;
     assignee?: string | undefined;
     status?: "todo" | "backlog" | undefined;
-    workspace?: TaskWorkspaceMode | undefined;
+    workspace?: string | undefined;
     base?: string | undefined;
     branch?: string | undefined;
     parent?: string | undefined;
@@ -1120,10 +1121,18 @@ export class CaptainService {
     }
 
     const assigneeName = this.#deps.agents.get(assigneeId)?.name ?? assigneeId;
-    const workspace = await this.#deps.workspaceFor(
-      conversation.id,
-      input.workspace,
-    );
+    const resolvedWorkspace =
+      this.#deps.workspaceResolve !== undefined
+        ? await this.#deps.workspaceResolve(conversation.id, input.workspace)
+        : {
+            mode: await this.#deps.workspaceFor(
+              conversation.id,
+              input.workspace === "local" || input.workspace === "worktree"
+                ? input.workspace
+                : undefined,
+            ),
+            adapter: null,
+          };
 
     let messageId = "";
     let assignment: CaptainAssignmentView | undefined;
@@ -1134,7 +1143,8 @@ export class CaptainService {
         description: input.description,
         status,
         conversationId: conversation.id,
-        workspace,
+        workspace: resolvedWorkspace.mode,
+        workspaceAdapter: resolvedWorkspace.adapter,
         base: input.base,
         branch: input.branch,
         assignee: assigneeId,

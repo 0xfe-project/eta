@@ -91,7 +91,11 @@ describe("the generated table", () => {
     expect(text).toContain(
       '"builtin-plugins/eta-platform/skills/artifact-report/SKILL.md"',
     );
+    expect(text).toContain(
+      '"workspace-skills/layerfs/develop-in-layerfs/SKILL.md"',
+    );
     expect(text).toMatch(/"builtin-plugins":"[0-9a-f]{16}"/);
+    expect(text).toMatch(/"workspace-skills":"[0-9a-f]{16}"/);
     expect(text).toContain('"web/index.html"');
     // The page without the gzip copies the host can make itself.
     expect(text).toContain('"web/app.js"');

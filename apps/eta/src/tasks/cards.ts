@@ -49,6 +49,8 @@ export interface DraftInput {
   source?: string | undefined;
   /** Where the executor works: a worktree of its own, or the project's directory. */
   workspace: TaskWorkspaceMode;
+  /** Optional concrete workspace adapter id (`git-twig`, `git-worktree`, `layerfs`, `local`, …). */
+  workspaceAdapter?: string | undefined;
   /**
    * Where the task lands when confirmed: `todo` (the default) starts it, `backlog` keeps it on the
    * board until the user moves it to todo.
@@ -94,6 +96,7 @@ export interface EditDraftInput {
   acceptance?: string | undefined;
   description?: string | undefined;
   workspace?: TaskWorkspaceMode | undefined;
+  workspaceAdapter?: string | undefined;
   status?: TaskDraftStatus | undefined;
   base?: string | undefined;
   branch?: string | undefined;
@@ -279,6 +282,9 @@ export class TaskCards {
         `Source: conversation “${conversation.name}”, ${source}.`,
       ].join("\n\n"),
       workspace: input.draft.workspace,
+      ...(input.draft.workspaceAdapter === undefined
+        ? {}
+        : { workspaceAdapter: input.draft.workspaceAdapter }),
       status: draftStatus(input.draft),
       ...(input.draft.base === undefined ? {} : { base: input.draft.base }),
       ...(previewBranch === undefined ? {} : { branch: previewBranch }),
@@ -363,6 +369,12 @@ export class TaskCards {
     const description = updateDraftDescription(draft.description, input.edits);
     const status = input.edits.status ?? draft.status;
     const nextWorkspace = input.edits.workspace ?? draft.workspace;
+    const nextWorkspaceAdapter =
+      input.edits.workspaceAdapter !== undefined
+        ? input.edits.workspaceAdapter
+        : input.edits.workspace !== undefined
+          ? undefined
+          : draft.workspaceAdapter;
     const nextBase =
       input.edits.base !== undefined
         ? input.edits.base === ""
@@ -399,6 +411,8 @@ export class TaskCards {
     };
     if (nextBase === undefined) delete next.base;
     else next.base = nextBase;
+    if (nextWorkspaceAdapter === undefined) delete next.workspaceAdapter;
+    else next.workspaceAdapter = nextWorkspaceAdapter;
     if (nextBranch === undefined) delete next.branch;
     else next.branch = nextBranch;
     if (nextAssignee === undefined) delete next.assignee;
@@ -496,6 +510,7 @@ export class TaskCards {
         projectId: this.#deps.conversations.get(input.conversationId)
           ?.projectId,
         workspaceMode: draft.workspace ?? "local",
+        workspaceAdapter: draft.workspaceAdapter,
         conversationId: input.conversationId,
         origin: {
           draftId: row.id,

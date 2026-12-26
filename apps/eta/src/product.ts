@@ -182,7 +182,11 @@ import { projectsPlugin } from "./projects/plugin";
 import { createPrMetadataLookup } from "./projects/pr-metadata";
 import { ProjectStore } from "./projects/store";
 import { windowsPty } from "./projects/windows-pty";
-import { COMPILED } from "./resources";
+import {
+  COMPILED,
+  workspaceSkillsDir,
+  workspaceSkillsDirSync,
+} from "./resources";
 import { RoutineCards } from "./routines/cards";
 import {
   currentRoutineCausalChain,
@@ -211,7 +215,13 @@ import { WebhookTriggerProvider } from "./routines/webhook-triggers";
 import { SearchService } from "./search/service";
 import { loadSecretKey } from "./secret";
 import { combineSessionHooks } from "./session-hooks";
-import { conversationOf, heldIn, ownerOf, sessionKeyOf } from "./session-owner";
+import {
+  conversationOf,
+  heldIn,
+  ownerOf,
+  sessionKeyOf,
+  taskOf as taskIdOf,
+} from "./session-owner";
 import { SettingStore } from "./settings/store";
 import { skillFilesPlugin } from "./skills/plugin";
 import { SkillFileService } from "./skills/service";
@@ -227,7 +237,11 @@ import { TaskSteps } from "./tasks/steps";
 import { executorOf, TaskStore } from "./tasks/store";
 import { taskSessionTools } from "./tasks/tools";
 import { TaskUsageStore } from "./tasks/usage";
-import { workspaceChooser } from "./tasks/workspace";
+import {
+  defaultWorkspaceRegistry,
+  workspaceChooser,
+  workspaceResolver,
+} from "./tasks/workspace";
 import { busyAgents, savedToken } from "./upgrade/database";
 import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
@@ -805,6 +819,20 @@ export function createProduct(options: {
   const taskRows = new TaskStore(db);
   const runRows = new TaskRunStore(db);
   const taskOfRun = (runId: string) => runRows.get(runId)?.taskId;
+  const workspaceRegistry = defaultWorkspaceRegistry;
+  let workspaceSkillsRoot: string | undefined;
+  const taskAdapterOf = (conversationId: string | undefined) => {
+    const taskId = taskIdOf(conversationId, taskOfRun);
+    if (taskId === undefined) return undefined;
+    const adapterId = taskRows.get(taskId)?.workspaceAdapter;
+    return adapterId == null ? undefined : workspaceRegistry.get(adapterId);
+  };
+  const taskAdapterSkillDirsFor = (meta: SessionMeta): string[] => {
+    const adapter = taskAdapterOf(meta.conversationId);
+    if (adapter?.skillSubdir === undefined) return [];
+    const root = workspaceSkillsDirSync(workspaceSkillsRoot);
+    return root === undefined ? [] : [join(root, adapter.skillSubdir)];
+  };
   // What each task's runs used, in tokens: counted from the model layer (eta's own loop) or from a
   // run's transcript (an external runtime), and filled in once for the runs from before.
   const taskUsage = new TaskUsageStore(db, {
@@ -1242,6 +1270,7 @@ export function createProduct(options: {
     warn,
     fetchFn: mcp.refreshFetch,
     runtimeCapabilities: options.runtimeCapabilities,
+    extraSkillDirsFor: taskAdapterSkillDirsFor,
     machineScopeFor: (meta) => {
       if (meta.machineScope !== undefined) return meta.machineScope;
       if (meta.id !== "") {
@@ -1651,6 +1680,8 @@ export function createProduct(options: {
     runHooks,
     channelFile,
     messaged: userSaid,
+    taskWorkspacePromptFor: (conversationId) =>
+      taskAdapterOf(conversationId)?.prompt,
   });
   // The executors of tasks: a fresh session of the agent that made a task for each run, on the
   // machine of the task's project.
@@ -1664,11 +1695,19 @@ export function createProduct(options: {
       ? machines.primary()
       : machines.get(machineId);
   };
+  const taskWorkspaceResolve = workspaceResolver({
+    conversations,
+    projects,
+    machines,
+    transport,
+    registry: workspaceRegistry,
+  });
   const taskWorkspaceFor = workspaceChooser({
     conversations,
     projects,
     machines,
     transport,
+    registry: workspaceRegistry,
   });
   const taskSettings = new SettingStore(db);
   const memoryGovernanceSettings = new SettingStore(db);
@@ -1933,6 +1972,7 @@ export function createProduct(options: {
     engine,
     attachments,
     transport,
+    workspaces: workspaceRegistry,
     dataDir,
     hooks: runHooks,
     changed: (touched) => changed(touched),
@@ -2040,6 +2080,7 @@ export function createProduct(options: {
     changed,
     warn,
     workspaceFor: taskWorkspaceFor,
+    workspaceResolve: taskWorkspaceResolve,
     resolvePath: async (machine, raw) => {
       try {
         return await onMachine.ask(machine, { op: "resolve", path: raw });
@@ -2542,6 +2583,8 @@ export function createProduct(options: {
         memory: captainMemory,
         server: () => running,
         machines,
+        transport,
+        workspaces: workspaceRegistry,
         runtimes: options.runtimes,
         machineRuntimes,
         router,
@@ -2588,6 +2631,14 @@ export function createProduct(options: {
         runner: taskRunner,
         asks: taskAsks,
         workspaceFor: taskWorkspaceFor,
+        workspaceResolve: taskWorkspaceResolve,
+        workspaceInfo: {
+          conversations,
+          projects,
+          machines,
+          transport,
+          registry: workspaceRegistry,
+        },
         groupInfo: (conversationId, agentId) => {
           const conversation = conversations.get(conversationId);
           if (
@@ -2895,6 +2946,7 @@ export function createProduct(options: {
       const shared = { agents, machines, projects, conversations, timeline };
       const savedProxy = new SettingStore(db).get(PROXY_KEY);
       githubProxy.prefix = typeof savedProxy === "string" ? savedProxy : "";
+      workspaceSkillsRoot = await workspaceSkillsDir(dataDir);
       await plugins.start();
       const catalogCache = new CatalogCache(db, {
         maxRowBytes: 8 * 1024 * 1024,
@@ -3276,6 +3328,7 @@ export function createProduct(options: {
             usage: taskUsage,
             steps: taskSteps,
             workspaceFor: taskWorkspaceFor,
+            workspaceResolve: taskWorkspaceResolve,
             settings: taskSettings,
             attachments,
             settingsChanged: () => {

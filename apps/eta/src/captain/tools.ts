@@ -10,6 +10,7 @@ import type {
 } from "@eta/client-contracts";
 import type { KernelTool } from "@eta/core";
 import type { AssembledServer, SessionMeta } from "@eta/server";
+import type { SshTransport } from "@eta/ssh";
 import type { AgentStore } from "../agents/store";
 import type { AttachmentStore } from "../conversations/attachments";
 import type { ConversationStore } from "../conversations/store";
@@ -20,6 +21,7 @@ import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { TaskBoard } from "../tasks/board";
 import type { TaskRecord, TaskStore } from "../tasks/store";
+import type { WorkspaceAdapterRegistry } from "../tasks/workspace";
 import type { CaptainMemory } from "./memory";
 import type { CaptainService } from "./service";
 import { readFile } from "node:fs/promises";
@@ -33,7 +35,6 @@ import {
   providerLabel,
   runtimeModelThinking,
   TASK_STATUSES,
-  TASK_WORKSPACE_MODES,
 } from "@eta/client-contracts";
 import {
   consolidateMemory,
@@ -55,6 +56,8 @@ import {
 } from "../routines/cards";
 import { heldIn } from "../session-owner";
 import { ARCHIVED_RULE, archivedNote } from "../tasks/archived";
+import { WORKSPACE_PARAMETER_DESCRIPTION } from "../tasks/tools";
+import { createWorkspaceInfoTool } from "../tasks/workspace-info";
 import { GroupConflictError } from "./propose-group";
 import { redactJson, redactText, redactValue } from "./redact";
 
@@ -71,6 +74,10 @@ export interface CaptainToolDeps {
   memory: CaptainMemory;
   server: () => AssembledServer | undefined;
   machines?: MachineStore | undefined;
+  transport?:
+    | ((machine: NonNullable<ReturnType<MachineStore["get"]>>) => SshTransport)
+    | undefined;
+  workspaces?: WorkspaceAdapterRegistry | undefined;
   runtimes?: ((fresh: boolean) => Promise<AgentRuntimeInfo[]>) | undefined;
   machineRuntimes?:
     | ((machineId: string, fresh: boolean) => Promise<AgentRuntimeInfo[]>)
@@ -528,13 +535,9 @@ export function captainSessionTools(
             }),
           ),
           workspace: Type.Optional(
-            Type.Union(
-              TASK_WORKSPACE_MODES.map((mode) => Type.Literal(mode)),
-              {
-                description:
-                  "worktree or local; defaults to the conversation project's mode.",
-              },
-            ),
+            Type.String({
+              description: WORKSPACE_PARAMETER_DESCRIPTION,
+            }),
           ),
           base: Type.Optional(
             Type.String({
@@ -2067,6 +2070,19 @@ export function captainSessionTools(
       },
     });
 
+    const workspaceInfoTool =
+      deps.machines === undefined || deps.transport === undefined
+        ? undefined
+        : createWorkspaceInfoTool({
+            conversations: deps.conversations,
+            projects: deps.projects,
+            machines: deps.machines,
+            transport: deps.transport,
+            registry: deps.workspaces,
+            defaultConversationId: meta.conversationId,
+            formatJson: json,
+          });
+
     return [
       listAgents,
       readAgent,
@@ -2075,6 +2091,7 @@ export function captainSessionTools(
       readSession,
       listTasks,
       readTask,
+      ...(workspaceInfoTool === undefined ? [] : [workspaceInfoTool]),
       readInbox,
       readMemory,
       readAttachment,

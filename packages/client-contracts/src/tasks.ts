@@ -200,6 +200,11 @@ export interface BoardTaskView {
    * than this field, which the page reads as not known.
    */
   workspaceMode?: TaskWorkspaceMode;
+  /**
+   * Concrete workspace adapter id (`git-twig`, `git-worktree`, `layerfs`, `local`, `jj`, …).
+   * Null or absent on legacy tasks and older hosts.
+   */
+  workspaceAdapter?: string | null | undefined;
   /** The Captain instruction that authorized this task, when it came from one. */
   captainAssignmentId?: string | null;
   captainMessageId?: string | null;
@@ -402,6 +407,8 @@ export interface TaskArtifactRef {
  */
 export interface TaskWorkspace {
   mode: TaskWorkspaceMode;
+  /** Concrete workspace adapter id (`git-twig`, `git-worktree`, `layerfs`, `local`, `jj`, …). */
+  adapter?: string | null | undefined;
   /** Where the worktree starts: a branch or commit the proposer named; null is the project checkout's HEAD. */
   base: TaskBaseBranch;
   /** The worktree's directory, once a run has made it; kept after the run. */
@@ -775,6 +782,8 @@ export interface TaskDraftData {
   description: string;
   /** Where the executor will work, as the agent chose it. */
   workspace: TaskWorkspaceMode;
+  /** Optional concrete workspace adapter id selected when the draft was created or edited. */
+  workspaceAdapter?: string | undefined;
   /**
    * Where the task goes on the board once confirmed, as the agent proposed it: `todo` starts its
    * first run at once, `backlog` only puts it on the board, to start when the user moves it to
@@ -1039,7 +1048,7 @@ export interface CreateTasksArgs {
   /** `todo` (start once what they wait for is there, the default) or `backlog`. */
   status?: "todo" | "backlog";
   /** Where the new tasks work; absent is the parent's mode, else the project's default. */
-  workspace?: TaskWorkspaceMode;
+  workspace?: TaskWorkspaceMode | (string & {});
 }
 
 /** What may be changed about a task, and what a draft may be edited to on its way to the board. */

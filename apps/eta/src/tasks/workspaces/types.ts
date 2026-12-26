@@ -1,0 +1,162 @@
+import type { TaskWorkspaceMode } from "@eta/client-contracts";
+import type { SshTransport } from "@eta/ssh";
+
+/** What of a task's isolated workspace the user cannot see yet. */
+export interface Undelivered {
+  /** The branch checked out, or null on a detached HEAD. */
+  branch: string | null;
+  /** How many uncommitted paths exist, and the first few of them. */
+  changes: number;
+  changed: string[];
+  /** Commits/changes on this workspace branch not yet pushed/published. */
+  unpushed: number;
+  /** Whether the repository/store has a remote or upstream target (`main`). */
+  hasRemote: boolean;
+}
+
+/** A prepared worktree/workspace directory returned by an adapter. */
+export interface Worktree {
+  /** The workspace root: the path the task shows and the next run finds. */
+  path: string;
+  /** Where the session works: the workspace root, or the same subdirectory the project is in. */
+  cwd: string;
+  branch: string;
+}
+
+/** Result returned by `WorkspaceAdapter.prepare`. */
+interface PreparedWorkspace {
+  /** The workspace root persisted on `task.worktree_path` (null/projectPath for local). */
+  path: string;
+  /** Working directory for the task session. */
+  cwd: string;
+  /** Branch name persisted on `task.worktree_branch` (null for local). */
+  branch: string | null;
+}
+
+/** Per-call memoization bag shared across adapters during a single `inspect`/`resolveSelection`. */
+export interface WorkspaceProbeContext {
+  memo: <T>(key: string, load: () => Promise<T>) => Promise<T>;
+}
+
+/** Result of probing whether an adapter can serve a given project directory. */
+export interface WorkspaceDetection {
+  available: boolean;
+  reason?: string | undefined;
+  defaultBranch?: string | null | undefined;
+  /** True when the path is a Git repository with no commits yet (unborn `HEAD`). */
+  emptyGitRepo?: boolean | undefined;
+  /**
+   * True when the project explicitly binds itself to this adapter (e.g. a `.layerfs` /
+   * `.eta/layerfs.json` binding file). Explicit bindings take priority in `auto` selection.
+   */
+  explicitBinding?: boolean | undefined;
+  /** Optional adapter-specific metadata surfaced in `workspace_info`. */
+  metadata?: Record<string, unknown> | undefined;
+}
+
+interface WorkspacePrepareInput {
+  projectPath: string;
+  projectId: string;
+  number: number;
+  /** Target branch name for this task (semantic or legacy persisted branch). */
+  branch: string;
+  /** True when the task previously materialized an isolated workspace that may have been cleaned up. */
+  reattach?: boolean | undefined;
+  /** Short stable task id suffix used if `-2`..`-50` are all taken on first materialization. */
+  shortId?: string | undefined;
+  /** Shell word for the eta data directory on the target machine (`"$HOME/.eta"` on daemons). */
+  root: string;
+  /** Base branch, tag, or commit SHA the workspace starts at; absent is the checkout/store default. */
+  base?: string | null | undefined;
+}
+
+export interface WorkspaceRemoveInput {
+  projectPath: string;
+  path: string;
+  number?: number | undefined;
+  shortId?: string | undefined;
+  branch?: string | null | undefined;
+}
+
+interface WorkspaceUndeliveredInput {
+  projectPath: string;
+  path: string;
+  number?: number | undefined;
+  shortId?: string | undefined;
+  branch?: string | null | undefined;
+}
+
+/**
+ * Pluggable workspace backend for isolated or shared task execution.
+ *
+ * Adding a new VCS backend (such as `jj`) requires implementing this interface in a single file
+ * and registering it in `createDefaultWorkspaceRegistry()`.
+ */
+export interface WorkspaceAdapter {
+  readonly id: string;
+  readonly kind: "isolated" | "local";
+  readonly summary: string;
+  /** Static, cache-friendly task session guidance injected only when a task uses this adapter. */
+  readonly prompt: string;
+  /** Optional subdirectory under `apps/eta/workspace-skills/` holding bundled `SKILL.md` folders. */
+  readonly skillSubdir?: string | undefined;
+  /** Optional primary skill name bundled under `skillSubdir` (e.g. `develop-in-layerfs`). */
+  readonly skillName?: string | undefined;
+  detect: (
+    transport: SshTransport,
+    projectPath: string,
+    context?: WorkspaceProbeContext,
+  ) => Promise<WorkspaceDetection>;
+  prepare: (
+    transport: SshTransport,
+    input: WorkspacePrepareInput,
+  ) => Promise<PreparedWorkspace>;
+  undelivered: (
+    transport: SshTransport,
+    input: WorkspaceUndeliveredInput,
+  ) => Promise<Undelivered | null>;
+  remove: (
+    transport: SshTransport,
+    input: WorkspaceRemoveInput,
+  ) => Promise<"removed" | "kept" | "absent">;
+  /** Optional branch name normalizer applied when persisting `worktree_branch` on create. */
+  normalizeBranch?: ((branch: string, shortId?: string) => string) | undefined;
+  /** Optional override for the prompt's `## Where you work` sentence. */
+  describeWorkingIn?:
+    | ((input: { cwd: string; branch: string | null }) => string)
+    | undefined;
+  /** Optional override for the prompt's `## Delivering the result` code bullet. */
+  describeDelivering?:
+    | ((input: {
+        cwd: string;
+        branch: string | null;
+        again: boolean;
+      }) => string)
+    | undefined;
+}
+
+/** Status row returned per registered adapter by `workspace_info`. */
+export interface WorkspaceAdapterStatus {
+  id: string;
+  available: boolean;
+  recommended: boolean;
+  summary: string;
+  reason?: string | undefined;
+}
+
+/** Extensible project & workspace discovery result returned by `workspace_info`. */
+export interface WorkspaceInfoResult {
+  project: { id: string; name: string } | null;
+  machine: { id: string; name: string; kind: string; status: string };
+  path: string;
+  recommended: string;
+  defaultBranch: string | null;
+  adapters: WorkspaceAdapterStatus[];
+  metadata?: Record<string, unknown> | undefined;
+}
+
+/** Resolved SQLite-compatible mode (`worktree` | `local`) plus concrete adapter id. */
+export interface ResolvedWorkspaceSelection {
+  mode: TaskWorkspaceMode;
+  adapter: string | null;
+}

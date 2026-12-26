@@ -107,6 +107,8 @@ export interface PluginsOptions {
   runtimeCapabilities?:
     | ((runtime: string) => RuntimeCapabilities | undefined)
     | undefined;
+  /** Optional extra per-session skill directories (e.g. bundled task workspace adapter skills). */
+  extraSkillDirsFor?: ((meta: SessionMeta) => readonly string[]) | undefined;
   /** Optional machine scope hook for plugin delivery tiering (Part 3/3). */
   machineScopeFor?: ((meta: SessionMeta) => PluginMachineScope) | undefined;
   /** What refreshes a sign-in, shared with the connections that use it (`McpService.refreshFetch`). */
@@ -213,6 +215,7 @@ export class Plugins {
   readonly #found = new Map<string, Set<string>>();
   readonly #runtimeCapabilities: PluginsOptions["runtimeCapabilities"];
   readonly #machineScopeFor: PluginsOptions["machineScopeFor"];
+  readonly #extraSkillDirsFor: PluginsOptions["extraSkillDirsFor"];
   #virtual: VirtualPlugins | undefined;
 
   constructor(options: PluginsOptions) {
@@ -237,6 +240,7 @@ export class Plugins {
     this.#refreshFetch = options.fetchFn ?? createRefreshDedupingFetch();
     this.#runtimeCapabilities = options.runtimeCapabilities;
     this.#machineScopeFor = options.machineScopeFor;
+    this.#extraSkillDirsFor = options.extraSkillDirsFor;
     // A machine that connects (or reconnects) is asked again what it has.
     options.hub.onReady(() => void this.recheck());
   }
@@ -554,10 +558,15 @@ export class Plugins {
   }
 
   skillDirsFor(meta: SessionMeta): string[] {
-    if (meta.agentId === undefined) return this.builtinSkillDirs();
-    return this.active(meta.agentId).flatMap((entry) =>
-      entry.plugin!.skills.map((skill) => skill.dir),
-    );
+    const taskExtras = this.#extraSkillDirsFor?.(meta) ?? [];
+    if (meta.agentId === undefined)
+      return [...this.builtinSkillDirs(), ...taskExtras];
+    return [
+      ...this.active(meta.agentId).flatMap((entry) =>
+        entry.plugin!.skills.map((skill) => skill.dir),
+      ),
+      ...taskExtras,
+    ];
   }
 
   /** Resolve the single session skill catalog (`project > user > installed plugin > builtin`). */
@@ -565,7 +574,10 @@ export class Plugins {
     meta: SessionMeta,
     overrides?: { cwd?: string; home?: string },
   ): Promise<DiscoveredSessionSkill[]> {
-    const extraDirs = this.installedSkillDirsFor(meta);
+    const extraDirs = [
+      ...this.installedSkillDirsFor(meta),
+      ...(this.#extraSkillDirsFor?.(meta) ?? []),
+    ];
     const builtinDirs = this.builtinSkillDirs();
     const cwd = overrides?.cwd ?? meta.cwd;
     const home = overrides?.home ?? this.#home;
@@ -815,6 +827,7 @@ export class Plugins {
           },
         )
       : {};
+    const hasTaskExtras = (this.#extraSkillDirsFor?.(meta) ?? []).length > 0;
     const nextExtras: RuntimeExtras =
       tier === "tier2" || !capabilities.nativeSkills
         ? {
@@ -822,7 +835,7 @@ export class Plugins {
               ? {}
               : { mcpServers: baseExtras.mcpServers }),
           }
-        : baseExtras.skills === undefined
+        : baseExtras.skills === undefined && !hasTaskExtras
           ? baseExtras
           : {
               ...baseExtras,

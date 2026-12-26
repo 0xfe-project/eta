@@ -99,7 +99,7 @@ import type { TaskBoard, TaskRuns, TaskRunState } from "./board";
 import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
-import type { Undelivered } from "./workspace";
+import type { Undelivered, WorkspaceAdapterRegistry } from "./workspace";
 import { homedir } from "node:os";
 import { isExternalRuntime } from "@eta/client-contracts";
 import { LinkError } from "@eta/daemon";
@@ -144,7 +144,7 @@ import {
 } from "./group-wake";
 import { workable } from "./status";
 import { executorOf, workingAgentOf } from "./store";
-import { prepareWorktree, removeWorktree, undelivered } from "./workspace";
+import { defaultWorkspaceRegistry } from "./workspace";
 
 /**
  * What a run says when the agent that is to execute the task is not in the registry. It names the
@@ -214,6 +214,8 @@ export interface TaskRunnerDeps {
       created: (sessionId: string) => void;
       /** The machine the task's project is on, when the session is made on another one. */
       awayFrom?: MachineRecord | undefined;
+      /** Static per-adapter guidance injected only into this task session. */
+      workspacePrompt?: string | undefined;
     }) => Promise<SessionHandle>;
     /**
      * Write a message in an agent's name into a conversation, waking `wake` of the members it
@@ -267,6 +269,8 @@ export interface TaskRunnerDeps {
   attachments?: Pick<AttachmentStore, "carried"> | undefined;
   /** A way to run a script on a machine: this process's shell, or the daemon over the link. */
   transport: (machine: MachineRecord) => SshTransport;
+  /** Pluggable workspace adapter registry; defaults to `defaultWorkspaceRegistry`. */
+  workspaces?: WorkspaceAdapterRegistry | undefined;
   dataDir: string;
   /** The features that act around a run (memory, akhook), as they do around a reply. */
   hooks: RunHooks | undefined;
@@ -748,12 +752,15 @@ const workingIn = (
   cwd: string,
   branch: string | null,
   elsewhere: boolean,
+  describe?: (input: { cwd: string; branch: string | null }) => string,
 ): string =>
   elsewhere
     ? `You start in ${cwd}.`
-    : branch === null
-      ? `You work in the project's directory, ${cwd}, itself: your changes are made in place.`
-      : `You work in ${cwd}, a git worktree of the project on the branch ${branch}. Commit your work there; the worktree stays after you finish, for the user to review.`;
+    : describe !== undefined
+      ? describe({ cwd, branch })
+      : branch === null
+        ? `You work in the project's directory, ${cwd}, itself: your changes are made in place.`
+        : `You work in ${cwd}, a git worktree of the project on the branch ${branch}. Commit your work there; the worktree stays after you finish, for the user to review.`;
 
 /**
  * Where the executor puts its result before it reports the task done, by the kind of work and,
@@ -762,15 +769,23 @@ const workingIn = (
  * its reply share the report; this says that the result has to be out of the session at all.
  */
 const delivering = (
+  cwd: string,
   branch: string | null,
   elsewhere: boolean,
   again: boolean,
+  describe?: (input: {
+    cwd: string;
+    branch: string | null;
+    again: boolean;
+  }) => string,
 ): string => {
   const code = elsewhere
     ? "- Code: in a git repository with a GitHub remote, commit on a branch of its own, push it and open a pull request, and put its URL in the summary. Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are."
-    : branch !== null
-      ? `- Code: commit it on ${branch}, push the branch and open a pull request, and put its URL in the summary.${again ? " A pull request already open for it follows the branch: push again, and say so in the summary." : ""} Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are.`
-      : "- Code: this is the user's own checkout. Commit, or leave the changes uncommitted, as the task says, and list the changed files and any commits in the summary. Do not push or open a pull request unless the task asks.";
+    : describe !== undefined
+      ? describe({ cwd, branch, again })
+      : branch !== null
+        ? `- Code: commit it on ${branch}, push the branch and open a pull request, and put its URL in the summary.${again ? " A pull request already open for it follows the branch: push again, and say so in the summary." : ""} Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are.`
+        : "- Code: this is the user's own checkout. Commit, or leave the changes uncommitted, as the task says, and list the changed files and any commits in the summary. Do not push or open a pull request unless the task asks.";
   return [
     "## Delivering the result",
     "",
@@ -1181,8 +1196,12 @@ export class TaskRunner implements TaskRuns {
   release(
     task: {
       id: string;
+      number?: number | undefined;
       projectId: string | null;
+      workspaceMode?: "worktree" | "local" | undefined;
+      workspaceAdapter?: string | null | undefined;
       worktreePath: string | null;
+      worktreeBranch?: string | null | undefined;
     },
     attempt = 0,
   ): void {
@@ -1197,14 +1216,27 @@ export class TaskRunner implements TaskRuns {
         ? undefined
         : this.#deps.machines.get(project.machineId);
     if (project === undefined || machine === undefined) return;
-    removeWorktree(this.#deps.transport(machine), {
-      projectPath: project.path,
-      path: task.worktreePath,
-    }).catch((error: unknown) => {
-      console.warn(
-        `[eta] could not remove a task's worktree: ${messageOf(error)}`,
-      );
-    });
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    const transport = this.#deps.transport(machine);
+    void registry
+      .resolveForRun(transport, project.path, {
+        workspaceMode: task.workspaceMode ?? "worktree",
+        workspaceAdapter: task.workspaceAdapter ?? null,
+      })
+      .then((adapter) =>
+        adapter.remove(transport, {
+          projectPath: project.path,
+          path: task.worktreePath!,
+          number: task.number,
+          shortId: shortTaskId(task.id),
+          branch: task.worktreeBranch ?? null,
+        }),
+      )
+      .catch((error: unknown) => {
+        console.warn(
+          `[eta] could not remove a task's worktree: ${messageOf(error)}`,
+        );
+      });
   }
 
   withdraw(taskId: string, which: "start" | "executor" = "start"): void {
@@ -2215,10 +2247,21 @@ export class TaskRunner implements TaskRuns {
         return undefined;
       const machine = this.#deps.machines.get(project.machineId);
       if (machine === undefined) return undefined;
-      const found = await undelivered(
-        this.#deps.transport(machine),
-        task.worktreePath,
+      const transport = this.#deps.transport(machine);
+      const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+      const adapter = await registry.resolveForRun(
+        transport,
+        project.path,
+        task,
       );
+      if (adapter.kind !== "isolated") return undefined;
+      const found = await adapter.undelivered(transport, {
+        projectPath: project.path,
+        path: task.worktreePath,
+        number: task.number,
+        shortId: shortTaskId(task.id),
+        branch: task.worktreeBranch,
+      });
       if (found === null) return undefined;
       return undeliveredNote(found, task.worktreePath);
     } catch {
@@ -3063,37 +3106,61 @@ export class TaskRunner implements TaskRuns {
       ? (machine.home ?? (machine.kind === "primary" ? homedir() : "/"))
       : project.path;
     let branch: string | null = null;
-    if (task.workspaceMode === "worktree" && !elsewhere) {
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    const workspaceAdapter = elsewhere
+      ? undefined
+      : await registry.resolveForRun(
+          this.#deps.transport(machine),
+          project.path,
+          task,
+        );
+    if (
+      workspaceAdapter !== undefined &&
+      workspaceAdapter.kind === "isolated"
+    ) {
       // The base is worked out now: one the task depends on may be done, and its branch gone.
       const { base, why } = board.baseFor(task);
       const candidateBranch =
         task.worktreeBranch?.trim() ||
         resolveTaskBranch({ title: task.title, taskId: task.id, base });
-      const made = await prepareWorktree(this.#deps.transport(machine), {
-        projectPath: project.path,
-        projectId: project.id,
-        number: task.number,
-        branch: candidateBranch,
-        reattach: task.worktreePath !== null,
-        shortId: shortTaskId(task.id),
-        base,
-        root:
-          machine.kind === "primary"
-            ? shellQuote(this.#deps.dataDir)
-            : '"$HOME/.eta"',
-      }).catch((error: unknown) => {
-        if (why === undefined) throw error;
-        throw new Error(
-          `The worktree could not be made: ${why}. (${messageOf(error)})`,
-        );
-      });
+      const made = await workspaceAdapter
+        .prepare(this.#deps.transport(machine), {
+          projectPath: project.path,
+          projectId: project.id,
+          number: task.number,
+          branch: candidateBranch,
+          reattach: task.worktreePath !== null,
+          shortId: shortTaskId(task.id),
+          base,
+          root:
+            machine.kind === "primary"
+              ? shellQuote(this.#deps.dataDir)
+              : '"$HOME/.eta"',
+        })
+        .catch((error: unknown) => {
+          if (why === undefined) throw error;
+          throw new Error(
+            `The worktree could not be made: ${why}. (${messageOf(error)})`,
+          );
+        });
       cwd = made.cwd;
       branch = made.branch;
       if (
         task.worktreePath !== made.path ||
-        task.worktreeBranch !== made.branch
+        task.worktreeBranch !== made.branch ||
+        task.workspaceAdapter !== workspaceAdapter.id
       )
-        board.setWorktree(task.id, made.path, made.branch);
+        board.setWorktree(
+          task.id,
+          made.path,
+          made.branch ?? candidateBranch,
+          workspaceAdapter.id,
+        );
+    } else if (
+      workspaceAdapter !== undefined &&
+      task.workspaceAdapter !== workspaceAdapter.id
+    ) {
+      board.setWorkspaceAdapter(task.id, workspaceAdapter.id);
     }
     if (live.stopped !== undefined) return { ended: { status: "interrupted" } };
 
@@ -3123,6 +3190,7 @@ export class TaskRunner implements TaskRuns {
       cwd,
       created: (sessionId) => runs.setSession(run.id, sessionId, cwd, key),
       awayFrom,
+      workspacePrompt: !elsewhere ? workspaceAdapter?.prompt : undefined,
     });
     runs.setSession(run.id, handle.id, cwd, key);
     live.machine = machine;
@@ -3166,8 +3234,15 @@ export class TaskRunner implements TaskRuns {
           carriesOn,
         )
       : carriesOn === true
-        ? this.#carryOnOf(task, cwd, branch, words.length > 0, elsewhere)
-        : this.#promptOf(task, cwd, branch, elsewhere);
+        ? this.#carryOnOf(
+            task,
+            cwd,
+            branch,
+            words.length > 0,
+            elsewhere,
+            workspaceAdapter,
+          )
+        : this.#promptOf(task, cwd, branch, elsewhere, workspaceAdapter);
     const conversationId = task.originConversationId ?? key;
     const info: RunInfo = {
       conversationId,
@@ -3379,6 +3454,18 @@ export class TaskRunner implements TaskRuns {
     cwd: string,
     branch: string | null,
     elsewhere: boolean,
+    adapter?: {
+      describeWorkingIn?:
+        | ((input: { cwd: string; branch: string | null }) => string)
+        | undefined;
+      describeDelivering?:
+        | ((input: {
+            cwd: string;
+            branch: string | null;
+            again: boolean;
+          }) => string)
+        | undefined;
+    },
   ): string {
     const conversation =
       task.originConversationId === null
@@ -3390,9 +3477,9 @@ export class TaskRunner implements TaskRuns {
       conversation === undefined
         ? undefined
         : `It came from the conversation "${conversation.name}" (id ${conversation.id}); your result is posted there.`,
-      `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
+      `## Where you work\n\n${workingIn(cwd, branch, elsewhere, adapter?.describeWorkingIn)}`,
       REVIEW_EVIDENCE,
-      delivering(branch, elsewhere, false),
+      delivering(cwd, branch, elsewhere, false, adapter?.describeDelivering),
       `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group: task comments only wake an agent in the task's own thread (without the group's history). Use \`ask_group\` to ask members in the linked group mid-task (and \`wait_external\` with \`condition: { kind: "reply" }\` if you want to wait for their reply).\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When the work is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n${REPORTING_INVARIANTS}\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents mentioned on the task answer in its thread; their answers reach you while you work, or wake you again when they ask for more.\n- get_task shows the whole task with its timeline.`,
     ]
       .filter((part) => part !== undefined)
@@ -3412,6 +3499,18 @@ export class TaskRunner implements TaskRuns {
     branch: string | null,
     hasWords: boolean,
     elsewhere: boolean,
+    adapter?: {
+      describeWorkingIn?:
+        | ((input: { cwd: string; branch: string | null }) => string)
+        | undefined;
+      describeDelivering?:
+        | ((input: {
+            cwd: string;
+            branch: string | null;
+            again: boolean;
+          }) => string)
+        | undefined;
+    },
   ): string {
     const standing: Record<string, string> = {
       in_review:
@@ -3427,9 +3526,9 @@ export class TaskRunner implements TaskRuns {
         standing[task.status] ??
         `It is [${task.status}] and being worked on: what follows is what people on the task want of it now.`
       }\n\nRead what is above before you read the project again, and do not redo what you already did. get_task shows the whole task with its timeline, including anything changed since you were first briefed.`,
-      `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
+      `## Where you work\n\n${workingIn(cwd, branch, elsewhere, adapter?.describeWorkingIn)}`,
       REVIEW_EVIDENCE,
-      delivering(branch, elsewhere, true),
+      delivering(cwd, branch, elsewhere, true, adapter?.describeDelivering),
       `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group; use \`ask_group\` to reach members in the linked group.\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When this round is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n${REPORTING_INVARIANTS}`,
       hasWords
         ? "What was said on the task is below."

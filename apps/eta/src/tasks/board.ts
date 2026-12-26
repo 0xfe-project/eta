@@ -289,6 +289,9 @@ const viewOf = (task: TaskRecord, graph: TaskGraph): BoardTaskView => ({
   assigneeAgentId: task.assigneeAgentId,
   conversationId: task.conversationId,
   workspaceMode: task.workspaceMode,
+  ...(task.workspaceAdapter === null
+    ? {}
+    : { workspaceAdapter: task.workspaceAdapter }),
   captainAssignmentId: task.captainAssignmentId,
   captainMessageId: task.captainMessageId,
   runStatus: task.runStatus,
@@ -449,6 +452,8 @@ export class TaskBoard {
       title: string;
       conversationId: string;
       workspace: TaskWorkspaceMode;
+      /** Optional concrete workspace adapter id persisted alongside `workspaceMode`. */
+      workspaceAdapter?: string | null | undefined;
       /** The git branch, tag, or commit SHA the worktree starts at. */
       base?: string | undefined;
       /** Optional semantic git branch name for a `worktree` task. */
@@ -521,6 +526,7 @@ export class TaskBoard {
         worktreeBranch: branch,
         projectId: this.#deps.conversations.get(conversationId)?.projectId,
         workspaceMode: input.workspace,
+        workspaceAdapter: input.workspaceAdapter,
       });
       // The parent first: what the subtask inherits is part of the cycles its edges could close.
       if (parent !== undefined) this.#setParent(made.id, parent.id, actor);
@@ -560,6 +566,8 @@ export class TaskBoard {
       status?: string | undefined;
       /** Where they work; absent is the parent's, else what `workspaceFor` chose for the conversation. */
       workspace?: TaskWorkspaceMode | undefined;
+      /** Optional concrete workspace adapter id; absent inherits the parent's when `workspace` is omitted. */
+      workspaceAdapter?: string | null | undefined;
     },
     actor: TaskActor,
   ): BoardTaskDetail[] {
@@ -590,6 +598,14 @@ export class TaskBoard {
         "a task needs a project to work in: give it a parent, or a conversation in a project",
       );
     const workspace = input.workspace ?? parent?.workspaceMode ?? "local";
+    const workspaceAdapter =
+      input.workspaceAdapter !== undefined
+        ? input.workspaceAdapter
+        : input.workspace === undefined
+          ? (parent?.workspaceAdapter ?? null)
+          : workspace === "local"
+            ? "local"
+            : null;
     const project = this.#deps.projects.get(projectId);
     const scope = assigneeScopeFor(conversationId, this.#deps.conversations);
     // Everything named is checked before anything is written.
@@ -642,6 +658,7 @@ export class TaskBoard {
           conversationId,
           projectId,
           workspaceMode: workspace,
+          workspaceAdapter,
           baseBranch: entry.base,
           worktreeBranch: entry.branch,
         }),
@@ -1649,8 +1666,19 @@ export class TaskBoard {
     return this.#named(task).workspaceMode;
   }
 
-  setWorktree(id: string, path: string, branch: string): void {
-    this.#deps.tasks.setWorktree(id, path, branch);
+  setWorktree(
+    id: string,
+    path: string,
+    branch: string,
+    adapter?: string | null,
+  ): void {
+    this.#deps.tasks.setWorktree(id, path, branch, adapter);
+    this.#commit(id, "changed", () => undefined);
+  }
+
+  /** Persist the resolved concrete workspace adapter id without changing `worktree_path`. */
+  setWorkspaceAdapter(id: string, adapter: string | null): void {
+    this.#deps.tasks.setWorkspaceAdapter(id, adapter);
     this.#commit(id, "changed", () => undefined);
   }
 
@@ -2183,6 +2211,7 @@ export class TaskBoard {
       description,
       projectId,
       workspaceMode,
+      workspaceAdapter,
       baseBranch,
       worktreePath,
       worktreeBranch,
@@ -2196,6 +2225,7 @@ export class TaskBoard {
       originConversationId,
       workspace: {
         mode: workspaceMode,
+        ...(workspaceAdapter === null ? {} : { adapter: workspaceAdapter }),
         base: baseBranch ?? this.baseFor(task).base,
         path: worktreePath,
         branch: worktreeBranch,

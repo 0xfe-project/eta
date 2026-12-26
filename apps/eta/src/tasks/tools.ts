@@ -9,6 +9,7 @@ import type {
 } from "@eta/client-contracts";
 import type { KernelTool } from "@eta/core";
 import type { ToolResult } from "@eta/harness";
+import type { SshTransport } from "@eta/ssh";
 /**
  * The task tools: what an agent can do with the board.
  *
@@ -28,12 +29,16 @@ import type { ToolResult } from "@eta/harness";
  * board, where the user confirms it, and `create_task` is for when the user asked for a task.
  */
 import type { AgentStore } from "../agents/store";
+import type { ConversationStore } from "../conversations/store";
+import type { MachineRecord, MachineStore } from "../machines/store";
+import type { ProjectStore } from "../projects/store";
 import type { SessionHooks } from "../session-hooks";
 import type { TaskAsks } from "./asks";
 import type { TaskBoard } from "./board";
 import type { ParkOutcome, TaskRunner } from "./runner";
 import type { RunRecord } from "./runs";
 import type { TaskRecord } from "./store";
+import type { WorkspaceAdapterRegistry, WorkspaceResolver } from "./workspace";
 import {
   archivedEntry,
   dependencyEntry,
@@ -41,7 +46,6 @@ import {
   subtaskEntry,
   TASK_AGENT_WAKES,
   TASK_DRAFT_STATUSES,
-  TASK_WORKSPACE_MODES,
   unarchivedEntry,
   watchEntry,
 } from "@eta/client-contracts";
@@ -54,6 +58,7 @@ import { ARCHIVED_RULE, archivedNote, archivedSaid } from "./archived";
 import { resolveTaskBranch } from "./branch";
 import { GROUP_WAKE_BUDGET } from "./group-wake";
 import { executorOf } from "./store";
+import { createWorkspaceInfoTool } from "./workspace-info";
 
 /** A failure the model can act on, from anything the board refused. */
 function failure(error: unknown): ToolResult {
@@ -204,6 +209,16 @@ export interface TaskToolDeps {
   /** Where the executor's questions go to the agent that made the task first. */
   asks?: Pick<TaskAsks, "answer" | "escalate">;
   workspaceFor: WorkspaceChoice;
+  /** Full resolver returning `{ mode, adapter }` for `"auto"`, `"worktree"`, `"local"`, or adapter ids. */
+  workspaceResolve?: WorkspaceResolver;
+  /** Optional stores + transport powering the read-only `workspace_info` tool. */
+  workspaceInfo?: {
+    conversations: Pick<ConversationStore, "get">;
+    projects: Pick<ProjectStore, "get" | "list">;
+    machines: Pick<MachineStore, "get" | "list" | "primary">;
+    transport: (machine: MachineRecord) => SshTransport;
+    registry?: WorkspaceAdapterRegistry | undefined;
+  };
   /** Describe a linked group only when this agent is still a member. */
   groupInfo: (conversationId: string, agentId: string) => string;
   captain?: {
@@ -250,16 +265,15 @@ const ASSIGNEE_PARALLEL_NOTE =
   "and worktree), so choose by capability/role/model fit rather than load-balancing or " +
   "round-robining across agents.";
 
+export const WORKSPACE_PARAMETER_DESCRIPTION =
+  "Where the executor works: `auto` (default; chooses the recommended adapter for the project), " +
+  "`worktree` (isolated workspace using the best available adapter, e.g. CoW worktree or store branch), " +
+  "`local` (the shared project directory in place), or an explicit adapter id returned by `workspace_info`.";
+
 const workspaceParameter = Type.Optional(
-  Type.Union(
-    TASK_WORKSPACE_MODES.map((mode) => Type.Literal(mode)),
-    {
-      description:
-        "Where the executor works: `worktree` (a git worktree of the project on its own branch, " +
-        "kept after the run; the default for a git project) or `local` (the project directory " +
-        "itself; the only choice when the project is not a git repository)",
-    },
-  ),
+  Type.String({
+    description: WORKSPACE_PARAMETER_DESCRIPTION,
+  }),
 );
 
 const branchParameter = Type.Optional(
@@ -537,7 +551,7 @@ function reading(deps: TaskToolDeps) {
         const timeline = board.activity(task.id).map(entry).join("\n");
         const where =
           task.workspace.mode === "worktree"
-            ? `a git worktree${task.workspace.path === null ? "" : ` at ${task.workspace.path}`} on branch ${
+            ? `${task.workspace.adapter ? `${task.workspace.adapter} workspace` : "a git worktree"}${task.workspace.path === null ? "" : ` at ${task.workspace.path}`} on branch ${
                 task.workspace.branch ??
                 resolveTaskBranch({
                   title: task.title,
@@ -670,10 +684,18 @@ function conversationTools(
     }),
     async execute(args) {
       try {
-        const workspace = await workspaceFor(
-          who.conversationId,
-          args.workspace,
-        );
+        const resolvedWorkspace =
+          deps.workspaceResolve !== undefined
+            ? await deps.workspaceResolve(who.conversationId, args.workspace)
+            : {
+                mode: await workspaceFor(
+                  who.conversationId,
+                  args.workspace === "local" || args.workspace === "worktree"
+                    ? args.workspace
+                    : undefined,
+                ),
+                adapter: undefined,
+              };
         const { base, branch, assignee: rawAssignee, ...rest } = args;
         const assignee = normalizeAssignee(rawAssignee);
         const row = board.draft({
@@ -681,7 +703,8 @@ function conversationTools(
           agentId: who.agentId,
           draft: {
             ...rest,
-            workspace,
+            workspace: resolvedWorkspace.mode,
+            workspaceAdapter: resolvedWorkspace.adapter ?? undefined,
             base,
             branch,
             assignee,
@@ -694,8 +717,14 @@ function conversationTools(
             : assignee;
         const draftBranch =
           typeof row.data.branch === "string" ? row.data.branch : undefined;
+        const workspaceLabel =
+          resolvedWorkspace.mode === "worktree"
+            ? resolvedWorkspace.adapter
+              ? `a ${resolvedWorkspace.adapter} workspace`
+              : "a git worktree"
+            : "the project directory";
         return text(
-          `Drafted "${args.title}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${workspace === "worktree" ? "a git worktree" : "the project directory"}${draftBranch === undefined ? "" : ` on branch ${draftBranch}`}${base === undefined ? "" : ` based on ${base}`}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
+          `Drafted "${args.title}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${workspaceLabel}${draftBranch === undefined ? "" : ` on branch ${draftBranch}`}${base === undefined ? "" : ` based on ${base}`}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
           { messageId: row.id, draftId: row.id },
         );
       } catch (error) {
@@ -789,23 +818,39 @@ function conversationTools(
           }
           messageId = pending[0]!.id;
         }
-        const workspace =
+        const resolvedWorkspace =
           args.workspace === undefined
             ? undefined
-            : await workspaceFor(who.conversationId, args.workspace);
+            : deps.workspaceResolve !== undefined
+              ? await deps.workspaceResolve(who.conversationId, args.workspace)
+              : {
+                  mode: await workspaceFor(
+                    who.conversationId,
+                    args.workspace === "local" || args.workspace === "worktree"
+                      ? args.workspace
+                      : undefined,
+                  ),
+                  adapter: undefined,
+                };
         const { draftId: _draftId, workspace: _ws, ...rest } = args;
         const row = board.editDraft({
           conversationId: who.conversationId,
           messageId,
           edits: {
             ...rest,
-            ...(workspace === undefined ? {} : { workspace }),
+            ...(resolvedWorkspace === undefined
+              ? {}
+              : {
+                  workspace: resolvedWorkspace.mode,
+                  workspaceAdapter: resolvedWorkspace.adapter ?? undefined,
+                }),
           },
         });
         const data = row.data as {
           title?: unknown;
           status?: unknown;
           workspace?: unknown;
+          workspaceAdapter?: unknown;
           base?: unknown;
           branch?: unknown;
           assignee?: unknown;
@@ -813,8 +858,14 @@ function conversationTools(
         const resolvedAssignee =
           typeof data.assignee === "string" ? nameOf(data.assignee) : undefined;
         const later = data.status === "backlog";
+        const workspaceLabel =
+          data.workspace === "worktree"
+            ? typeof data.workspaceAdapter === "string"
+              ? `a ${data.workspaceAdapter} workspace`
+              : "a git worktree"
+            : "the project directory";
         return text(
-          `Updated draft "${String(data.title ?? "")}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${data.workspace === "worktree" ? "a git worktree" : "the project directory"}${typeof data.branch === "string" ? ` on branch ${data.branch}` : ""}${typeof data.base === "string" ? ` based on ${data.base}` : ""}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
+          `Updated draft "${String(data.title ?? "")}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${workspaceLabel}${typeof data.branch === "string" ? ` on branch ${data.branch}` : ""}${typeof data.base === "string" ? ` based on ${data.base}` : ""}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
           { messageId: row.id, draftId: row.id },
         );
       } catch (error) {
@@ -869,16 +920,25 @@ function conversationTools(
     }),
     async execute(args) {
       try {
-        const workspace = await workspaceFor(
-          who.conversationId,
-          args.workspace,
-        );
+        const resolvedWorkspace =
+          deps.workspaceResolve !== undefined
+            ? await deps.workspaceResolve(who.conversationId, args.workspace)
+            : {
+                mode: await workspaceFor(
+                  who.conversationId,
+                  args.workspace === "local" || args.workspace === "worktree"
+                    ? args.workspace
+                    : undefined,
+                ),
+                adapter: undefined,
+              };
         const { base, branch, assignee: rawAssignee, ...rest } = args;
         const assignee = normalizeAssignee(rawAssignee);
         const task = board.create(
           {
             ...rest,
-            workspace,
+            workspace: resolvedWorkspace.mode,
+            workspaceAdapter: resolvedWorkspace.adapter,
             base,
             branch,
             assignee,
@@ -1026,6 +1086,13 @@ function conversationTools(
     },
   });
 
+  const workspaceInfoTool =
+    deps.workspaceInfo === undefined
+      ? undefined
+      : createWorkspaceInfoTool({
+          ...deps.workspaceInfo,
+          defaultConversationId: who.conversationId,
+        });
   // The task tools read and write rows, not files: they need no execution environment.
   const none = (): undefined => undefined;
   return [
@@ -1036,6 +1103,9 @@ function conversationTools(
     toKernelTool(create, none),
     toKernelTool(update, none),
     toKernelTool(comment, none),
+    ...(workspaceInfoTool === undefined
+      ? []
+      : [toKernelTool(workspaceInfoTool, none)]),
     ...(deps.asks === undefined
       ? []
       : taskQuestionTools(deps.asks, who.agentId)),
@@ -1313,6 +1383,7 @@ function runTools(
             status: "todo",
             conversationId,
             workspace: parent.workspaceMode,
+            workspaceAdapter: parent.workspaceAdapter,
             base: args.base,
             branch: args.branch,
             assignee,

@@ -189,6 +189,10 @@ export interface EngineOptions {
   sessionStamp?:
     | ((conversationId: string, agentId: string) => string)
     | undefined;
+  /** Static per-adapter guidance injected only into isolated task sessions. */
+  taskWorkspacePromptFor?:
+    | ((conversationId: string) => string | undefined)
+    | undefined;
   /**
    * Where the sessions of a project on a daemon machine live. Without one, such a project's
    * replies fail as unavailable, which is what a host with no link to other machines should say.
@@ -293,6 +297,9 @@ export class Engine {
   readonly #opened = new Map<string, string>();
   /** What each session made away from its project's machine is told about that, by `conversation:agent`. */
   readonly #away = new Map<string, string>();
+  /** Static per-adapter prompt cached for open task sessions, keyed by session key. */
+  readonly #taskWorkspacePrompts = new Map<string, string>();
+  readonly #taskWorkspacePromptFor: EngineOptions["taskWorkspacePromptFor"];
   #watches: ConversationWatchService | undefined;
   #routineCards: RoutineCards | undefined;
   #coordinator: GroupCoordinator | undefined;
@@ -318,6 +325,7 @@ export class Engine {
     this.#pluginStamp = options.pluginStamp;
     this.#pluginsRead = options.pluginsRead;
     this.#sessionStamp = options.sessionStamp;
+    this.#taskWorkspacePromptFor = options.taskWorkspacePromptFor;
     this.#stopGraceMs = options.stopGraceMs ?? STOP_GRACE_MS;
     this.#budgetCheckpoint = options.budgetCheckpoint;
     options.remote?.onLost?.((machineId, reason) =>
@@ -464,17 +472,34 @@ export class Engine {
     if (meta.agentId === undefined) return undefined;
     const agent = this.#agents.get(meta.agentId);
     if (agent === undefined) return undefined;
+    const held = heldIn(meta.conversationId);
     const away =
       meta.conversationId === undefined
         ? undefined
         : this.#away.get(keyOf(meta.conversationId, meta.agentId));
-    this.#opened.set(meta.id, this.#stamp(agent, away, meta.conversationId));
-    return withAway(agentPromptOf(agent, heldIn(meta.conversationId)), away);
+    const workspacePrompt =
+      held === "task" && meta.conversationId !== undefined
+        ? (this.#taskWorkspacePrompts.get(meta.conversationId) ??
+          this.#taskWorkspacePromptFor?.(meta.conversationId))
+        : undefined;
+    this.#opened.set(
+      meta.id,
+      this.#stamp(agent, away, meta.conversationId, workspacePrompt),
+    );
+    return withAway(
+      withWorkspacePrompt(agentPromptOf(agent, held), workspacePrompt),
+      away,
+    );
   };
 
   /** What a session's prompt, persona and plugins were read from. */
-  #stamp(agent: AgentRecord, away?: string, conversationId?: string): string {
-    return `${stampOf(agent)}${this.#pluginStamp?.(agent) ?? ""}${away ?? ""}${
+  #stamp(
+    agent: AgentRecord,
+    away?: string,
+    conversationId?: string,
+    workspacePrompt?: string,
+  ): string {
+    return `${stampOf(agent)}${this.#pluginStamp?.(agent) ?? ""}${away ?? ""}${workspacePrompt ?? ""}${
       conversationId === undefined || this.#sessionStamp === undefined
         ? ""
         : this.#sessionStamp(conversationId, agent.id)
@@ -740,6 +765,8 @@ export class Engine {
     created: (sessionId: string) => void;
     /** The machine the task's project is on, when the session is made on another one. */
     awayFrom?: MachineRecord | undefined;
+    /** Static per-adapter guidance injected only into this task session. */
+    workspacePrompt?: string | undefined;
   }): Promise<SessionHandle> {
     if (
       isExternalRuntime(input.agent.runtime) &&
@@ -759,6 +786,11 @@ export class Engine {
         ? undefined
         : awayNote(input.machine.name, input.awayFrom.name, true);
     this.#setAway(input.key, input.agent.id, away);
+    const held = heldIn(input.key);
+    const workspacePrompt = held === "task" ? input.workspacePrompt : undefined;
+    if (workspacePrompt === undefined)
+      this.#taskWorkspacePrompts.delete(input.key);
+    else this.#taskWorkspacePrompts.set(input.key, workspacePrompt);
     await this.#pluginsRead?.();
     return await place.ensure({
       conversation: { id: input.key, name: input.title },
@@ -766,8 +798,11 @@ export class Engine {
       machine: input.machine,
       cwd: input.cwd,
       existing: input.existing,
-      prompt: withAway(agentPromptOf(input.agent, heldIn(input.key)), away),
-      stamp: this.#stamp(input.agent, away, input.key),
+      prompt: withAway(
+        withWorkspacePrompt(agentPromptOf(input.agent, held), workspacePrompt),
+        away,
+      ),
+      stamp: this.#stamp(input.agent, away, input.key, workspacePrompt),
       created: input.created,
     });
   }
@@ -2717,6 +2752,15 @@ function awayNote(here: string, there: string, task: boolean): string {
 
 function withAway(prompt: string, away: string | undefined): string {
   return away === undefined ? prompt : `${prompt}\n\n${away}`;
+}
+
+function withWorkspacePrompt(
+  prompt: string,
+  workspacePrompt: string | undefined,
+): string {
+  return workspacePrompt === undefined || workspacePrompt.trim() === ""
+    ? prompt
+    : `${prompt}\n\n${workspacePrompt.trim()}`;
 }
 
 /** Who an agent is here and what it was told: its system prompt's platform section, not its base. */
