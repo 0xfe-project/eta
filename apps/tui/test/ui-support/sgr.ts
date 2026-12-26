@@ -1,8 +1,3 @@
-/**
- * Reads the colours and styles of a frame line: for each character, the foreground, the
- * background, bold and reverse video that Ink's SGR sequences left in force before it.
- */
-
 interface State {
   fg: string | undefined;
   bg: string | undefined;

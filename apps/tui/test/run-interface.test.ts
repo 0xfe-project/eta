@@ -6,13 +6,11 @@ import type { ProcessLaunch } from "../src/ui/editor";
 import type { InterfaceHooks, TerminalProgram } from "../src/ui/run-interface";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  createMouseReporting,
-  MOUSE_REPORTING_OFF,
-  MOUSE_REPORTING_ON,
-} from "../src/ui/mouse/reporting";
 import { runInterface, runOnTerminal } from "../src/ui/run-interface";
+import { EtaScreen } from "../src/ui/screen";
+import { noDrafts } from "./ui-support/no-drafts";
 import { realDelay } from "./ui-support/render";
+import { FakeTerminal } from "./ui-support/screen";
 
 class FakeProcess extends EventEmitter {
   readonly exits: number[] = [];
@@ -42,33 +40,18 @@ function heldProgram(events: string[]) {
 }
 
 function setup(
-  options: {
-    program?: TerminalProgram;
-    /** The controller's stop; one that resolves at once when absent. */
-    stop?: () => Promise<void>;
-  } = {},
+  options: { program?: TerminalProgram; stop?: () => Promise<void> } = {},
 ) {
   const events: string[] = [];
-  // What the terminal's mouse reporting was told, as "on" and "off".
-  const mouse: string[] = [];
-  const reporting = createMouseReporting((text) => {
-    if (text === MOUSE_REPORTING_ON) mouse.push("on");
-    else if (text === MOUSE_REPORTING_OFF) mouse.push("off");
-    else mouse.push(`other:${JSON.stringify(text)}`);
-  });
-  let mouseAtStart: string[] | undefined;
+  const screen: string[] = [];
   const proc = new FakeProcess();
-  let renderError: (error: unknown) => void = () => {};
-  let unmounted: () => void = () => {};
-  const inkExit = new Promise<void>((resolve, reject) => {
-    unmounted = resolve;
-    renderError = reject;
-  });
+  const flushed: number[] = [];
   let hooks: InterfaceHooks | undefined;
   const launches: ProcessLaunch[] = [];
   runInterface({
     process: proc,
     controller: {
+      start: async () => {},
       stop: async () => {
         events.push("stop");
         await options.stop?.();
@@ -76,35 +59,25 @@ function setup(
       killTemporaryNow: () => events.push("killTemporaryNow"),
     },
     deadlineMs: 1_000,
-    mouse: reporting,
+    drafts: { flush: () => flushed.push(events.length) },
+    screen: {
+      releaseMouse: () => screen.push("release"),
+      end: () => {
+        screen.push("end");
+        events.push("end");
+      },
+    },
     startProgram: (launch) => {
       launches.push(launch);
-      mouseAtStart = [...mouse];
       if (!options.program) throw new Error("no program in this test");
       return options.program;
     },
     draw: (given) => {
       hooks = given;
-      return {
-        unmount: () => {
-          events.push("unmount");
-          unmounted();
-        },
-        waitUntilExit: () => inkExit,
-      };
     },
   });
   if (!hooks) throw new Error("runInterface did not draw");
-  return {
-    events,
-    proc,
-    hooks,
-    launches,
-    renderError,
-    reporting,
-    mouse,
-    mouseAtStart: () => mouseAtStart,
-  };
+  return { events, proc, hooks, launches, screen, flushed };
 }
 
 const EDITOR: ProcessLaunch = { command: "vi", args: ["/test/eta/tui.json"] };
@@ -116,13 +89,27 @@ describe("runInterface", () => {
     expect(events).toEqual(["killTemporaryNow"]);
   });
 
+  it.each([
+    "exit",
+    "SIGINT",
+    "SIGTERM",
+    "SIGHUP",
+    "uncaughtException",
+    "unhandledRejection",
+  ])("saves the drafts before anything else on %s", async (event) => {
+    const { proc, flushed } = setup();
+    proc.emit(event, new Error("x"));
+    await realDelay(20);
+    expect(flushed[0]).toBe(0);
+  });
+
   it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)(
     "quits on %s: stops the controller, leaves the screen, exits 0",
     async (signal) => {
       const { events, proc } = setup();
       proc.emit(signal, signal);
       await realDelay(20);
-      expect(events).toEqual(["stop", "unmount"]);
+      expect(events).toEqual(["stop", "end"]);
       expect(proc.exits).toEqual([0]);
     },
   );
@@ -130,7 +117,7 @@ describe("runInterface", () => {
   it("quits through the quit it hands the interface", async () => {
     const { events, proc, hooks } = setup();
     await hooks.quit();
-    expect(events).toEqual(["stop", "unmount"]);
+    expect(events).toEqual(["stop", "end"]);
     expect(proc.exits).toEqual([0]);
   });
 
@@ -140,20 +127,11 @@ describe("runInterface", () => {
       const { events, proc } = setup();
       proc.emit(event, new Error(`${event} here`));
       await realDelay(20);
-      expect(events).toEqual(["stop", "killTemporaryNow", "unmount"]);
+      expect(events).toEqual(["stop", "killTemporaryNow", "end"]);
       expect(proc.errors.join("")).toContain(`${event} here`);
       expect(proc.exits).toEqual([1]);
     },
   );
-
-  it("crashes when Ink ends because a component threw", async () => {
-    const { events, proc, renderError } = setup();
-    renderError(new Error("a view threw"));
-    await realDelay(20);
-    expect(events).toContain("killTemporaryNow");
-    expect(proc.errors.join("")).toContain("a view threw");
-    expect(proc.exits).toEqual([1]);
-  });
 
   it("starts programs on the terminal with startProgram and leaves SIGINT to them while they run", async () => {
     const events: string[] = [];
@@ -197,77 +175,89 @@ describe("runInterface", () => {
   });
 });
 
-describe("runInterface and the mouse reporting", () => {
-  it("turns the reporting off at once on the process's exit event", () => {
-    const r = setup();
-    r.reporting.setEnabled(true);
-    r.proc.emit("exit", 0);
-    expect(r.mouse).toEqual(["on", "off"]);
-  });
-
-  it("writes nothing on any ending while the setting is off", async () => {
-    const r = setup();
-    r.reporting.setEnabled(false);
-    r.proc.emit("SIGTERM", "SIGTERM");
-    r.proc.emit("uncaughtException", new Error("boom"));
-    r.proc.emit("exit", 1);
-    await realDelay(20);
-    expect(r.mouse).toEqual([]);
-  });
-
-  it("turns the reporting off before a program gets the terminal, and on after it ends", async () => {
-    const events: string[] = [];
-    const held = heldProgram(events);
-    const r = setup({ program: held.program });
-    r.reporting.setEnabled(true);
-    const ran = r.hooks.runProcess(EDITOR);
-    expect(r.mouseAtStart()).toEqual(["on", "off"]);
-    held.finish(0);
-    expect(await ran).toBe(0);
-    expect(r.mouse).toEqual(["on", "off", "on"]);
-  });
-
-  it("leaves the reporting off when eta quits while a program has the terminal", async () => {
-    const events: string[] = [];
-    const held = heldProgram(events);
-    const r = setup({ program: held.program });
-    r.reporting.setEnabled(true);
-    const ran = r.hooks.runProcess(EDITOR);
-    r.proc.emit("SIGTERM", "SIGTERM");
-    await realDelay(20);
-    held.finish(0);
-    await ran;
-    await realDelay(20);
-    expect(r.mouse).toEqual(["on", "off"]);
-  });
-});
-
-describe("runInterface and the mouse reporting while the host stops", () => {
+describe("runInterface and the screen", () => {
   const neverStops = () => new Promise<void>(() => {});
 
   it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)(
-    "turns the reporting off on %s before the host has stopped",
+    "releases the mouse on %s before the host has stopped",
     async (signal) => {
       const r = setup({ stop: neverStops });
-      r.reporting.setEnabled(true);
       r.proc.emit(signal, signal);
       await realDelay(20);
       expect(r.events).toEqual(["stop"]);
-      expect(r.mouse).toEqual(["on", "off"]);
+      expect(r.screen).toEqual(["release"]);
     },
   );
 
   it.each(["uncaughtException", "unhandledRejection"] as const)(
-    "turns the reporting off on %s before the host has stopped",
+    "releases the mouse on %s before the host has stopped",
     async (event) => {
       const r = setup({ stop: neverStops });
-      r.reporting.setEnabled(true);
       r.proc.emit(event, new Error("boom"));
       await realDelay(20);
       expect(r.events).toEqual(["stop"]);
-      expect(r.mouse).toEqual(["on", "off"]);
+      expect(r.screen).toEqual(["release"]);
     },
   );
+});
+
+describe("once eta is leaving", () => {
+  const neverStops = () => new Promise<void>(() => {});
+
+  it.each([
+    ["quits", (proc: FakeProcess) => proc.emit("SIGTERM", "SIGTERM")],
+    [
+      "crashes",
+      (proc: FakeProcess) => proc.emit("uncaughtException", new Error("boom")),
+    ],
+  ])("starts no program after it %s", async (_how, leave) => {
+    const events: string[] = [];
+    const { proc, hooks, launches } = setup({
+      program: heldProgram(events).program,
+      stop: neverStops,
+    });
+    leave(proc);
+    expect(await hooks.runProcess(EDITOR)).toBeNull();
+    expect(launches).toEqual([]);
+  });
+
+  it("cancels the programs waiting for the terminal", async () => {
+    const events: string[] = [];
+    const held = heldProgram(events);
+    const screen = new EtaScreen(new FakeTerminal(), false);
+    const proc = new FakeProcess();
+    const launches: ProcessLaunch[] = [];
+    let hooks: InterfaceHooks | undefined;
+    runInterface({
+      process: proc,
+      controller: {
+        start: async () => {},
+        stop: neverStops,
+        killTemporaryNow: () => {},
+      },
+      deadlineMs: 1_000,
+      screen,
+      drafts: noDrafts,
+      startProgram: (launch) => {
+        launches.push(launch);
+        return { ...held.program, kill: () => held.finish(1) };
+      },
+      draw: (given) => {
+        hooks = given;
+      },
+    });
+    const given = hooks;
+    if (!given) throw new Error("runInterface did not draw");
+    screen.take();
+    const running = screen.handOver(() => given.runProcess(EDITOR));
+    const waiting = screen.handOver(() => given.runProcess(EDITOR));
+    await realDelay(20);
+    proc.emit("SIGTERM", "SIGTERM");
+    expect(await running).toBe(1);
+    expect(await waiting).toBeNull();
+    expect(launches).toHaveLength(1);
+    screen.end();
+  });
 });
 
 describe("runOnTerminal", () => {

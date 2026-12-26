@@ -1,6 +1,6 @@
 /**
  * Write `src/extensions.gen.ts`: every feature module under `src/ext/`, imported and listed in
- * file name order. A feature is `src/ext/<name>.ts(x)` or `src/ext/<name>/index.ts(x)`.
+ * file name order. A feature is `src/ext/<name>.ts` or `src/ext/<name>/index.ts`.
  *
  *   bun scripts/gen-extensions.ts                 for this app
  *   bun scripts/gen-extensions.ts --root <dir>    for the app at <dir>
@@ -16,8 +16,8 @@ import {
 import { join, resolve } from "node:path";
 import process from "node:process";
 
-const MODULE_FILE = /^(?<name>[^.]+)\.tsx?$/;
-const INDEX_FILES = ["index.ts", "index.tsx"];
+const MODULE_FILE = /^(?<name>[^.]+)\.ts$/;
+const INDEX_FILE = "index.ts";
 
 /** The feature names under `extDir`, sorted. Throws when one name is both a file and a directory. */
 export function findExtensionModules(extDir: string): string[] {
@@ -26,10 +26,7 @@ export function findExtensionModules(extDir: string): string[] {
   for (const entry of readdirSync(extDir, { withFileTypes: true })) {
     let name: string | undefined;
     if (entry.isDirectory()) {
-      if (
-        INDEX_FILES.some((index) => existsSync(join(extDir, entry.name, index)))
-      )
-        name = entry.name;
+      if (existsSync(join(extDir, entry.name, INDEX_FILE))) name = entry.name;
     } else {
       name = MODULE_FILE.exec(entry.name)?.groups?.name;
     }

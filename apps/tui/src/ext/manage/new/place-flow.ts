@@ -1,8 +1,3 @@
-/**
- * The first step of `/new`: choosing a directory on a machine, as the shared flow
- * (`@eta/client-contracts` `places/flow`) says, asked of the host's `places.*`. The layer only
- * draws what this gives it; up, down, Enter and Esc go through `key`.
- */
 import type {
   CloneView,
   FlowMachine,
@@ -19,6 +14,7 @@ import type {
   RepoChoice,
   ReposResult,
 } from "@eta/client-contracts";
+import type { Locale } from "../../../config/types";
 import type { WireClient } from "../../../connection/types";
 import type { Translate as TranslateOf } from "../../../i18n/messages";
 import type { manageMessages } from "../messages";
@@ -49,9 +45,8 @@ import {
   setQuery,
   setShowHidden,
 } from "@eta/client-contracts";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useStore } from "zustand";
 import { machinesOf } from "../../../extensions/eager-lists";
+import { callErrorText } from "../../kit/errors";
 
 type Translate = TranslateOf<keyof (typeof manageMessages)["en"]>;
 
@@ -113,7 +108,7 @@ const flowMachines = (machines: readonly MachineView[]): FlowMachine[] =>
     .map(({ id, name, kind, status }) => ({ id, name, kind, status }));
 
 /** A failure as the host said it: its `problem.code`, or what went wrong on the way. */
-export function failureOf(error: unknown): PlaceFailure {
+export function failureOf(error: unknown, locale: Locale): PlaceFailure {
   const problem = (
     error as {
       problem?: { code?: unknown; params?: { detail?: unknown } };
@@ -126,205 +121,291 @@ export function failureOf(error: unknown): PlaceFailure {
   }
   return {
     code: "other",
-    detail: error instanceof Error ? error.message : String(error),
+    detail: callErrorText(error, locale),
   };
 }
 
-/** A failure found before the host was asked. */
-class Problem extends Error {
-  readonly problem: { code: string };
-  constructor(code: PlaceFailure["code"]) {
-    super(code);
-    this.problem = { code };
-  }
+const SETTLE_MS = 150;
+
+interface Answer<T> {
+  value: T | undefined;
+  error: unknown;
+  pending: boolean;
 }
 
-/** The answer to the newest question of a kind; one left behind is dropped. */
-function useAnswer<T>(
-  ask: (() => Promise<T>) | undefined,
-  key: string,
-): { value: T | undefined; error: unknown; pending: boolean } {
-  const [answer, setAnswer] = useState<{
-    key: string;
-    value?: T;
-    error?: unknown;
-  }>({ key: "" });
-  const askRef = useRef(ask);
-  askRef.current = ask;
-  // Asked again when the question changes, and when it becomes one that can be asked (the
-  // machine said what it can do).
-  const askable = ask !== undefined;
-  useEffect(() => {
-    const asking = askRef.current;
-    if (asking === undefined) return;
-    let current = true;
-    asking().then(
-      (value) => {
-        if (current) setAnswer({ key, value });
-      },
-      (error: unknown) => {
-        if (current) setAnswer({ key, error: error ?? new Error("failed") });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [key, askable]);
-  const fresh = answer.key === key;
+function newestAnswer<T>(changed: () => void) {
+  let asked: { key: string; askable: boolean } | undefined;
+  let answer: { key: string; value?: T; error?: unknown } = { key: "" };
+  let round = 0;
   return {
-    value: fresh ? answer.value : undefined,
-    error: fresh ? answer.error : undefined,
-    pending: ask !== undefined && !fresh,
+    ask(key: string, question: (() => Promise<T>) | undefined): void {
+      const askable = question !== undefined;
+      if (asked?.key === key && asked.askable === askable) return;
+      asked = { key, askable };
+      const mine = (round += 1);
+      question?.().then(
+        (value) => {
+          if (mine !== round) return;
+          answer = { key, value };
+          changed();
+        },
+        (error: unknown) => {
+          if (mine !== round) return;
+          answer = { key, error: error ?? new Error("failed") };
+          changed();
+        },
+      );
+    },
+    read(): Answer<T> {
+      const fresh = answer.key === asked?.key;
+      return {
+        value: fresh ? answer.value : undefined,
+        error: fresh ? answer.error : undefined,
+        pending: asked?.askable === true && !fresh,
+      };
+    },
+    drop(): void {
+      round += 1;
+    },
   };
 }
 
-/** What was typed, a moment after the typing stopped. */
-function useSettled(value: string, ms = 150): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(setSettled, ms, value);
-    return () => clearTimeout(timer);
-  }, [value, ms]);
-  return settled;
-}
+export type PlaceKey = "up" | "down" | "enter" | "escape" | "tab" | "left";
 
-export function usePlaceFlow(options: {
+export function createPlaceFlow(options: {
   wire: WireClient;
   t: Translate;
+  locale: () => Locale;
   onChoose: (choice: PlaceChoice) => void;
+  changed: () => void;
+  notify: (text: string) => void;
+  lead?: () => FlowRow | undefined;
 }) {
-  const { wire, t } = options;
-  const call = <T>(action: string, args: unknown, timeoutMs = 25_000) =>
-    wire.call<T>("places", action, args, { timeoutMs });
+  const { wire, t, locale } = options;
+  const call = <T>(action: string, args: unknown, timeoutMs = 25_000) => {
+    try {
+      return wire.call<T>("places", action, args, { timeoutMs });
+    } catch (failure) {
+      return Promise.reject<T>(failure);
+    }
+  };
 
-  useEffect(() => wire.subscribe("places"), [wire]);
-  const machines = useStore(wire.store, (state) => machinesOf(state));
-  const listed = useMemo(() => flowMachines(machines), [machines]);
-  const recentAll = useStore(
-    wire.store,
-    (state) =>
-      (state.targets.places?.sections.recent as RecentPlace[] | undefined) ??
-      NONE,
-  );
-  const clones = useStore(
-    wire.store,
-    (state) =>
-      (state.targets.places?.sections.clones as CloneView[] | undefined) ??
-      NONE,
-  );
+  let disposed = false;
+  let attempt = 0;
+  let cloneId: string | undefined;
+  let lastListed: PlaceListing | undefined;
+  let machines = machinesOf(wire.store.getState());
+  let state: FlowState = openFlow({ machines: flowMachines(machines) });
+  let settled = currentPage(state).query.trim();
+  let typed = settled;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const [state, setState] = useState<FlowState>(() =>
-    openFlow({ machines: listed }),
-  );
-  const update = (next: (now: FlowState) => FlowState) => setState(next);
-  useEffect(() => {
-    setState((now) => setMachines(now, listed));
-  }, [listed]);
+  const answered = () => refresh();
+  const capabilities = newestAnswer<PlaceCapabilities>(answered);
+  const search = newestAnswer<PlaceSearchResult>(answered);
+  const listing = newestAnswer<PlaceListing>(answered);
+  const repos = newestAnswer<ReposResult>(answered);
 
-  const page = currentPage(state);
-  const machineId = page.kind === "machine" ? undefined : page.machineId;
-  const machine = machines.find((m) => m.id === machineId);
+  const recentPlaces = (): readonly RecentPlace[] =>
+    (wire.store.getState().targets.places?.sections.recent as
+      | RecentPlace[]
+      | undefined) ?? NONE;
+  const clones = (): readonly CloneView[] =>
+    (wire.store.getState().targets.places?.sections.clones as
+      | CloneView[]
+      | undefined) ?? NONE;
+  const runningClone = () => clones().find((each) => each.id === cloneId);
 
-  const capabilities = useAnswer<PlaceCapabilities>(
-    machineId === undefined
-      ? undefined
-      : () => call("capabilities", { machineId }, 40_000),
-    `caps\0${machineId ?? ""}`,
-  );
-  const caps = capabilities.value;
-  const flavor = caps?.flavor ?? (machine?.os === "win32" ? "win32" : "posix");
-  const recent = recentAll.filter((place) => place.machineId === machineId);
+  const machineIdNow = () => {
+    const page = currentPage(state);
+    return page.kind === "machine" ? undefined : page.machineId;
+  };
 
-  const settled = useSettled(page.query.trim());
-  const searching =
-    machineId !== undefined &&
-    settled !== "" &&
-    (page.kind === "search" ||
-      page.kind === "new-parent" ||
-      page.kind === "clone-location");
-  const search = useAnswer<PlaceSearchResult>(
-    searching ? () => call("search", { machineId, query: settled }) : undefined,
-    `search\0${machineId ?? ""}\0${searching ? settled : ""}`,
-  );
-  const browsePath = page.kind === "browse" ? page.path : undefined;
-  const listing = useAnswer<PlaceListing>(
-    page.kind === "browse"
-      ? () =>
-          call("list", {
-            machineId,
-            ...(browsePath === null || browsePath === undefined
-              ? {}
-              : { path: browsePath }),
-          })
-      : undefined,
-    `list\0${machineId ?? ""}\0${page.kind === "browse" ? (browsePath ?? "~") : ""}`,
-  );
-  // The last directory that could be listed: ← goes back to it from one that cannot be.
-  const lastListedRef = useRef<PlaceListing | undefined>(undefined);
-  if (listing.value !== undefined) lastListedRef.current = listing.value;
-  const repos = useAnswer<ReposResult>(
-    page.kind === "github" && caps?.gh === "ready"
-      ? () => call("repos", { machineId, query: settled }, 40_000)
-      : undefined,
-    `repos\0${machineId ?? ""}\0${page.kind === "github" ? settled : ""}`,
-  );
+  const searching = () => {
+    const page = currentPage(state);
+    return (
+      machineIdNow() !== undefined &&
+      settled !== "" &&
+      (page.kind === "search" ||
+        page.kind === "new-parent" ||
+        page.kind === "clone-location")
+    );
+  };
 
-  const onChooseRef = useRef(options.onChoose);
-  onChooseRef.current = options.onChoose;
-  const cloneIdRef = useRef<string | undefined>(undefined);
-  const clone = clones.find((each) => each.id === cloneIdRef.current);
-  useEffect(() => {
+  function settleQuery(): void {
+    const query = currentPage(state).query.trim();
+    if (query === typed) return;
+    typed = query;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      settled = typed;
+      refresh();
+    }, SETTLE_MS);
+  }
+
+  function ask(): void {
+    const page = currentPage(state);
+    const machineId = machineIdNow();
+    capabilities.ask(
+      `caps\0${machineId ?? ""}`,
+      machineId === undefined
+        ? undefined
+        : () => call("capabilities", { machineId }, 40_000),
+    );
+    search.ask(
+      `search\0${machineId ?? ""}\0${searching() ? settled : ""}`,
+      searching()
+        ? () => call("search", { machineId, query: settled })
+        : undefined,
+    );
+    const browsePath = page.kind === "browse" ? page.path : undefined;
+    listing.ask(
+      `list\0${machineId ?? ""}\0${page.kind === "browse" ? (browsePath ?? "~") : ""}`,
+      page.kind === "browse"
+        ? () =>
+            call("list", {
+              machineId,
+              ...(browsePath === null || browsePath === undefined
+                ? {}
+                : { path: browsePath }),
+            })
+        : undefined,
+    );
+    repos.ask(
+      `repos\0${machineId ?? ""}\0${page.kind === "github" ? settled : ""}`,
+      page.kind === "github" && capabilities.read().value?.gh === "ready"
+        ? () => call("repos", { machineId, query: settled }, 40_000)
+        : undefined,
+    );
+    lastListed = listing.read().value ?? lastListed;
+  }
+
+  function followClone(): void {
+    const clone = runningClone();
     if (clone === undefined || clone.status === "running") return;
-    cloneIdRef.current = undefined;
+    cloneId = undefined;
     if (clone.status === "done")
-      onChooseRef.current({ machineId: clone.machineId, ...clone.target });
-    else setState((now) => setError(now, clone.failure ?? { code: "other" }));
-  }, [clone]);
+      options.onChoose({ machineId: clone.machineId, ...clone.target });
+    else state = setError(state, clone.failure ?? { code: "other" });
+  }
 
-  const fail = (error: unknown) =>
-    setState((now) => setError(now, failureOf(error)));
+  function refresh(): void {
+    if (disposed) return;
+    const now = machinesOf(wire.store.getState());
+    if (now !== machines) {
+      machines = now;
+      state = setMachines(state, flowMachines(machines));
+    }
+    settleQuery();
+    ask();
+    followClone();
+    options.changed();
+  }
+
+  const update = (next: (now: FlowState) => FlowState) => {
+    state = next(state);
+    refresh();
+  };
+
+  const waitFor = <T>(
+    started: () => Promise<T>,
+    then: (value: T) => void,
+    abandoned?: (value: T) => void,
+    failedAfterLeave?: (error: string) => string,
+  ) => {
+    const mine = (attempt += 1);
+    const current = () => !disposed && mine === attempt;
+    update((now) => setBusy(now, true));
+    started().then(
+      (value) => {
+        if (current()) then(value);
+        else abandoned?.(value);
+      },
+      (error: unknown) => {
+        if (current())
+          update((now) => setError(now, failureOf(error, locale())));
+        else if (failedAfterLeave !== undefined)
+          options.notify(failedAfterLeave(problemOf(error)));
+      },
+    );
+  };
+
+  const cancelClone = (id: string) => {
+    call("cancelClone", { cloneId: id }).catch((error: unknown) => {
+      if (!disposed) update((now) => setError(now, failureOf(error, locale())));
+      else options.notify(t("cloneNotCancelled", { error: problemOf(error) }));
+    });
+  };
+
+  function problemOf(error: unknown): string {
+    const failure = failureOf(error, locale());
+    return t(PROBLEM_KEYS[failure.code], { detail: failure.detail ?? "" });
+  }
 
   const open = (target: string, then?: (place: PlaceRef) => void) => {
+    const machineId = machineIdNow();
     if (machineId === undefined) return;
-    update((now) => setBusy(now, true));
-    call<PlaceResolved>("resolve", { machineId, path: target }).then(
+    waitFor(
+      () => call<PlaceResolved>("resolve", { machineId, path: target }),
       (found) => {
-        if (!found.exists) return fail(new Problem("not_found"));
-        if (!found.directory) return fail(new Problem("not_directory"));
+        if (!found.exists || !found.directory) {
+          const code = found.exists ? "not_directory" : "not_found";
+          update((now) => setError(now, { code }));
+          return;
+        }
         update((now) => setBusy(now, false));
         const place = { path: found.path, display: found.display };
         if (then !== undefined) then(place);
-        else onChooseRef.current({ machineId, ...place });
+        else options.onChoose({ machineId, ...place });
       },
-      fail,
     );
   };
 
   const startClone = (repo: RepoChoice, parent: PlaceRef) => {
+    const machineId = machineIdNow();
     if (machineId === undefined) return;
-    update((now) => setBusy(now, true));
-    call<{ clone: CloneView }>("clone", {
-      machineId,
-      url: repo.cloneUrl,
-      ...(repo.protocol === undefined ? {} : { protocol: repo.protocol }),
-      parent: parent.path,
-    }).then((started) => {
-      cloneIdRef.current = started.clone.id;
-    }, fail);
+    waitFor(
+      () =>
+        call<{ clone: CloneView }>("clone", {
+          machineId,
+          url: repo.cloneUrl,
+          ...(repo.protocol === undefined ? {} : { protocol: repo.protocol }),
+          parent: parent.path,
+        }),
+      (started) => {
+        cloneId = started.clone.id;
+        refresh();
+      },
+      (started) => {
+        if (!disposed) cancelClone(started.clone.id);
+      },
+      (error) => t("notCloned", { repo: repo.nameWithOwner, error }),
+    );
   };
 
   const takeLocation = (place: PlaceRef) => {
+    const machineId = machineIdNow();
+    const page = currentPage(state);
     if (machineId === undefined) return;
     if (page.kind === "new-parent")
       update((now) => chooseNewParent(now, place));
     else if (page.kind === "clone-location") startClone(page.repo, place);
-    else onChooseRef.current({ machineId, ...place });
+    else options.onChoose({ machineId, ...place });
   };
 
   const note = (value: MethodNote | undefined): string | undefined =>
     value === undefined ? undefined : t(NOTE_KEYS[value]);
 
-  const rows: FlowRow[] = (() => {
+  const pageRows = (): FlowRow[] => {
+    const page = currentPage(state);
+    const machineId = machineIdNow();
+    const machine = machines.find((m) => m.id === machineId);
+    const caps = capabilities.read().value;
+    const flavor =
+      caps?.flavor ?? (machine?.os === "win32" ? "win32" : "posix");
+    const recent = recentPlaces().filter(
+      (place) => place.machineId === machineId,
+    );
     switch (page.kind) {
       case "machine":
         return machineOptions(state.machines, page.query).map(
@@ -379,7 +460,9 @@ export function usePlaceFlow(options: {
               ? recent
               : [...parents, ...parentsOf(recent)],
           found:
-            settled === page.query.trim() ? (search.value?.matches ?? []) : [],
+            settled === page.query.trim()
+              ? (search.read().value?.matches ?? [])
+              : [],
         }).map((suggestion) => {
           if (suggestion.kind === "typed")
             return {
@@ -416,7 +499,7 @@ export function usePlaceFlow(options: {
         });
       }
       case "browse": {
-        const at = listing.value;
+        const at = listing.read().value;
         if (at === undefined) return [];
         const needle = page.query.trim().toLowerCase();
         return [
@@ -426,7 +509,7 @@ export function usePlaceFlow(options: {
             note: at.display,
             disabled: false,
             take: () =>
-              onChooseRef.current({
+              options.onChoose({
                 machineId: page.machineId,
                 path: at.path,
                 display: at.display,
@@ -455,7 +538,8 @@ export function usePlaceFlow(options: {
         ];
       }
       case "github": {
-        const found = repos.value?.available === true ? repos.value.repos : [];
+        const answer = repos.read().value;
+        const found = answer?.available === true ? answer.repos : [];
         return repoOptions(manualRepoChoices(page.query), found).map(
           (repo) => ({
             key: repo.id,
@@ -480,30 +564,45 @@ export function usePlaceFlow(options: {
               path: childDisplay(page.parent, name, flavor),
             }),
             disabled: false,
-            take: () => {
-              update((now) => setBusy(now, true));
-              call<PlaceRef>("mkdir", {
-                machineId: page.machineId,
-                parent: page.parent.path,
-                name,
-              }).then((made) => {
-                update((now) => setBusy(now, false));
-                onChooseRef.current({ machineId: page.machineId, ...made });
-              }, fail);
-            },
+            take: () =>
+              waitFor(
+                () =>
+                  call<PlaceRef>("mkdir", {
+                    machineId: page.machineId,
+                    parent: page.parent.path,
+                    name,
+                  }),
+                (made) => {
+                  update((now) => setBusy(now, false));
+                  options.onChoose({ machineId: page.machineId, ...made });
+                },
+                undefined,
+                (error) => t("notCreated", { path: name, error }),
+              ),
           },
         ];
       }
     }
-  })();
+  };
 
-  const selectable = rows.map((row) => !row.disabled);
-  const active = clampActive(page.activeIndex, selectable);
+  const rows = (): FlowRow[] => {
+    const first =
+      state.pages.length === 1 && currentPage(state).query.trim() === ""
+        ? options.lead?.()
+        : undefined;
+    return first === undefined ? pageRows() : [first, ...pageRows()];
+  };
 
-  /** What a key does; false when it is the caller's (Esc on the first page closes). */
-  const key = (
-    name: "up" | "down" | "enter" | "escape" | "tab" | "left",
-  ): boolean => {
+  const view = () => {
+    const page = currentPage(state);
+    const list = rows();
+    const selectable = list.map((row) => !row.disabled);
+    const active = clampActive(page.activeIndex, selectable);
+    return { page, rows: list, selectable, active };
+  };
+
+  const key = (name: PlaceKey): boolean => {
+    const { page, rows: list, selectable, active } = view();
     if (name === "up" || name === "down") {
       update((now) =>
         moveActive(
@@ -516,7 +615,7 @@ export function usePlaceFlow(options: {
     }
     if (name === "enter") {
       if (page.busy) return true;
-      const row = rows[active];
+      const row = list[active];
       if (row === undefined || row.disabled) return true;
       row.take();
       return true;
@@ -528,52 +627,78 @@ export function usePlaceFlow(options: {
     }
     if (name === "left") {
       if (page.kind !== "browse" || page.query !== "") return true;
-      const up =
-        listing.value === undefined
-          ? lastListedRef.current?.path
-          : listing.value.parent?.path;
+      const at = listing.read().value;
+      const up = at === undefined ? lastListed?.path : at.parent?.path;
       if (up !== undefined)
         update((now) => openBrowse(now, page.machineId, up));
       return true;
     }
-    if (cloneIdRef.current !== undefined) {
-      void call("cancelClone", { cloneId: cloneIdRef.current });
+    if (cloneId !== undefined) {
+      cancelClone(cloneId);
+      return true;
+    }
+    if (page.busy) {
+      attempt += 1;
+      update((now) => setBusy(now, false));
       return true;
     }
     const previous = back(state);
     if (previous === null) return false;
-    setState(previous);
+    update(() => previous);
     return true;
   };
 
-  const problem: PlaceFailure | null =
-    page.error ??
-    (page.kind === "browse" && listing.error !== undefined
-      ? failureOf(listing.error)
-      : null) ??
-    (page.kind === "method" && capabilities.error !== undefined
-      ? failureOf(capabilities.error)
-      : null);
+  const releases = [wire.subscribe("places"), wire.store.subscribe(refresh)];
+  refresh();
 
   return {
-    page,
-    machine,
-    rows,
-    active,
-    listing:
-      page.kind === "browse"
-        ? (listing.value ?? lastListedRef.current)
-        : undefined,
-    loading:
-      (page.kind === "browse" && listing.pending) ||
-      (searching && search.pending) ||
-      (page.kind === "method" && capabilities.pending),
-    problem,
-    clone,
-    flavor,
-    type: (value: string) => update((now) => setQuery(now, value)),
     key,
+    type: (value: string) => update((now) => setQuery(now, value)),
+    point: (rowKey: string) => {
+      const index = rows().findIndex((row) => row.key === rowKey);
+      if (index >= 0) update((now) => setActive(now, index));
+    },
+    read: () => {
+      const { page, rows: list, active } = view();
+      const machineId = machineIdNow();
+      const machine = machines.find((m) => m.id === machineId);
+      const caps = capabilities.read();
+      const listed = listing.read();
+      const problem: PlaceFailure | null =
+        page.error ??
+        (page.kind === "browse" && listed.error !== undefined
+          ? failureOf(listed.error, locale())
+          : null) ??
+        (page.kind === "method" && caps.error !== undefined
+          ? failureOf(caps.error, locale())
+          : null);
+      return {
+        page,
+        machine,
+        rows: list,
+        cursor: list[active]?.key,
+        listing:
+          page.kind === "browse" ? (listed.value ?? lastListed) : undefined,
+        loading:
+          (page.kind === "browse" && listed.pending) ||
+          (searching() && search.read().pending) ||
+          (page.kind === "method" && caps.pending),
+        problem,
+        clone: runningClone(),
+        flavor:
+          caps.value?.flavor ?? (machine?.os === "win32" ? "win32" : "posix"),
+      };
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      clearTimeout(timer);
+      for (const answer of [capabilities, search, listing, repos])
+        answer.drop();
+      for (const release of releases) release();
+    },
   };
 }
 
-export type TuiPlaceFlow = ReturnType<typeof usePlaceFlow>;
+export type PlaceFlow = ReturnType<typeof createPlaceFlow>;
+export type FlowView = ReturnType<PlaceFlow["read"]>;

@@ -11,6 +11,7 @@ import type { Subprocess } from "bun";
 import type { HostProgram } from "./types";
 import { readFile } from "node:fs/promises";
 import { normalizeAddress } from "./address";
+import { cleanFrame, cleanText } from "./clean";
 import { collect, sleep } from "./output";
 
 /** How long to wait for the rest of the output once the command has ended or been killed. */
@@ -47,13 +48,13 @@ export function parseRunning(stdout: string): RunningAnswer {
       .at(-1) ?? "";
   let parsed: unknown;
   try {
-    parsed = JSON.parse(line);
+    parsed = JSON.parse(cleanFrame(line));
   } catch {
-    return { result: "unknown", detail: `not JSON: ${line}` };
+    return { result: "unknown", detail: `not JSON: ${cleanText(line)}` };
   }
   if (parsed === null) return { result: "none" };
   if (typeof parsed !== "object" || Array.isArray(parsed))
-    return { result: "unknown", detail: `not an object: ${line}` };
+    return { result: "unknown", detail: `not an object: ${cleanText(line)}` };
   const { address, tokenFile } = parsed as {
     address?: unknown;
     tokenFile?: unknown;
@@ -61,7 +62,7 @@ export function parseRunning(stdout: string): RunningAnswer {
   const url =
     typeof address === "string" ? normalizeAddress(address) : undefined;
   if (url === undefined)
-    return { result: "unknown", detail: `no host address: ${line}` };
+    return { result: "unknown", detail: `no host address: ${cleanText(line)}` };
   return {
     result: "found",
     host: {
@@ -93,7 +94,7 @@ export async function askRunning(options: {
   } catch (error) {
     return {
       result: "unknown",
-      detail: error instanceof Error ? error.message : String(error),
+      detail: cleanText(error instanceof Error ? error.message : String(error)),
     };
   }
   let stdout = "";

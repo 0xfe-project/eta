@@ -41,3 +41,15 @@ export function chooseSteward(pick: MemberPick, id: string | null): MemberPick {
     ? { ...pick, steward: id }
     : pick;
 }
+
+export function keepMembers(
+  pick: MemberPick,
+  order: readonly string[],
+): MemberPick {
+  const checked = pick.checked.filter((id) => order.includes(id));
+  const steward =
+    pick.steward === null || checked.includes(pick.steward)
+      ? pick.steward
+      : (checked[0] ?? null);
+  return { checked, steward };
+}

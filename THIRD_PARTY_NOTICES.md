@@ -98,6 +98,28 @@ Copyright (c) 2026 unicodef1wn, under the MIT License:
 > DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
 > OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## pi-tui (terminal interface)
+
+[pi-tui](https://github.com/earendil-works/pi) (`@earendil-works/pi-tui`) draws the terminal
+interface. It is in every compiled `eta`.
+
+Copyright (c) 2026 Earendil Inc., under the MIT License:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+> associated documentation files (the "Software"), to deal in the Software without restriction,
+> including without limitation the rights to use, copy, modify, merge, publish, distribute,
+> sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or
+> substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+> NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+> DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+> OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## Programs in a compiled host
 
 `eta-host`, `eta-daemon` and the desktop app are compiled with Bun, and `eta-host` embeds the programs
@@ -128,16 +150,6 @@ Corresponding source: [searxng/searxng](https://github.com/searxng/searxng) and 
 points eta at a SearXNG of your own instead.
 
 ## Adapted code
-
-### Gemini CLI (terminal rendering)
-
-`apps/tui/src/ui/gemini/` holds markdown, code highlighting, table and diff rendering adapted from
-[Gemini CLI](https://github.com/google-gemini/gemini-cli) (`packages/cli/src/ui/`, commit
-`62bab5b`). It is in the TUI build and in every compiled `eta`.
-
-- Copyright 2025 Google LLC, under the [Apache License 2.0](apps/tui/src/ui/gemini/LICENSE), not
-  under eta's MIT License.
-- Each adapted file keeps its original license header and says how it was changed for eta.
 
 ### pi-mcp-adapter and opencode (MCP)
 

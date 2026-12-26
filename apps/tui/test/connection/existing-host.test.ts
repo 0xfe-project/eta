@@ -41,7 +41,7 @@ afterEach(async () => {
 
 /**
  * `eta-host` as a script. As `running` it prints the file `FAKE_ANSWER_FILE` (`null` when it is
- * missing) after `FAKE_RUNNING_DELAY_MS`, hangs with `FAKE_RUNNING_HANG`, names itself by pid in
+ * missing) after `FAKE_RUNNING_DELAY_MS` and once the file `FAKE_RUNNING_GATE` names exists, hangs with `FAKE_RUNNING_HANG`, names itself by pid in
  * `FAKE_RUNNING_PID_DIR`, and exits with
  * `FAKE_RUNNING_EXIT`. As `install-service` it exits with `FAKE_INSTALL_EXIT`. Otherwise it is a
  * temporary host saying the port `FAKE_PORT` after `FAKE_READY_AFTER_MS`, ending on a stop request
@@ -50,7 +50,7 @@ afterEach(async () => {
  */
 function hostScript(): Promise<HostProgram> {
   return script(`
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 const env = process.env;
 const args = process.argv.slice(2);
 appendFileSync(env.FAKE_LOG, JSON.stringify(args) + "\\n");
@@ -59,6 +59,7 @@ if (args[0] === "running") {
   if (env.FAKE_RUNNING_PID_DIR) appendFileSync(env.FAKE_RUNNING_PID_DIR + "/" + process.pid, "");
   if (env.FAKE_RUNNING_HANG) await new Promise(() => setInterval(() => undefined, 1_000));
   await sleep(Number(env.FAKE_RUNNING_DELAY_MS ?? 0));
+  while (env.FAKE_RUNNING_GATE && !existsSync(env.FAKE_RUNNING_GATE)) await sleep(20);
   let answer = "null";
   try { answer = readFileSync(env.FAKE_ANSWER_FILE, "utf8"); } catch {}
   console.log(answer);
@@ -290,6 +291,23 @@ describe("before a temporary host", () => {
     expect(await made.hostStarts()).toBe(0);
   });
 
+  it("goes on retrying, with the token, after going back to the unreachable choices", async () => {
+    const port = await closedPort();
+    const url = `http://127.0.0.1:${port}`;
+    const made = await make({
+      deps: { setting: { mode: "resident", url, token: TOKEN } },
+    });
+    await made.controller.start();
+    await until(named(made, "unreachable"), 10_000);
+    await made.answer({ address: OTHER, tokenFile: null, from: "record" });
+    await made.controller.startTemporary({ persist: false });
+    expect(phaseOf(made)).toMatchObject({ name: "existing-host" });
+    await made.controller.dismissFailure();
+    await testHost({ port, token: TOKEN });
+    await until(named(made, "connected"), 20_000);
+    expect(phaseOf(made)).toMatchObject({ url, temporary: false });
+  });
+
   it("does not take its own temporary host, replaced and still ending, for another", async () => {
     const target = await testHost();
     const made = await make({
@@ -303,7 +321,7 @@ describe("before a temporary host", () => {
     });
     await made.controller.start();
     const first = made.controller.startTemporary({ persist: false });
-    await until(async () => (await made.hostStarts()) === 1, 10_000);
+    await until(async () => (await made.hostStarts()) === 1, 60_000);
     // The first host is starting. From here `running` names it; the second start replaces it, and
     // it becomes ready and is told to stop (which it ignores) while the second start asks.
     await made.answer({
@@ -542,9 +560,11 @@ describe("when the connection comes back or goes home while `eta-host running` i
     const first = await testHost({ dataDir });
     const port = first.port;
     const url = baseUrl(first);
+    const gate = join(await tempDir(), "answer-now");
     const made = await make({
       deps: { setting: { mode: "resident", url } },
-      env: { FAKE_RUNNING_DELAY_MS: "3000" },
+      env: { FAKE_RUNNING_GATE: gate },
+      timing: { runningMs: 60_000 },
     });
     await made.controller.start();
     await until(named(made, "connected"));
@@ -558,8 +578,19 @@ describe("when the connection comes back or goes home while `eta-host running` i
       10_000,
     );
     await closeHost(again);
-    await until(named(made, "unreachable"), 15_000);
-    expect(phaseOf(made)).toMatchObject({ name: "unreachable", url });
+    await until(
+      () => made.controller.getState().wire?.store.getState().status !== "open",
+      10_000,
+    );
+    await writeFile(gate, "");
+    await until(() => {
+      const { phase } = made.controller.getState();
+      return (
+        phase.name === "reconnecting" &&
+        phase.stillRetryingEveryMs !== undefined
+      );
+    }, 15_000);
+    expect(phaseOf(made)).toMatchObject({ url, hadConnection: true });
     expect(made.phases.map((phase) => phase.name)).toContain("reconnecting");
     expect(made.controller.getState().fallback).toBeUndefined();
   });

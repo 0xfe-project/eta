@@ -1,14 +1,41 @@
-import type { AgentView, ConversationSummary } from "@eta/client-contracts";
-
-// Captain is eta's own agent, which the host makes when it starts, with a private conversation of
-// its own. It is not one of the agents a person creates, edits or picks, and the desktop keeps it
-// out of those lists too (its own section stands at the head of the sidebar). The TUI has no place
-// for Captain yet, so its lists leave it out. Names are another matter: Captain speaks in groups,
-// and a row it wrote still needs its name, so lookups by id keep reading the whole list.
+import type {
+  AgentView,
+  CaptainIdentitySection,
+  ConversationSummary,
+} from "@eta/client-contracts";
+import type { WireState } from "../../connection/types";
+import type { ShellContext } from "../../extensions/types";
+import { CONVERSATION_VIEW } from "../conversation/kind";
 
 type Role = Pick<AgentView, "systemRole">;
 
 const isCaptain = (agent: Role) => agent.systemRole === "captain";
+
+export function captainIdentity(
+  state: WireState,
+): CaptainIdentitySection | undefined {
+  return state.targets.captain?.sections.identity as
+    | CaptainIdentitySection
+    | undefined;
+}
+
+export function captainInFront(
+  ctx: ShellContext,
+): CaptainIdentitySection | undefined {
+  const tab = ctx.activeTab;
+  const identity = captainIdentity(ctx.wire.store.getState());
+  return tab?.kind === CONVERSATION_VIEW && identity?.conversationId === tab.id
+    ? identity
+    : undefined;
+}
+
+export function captainNeedsModel(
+  state: WireState,
+  conversationId: string,
+): boolean {
+  const identity = captainIdentity(state);
+  return identity?.conversationId === conversationId && identity.model === null;
+}
 
 const ordinary = new WeakMap<readonly AgentView[], AgentView[]>();
 

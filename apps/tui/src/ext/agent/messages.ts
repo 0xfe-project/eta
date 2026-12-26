@@ -7,6 +7,8 @@ export const agentMessages = defineMessages({
     gone: "Agent {id} is no longer on the host",
     noState: "The host did not send {target}",
     updated: "Updated {name}",
+    preparing: "Reading what {name} can be set to…",
+    applying: "Saving {name}…",
     noChange: "No changes to {name}",
     fileProblemsTitle: "{name} was not changed: the file has problems",
     hostRefusedTitle: "{name} was not changed: the host refused",
@@ -26,7 +28,7 @@ export const agentMessages = defineMessages({
       "Enter opens the file again with the host's values; your version is kept at {path}",
     guideSavedEdit:
       "Changed on the host while you edited. Your version is kept at {path}; copy from it what you still want.",
-    problemsFooter: "Enter to edit the file again · Esc to discard the changes",
+    problemsFooter: "Enter edit the file again · Esc discard the changes",
     syntax: "line {line}, column {column}: {message}",
     duplicateKey:
       "line {line}, column {column}: {key} is written more than once",
@@ -78,6 +80,8 @@ export const agentMessages = defineMessages({
     gone: "host 上已经没有智能体 {id}",
     noState: "host 没有送来 {target}",
     updated: "已更新 {name}",
+    preparing: "正在读取 {name} 可选的设定…",
+    applying: "正在保存 {name}…",
     noChange: "{name} 没有改动",
     fileProblemsTitle: "{name} 没有改动：文件有问题",
     hostRefusedTitle: "{name} 没有改动：host 拒绝了",

@@ -1,30 +1,28 @@
 import { defineMessages } from "../../../i18n/messages";
 
-/**
- * What the transcript says about itself: the way back to the bottom (its key, or with no key the
- * lines below), the search, the selection keys, copying.
- */
 export const transcriptMessages = defineMessages({
   en: {
-    bottomKey: "↓ {key} to go to the bottom",
+    bottomKey: "↓ {key} bottom",
     below: "↓ {count} lines below",
-    noMatches: "No matches",
-    selectKeys:
-      "↑↓ move  v mark range  y copy lines  c copy item  space fold  Esc done",
-    copiedOne: "Copied 1 line",
-    copiedLines: "Copied {count} lines",
+    selectKeys: "↑↓ choose · Enter copy · Space fold · Esc done",
     copied: "Copied",
-    nothingCopied: "Nothing to copy",
+    loadingOlder: "Loading earlier messages…",
+    drawingOlder: "Drawing earlier messages…",
+    searchShown: "Search covers what is shown; folded text is not searched",
+    findingMessage: "Looking for that message…",
+    messageGone: "That message is no longer in this conversation",
+    findFailed: "Could not load earlier messages: {error}",
   },
   zh: {
     bottomKey: "↓ {key} 回到最下面",
     below: "↓ {count} 行在下面",
-    noMatches: "没有匹配",
-    selectKeys:
-      "↑↓ 移动  v 标记区间  y 复制行  c 复制条目  空格 折叠  Esc 退出",
-    copiedOne: "已复制 1 行",
-    copiedLines: "已复制 {count} 行",
+    selectKeys: "↑↓ 选择 · Enter 复制 · Space 折叠 · Esc 退出",
     copied: "已复制",
-    nothingCopied: "没有可复制的内容",
+    loadingOlder: "正在读更早的消息…",
+    drawingOlder: "正在画更早的消息…",
+    searchShown: "搜索的是现在显示的内容，收起的部分搜不到",
+    findingMessage: "正在找那条消息…",
+    messageGone: "那条消息已经不在这个对话里了",
+    findFailed: "读不到更早的消息：{error}",
   },
 });

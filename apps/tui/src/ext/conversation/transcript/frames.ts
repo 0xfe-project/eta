@@ -1,6 +1,5 @@
 /**
- * Which items a group reply's frame holds, and the width they are drawn at inside it. A frame
- * starts at an author item and holds the items of the same timeline row after it.
+ * Which items a group reply's frame holds, and the width they are drawn at inside it.
  */
 import type { TranscriptItem } from "../contract";
 import { rowOfKey } from "../model/items";
@@ -14,20 +13,29 @@ export function framesShown(width: number): boolean {
   return width >= FRAME_MIN_WIDTH;
 }
 
-/**
- * For each item, the index of the author item whose frame it is in (the author's own index for
- * the author), or -1 for an item in no frame.
- */
-export function frameOwners(items: readonly TranscriptItem[]): number[] {
-  let owner = -1;
-  let row = "";
-  return items.map((item, index) => {
+export function frameOwners(
+  items: readonly TranscriptItem[],
+  known: readonly number[] = [],
+): number[] {
+  const owners = known.slice();
+  let owner = owners.at(-1) ?? -1;
+  let row = owner < 0 ? "" : rowOfKey(items[owners.length - 1]!.key);
+  for (let index = owners.length; index < items.length; index += 1) {
+    const item = items[index]!;
     if (item.kind === "author") {
-      owner = index;
+      const above = items[owners[index - 1] ?? -1];
+      owner =
+        above?.kind === "author" &&
+        rowOfKey(item.key) !== row &&
+        above.agentId === item.agentId &&
+        item.agentId !== ""
+          ? owners[index - 1]!
+          : index;
       row = rowOfKey(item.key);
     } else if (owner >= 0 && rowOfKey(item.key) !== row) owner = -1;
-    return owner;
-  });
+    owners.push(owner);
+  }
+  return owners;
 }
 
 /** `frameOwners` where the transcript is `width` wide: every item in no frame below 40 columns. */
@@ -50,12 +58,18 @@ export function shownOwners(
  * The columns each item is drawn in when the transcript is `width` wide: an item inside a frame
  * gets the width inside it, an author and an item in no frame the whole width.
  */
+export function drawWidth(
+  item: TranscriptItem,
+  owner: number,
+  width: number,
+): number {
+  return owner >= 0 && item.kind !== "author" ? width - FRAME_INSET : width;
+}
+
 export function drawWidths(
   items: readonly TranscriptItem[],
   width: number,
 ): number[] {
   const owners = framedOwners(items, width);
-  return items.map((item, index) =>
-    owners[index]! >= 0 && item.kind !== "author" ? width - FRAME_INSET : width,
-  );
+  return items.map((item, index) => drawWidth(item, owners[index]!, width));
 }

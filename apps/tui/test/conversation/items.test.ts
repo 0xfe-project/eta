@@ -484,6 +484,7 @@ describe("a finished reply", () => {
         outcome: "failed",
         code: "run_failed",
         text: "provider said no",
+        retry: true,
       },
     ]);
   });
@@ -503,6 +504,7 @@ describe("a finished reply", () => {
         outcome: "stopped",
         code: undefined,
         text: "",
+        retry: true,
       },
     ]);
   });
@@ -724,7 +726,14 @@ describe("a running reply with its session in hand", () => {
         members: [member()],
         sessions: new Map([["s-ada", live({ rows, coreStreaming })]]),
       }),
-    ).toEqual([]);
+    ).toEqual([
+      {
+        kind: "notice",
+        key: `${working.id}:replying`,
+        tone: "muted",
+        text: "Replying…",
+      },
+    ]);
     // The events are this run's, behind or not.
     const streamed = assistant(60, [{ type: "text", text: "this run's" }]);
     expect(
@@ -994,7 +1003,7 @@ describe("a task row", () => {
         kind: "notice",
         key: draft.id,
         tone: "muted",
-        text: "任务草稿：Fix login",
+        text: "任务草稿：Fix login · 等确认",
       },
       {
         kind: "notice",
@@ -1008,7 +1017,7 @@ describe("a task row", () => {
     });
   });
 
-  it("renders Captain task_card and legacy dispatch rows cleanly and ignores non-dispatch Captain messages", () => {
+  it("renders Captain task_card and legacy dispatch rows cleanly and draws what else Captain says", () => {
     const captainCard = row({
       kind: "task_card",
       author: "captain",
@@ -1101,6 +1110,15 @@ describe("a task row", () => {
         tone: "muted",
         text: "Task #14",
       },
+      {
+        kind: "voice",
+        key: nonDispatch.id,
+        name: "Captain",
+        source: undefined,
+        text: "Please discuss the release.",
+        markdown: true,
+        attachments: [],
+      },
     ]);
     expect(
       items({
@@ -1130,11 +1148,11 @@ describe("a backlog task draft", () => {
       data: { title: "Do it", status: "todo" },
     });
     expect(items({ rows: [later, now], locale: "zh" })).toMatchObject([
-      { text: "任务草稿：Plan it（确认后放入积压，不会立即执行）" },
-      { text: "任务草稿：Do it" },
+      { text: "任务草稿：Plan it（确认后放入积压，不会立即执行） · 等确认" },
+      { text: "任务草稿：Do it · 等确认" },
     ]);
     expect(items({ rows: [later] })[0]).toMatchObject({
-      text: "Task draft: Plan it (goes to the backlog when confirmed; does not run yet)",
+      text: "Task draft: Plan it (goes to the backlog when confirmed; does not run yet) · waiting for your confirmation",
     });
   });
 });
@@ -1215,5 +1233,239 @@ describe("keys", () => {
     const blocks = out.filter((item) => item.kind === "text");
     expect(blocks).toHaveLength(2);
     expect(blocks[0]!.key).not.toBe(blocks[1]!.key);
+  });
+});
+
+const file = (id: string, name: string, size = 1024) => ({
+  id,
+  name,
+  contentType: "text/plain",
+  size,
+});
+
+const sent = (text: string, attachments: unknown[]) =>
+  reply({ text, data: { attachments } });
+
+describe("files an agent sends", () => {
+  it("follow the words, in order", () => {
+    const r = sent("the chart", [file("a", "chart.png"), file("b", "n.txt")]);
+    expect(items({ rows: [r] })).toEqual([
+      {
+        kind: "text",
+        key: `${r.id}:text`,
+        text: "the chart",
+        streaming: false,
+      },
+      {
+        kind: "files",
+        key: `${r.id}:files`,
+        attachments: [file("a", "chart.png"), file("b", "n.txt")],
+      },
+    ]);
+  });
+
+  it("are listed when there is no caption", () => {
+    const r = sent("", [file("a", "chart.png")]);
+    expect(items({ rows: [r] })).toMatchObject([{ kind: "files" }]);
+  });
+
+  it("skip entries without an id or a name, and draw nothing for only such ones", () => {
+    const r = sent("x", [
+      { name: "no-id" },
+      null,
+      { id: "z" },
+      file("a", "ok"),
+    ]);
+    expect(items({ rows: [r] })[1]).toMatchObject({
+      attachments: [{ name: "ok" }],
+    });
+    expect(items({ rows: [sent("", [{ name: "no-id" }])] })).toEqual([]);
+  });
+
+  it("are not listed while the reply is still running", () => {
+    const r = reply({
+      status: "working",
+      data: { attachments: [file("a", "chart.png")] },
+    });
+    expect(items({ rows: [r] }).map((item) => item.kind)).toEqual(["notice"]);
+  });
+
+  it("sit in the author's frame in a group", () => {
+    const r = sent("", [file("a", "chart.png")]);
+    expect(
+      items({
+        rows: [r],
+        members: [
+          { agentId: ADA.id, sessionId: null, lastSeq: 0, status: "idle" },
+          { agentId: BEN.id, sessionId: null, lastSeq: 0, status: "idle" },
+        ],
+      }).map((item) => item.key),
+    ).toEqual([`${r.id}:author`, `${r.id}:files`]);
+  });
+});
+
+const routine = (kind: "routine_draft" | "routine_card", data: object) =>
+  reply({ kind, data: data as Record<string, unknown> });
+
+describe("automation and task rows", () => {
+  const cases = [
+    [
+      "routine_draft",
+      { name: "Daily" },
+      "Automation draft: Daily · waiting for your confirmation",
+      "定时任务草稿：Daily · 等确认",
+    ],
+    [
+      "routine_draft",
+      { name: "Daily", scheduleText: "9am" },
+      "Automation draft: Daily (9am) · waiting for your confirmation",
+      "定时任务草稿：Daily（9am） · 等确认",
+    ],
+    [
+      "routine_draft",
+      { name: "Daily", scheduleText: "9am", discarded: true },
+      "Automation draft: Daily (9am) (discarded)",
+      "定时任务草稿：Daily（9am）（已丢弃）",
+    ],
+    ["routine_card", { name: "Daily" }, "Automation: Daily", "定时任务：Daily"],
+    [
+      "routine_card",
+      { name: "Daily", deleted: true, enabled: false },
+      "Automation: Daily (deleted)",
+      "定时任务：Daily（已删除）",
+    ],
+    [
+      "routine_card",
+      { name: "Daily", enabled: false },
+      "Automation: Daily (paused)",
+      "定时任务：Daily（已暂停）",
+    ],
+  ] as const;
+  it.each(cases)("%s %j", (kind, data, en, zh) => {
+    expect(items({ rows: [routine(kind, data)] })).toMatchObject([
+      { text: en },
+    ]);
+    expect(items({ rows: [routine(kind, data)], locale: "zh" })).toMatchObject([
+      { text: zh },
+    ]);
+  });
+
+  it("says a deleted task's card is deleted", () => {
+    const card = reply({
+      kind: "task_card",
+      data: { number: 3, title: "Ship", deleted: true },
+    });
+    expect(items({ rows: [card] })).toMatchObject([
+      { text: "Task #3: Ship (deleted)" },
+    ]);
+    expect(items({ rows: [card], locale: "zh" })).toMatchObject([
+      { text: "任务 #3：Ship（已删除）" },
+    ]);
+  });
+});
+
+describe("what a decision's row says of where it stands", () => {
+  const draft = (data: Record<string, unknown> = {}) =>
+    reply({ kind: "task_draft", data: { title: "Fix login", ...data } });
+  const text = (rows: MessageView[], extra: Partial<ItemsInput> = {}) =>
+    items({ rows, ...extra }).map((item) => ("text" in item ? item.text : ""));
+  const decided = (
+    event: string,
+    draftId: string,
+    decidedBy: string,
+    outcome = "created",
+  ) =>
+    row({
+      kind: "system",
+      author: "system",
+      data: { event, draftId, decidedBy, outcome },
+    });
+
+  it("is waiting, with the key that opens review when there is one", () => {
+    expect(text([draft()])).toEqual([
+      "Task draft: Fix login · waiting for your confirmation",
+    ]);
+    expect(text([draft()], { reviewKey: "alt+r" })).toEqual([
+      "Task draft: Fix login · waiting for your confirmation (alt+r)",
+    ]);
+    expect(text([draft()], { locale: "zh", reviewKey: "alt+r" })).toEqual([
+      "任务草稿：Fix login · 等确认（alt+r）",
+    ]);
+  });
+
+  it("says when the host discarded it for waiting too long", () => {
+    expect(text([draft({ discarded: true, autoHandled: "timeout" })])).toEqual([
+      "Task draft: Fix login · discarded after waiting too long",
+    ]);
+  });
+
+  it.each([
+    ["user", "confirmed"],
+    ["timeout", "confirmed after waiting too long"],
+  ])("marks the card a draft became, decided by %s", (decidedBy, state) => {
+    const card = reply({
+      kind: "task_card",
+      data: { number: 3, title: "Fix login" },
+    });
+    const [line] = text([
+      card,
+      decided("task_draft_decided", card.id, decidedBy),
+    ]);
+    expect(line).toBe(`Task #3: Fix login · ${state}`);
+  });
+
+  it("leaves a card that was never a draft alone", () => {
+    const card = reply({
+      kind: "task_card",
+      data: { number: 3, title: "Fix login" },
+    });
+    expect(text([card])).toEqual(["Task #3: Fix login"]);
+  });
+
+  const proposal = (kind: string) =>
+    row({
+      kind: "system",
+      author: "system",
+      text: "Captain proposed the group.",
+      data: {
+        event: "captain_proposal",
+        kind,
+        operationId: "op-1",
+        proposal: { name: "Launch" },
+      },
+    });
+  const outcome = (status: string) =>
+    row({
+      author: "system",
+      data: {
+        captainOutcome: { operationId: "op-1", kind: "create_group", status },
+      },
+    });
+
+  it.each([
+    ["create_group", "New group proposed: Launch", "提议新建群：Launch"],
+    ["create_agent", "New agent proposed: Launch", "提议新建智能体：Launch"],
+    [
+      "create_routine",
+      "New automation proposed: Launch",
+      "提议新建自动化：Launch",
+    ],
+  ])("names a %s proposal in both languages", (kind, en, zh) => {
+    expect(text([proposal(kind)])).toEqual([
+      `${en} · waiting for your confirmation`,
+    ]);
+    expect(text([proposal(kind)], { locale: "zh" })).toEqual([
+      `${zh} · 等确认`,
+    ]);
+  });
+
+  it.each([
+    ["applied", "confirmed"],
+    ["rejected", "discarded"],
+    ["failed", "confirmed, but the host could not carry it out"],
+  ])("says how a proposal ended (%s)", (status, state) => {
+    expect(text([proposal("create_group"), outcome(status)])).toEqual([
+      `New group proposed: Launch · ${state}`,
+    ]);
   });
 });

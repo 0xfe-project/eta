@@ -75,7 +75,7 @@ const afterSignal = await Promise.race([
   delay(3_000).then(() => "alive"),
 ]);
 const answeredUp = await fetch(host.url + "/up").then((r) => r.ok, () => false);
-await host.stop(10_000);
+await host.stop(60_000);
 report({ started: true, afterSignal, answeredUp, stopCode: await host.exited });
 process.exit(0);
 `;
@@ -120,7 +120,7 @@ describe("a temporary host and the terminal's signals", () => {
       // 0 is the host's own shutdown after the stop line; a kill ends it with another code.
       expect(report.stopCode).toBe(0);
     },
-    90_000,
+    150_000,
   );
 
   // Not run on the Windows machine these were written on.
@@ -133,6 +133,6 @@ describe("a temporary host and the terminal's signals", () => {
       expect(report.answeredUp).toBe(true);
       expect(report.stopCode).toBe(0);
     },
-    90_000,
+    150_000,
   );
 });

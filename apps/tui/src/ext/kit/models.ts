@@ -1,4 +1,4 @@
-// Model rules (`modelsOf`, `gatewayModels`, `useModels`) as pure functions over the `providers` and `llm` targets' sections.
+// Model rules (`modelsOf`, `gatewayModels`) as pure functions over the `providers` and `llm` targets' sections.
 
 import type {
   LlmAccounts,
@@ -13,13 +13,7 @@ import {
   LLM_PROVIDER_ID,
   providerLabel,
 } from "@eta/client-contracts";
-import { useMemo } from "react";
-import { useLocale, useMessages } from "../../i18n/react";
 import { llmProblemText } from "./errors";
-import { kitMessages } from "./messages";
-import { useMounted, useTarget, useWireState } from "./wire-hooks";
-
-const PROVIDERS = "providers";
 
 /** A model a chat can run on, as a picker lists it. */
 export interface Model {
@@ -106,43 +100,4 @@ export function buildModels(input: {
 /** The models that can be used now, in order. */
 export function usableModels(models: readonly Model[]): Model[] {
   return models.filter((model) => model.available);
-}
-
-/** The host's models, kept live; undefined until the providers' config has come. */
-export function useModels(): Model[] | undefined {
-  const locale = useLocale();
-  const providers = useTarget(PROVIDERS)?.sections.config as
-    | ProvidersView
-    | undefined;
-  const gateway = useMounted(LLM_PROVIDER_ID);
-  const llmTarget = useTarget(
-    gateway.mounted && gateway.error === undefined
-      ? LLM_PROVIDER_ID
-      : undefined,
-  );
-  const accounts = llmTarget?.sections.accounts as LlmAccounts | undefined;
-  const models = llmTarget?.sections.models as LlmModel[] | undefined;
-  return useMemo(
-    () =>
-      buildModels({
-        providers,
-        llm: llmTarget === undefined ? undefined : { accounts, models },
-        locale,
-      }),
-    [providers, llmTarget, accounts, models, locale],
-  );
-}
-
-/**
- * Why the providers' config will not come: the host has no providers plugin, or it failed to load
- * (its own error). Undefined before hello and while all is well. `useModels` stays undefined in
- * both cases; read this next to it to say so instead of waiting.
- */
-export function useProvidersProblem(): string | undefined {
-  const t = useMessages(kitMessages);
-  const open = useWireState((state) => state.status === "open");
-  const { mounted, error } = useMounted(PROVIDERS);
-  if (!open) return undefined;
-  if (!mounted) return t("providersMissing");
-  return error;
 }

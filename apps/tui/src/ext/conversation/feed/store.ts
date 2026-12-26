@@ -2,6 +2,7 @@ import type {
   AgentMessage,
   AgentView,
   ConversationInfo,
+  ConversationWatchView,
   HistoryResult,
   MemberStatus,
   MemberView,
@@ -13,10 +14,12 @@ import type { StoreApi } from "zustand/vanilla";
 import type { Locale } from "../../../config/types";
 import type { WireClient, WireState } from "../../../connection/types";
 import type { TranscriptItem } from "../contract";
-import type { SessionLive } from "../model/items";
+import type { ItemsInput, SessionLive } from "../model/items";
+import type { NextLine } from "../model/next-line";
 import type { TranscriptUi } from "../transcript/ui";
 import { createStore } from "zustand/vanilla";
 import { transcriptItems } from "../model/items";
+import { receivedNextLine } from "../model/next-line";
 import { mergeRows } from "../model/timeline";
 import { INITIAL_TRANSCRIPT_UI } from "../transcript/ui";
 import { emptyLive, sessionTarget, watchSession } from "./live";
@@ -40,6 +43,8 @@ export interface FeedState {
   rows: readonly MessageView[];
   /** Messages written but not in the conversation yet. */
   held: readonly MessageView[];
+  watches: readonly ConversationWatchView[];
+  nextLine: NextLine | undefined;
   /** The live run of each member session watched now or before, by session id. */
   sessions: ReadonlyMap<string, SessionLive>;
   /**
@@ -47,6 +52,11 @@ export interface FeedState {
    * the last page's (false after an empty page).
    */
   hasOlder: boolean;
+  /**
+   * How many times a window has started past every row held, with rows between them unread: the
+   * older rows are then dropped, to be paged in again from the window.
+   */
+  restarted: number;
   /** A `loadOlder` page is on its way. */
   loadingOlder: boolean;
   ui: FeedUi;
@@ -72,6 +82,7 @@ export interface Feed {
    */
   loadOlder: () => Promise<void>;
   setUi: (update: Partial<FeedUi>) => void;
+  withdrawNextLine: () => void;
 }
 
 /** How many rows `conversations.history` is asked for at a time. */
@@ -101,6 +112,11 @@ export function feedFor(wire: WireClient, conversationId: string): Feed {
   return feed;
 }
 
+export function inheritFeeds(from: WireClient, to: WireClient): void {
+  for (const [id, feed] of feeds.get(from) ?? [])
+    feedFor(to, id).setUi(feed.store.getState().ui);
+}
+
 /**
  * The transcript of a feed's state, in the reader's language. `reviewKey`, the review key named
  * for the user, ends the line that says a member waits on the user. With `stepsOpen` each reply's
@@ -111,6 +127,7 @@ export function feedItems(
   locale: Locale,
   reviewKey?: string,
   stepsOpen?: (key: string) => boolean,
+  widths?: ItemsInput["widths"],
 ): TranscriptItem[] {
   return transcriptItems({
     rows: state.rows,
@@ -121,6 +138,7 @@ export function feedItems(
     locale,
     reviewKey,
     stepsOpen,
+    widths,
   });
 }
 
@@ -137,8 +155,11 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     agents: [],
     rows: [],
     held: [],
+    watches: [],
+    nextLine: undefined,
     sessions: new Map(),
     hasOlder: false,
+    restarted: 0,
     loadingOlder: false,
     ui: { ...INITIAL_TRANSCRIPT_UI, composer: undefined },
   }));
@@ -170,14 +191,26 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     store.setState({ sessions: new Map(sessions).set(sessionId, next) });
   };
 
+  const restart = () => {
+    known = [];
+    olderThanPages = undefined;
+    store.setState((state) => ({ restarted: state.restarted + 1 }));
+  };
+
   const readConversation = (state: WireState) => {
     const sections = state.targets[target]?.sections as
-      | Partial<Record<"info" | "members" | "timeline", unknown>>
+      | Partial<
+          Record<
+            "info" | "members" | "timeline" | "watches" | "nextLine",
+            unknown
+          >
+        >
       | undefined;
     if (sections === undefined) return;
     const timeline = sections.timeline as TimelineSection | undefined;
     if (timeline !== undefined && timeline !== lastTimeline) {
       lastTimeline = timeline;
+      if (timeline.hasMore && startsPast(timeline.messages, known)) restart();
       known = foldWindow(known, timeline.messages);
       publishRows(timeline.held);
     }
@@ -186,8 +219,22 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
       (sections.info as ConversationInfo | undefined) ?? current.info;
     const members =
       (sections.members as MemberView[] | undefined) ?? current.members;
-    if (!current.loaded || info !== current.info || members !== current.members)
-      store.setState({ loaded: true, info, members });
+    const watches =
+      (sections.watches as ConversationWatchView[] | undefined) ??
+      current.watches;
+    const nextLine = receivedNextLine(
+      current.nextLine,
+      sections.nextLine,
+      current.rows,
+    );
+    if (
+      !current.loaded ||
+      nextLine !== current.nextLine ||
+      info !== current.info ||
+      members !== current.members ||
+      watches !== current.watches
+    )
+      store.setState({ loaded: true, info, members, watches, nextLine });
   };
 
   const readAgents = (state: WireState) => {
@@ -281,6 +328,7 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
       const { loadingOlder, hasOlder } = store.getState();
       if (loadingOlder || !hasOlder || oldest === undefined) return;
       store.setState({ loadingOlder: true });
+      const { restarted } = store.getState();
       try {
         const page = await wire.call<HistoryResult>(
           "conversations",
@@ -291,6 +339,7 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
             limit: PAGE,
           },
         );
+        if (store.getState().restarted !== restarted) return;
         known = mergeRows(known, page.messages);
         olderThanPages = page.messages.length > 0 && page.hasMore;
         publishRows(store.getState().held);
@@ -301,7 +350,24 @@ function createFeed(wire: WireClient, conversationId: string): Feed {
     setUi(update) {
       store.setState((state) => ({ ui: { ...state.ui, ...update } }));
     },
+    withdrawNextLine() {
+      const { nextLine } = store.getState();
+      if (nextLine === undefined) return;
+      store.setState({ nextLine: { ...nextLine, follows: undefined } });
+    },
   };
+}
+
+function startsPast(
+  window: readonly MessageView[],
+  known: readonly MessageView[],
+): boolean {
+  const newest = known.at(-1);
+  return (
+    newest !== undefined &&
+    window.length > 0 &&
+    window.every((row) => row.seq > newest.seq)
+  );
 }
 
 /** A session's live state without what its events streamed; the same object when there was none. */
@@ -326,12 +392,14 @@ function sessionRead(
   const rows = sections.transcript?.messages ?? live.rows;
   const coreStreaming: AgentMessage | undefined = sections.core?.streaming;
   const question = sections.ask?.pending?.question;
+  const questionId = sections.ask?.pending?.questionId;
   if (
     rows === live.rows &&
     coreStreaming === live.coreStreaming &&
     question === live.question &&
+    questionId === live.questionId &&
     unreadable === live.unreadable
   )
     return live;
-  return { ...live, rows, coreStreaming, question, unreadable };
+  return { ...live, rows, coreStreaming, question, questionId, unreadable };
 }

@@ -2,12 +2,6 @@ import type { WireClient } from "../../connection/types";
 
 const DEFAULT_WAIT_MS = 10_000;
 
-/**
- * A target's sections as the host has them now, for code outside React. Subscribes to the
- * target, waits until the held copy is one that follows the host (version above 0, see
- * `TargetState.version`) and `ready` holds, and releases the subscription either way. Rejects with
- * `failure` when that does not happen within the wait, or the host has no such target.
- */
 export async function readLive(
   wire: WireClient,
   target: string,

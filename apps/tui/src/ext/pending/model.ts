@@ -22,12 +22,6 @@ export type ItemFacts =
   | { kind: "question"; interaction: InteractionView }
   | { kind: "task"; task: BoardTaskView };
 
-/** One thing waiting on the user: a pending question, or a task blocked or in review. */
-export type PendingItem = ItemFacts & { key: string; at: number };
-
-/** Which item, independent of its current facts. */
-export type ItemRef = Pick<PendingItem, "kind"> & { id: string };
-
 /** The start of an id, for a name the lists do not have. */
 const ID_PREFIX = 8;
 
@@ -66,49 +60,11 @@ export const conversationSummaries = (state: Targets) =>
     state.targets.agents?.sections.list as AgentView[] | undefined,
   );
 
-export const questionKey = (id: string) => `question:${id}`;
-export const taskKey = (id: string) => `task:${id}`;
-export const keyOf = (ref: ItemRef) =>
-  ref.kind === "question" ? questionKey(ref.id) : taskKey(ref.id);
-
 export const isWaitingTask = (task: BoardTaskView) =>
   WAITING_TASK.has(task.status);
 
 export const isPendingQuestion = (interaction: InteractionView) =>
   interaction.status === "pending";
-
-/** Everything waiting, oldest first: a question by when it was asked, a task by its last change. */
-export function pendingItems(state: Targets): PendingItem[] {
-  const questions: PendingItem[] = inboxList(state)
-    .filter(isPendingQuestion)
-    .map((interaction) => ({
-      kind: "question",
-      key: questionKey(interaction.id),
-      at: interaction.createdAt,
-      interaction,
-    }));
-  const tasks: PendingItem[] = taskList(state)
-    .filter(isWaitingTask)
-    .map((task) => ({
-      kind: "task",
-      key: taskKey(task.id),
-      at: task.updatedAt,
-      task,
-    }));
-  // Within a status, a task that runs keeps before one that waits, whatever their times.
-  return runningFirst(
-    [...questions, ...tasks].sort((a, b) => a.at - b.at),
-    (item) => (item.kind === "task" ? item.task : undefined),
-  );
-}
-
-/** How many items wait: as many as `pendingItems` lists. */
-export function pendingCount(state: Targets): number {
-  return (
-    inboxList(state).filter(isPendingQuestion).length +
-    taskList(state).filter(isWaitingTask).length
-  );
-}
 
 /** The conversations not archived, the one with the newest message first. */
 export function panelConversations(state: Targets): ConversationSummary[] {

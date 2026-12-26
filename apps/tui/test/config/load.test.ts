@@ -288,7 +288,7 @@ describe("parseConfig: theme", () => {
     ]);
   });
 
-  it("refuses colour names that are not Ink's", () => {
+  it("refuses colour names it does not know", () => {
     for (const colour of [
       "Red",
       "greyBright",
@@ -560,6 +560,20 @@ describe("parseConfig: layout and tool output", () => {
     expect(parse({ mouse: "off" })).toEqual({
       config: defaults(),
       problems: [problem("mouse", "wrong-type", '"off"')],
+    });
+  });
+
+  it("takes off, bell or desktop for notify and is off unless said", () => {
+    expect(defaults().notify).toBe("off");
+    for (const notify of ["off", "bell", "desktop"] as const)
+      expect(parse({ notify }).config.notify).toBe(notify);
+    expect(parse({ notify: "sound" })).toEqual({
+      config: defaults(),
+      problems: [problem("notify", "invalid-value", '"sound"')],
+    });
+    expect(parse({ notify: true })).toEqual({
+      config: defaults(),
+      problems: [problem("notify", "wrong-type", "true")],
     });
   });
 

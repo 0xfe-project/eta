@@ -1,6 +1,7 @@
 /** Installing the local host as the user's service: `eta-host install-service`, then its `/up`. */
 import type { Subprocess } from "bun";
 import type { HostProgram } from "./types";
+import { cleanText, terminalOutput } from "./clean";
 import { collect, sleep } from "./output";
 import { probeUp } from "./probe";
 
@@ -52,7 +53,9 @@ export async function installService(
     return {
       ok: false,
       step: "running",
-      output: error instanceof Error ? error.message : String(error),
+      output: terminalOutput(
+        cleanText(error instanceof Error ? error.message : String(error)),
+      ),
     };
   }
   const drained = Promise.all([
@@ -66,9 +69,10 @@ export async function installService(
   clearTimeout(timer);
   options.signal?.removeEventListener("abort", kill);
   await Promise.race([drained, sleep(UP_POLL_MS)]);
+  const printed = terminalOutput(cleanText(output));
   const aborted = () => options.signal?.aborted === true;
   if (code !== 0 || child.signalCode !== null || aborted())
-    return { ok: false, step: "running", output };
+    return { ok: false, step: "running", output: printed };
 
   options.onStep?.("waiting-up");
   const deadline = Date.now() + options.upMs;
@@ -76,9 +80,10 @@ export async function installService(
     const left = deadline - Date.now();
     if (left <= 0) break;
     const probeMs = Math.min(options.probeTimeoutMs, left);
-    if (await probeUp(options.localUrl, probeMs)) return { ok: true, output };
+    if (await probeUp(options.localUrl, probeMs))
+      return { ok: true, output: printed };
     const pause = Math.min(UP_POLL_MS, deadline - Date.now());
     if (pause > 0) await sleep(pause);
   }
-  return { ok: false, step: "waiting-up", output };
+  return { ok: false, step: "waiting-up", output: printed };
 }

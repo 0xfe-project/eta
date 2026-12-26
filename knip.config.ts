@@ -65,7 +65,7 @@ export default {
       // extensions.gen.ts is gitignored, which knip skips, so the feature
       // modules it imports are entries themselves, and so are the scripts
       // package.json runs.
-      entry: ["src/ext/*.{ts,tsx}", "src/ext/*/index.{ts,tsx}", "scripts/*.ts"],
+      entry: ["src/ext/*.ts", "src/ext/*/index.ts", "scripts/*.ts"],
       // A feature's message catalog is exported for the test that checks
       // both languages, and used in its own file.
       ignoreExportsUsedInFile: true,

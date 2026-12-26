@@ -6,6 +6,7 @@ import type { Subprocess } from "bun";
 import type { HostProgram } from "./types";
 import { connect } from "node:net";
 import process from "node:process";
+import { cleanText, terminalOutput } from "./clean";
 
 /** How many lines of the child's output are kept for the user to read when it fails. */
 const OUTPUT_LINES = 200;
@@ -44,7 +45,7 @@ class OutputTail {
   }
 
   text(): string {
-    return this.lines.join("\n");
+    return terminalOutput(cleanText(this.lines.join("\n")));
   }
 }
 
@@ -159,7 +160,9 @@ export async function launchTemporaryHost(options: {
   } catch (error) {
     return {
       ok: false,
-      output: error instanceof Error ? error.message : String(error),
+      output: terminalOutput(
+        cleanText(error instanceof Error ? error.message : String(error)),
+      ),
     };
   }
 

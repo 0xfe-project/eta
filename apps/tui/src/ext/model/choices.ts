@@ -7,8 +7,8 @@ import type {
   ThinkingLevel,
 } from "@eta/client-contracts";
 import type { Translate } from "../../i18n/messages";
+import type { ListItem } from "../../ui/components/list";
 import type { Model } from "../kit/models";
-import type { PickItem } from "../kit/pick-list";
 import type { modelMessages } from "./messages";
 import {
   agentThinking,
@@ -33,7 +33,6 @@ export interface ModelChoice {
 
 const RUNTIME_DEFAULT_KEY = "runtime-default";
 const MODEL = "model:";
-const GROUP = "group:";
 
 export function choicesOfModels(models: readonly Model[]): ModelChoice[] {
   return models.map(({ id, provider, providerName, name, thinking }) => ({
@@ -103,7 +102,7 @@ export function modelRows(
   current: string | null,
   t: Translate<ModelKey>,
   runtimeDefault: boolean,
-): { items: PickItem[]; currentKey: string } {
+): { items: ListItem[]; currentKey: string } {
   const all =
     current === null || choices.some((choice) => choice.id === current)
       ? [...choices]
@@ -115,7 +114,7 @@ export function modelRows(
     groups.set(choice.provider, group);
   }
   const tag = (isCurrent: boolean) => (isCurrent ? { tag: t("current") } : {});
-  const items: PickItem[] = runtimeDefault
+  const items: ListItem[] = runtimeDefault
     ? [
         {
           key: RUNTIME_DEFAULT_KEY,
@@ -125,11 +124,7 @@ export function modelRows(
       ]
     : [];
   for (const [provider, group] of groups) {
-    items.push({
-      key: `${GROUP}${provider}`,
-      label: group[0]?.providerName ?? provider,
-      disabled: true,
-    });
+    items.push({ heading: group[0]?.providerName ?? provider });
     for (const choice of group)
       items.push({
         key: `${MODEL}${choice.id}`,
@@ -138,7 +133,7 @@ export function modelRows(
         ...tag(choice.id === current),
       });
   }
-  const first = items.find((item) => item.disabled !== true)?.key ?? "";
+  const first = items.flatMap((item) => ("key" in item ? [item.key] : []))[0];
   return {
     items,
     currentKey:
@@ -146,7 +141,7 @@ export function modelRows(
         ? `${MODEL}${current}`
         : runtimeDefault
           ? RUNTIME_DEFAULT_KEY
-          : first,
+          : (first ?? ""),
   };
 }
 
@@ -193,7 +188,7 @@ export function levelRows(
   current: ThinkingLevel | null,
   thinking: ModelThinking,
   t: Translate<ModelKey>,
-): { items: PickItem[]; currentKey: string } {
+): { items: ListItem[]; currentKey: string } {
   const offered = thinking.levels;
   const extra =
     current === null || offered.includes(current) ? undefined : current;
@@ -215,7 +210,9 @@ export function levelRows(
               key: `${LEVEL}${extra}`,
               label: levelName(extra, t),
               ...tag(true),
-              ...(refused ? { hint: t("levelNotTaken"), disabled: true } : {}),
+              ...(refused
+                ? { reason: t("levelNotTaken"), disabled: true }
+                : {}),
             },
           ]),
     ],

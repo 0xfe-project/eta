@@ -16,12 +16,12 @@ export const screenMessages = defineMessages({
     choiceTemporaryHint: "Runs only while eta is open",
     choiceInstall: "Install a resident host",
     choiceInstallHint: "Installs eta-host as a service on this computer",
-    choicesHelp: "Press 1–{count}, or ↑↓ and Enter",
+    choicesHelp: "1–{count} or ↑↓ choose · Enter confirm",
 
     addressLabel: "Host address",
     tokenLabel: "Token",
-    addressHelp: "Enter to connect · Tab to switch fields · Esc to go back",
-    addressHelpNoBack: "Enter to connect · Tab to switch fields",
+    addressHelp: "Enter connect · Tab switch fields · Esc back",
+    addressHelpNoBack: "Enter connect · Tab switch fields",
     checking: "Checking {url}…",
     needsToken: "This host needs a token.",
     badToken: "The host rejected this token.",
@@ -36,7 +36,7 @@ export const screenMessages = defineMessages({
     hostMissingEnv: "Set ETA_HOST_BIN to the path of eta-host",
     hostMissingPath: "Put eta-host on your PATH",
     hostMissingInstallPath: "Install it at {path}",
-    anyKeyBack: "Press any key to go back",
+    anyKeyBack: "Any key back",
 
     existingHostTitle: "A host is already running on this computer",
     existingHostNotTemporary:
@@ -69,6 +69,11 @@ export const screenMessages = defineMessages({
     choiceUseTemporaryHint: "For this run only; the settings keep the address",
     choiceChangeAddress: "Change the address",
     choiceQuit: "Quit",
+    retrying: "Retrying every {seconds}s",
+    connectedAgain: "Connected again · Esc returns",
+    lostKeys: "1–3 or ↑↓ choose · Enter confirm · Esc close",
+    lostHeard: "{key} received",
+    lostPassed: "Not chosen: you typed on after {key}",
 
     quitHint: "Press {key} again to quit",
   },
@@ -86,12 +91,12 @@ export const screenMessages = defineMessages({
     choiceTemporaryHint: "只在 eta 开着时运行",
     choiceInstall: "安装常驻 host",
     choiceInstallHint: "把 eta-host 装成本机的系统服务",
-    choicesHelp: "按 1–{count}，或用 ↑↓ 加回车",
+    choicesHelp: "1–{count} 或 ↑↓ 选择 · Enter 确认",
 
     addressLabel: "host 地址",
     tokenLabel: "令牌",
-    addressHelp: "回车连接 · Tab 切换输入框 · Esc 返回",
-    addressHelpNoBack: "回车连接 · Tab 切换输入框",
+    addressHelp: "Enter 连接 · Tab 切换输入框 · Esc 返回",
+    addressHelpNoBack: "Enter 连接 · Tab 切换输入框",
     checking: "正在检查 {url}…",
     needsToken: "这个 host 需要令牌。",
     badToken: "host 不接受这个令牌。",
@@ -105,7 +110,7 @@ export const screenMessages = defineMessages({
     hostMissingEnv: "把环境变量 ETA_HOST_BIN 设为 eta-host 的路径",
     hostMissingPath: "把 eta-host 放进 PATH",
     hostMissingInstallPath: "装到 {path}",
-    anyKeyBack: "按任意键返回",
+    anyKeyBack: "任意键返回",
 
     existingHostTitle: "这台电脑上已经有一个 host 在跑",
     existingHostNotTemporary:
@@ -136,6 +141,11 @@ export const screenMessages = defineMessages({
     choiceUseTemporaryHint: "只用这一次，设定里仍是原来的地址",
     choiceChangeAddress: "更改地址",
     choiceQuit: "退出",
+    retrying: "正在后台重试，每 {seconds} 秒一次",
+    connectedAgain: "已经连上了 · 按 Esc 回去",
+    lostKeys: "1–3 或 ↑↓ 选择 · Enter 确认 · Esc 关闭",
+    lostHeard: "已收到 {key}",
+    lostPassed: "没有选：{key} 后面还接着打字",
 
     quitHint: "再按一次 {key} 退出",
   },

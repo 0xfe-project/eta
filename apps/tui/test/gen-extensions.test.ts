@@ -47,10 +47,10 @@ describe("gen-extensions", () => {
   it("imports every extension module, in file name order, and exports them as one list", async () => {
     const root = makeApp({
       "zeta.ts": module("zeta"),
-      "alpha.tsx": module("alpha"),
+      "alpha.ts": module("alpha"),
       "mid/index.ts": module("mid"),
       "mid/helper.ts": "export const helper = 1;\n",
-      "beta/index.tsx": module("beta"),
+      "beta/index.ts": module("beta"),
       "alpha.test.ts": "throw new Error('a test is not an extension');\n",
       "types.d.ts": "export {};\n",
     });

@@ -64,6 +64,62 @@ eta 终端界面的斜杠命令，在首页或对话的输入框里输入。命�
 
 - `/artifacts`: 列出产物
 
+## /attach
+
+```text
+/attach <path>
+```
+
+给下一则消息附上一个文件
+
+### 参数
+
+- `path` (必填): 文件路径，相对于开 eta 的目录；Tab 补全
+
+### 例子
+
+- `/attach notes.txt`: 上传 notes.txt，随下一则消息送出
+
+## /captain
+
+```text
+/captain
+```
+
+打开和 Captain 的对话
+
+### 例子
+
+- `/captain`: 和 Captain 对话
+
+## /clear
+
+```text
+/clear
+```
+
+让 agent 的上下文从头开始；消息保留
+
+### 例子
+
+- `/clear`: 确认后清掉这里的 agent 记得的内容
+
+## /compact
+
+```text
+/compact [agent]
+```
+
+把某个 agent 的上下文压缩成摘要
+
+### 参数
+
+- `agent` (选填): 有几个 agent 时指定压缩谁的
+
+### 例子
+
+- `/compact`: 压缩当前对话的上下文
+
 ## /config
 
 ```text
@@ -138,6 +194,18 @@ eta 终端界面的斜杠命令，在首页或对话的输入框里输入。命�
 
 - `/invite`: 选要邀请谁
 - `/invite cleo`: 邀请 Cleo
+
+## /jobs
+
+```text
+/jobs
+```
+
+列出正在回复、等待和在后台跑的事
+
+### 例子
+
+- `/jobs`: 查看其中一件，停掉它或取消等待
 
 ## /machines
 
@@ -286,6 +354,46 @@ eta 终端界面的斜杠命令，在首页或对话的输入框里输入。命�
 
 - `/rename Launch plan`: 把对话改名为“Launch plan”
 
+## /retry
+
+```text
+/retry
+```
+
+重新请求最后一条失败或被停止的回复
+
+### 例子
+
+- `/retry`: 把那条回复所回答的消息再发一次
+
+## /routines
+
+```text
+/routines
+```
+
+查看自动化，手动运行或停用
+
+### 例子
+
+- `/routines`: 列出自动化，失败的排在前面
+
+## /save
+
+```text
+/save [name]
+```
+
+把对话里的文件存到当前目录
+
+### 参数
+
+- `name` (选填): 文件名或其中一段；不写就是最新的那个
+
+### 例子
+
+- `/save report.pdf`: 存下 report.pdf，不盖掉已有的文件
+
 ## /setup
 
 ```text
@@ -371,3 +479,20 @@ eta 终端界面的斜杠命令，在首页或对话的输入框里输入。命�
 ### 例子
 
 - `/unarchive release`: 取消归档名字像“release”的对话
+
+## /web
+
+```text
+/web [page]
+```
+
+在浏览器里打开 host 的网页版
+
+### 参数
+
+- `page` (选填): tasks、automations、usage 或 settings；不给时是当前对话
+
+### 例子
+
+- `/web`: 打开当前对话
+- `/web automations`: 打开自动化页面

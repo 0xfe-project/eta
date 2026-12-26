@@ -1,6 +1,6 @@
 /** The lines of a reply's frame: the edges drawn around a line's content, coloured. */
 import type { FrameStyle } from "../contract";
-import stringWidth from "string-width";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { truncateToWidth } from "../../../ui/text-width";
 
 /** Which line of a frame a line is: the top edge with the name, a line of content, the bottom edge. */
@@ -46,11 +46,11 @@ export function lineFrame(
   width: number,
 ): LineFrame {
   const parts = EDGES[edge];
-  const chrome = stringWidth(parts.start + parts.gap + parts.end);
+  const chrome = visibleWidth(parts.start + parts.gap + parts.end);
   return {
     edge,
     style,
-    fill: Math.max(0, width - chrome - stringWidth(plain)),
+    fill: Math.max(0, width - chrome - visibleWidth(plain)),
   };
 }
 
@@ -73,21 +73,6 @@ export function frameStart(frame: LineFrame): string {
 /** The frame after the content, coloured. */
 export function frameEnd(frame: LineFrame): string {
   return painted(frame, afterContent(frame));
-}
-
-/**
- * The frame after a line without content, split into its first cell (where a selection marks the
- * line) and the rest, both coloured.
- */
-export function frameEndCells(frame: LineFrame): {
-  first: string;
-  rest: string;
-} {
-  const after = afterContent(frame);
-  return {
-    first: painted(frame, after.slice(0, 1)),
-    rest: painted(frame, after.slice(1)),
-  };
 }
 
 /** The name in its own colour and weight. */

@@ -2,7 +2,7 @@ import { defineMessages } from "../../i18n/messages";
 
 export const setupMessages = defineMessages({
   en: {
-    title: "Setup · Esc to leave; come back later with /setup",
+    title: "Setup · Esc leave · /setup returns",
     loading: "Reading the host…",
     providersProblem:
       "The setup cannot read the host's models: {problem}. Press Esc to leave.",
@@ -18,15 +18,16 @@ export const setupMessages = defineMessages({
     noCards: "This host has no persona cards. Press Enter to finish.",
     built: "already created",
     creating: "Creating {name}…",
+    createFailed: "{name} was not created: {error}",
     agentsUnread:
       "Cannot read the host's agents right now. Press Enter to try again.",
-    agentsFooter:
-      "Space to tick · Enter to create · ← back to accounts · Esc to leave",
+    agentsFooter: "Space tick · Enter create · ← accounts · Esc leave",
+    creatingFooter: "↑↓ move · Esc leave",
     done: "Agents created: {count}. Type /new to start your first conversation.",
     left: "Setup left. Type /setup to come back.",
   },
   zh: {
-    title: "首次设置 · 按 Esc 离开，之后用 /setup 回来",
+    title: "首次设置 · Esc 离开 · /setup 回来",
     loading: "正在读取 host…",
     providersProblem: "首次设置读不到 host 的模型：{problem}。按 Esc 离开。",
     stepAccounts: "第 1 步，共 2 步：绑模型账号",
@@ -40,8 +41,10 @@ export const setupMessages = defineMessages({
     noCards: "这台 host 没有 persona 卡。按 Enter 完成。",
     built: "已建",
     creating: "正在建 {name}…",
+    createFailed: "{name} 没有建成：{error}",
     agentsUnread: "现在读不到 host 的智能体列表。按 Enter 再试。",
     agentsFooter: "Space 勾选 · Enter 建立 · ← 回到账号 · Esc 离开",
+    creatingFooter: "↑↓ 移动 · Esc 离开",
     done: "建了 {count} 个智能体。输入 /new 开始第一个对话。",
     left: "已离开首次设置。输入 /setup 回来。",
   },

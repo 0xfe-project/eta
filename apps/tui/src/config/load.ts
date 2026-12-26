@@ -152,6 +152,9 @@ export function parseConfig(
           problems.value("mouse", "wrong-type", value);
         else config.mouse = value;
         break;
+      case "notify":
+        readNotify(value, config, problems);
+        break;
       default:
         problems.add(name, "unknown-key");
     }
@@ -175,6 +178,18 @@ function readLocale(
   if (value !== "zh" && value !== "en")
     return problems.value("locale", "invalid-value", value);
   config.locale = value;
+}
+
+function readNotify(
+  value: unknown,
+  config: TuiConfig,
+  problems: Problems,
+): void {
+  if (typeof value !== "string")
+    return problems.value("notify", "wrong-type", value);
+  if (value !== "off" && value !== "bell" && value !== "desktop")
+    return problems.value("notify", "invalid-value", value);
+  config.notify = value;
 }
 
 function readConnection(

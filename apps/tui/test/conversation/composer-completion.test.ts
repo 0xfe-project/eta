@@ -1,19 +1,18 @@
 /** What opens the composer's completion menu, what it lists, and what accepting an item writes. */
-import type { ComposerState } from "../../src/ext/conversation/composer/state";
 import { describe, expect, it } from "vitest";
 import {
-  acceptCompletion,
   completionQuery,
+  completionText,
   mentionItems,
 } from "../../src/ext/conversation/composer/completion";
-import { insertText } from "../../src/ext/conversation/composer/editing";
-import {
-  emptyComposer,
-  placeCursor,
-} from "../../src/ext/conversation/composer/state";
+import { inputBox, settle, typingApp } from "../typing/world";
+import { plain } from "../ui-support/render";
+import { rows } from "./pane";
 
-const typed = (text: string, cursor = text.length): ComposerState =>
-  placeCursor(insertText(emptyComposer(), text), cursor);
+const ALT_BACKSPACE = "\u001B\u007F";
+const CTRL_U = "\u0015";
+const CTRL_A = "\u0001";
+const UNDO = "\u001F";
 
 const members = [
   { id: "a1b2c3d4", name: "Alice" },
@@ -24,37 +23,37 @@ const members = [
 
 describe("what opens the menu", () => {
   it("opens the slash menu while the text starts with / and nothing before the cursor is a space", () => {
-    expect(completionQuery(typed("/he"))).toEqual({
+    expect(completionQuery("/he")).toEqual({
       kind: "slash",
       query: "he",
       start: 0,
     });
-    expect(completionQuery(typed("/"))).toEqual({
+    expect(completionQuery("/")).toEqual({
       kind: "slash",
       query: "",
       start: 0,
     });
-    expect(completionQuery(typed("/help me"))).toBeUndefined();
-    expect(completionQuery(typed("/help me", 3))).toEqual({
+    expect(completionQuery("/help me")).toBeUndefined();
+    expect(completionQuery("/help me".slice(0, 3))).toEqual({
       kind: "slash",
       query: "he",
       start: 0,
     });
-    expect(completionQuery(typed(" /he"))).toBeUndefined();
+    expect(completionQuery(" /he")).toBeUndefined();
   });
 
   it("opens the mention menu on a word starting with @ right before the cursor", () => {
-    expect(completionQuery(typed("@al"))).toEqual({
+    expect(completionQuery("@al")).toEqual({
       kind: "mention",
       query: "al",
       start: 0,
     });
-    expect(completionQuery(typed("hi @"))).toEqual({
+    expect(completionQuery("hi @")).toEqual({
       kind: "mention",
       query: "",
       start: 3,
     });
-    expect(completionQuery(typed("line\n@bo"))).toEqual({
+    expect(completionQuery("line\n@bo")).toEqual({
       kind: "mention",
       query: "bo",
       start: 5,
@@ -62,10 +61,10 @@ describe("what opens the menu", () => {
   });
 
   it("does not open on an @ inside a word, after a finished mention, or away from the cursor", () => {
-    expect(completionQuery(typed("me@al"))).toBeUndefined();
-    expect(completionQuery(typed("@al "))).toBeUndefined();
-    expect(completionQuery(typed("@al x", 5))).toBeUndefined();
-    expect(completionQuery(typed("plain"))).toBeUndefined();
+    expect(completionQuery("me@al")).toBeUndefined();
+    expect(completionQuery("@al ")).toBeUndefined();
+    expect(completionQuery("@al x")).toBeUndefined();
+    expect(completionQuery("plain")).toBeUndefined();
   });
 });
 
@@ -123,14 +122,43 @@ describe("the mention menu", () => {
   });
 
   it("writes @<path> and a space for a file, and @everyone for everyone", () => {
-    const state = typed("see @rea");
-    const query = completionQuery(state)!;
-    expect(
-      acceptCompletion(state, query, { kind: "file", path: "README.md" }).text,
-    ).toBe("see @README.md ");
-    expect(
-      acceptCompletion(state, query, { kind: "everyone", label: "所有人" })
-        .text,
-    ).toBe("see @所有人 ");
+    expect(completionText({ kind: "file", path: "README.md" })).toBe(
+      "@README.md ",
+    );
+    expect(completionText({ kind: "everyone", label: "所有人" })).toBe(
+      "@所有人 ",
+    );
+  });
+});
+
+describe("the completion menu follows the text", () => {
+  async function app() {
+    const r = await typingApp({ messages: rows(1, 2) });
+    const type = async (...keys: string[]) => {
+      for (const key of keys) await r.press(key);
+      await settle();
+    };
+    const menu = () => /❯ \/\w|\(1\/\d+\)/.test(plain(r));
+    return { ...r, type, menu };
+  }
+
+  it.each([
+    ["Alt+Backspace on a lone slash", ["/"], [ALT_BACKSPACE]],
+    ["deleting to the start of the line", ["/", "o", "p"], [CTRL_U]],
+    ["undoing what was typed", ["/"], [UNDO]],
+  ])("is gone after %s", async (_name, before, erase) => {
+    const r = await app();
+    await r.type(...before);
+    expect(r.menu()).toBe(true);
+    await r.type(...erase);
+    expect(inputBox(r).startsWith("/")).toBe(false);
+    expect(r.menu()).toBe(false);
+  });
+
+  it("is gone once the cursor has left what it completes", async () => {
+    const r = await app();
+    await r.type("/", "o", "p");
+    await r.type(CTRL_A);
+    expect(r.menu()).toBe(false);
   });
 });

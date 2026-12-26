@@ -1,7 +1,16 @@
 import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
-import type { Theme } from "../../config/types";
+import type { Translate } from "../../i18n/messages";
+import type { Paint, Styles } from "../../ui/styles";
+import type { Line } from "./kinds/types";
 import type { PendingMessageKey } from "./messages";
-import { inkColor } from "../../ui/theme";
+
+type StatusColour =
+  | "muted"
+  | "text"
+  | "accent"
+  | "warning"
+  | "success"
+  | "error";
 
 const STATUS_TEXT: Record<BoardTaskStatus, PendingMessageKey> = {
   backlog: "statusBacklog",
@@ -13,39 +22,24 @@ const STATUS_TEXT: Record<BoardTaskStatus, PendingMessageKey> = {
   cancelled: "statusCancelled",
 };
 
-/** The words for a task's status. */
 export const statusText = (status: BoardTaskStatus): PendingMessageKey =>
   STATUS_TEXT[status];
 
-/**
- * A status's colour, as the web app's marks have it in terminal colours: running is the accent,
- * waiting for review the warning, done the success, blocked the error; the backlog and the
- * cancelled are muted, to-do is plain text.
- */
-export function statusColor(
-  status: BoardTaskStatus,
-  theme: Pick<
-    Theme,
-    "text" | "muted" | "accent" | "warning" | "error" | "success"
-  >,
-): string | undefined {
-  const tokens: Record<BoardTaskStatus, string> = {
-    backlog: theme.muted,
-    todo: theme.text,
-    in_progress: theme.accent,
-    in_review: theme.warning,
-    done: theme.success,
-    blocked: theme.error,
-    cancelled: theme.muted,
-  };
-  return inkColor(tokens[status]);
-}
+const STATUS_PAINT: Record<BoardTaskStatus, StatusColour> = {
+  backlog: "muted",
+  todo: "text",
+  in_progress: "accent",
+  in_review: "warning",
+  done: "success",
+  blocked: "error",
+  cancelled: "muted",
+};
 
-/**
- * Where a task stands in the task graph, as the words after its status: what its work still waits
- * for, a cancelled dependency, or how far its subtasks are. Nothing for a task outside the graph, or
- * from a host older than it.
- */
+export const statusPaint = (
+  status: BoardTaskStatus,
+  styles: Pick<Styles, StatusColour>,
+): Paint => styles[STATUS_PAINT[status]];
+
 export function graphText(
   task: Pick<BoardTaskView, "status" | "waitingOn" | "subtasks">,
   t: (
@@ -70,4 +64,16 @@ export function graphText(
   if (named("waiting") !== "")
     parts.push(t("waitingFor", { tasks: named("waiting") }));
   return parts.map((part) => ` · ${part}`).join("");
+}
+
+export function lineText(
+  line: Line,
+  t: Translate<PendingMessageKey>,
+  styles: Pick<Styles, StatusColour>,
+): string {
+  const status =
+    line.status === undefined
+      ? ""
+      : ` · ${statusPaint(line.status, styles)(t(statusText(line.status)))}`;
+  return `${line.name}${status}${line.after ?? ""}`;
 }

@@ -64,6 +64,62 @@ List what the agents published, and get an address to preview it
 
 - `/artifacts`: Show the artifacts
 
+## /attach
+
+```text
+/attach <path>
+```
+
+Attach a file to the next message
+
+### Arguments
+
+- `path` (required): The file, from the directory eta was started in; Tab completes it
+
+### Examples
+
+- `/attach notes.txt`: Upload notes.txt and send it with the next message
+
+## /captain
+
+```text
+/captain
+```
+
+Open your conversation with Captain
+
+### Examples
+
+- `/captain`: Talk with Captain
+
+## /clear
+
+```text
+/clear
+```
+
+Start the agents' context over; the messages stay
+
+### Examples
+
+- `/clear`: Clear what the agents here remember, after asking
+
+## /compact
+
+```text
+/compact [agent]
+```
+
+Fold an agent's context into a summary
+
+### Arguments
+
+- `agent` (optional): Whose context, when several agents are here
+
+### Examples
+
+- `/compact`: Compact this conversation's context
+
 ## /config
 
 ```text
@@ -138,6 +194,18 @@ Invite an agent into the conversation in front
 
 - `/invite`: Choose whom to invite
 - `/invite cleo`: Invite Cleo
+
+## /jobs
+
+```text
+/jobs
+```
+
+List what is replying, waiting or working in the background
+
+### Examples
+
+- `/jobs`: Look into one of them, stop it or cancel its wait
 
 ## /machines
 
@@ -286,6 +354,46 @@ Rename the conversation in front
 
 - `/rename Launch plan`: Call the conversation “Launch plan”
 
+## /retry
+
+```text
+/retry
+```
+
+Ask again for the last reply that failed or was stopped
+
+### Examples
+
+- `/retry`: Send the message that reply answered again
+
+## /routines
+
+```text
+/routines
+```
+
+See the automations, run one or switch it off
+
+### Examples
+
+- `/routines`: List the automations, failed ones first
+
+## /save
+
+```text
+/save [name]
+```
+
+Save a file of this conversation to the current directory
+
+### Arguments
+
+- `name` (optional): Part of the file's name; left out, the newest file
+
+### Examples
+
+- `/save report.pdf`: Save report.pdf, without replacing a file already there
+
 ## /setup
 
 ```text
@@ -371,3 +479,20 @@ Bring an archived conversation back and open it
 ### Examples
 
 - `/unarchive release`: Bring back the archived conversation named like “release”
+
+## /web
+
+```text
+/web [page]
+```
+
+Open the host's web page in a browser
+
+### Arguments
+
+- `page` (optional): tasks, automations, usage or settings; the conversation in front when left out
+
+### Examples
+
+- `/web`: Open the conversation in front
+- `/web automations`: Open the automations page

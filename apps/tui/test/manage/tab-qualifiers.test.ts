@@ -1,8 +1,3 @@
-/**
- * A conversation tab's steward name when the host's lists cannot give one: a steward the agents
- * list does not have, or a conversation not listed. The names drawn in the tab bar are checked on a
- * real host in tab-names-host.test.tsx.
- */
 import type { AgentView, ConversationSummary } from "@eta/client-contracts";
 import type { WireState } from "../../src/connection/types";
 import { describe, expect, it } from "vitest";

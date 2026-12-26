@@ -1,3 +1,10 @@
+import {
+  chmodSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import process from "node:process";
@@ -15,19 +22,48 @@ export async function writeFileAtomically(
   file: string,
   text: string,
 ): Promise<void> {
-  const dir = dirname(file);
-  await mkdir(dir, { recursive: true, mode: PRIVATE_DIR });
-  const temporary = join(
-    dir,
-    `.${basename(file)}.${process.pid}.${crypto.randomUUID()}.tmp`,
-  );
+  await makePrivateDirectory(dirname(file));
+  const temporary = temporaryBeside(file);
   try {
-    await writeFile(temporary, text, { mode: PRIVATE_FILE });
-    // The mode given at creation is narrowed by the umask; this states it exactly.
-    if (process.platform !== "win32") await chmod(temporary, PRIVATE_FILE);
+    await writePrivateFile(temporary, text);
     await rename(temporary, file);
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function makePrivateDirectory(directory: string): Promise<void> {
+  await mkdir(directory, { recursive: true, mode: PRIVATE_DIR });
+}
+
+export async function writePrivateFile(
+  file: string,
+  text: string,
+): Promise<void> {
+  await writeFile(file, text, { mode: PRIVATE_FILE });
+  // The mode given at creation is narrowed by the umask; this states it exactly.
+  if (process.platform !== "win32") await chmod(file, PRIVATE_FILE);
+}
+
+export function temporaryBeside(file: string): string {
+  return join(
+    dirname(file),
+    `.${basename(file)}.${process.pid}.${crypto.randomUUID()}.tmp`,
+  );
+}
+
+export function writeFileAtomicallySync(file: string, text: string): void {
+  mkdirSync(dirname(file), { recursive: true, mode: PRIVATE_DIR });
+  const temporary = temporaryBeside(file);
+  try {
+    writeFileSync(temporary, text, { mode: PRIVATE_FILE });
+    if (process.platform !== "win32") chmodSync(temporary, PRIVATE_FILE);
+    renameSync(temporary, file);
+  } catch (error) {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {}
     throw error;
   }
 }

@@ -1,30 +1,15 @@
 /** `/open`, `/queue`, `/steer` and `/stop`: the conversation commands. */
-import type { ShellContext, SlashCommand } from "../../extensions/types";
-import { commandUsage } from "../../extensions/usage";
-import { translatorFor } from "../../i18n/messages";
+import type { SlashCommand } from "../../extensions/types";
+import { clearCommand, compactCommand } from "./context-commands";
 import { conversationList, namedMembers } from "./facts";
 import { feedFor } from "./feed/store";
+import { attachCommand, saveCommand } from "./file-commands";
+import { frontConversation, texts, usageError } from "./front";
 import { CONVERSATION_VIEW } from "./kind";
-import { conversationMessages } from "./messages";
 import { mentionedMembers } from "./model/mentions";
 import { matchConversation } from "./open-match";
+import { jobsCommand, retryCommand } from "./reply-control";
 import { sendMessage, stopReplies } from "./send";
-
-const texts = (ctx: ShellContext) =>
-  translatorFor(conversationMessages, ctx.locale);
-
-/** Says how to type `command` in the status area. */
-function usageError(ctx: ShellContext, command: SlashCommand): void {
-  ctx.notify(texts(ctx)("usage", { usage: commandUsage(command) }), "error");
-}
-
-/** The conversation in front, or undefined after saying a conversation has to be opened. */
-function frontConversation(ctx: ShellContext): string | undefined {
-  const tab = ctx.activeTab;
-  if (tab?.kind === CONVERSATION_VIEW) return tab.id;
-  ctx.notify(texts(ctx)("openFirst"), "error");
-  return undefined;
-}
 
 const open: SlashCommand = {
   name: "open",
@@ -166,8 +151,19 @@ const stop: SlashCommand = {
   run: async (ctx) => {
     const id = frontConversation(ctx);
     if (id === undefined) return;
-    await stopReplies(ctx.wire, id);
+    await stopReplies(ctx, id);
   },
 };
 
-export const conversationCommands: SlashCommand[] = [open, queue, steer, stop];
+export const conversationCommands: SlashCommand[] = [
+  open,
+  queue,
+  steer,
+  stop,
+  retryCommand,
+  jobsCommand,
+  compactCommand,
+  clearCommand,
+  attachCommand,
+  saveCommand,
+];

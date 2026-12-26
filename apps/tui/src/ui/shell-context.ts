@@ -1,3 +1,5 @@
+import type { TUI } from "@earendil-works/pi-tui";
+import type { DraftStore } from "../config/drafts";
 import type { Locale, TuiConfig, TuiPaths } from "../config/types";
 import type { ConnectionController, WireClient } from "../connection/types";
 import type {
@@ -6,14 +8,19 @@ import type {
   SlashCommand,
 } from "../extensions/types";
 import type { Session } from "./shell/session";
+import type { Styles } from "./styles";
+import { translatorFor } from "../i18n/messages";
 
 export interface ShellContextSources {
   controller: ConnectionController;
   paths: TuiPaths;
+  drafts: DraftStore;
   commands: readonly SlashCommand[];
   /** In tab bar order: the rightmost is the last. */
   pinnedTabs: readonly PinnedTab[];
   session: Session;
+  tui: TUI;
+  styles: Styles;
   /** The shell this context belongs to (`SessionState.shell`). */
   shell: number;
   getConfig: () => TuiConfig;
@@ -24,6 +31,8 @@ export interface ShellContextSources {
   reloadConfig: ShellContext["reloadConfig"];
   reportFailure: ShellContext["reportFailure"];
   quit: ShellContext["quit"];
+  setTerminalTitle: ShellContext["setTerminalTitle"];
+  alertUser: ShellContext["alertUser"];
 }
 
 /**
@@ -45,12 +54,23 @@ export function createShellContext(sources: ShellContextSources): ShellContext {
       return sources.getConfig();
     },
     paths: sources.paths,
+    drafts: sources.drafts,
     get locale() {
       return sources.getLocale();
     },
     commands: sources.commands,
-    openLayer: (render) => session.openLayer(sources.shell, render),
+    openLayer: (create) => session.openLayer(sources.shell, create),
+    tui: sources.tui,
+    styles: sources.styles,
+    messages: (catalog) => (key, params) =>
+      translatorFor(catalog, sources.getLocale())(key, params),
+    bindAction: (action, handler) =>
+      session.bindAction(sources.shell, action, handler),
     notify: session.notify,
+    underway: session.underway,
+    aboveInput: session.aboveInput,
+    keyHint: session.keyHint,
+    dismissKeyHint: session.dismissKeyHint,
     get activeTab() {
       const { tabs, activeTab } = session.store.getState();
       return activeTab === undefined ? undefined : tabs[activeTab];
@@ -58,8 +78,14 @@ export function createShellContext(sources: ShellContextSources): ShellContext {
     get tabs() {
       return session.store.getState().tabs;
     },
+    get recentTabs() {
+      return session.store.getState().recent ?? [];
+    },
     openTab: session.openTab,
     closeTab: session.closeTab,
+    watchTabs: session.watchTabs,
+    setTerminalTitle: sources.setTerminalTitle,
+    alertUser: sources.alertUser,
     editFile: sources.editFile,
     runInteractive: sources.runInteractive,
     ensureConfigFile: sources.ensureConfigFile,
@@ -74,8 +100,5 @@ export function createShellContext(sources: ShellContextSources): ShellContext {
     reportFailure: sources.reportFailure,
     quit: sources.quit,
   };
-  // Not enumerable: React's development build reads every enumerable property of a changed prop
-  // to log it, and the App passes the context as a prop, also as eta quits and the wire goes.
-  Object.defineProperty(ctx, "wire", { enumerable: false });
   return ctx;
 }

@@ -1,8 +1,12 @@
-import type { ReactNode } from "react";
-import { stripVTControlCharacters } from "node:util";
-import { renderToString } from "ink";
+import type { Paint } from "../../../ui/styles";
+import {
+  stripTerminalSequences,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from "@earendil-works/pi-tui";
+import { expandTabs } from "./text";
 
-/** Terminal lines, coloured and plain, index for index. */
 export interface Lines {
   styled: string[];
   plain: string[];
@@ -10,31 +14,49 @@ export interface Lines {
 
 export const NO_LINES: Lines = { styled: [], plain: [] };
 
-/** Columns a line mark and the space after it take; wrapped and indented lines start this far in. */
 export const MARK_WIDTH = 2;
 
-// eslint-disable-next-line no-control-regex
-const SGR_AT_END = /(?:\u001B\[[\d;]*m)*$/;
+/* eslint-disable no-control-regex */
+const ESCAPES_AT_END =
+  /(?:\u001B\[[\d;]*m|\u001B\]8;[^\u0007\u001B]*(?:\u0007|\u001B\\))*$/;
+const SGR = /\u001B\[([\d;]*)m/g;
+/* eslint-enable no-control-regex */
 
-/**
- * An Ink node as the lines it draws at `width` columns, each without trailing white space. Ink
- * pads and wraps; nothing is cut here, so a node must already fit.
- */
-export function draw(node: ReactNode, width: number): Lines {
-  const output = renderToString(node, { columns: Math.max(1, width) });
-  if (output === "") return NO_LINES;
-  const trimmed = output.split("\n").map(trimEndStyled);
-  const plain = trimmed.map(stripVTControlCharacters);
-  // A line with nothing to show carries no colour codes either.
-  const styled = trimmed.map((line, i) => (plain[i] === "" ? "" : line));
-  return { styled, plain };
+const CLOSERS = new Map<number, number>([
+  [1, 22],
+  [2, 22],
+  [3, 23],
+  [4, 24],
+  [7, 27],
+  [9, 29],
+]);
+
+function closerOf(code: number): number | undefined {
+  if ((code >= 30 && code <= 38) || (code >= 90 && code <= 97)) return 39;
+  if ((code >= 40 && code <= 48) || (code >= 100 && code <= 107)) return 49;
+  return CLOSERS.get(code);
 }
 
-/** The line without the white space at its end, keeping the colour codes that close it. */
-function trimEndStyled(line: string): string {
+export function closeOpenStyles(line: string): string {
+  const open = new Set<number>();
+  for (const [, parameters = ""] of line.matchAll(SGR)) {
+    const codes = parameters.split(";").map(Number);
+    for (let i = 0; i < codes.length; i += 1) {
+      const code = codes[i] ?? 0;
+      const closer = closerOf(code);
+      if (code === 0) open.clear();
+      else if (closer === undefined) open.delete(code);
+      else open.add(closer);
+      if (code === 38 || code === 48) i += codes[i + 1] === 2 ? 4 : 2;
+    }
+  }
+  return line + [...open].map((code) => `\u001B[${code}m`).join("");
+}
+
+export function trimEndStyled(line: string): string {
   let rest = line;
   for (;;) {
-    const closing = rest.match(SGR_AT_END)?.[0] ?? "";
+    const closing = ESCAPES_AT_END.exec(rest)?.[0] ?? "";
     const body = rest.slice(0, rest.length - closing.length);
     const trimmed = body.trimEnd();
     if (trimmed === body) return rest;
@@ -42,14 +64,76 @@ function trimEndStyled(line: string): string {
   }
 }
 
-/** The lines moved right by `columns` spaces; an empty line stays empty. */
-export function indent(lines: Lines, columns: number): Lines {
-  const pad = " ".repeat(columns);
-  const shift = (line: string, plain: string) =>
-    plain === "" ? "" : pad + line;
+function fitted(line: string, width: number): string[] {
+  if (visibleWidth(line) <= width) return [line];
+  return wrapTextWithAnsi(line, width).map((part) =>
+    visibleWidth(part) <= width ? part : truncateToWidth(part, width, "…"),
+  );
+}
+
+export function linesOf(styled: readonly string[], width: number): Lines {
+  const lines = styled
+    .flatMap((line) => fitted(line, Math.max(1, width)))
+    .map((line) => closeOpenStyles(trimEndStyled(line)));
+  const plain = lines.map((line) => stripTerminalSequences(line).trimEnd());
   return {
-    styled: lines.styled.map((line, i) => shift(line, lines.plain[i] ?? "")),
-    plain: lines.plain.map((line) => shift(line, line)),
+    styled: lines.map((line, i) => (plain[i] === "" ? "" : line)),
+    plain,
+  };
+}
+
+const asIs: Paint = (text) => text;
+
+export function wrapped(
+  text: string,
+  width: number,
+  paint: Paint = asIs,
+): Lines {
+  if (text === "") return NO_LINES;
+  const rows = wrapTextWithAnsi(expandTabs(text), Math.max(1, width));
+  return linesOf(rows.map(paint), width);
+}
+
+function inner(width: number): number {
+  return width > MARK_WIDTH ? width - MARK_WIDTH : width;
+}
+
+export function indented(
+  width: number,
+  content: (width: number) => Lines,
+): Lines {
+  const lines = content(inner(width));
+  if (width <= MARK_WIDTH) return lines;
+  return marked(" ".repeat(MARK_WIDTH), "", lines);
+}
+
+export function prefixed(
+  mark: string,
+  width: number,
+  content: (width: number) => Lines,
+): Lines {
+  const lines = content(inner(width));
+  if (width <= MARK_WIDTH) return lines;
+  const plain = stripTerminalSequences(mark);
+  const gap = " ".repeat(MARK_WIDTH - visibleWidth(plain));
+  if (lines.plain.length === 0)
+    return { styled: [mark], plain: [plain.trimEnd()] };
+  const rest = marked(" ".repeat(MARK_WIDTH), "", slice(lines, 1));
+  const first = slice(lines, 0, 1);
+  const head =
+    first.plain[0] === ""
+      ? { styled: [mark], plain: [plain.trimEnd()] }
+      : marked(mark + gap, plain + gap, first);
+  return concat(head, rest);
+}
+
+function marked(start: string, plainStart: string, lines: Lines): Lines {
+  const pad = plainStart === "" ? start : plainStart;
+  return {
+    styled: lines.styled.map((line, i) =>
+      lines.plain[i] === "" ? "" : start + line,
+    ),
+    plain: lines.plain.map((line) => (line === "" ? "" : pad + line)),
   };
 }
 
@@ -67,7 +151,6 @@ export function slice(lines: Lines, start: number, end?: number): Lines {
   };
 }
 
-/** The lines without the blank ones at either end. */
 export function trimBlank(lines: Lines): Lines {
   let start = 0;
   let end = lines.plain.length;

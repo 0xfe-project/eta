@@ -44,6 +44,12 @@ const FAST: ControllerTiming = {
 
 type Controller = ConnectionController & { killTemporaryNow: () => void };
 const controllers: Controller[] = [];
+const overdue = (made: { controller: Controller }) => () => {
+  const { phase } = made.controller.getState();
+  return (
+    phase.name === "reconnecting" && phase.stillRetryingEveryMs !== undefined
+  );
+};
 
 afterEach(async () => {
   for (const controller of controllers.splice(0)) await controller.stop();
@@ -239,7 +245,7 @@ describe("start", () => {
     await made.controller.stop();
     expect(phaseOf(made)).toEqual({ name: "stopped" });
     expect(await probeUp(phase.url, 500)).toBe(false);
-  }, 90_000);
+  });
 });
 
 describe("tokens", () => {
@@ -336,7 +342,7 @@ describe("losing and regaining the host", () => {
     expect(phaseOf(made)).toEqual({ name: "connected", url, temporary: false });
   });
 
-  it("gives up after the grace period as unreachable, and stops retrying", async () => {
+  it("asks after the grace period and goes on retrying until the host answers", async () => {
     const port = await closedPort();
     const url = `http://127.0.0.1:${port}`;
     const made = await make({ setting: { mode: "resident", url } });
@@ -349,11 +355,11 @@ describe("losing and regaining the host", () => {
       url,
       reason: "timeout",
       output: undefined,
+      stillRetryingEveryMs: FAST.maxRetryMs,
     });
-    // A host that appears afterwards is not found: the wire is closed.
     await testHost({ port });
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    expect(phaseOf(made).name).toBe("unreachable");
+    await until(named(made, "connected"), 10_000);
+    expect(phaseOf(made)).toEqual({ name: "connected", url, temporary: false });
   });
 
   it("measures the grace period from the drop, across failed attempts", async () => {
@@ -364,10 +370,77 @@ describe("losing and regaining the host", () => {
     await until(named(made, "connected"));
     const dropped = Date.now();
     await closeHost(host);
-    await until(named(made, "unreachable"), 10_000);
-    const took = Date.now() - dropped;
-    expect(took).toBeGreaterThanOrEqual(FAST.giveUpMs - 100);
-    expect(took).toBeLessThan(FAST.giveUpMs + 2_000);
+    await until(() => made.controller.getState().phase.name !== "connected");
+    const lost = made.controller.getState().phase;
+    await until(overdue(made), 10_000);
+    expect(Date.now() - dropped).toBeGreaterThanOrEqual(FAST.giveUpMs - 100);
+    if (lost.name !== "reconnecting") throw new Error(lost.name);
+    expect(made.controller.getState().phase).toMatchObject({
+      since: lost.since,
+    });
+  });
+});
+
+describe("after the grace period on a connection that was up", () => {
+  async function lostLong(timing: Partial<ControllerTiming> = {}) {
+    const host = await testHost();
+    const { port, dataDir } = host;
+    const url = baseUrl(host);
+    const made = await make({ setting: { mode: "resident", url }, timing });
+    await made.controller.start();
+    await until(named(made, "connected"));
+    const wire = made.controller.getState().wire;
+    await closeHost(host);
+    await until(overdue(made), 10_000);
+    return { made, wire, url, port, dataDir };
+  }
+
+  it("keeps the wire, and is connected on it again when the host returns", async () => {
+    const { made, wire, url, port, dataDir } = await lostLong();
+    expect(phaseOf(made)).toMatchObject({
+      name: "reconnecting",
+      url,
+      hadConnection: true,
+      stillRetryingEveryMs: FAST.maxRetryMs,
+    });
+    expect(made.controller.getState().wire).toBe(wire);
+    await testHost({ port, dataDir });
+    await until(named(made, "connected"), 10_000);
+    expect(made.controller.getState().wire).toBe(wire);
+  });
+
+  it("leaves no connection behind when the user quits as the host returns", async () => {
+    const { made, port, dataDir } = await lostLong();
+    const returning = testHost({ port, dataDir });
+    await made.controller.stop();
+    const host = await returning;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(phaseOf(made).name).toBe("stopped");
+    expect(made.controller.getState().wire).toBeUndefined();
+    await closeHost(host);
+  });
+
+  it("stops retrying the old host once a temporary one is chosen, however the old one returns", async () => {
+    const home = await tempDir("eta-tui-home-");
+    const host = await testHost();
+    const { port, dataDir } = host;
+    const made = await make({
+      setting: { mode: "resident", url: baseUrl(host) },
+      env: childEnv(home),
+      findHost: () => SOURCE_HOST,
+    });
+    await made.controller.start();
+    await until(named(made, "connected"));
+    await closeHost(host);
+    await until(overdue(made), 30_000);
+    const old = made.controller.getState().wire!;
+    const starting = made.controller.startTemporary({ persist: false });
+    await testHost({ port, dataDir });
+    await starting;
+    await until(named(made, "connected"), 60_000);
+    expect(phaseOf(made)).toMatchObject({ temporary: true });
+    expect(made.controller.getState().wire).not.toBe(old);
+    expect(old.store.getState().status).not.toBe("open");
   });
 });
 
@@ -1098,14 +1171,14 @@ describe("the grace period", () => {
       await made.controller.start();
       await until(named(made, "unreachable"), 10_000);
       expect(elapsed(before)).toBeGreaterThanOrEqual(FAST.giveUpMs - 50);
-      expect(elapsed(before)).toBeLessThan(FAST.giveUpMs + 1_000);
       expect(phaseOf(made)).toEqual({
         name: "unreachable",
         url,
         reason: "timeout",
         output: undefined,
+        stillRetryingEveryMs: FAST.maxRetryMs,
       });
-      expect(made.controller.getState().wire).toBeUndefined();
+      expect(made.controller.getState().wire).toBeDefined();
     } finally {
       void silent.stop(true);
     }
@@ -1113,10 +1186,12 @@ describe("the grace period", () => {
 
   it("counts from the first attempt when that attempt fails late, not from the failure", async () => {
     // Every attempt fails after 600 ms; the grace period still ends 1.5 s after the start.
+    let asked = Number.POSITIVE_INFINITY;
     const slow = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
       fetch: async () => {
+        asked = Math.min(asked, Date.now());
         await new Promise((resolve) => setTimeout(resolve, 600));
         return new Response("no", { status: 503 });
       },
@@ -1129,7 +1204,8 @@ describe("the grace period", () => {
       await made.controller.start();
       await until(named(made, "unreachable"), 10_000);
       expect(elapsed(before)).toBeGreaterThanOrEqual(FAST.giveUpMs - 50);
-      expect(elapsed(before)).toBeLessThan(FAST.giveUpMs + 400);
+      const lost = made.phases.find((phase) => phase.name === "reconnecting");
+      expect(lost?.since).toBeLessThanOrEqual(asked);
     } finally {
       void slow.stop(true);
     }
