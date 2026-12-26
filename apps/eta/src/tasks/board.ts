@@ -439,6 +439,10 @@ export class TaskBoard {
     return this.#deps.tasks.find(idOrNumber);
   }
 
+  source(id: string) {
+    return this.#deps.cards.sourceOf(this.#existing(id));
+  }
+
   detail(id: string): BoardTaskDetail | undefined {
     const task = this.#deps.tasks.get(id);
     return task === undefined ? undefined : this.#detailOf(task);

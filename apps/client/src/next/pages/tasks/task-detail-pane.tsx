@@ -69,6 +69,7 @@ import {
   NextTaskBackgroundList,
   NextTaskLiveRunStrip,
 } from "./task-run-process";
+import { NextTaskSourceButton } from "./task-source-button";
 import { NextTaskStatusPicker } from "./task-status-picker";
 import { NextTaskTimeline } from "./task-thread";
 import { NextTaskUsageSection } from "./task-usage-section";
@@ -576,7 +577,7 @@ export function NextTaskDetailPane(props: {
               </View>
             </View>
 
-            {/* Quiet 1-line summary */}
+            {/* Status, executor and source */}
             <View
               style={{
                 ...row,
@@ -674,6 +675,7 @@ export function NextTaskDetailPane(props: {
                   </NextText>
                 </View>
               </If>
+              <NextTaskSourceButton taskId={item().id} />
             </View>
 
             {/* Chat-like Activity Thread (zero horizontal dividers) */}

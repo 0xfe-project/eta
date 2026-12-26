@@ -477,20 +477,18 @@ function AttachmentTile(props: {
       focusVisibleStyle={clickable() ? focusRing(c()) : undefined}
       style={tileStyles().style}
     >
-      <If when={props.highlighted ? props.item.draftMessage : undefined}>
-        {(dm) => (
-          <View
-            testID={`next-jump-highlight-d:${dm().id}`}
-            style={{
-              position: "absolute",
-              top: 0,
-              right: 0,
-              bottom: 0,
-              left: 0,
-              pointerEvents: "none",
-            }}
-          />
-        )}
+      <If when={props.highlighted}>
+        <View
+          testID={`next-jump-highlight-${props.item.draftMessage ? `d:${props.item.draftMessage.id}` : props.item.key}`}
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            pointerEvents: "none",
+          }}
+        />
       </If>
 
       <View
@@ -1987,13 +1985,14 @@ function AgentMessageRow(props: {
                 <AttachmentTile
                   item={att()}
                   highlighted={
-                    att().kind === "draft" &&
-                    att().draftMessage !== undefined &&
-                    Boolean(
-                      props.isCardHighlighted?.(
-                        `d:${att().draftMessage!.id}`,
-                      ) || props.highlightedMessage,
-                    )
+                    props.isCardHighlighted?.(att().key) ||
+                    (att().kind === "draft" &&
+                      att().draftMessage !== undefined &&
+                      Boolean(
+                        props.isCardHighlighted?.(
+                          `d:${att().draftMessage!.id}`,
+                        ) || props.highlightedMessage,
+                      ))
                   }
                   onOpenArtifact={props.onOpenArtifact}
                   onOpenTask={props.onOpenTask}
@@ -2013,6 +2012,7 @@ function AgentMessageRow(props: {
         >
           <Each of={props.attachments} key={(att) => att.key}>
             {(att) => {
+              const highlighted = () => props.isCardHighlighted?.(att().key);
               const open = (event?: {
                 modifiers?: {
                   platform?: boolean;
@@ -2067,9 +2067,25 @@ function AgentMessageRow(props: {
                     ...(att().kind === "gone"
                       ? nextElevation(c()).surfaceStyle
                       : nextElevation(c()).cardGhostStyle),
+                    ...(highlighted()
+                      ? { backgroundColor: c().selected, borderColor: c().ink }
+                      : {}),
                     cursor: att().kind === "gone" ? "default" : "pointer",
                   }}
                 >
+                  <If when={highlighted()}>
+                    <View
+                      testID={`next-jump-highlight-${att().key}`}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                        left: 0,
+                        pointerEvents: "none",
+                      }}
+                    />
+                  </If>
                   <If
                     when={att().kind === "gone"}
                     else={
@@ -3262,6 +3278,10 @@ export function NextMessageStream(props: {
                 width: "100%",
                 maxWidth: chatMaxWidth(props.chatWidth ?? "standard"),
                 alignSelf: "center",
+                backgroundColor:
+                  isMessageHighlighted(msg().id) && !highlighted()?.cardKey
+                    ? c().selectedSoft
+                    : undefined,
               }}
             >
               <If

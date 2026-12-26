@@ -10,13 +10,27 @@ import type {
 } from "@eta/client-contracts";
 import type { ApiTransport } from "../transport";
 import type { SubscriptionReader } from "../use-subscription";
+import { queryOptions, skipToken } from "tanstack-query-nsh";
 import { etaMutationOptions, mutationOf } from "../eta-query";
+import { queryKeys } from "../keys";
 
 type TaskSettingsChange = Omit<Partial<TaskBoardSettings>, "draftTimeout"> & {
   draftTimeout?: Partial<TaskDraftTimeout>;
 };
 
 export const tasksApi = {
+  queries: {
+    source: (transport: ApiTransport, taskId: string | undefined) =>
+      queryOptions({
+        queryKey: queryKeys.tasks.source(taskId),
+        queryFn: taskId
+          ? () => transport.trpc.tasks.source.query({ taskId })
+          : skipToken,
+        staleTime: 2_000,
+        meta: { errorPolicy: "silent" as const },
+      }),
+  },
+
   subscriptions: {
     detail: (taskId: string | undefined) => ({
       target: taskId ? `tasks.${taskId}` : undefined,

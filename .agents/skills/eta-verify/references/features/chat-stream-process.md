@@ -35,6 +35,7 @@ bun run --cwd apps/client test test/markdown-blocks.test.tsx
 
 ## Gotchas
 
+- A task source link supplies both the card ID and its sequence to the history jump. A card grouped under an agent reply is highlighted by its own ID in either the open tray or the collapsed rows.
 - On-screen decision cards stay hidden from `NextPendingJumpBar`; only off-screen pending cards appear.
 - `task_draft`, `task_card`, and consecutive agent `send_file` image grouping bind within the same agent turn (`turnMessageId` / `rootMessageId`); Captain chats omit the project path chip.
 - Dual-mode cross-group coordination (`coordinate_group`, `Steward` default or `Captain` via Settings → Tasks) renders as normal message rows with subtle inline header badges (no bespoke cards) in both Colorful (`NextMessageStream`) and Minimalist (`Message`): outbound (`→ <Group>` / `→ Captain`), inbound `groupCoordinationInbound` in target group or Captain chat (`From <Group> · <Agent>` / `来自 <群名> · <Agent>`, showing clean request prose), Steward-mode resolution (`From <Group> · Replied` / `From <Group> · Declined`), and Captain `resolve_group_request` (`Captain` + `Replied to <Agent>` / `Declined · <Agent>`, resolving Captain's avatar/name without group membership). Held `groupCoordinationInbound` and `groupCoordinationResolution` rows are treated as `isAgentNotice` (hidden from the user's composer queue) without being hidden from the transcript.

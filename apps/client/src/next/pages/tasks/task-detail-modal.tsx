@@ -78,6 +78,7 @@ import {
   NextTaskDeleteModal,
 } from "./task-action-modals";
 import { NextTaskReturnModal } from "./task-return-modal";
+import { NextTaskSourceButton } from "./task-source-button";
 import { NextTaskStatusPicker } from "./task-status-picker";
 import { NextTaskUsageSection } from "./task-usage-section";
 import { NextTaskPlanSubgraph } from "./tasks-plan";
@@ -114,6 +115,7 @@ export function NextTaskDetailModal(props: {
   taskId: string;
   onClose: () => void;
   onOpenInChat: (conversationId: string | null, taskId: string) => void;
+  onOpenSource?: () => void;
   onSelectTask?: (id: string) => void;
   onCreateSubtask?: (parentId: string) => void;
   onDeleted?: () => void;
@@ -471,7 +473,14 @@ export function NextTaskDetailModal(props: {
               }
               footer={
                 <>
-                  <View style={{ ...row, gap: space[4] }}>
+                  <View style={{ ...row, gap: space[4], flexWrap: "wrap" }}>
+                    <NextTaskSourceButton
+                      taskId={item().id}
+                      beforeOpen={() => {
+                        props.onClose();
+                        props.onOpenSource?.();
+                      }}
+                    />
                     <View
                       testID="next-modal-open-chat"
                       role="button"

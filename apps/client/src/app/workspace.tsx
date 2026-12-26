@@ -3,6 +3,7 @@ import type {
   ArtifactView,
   PluginBundledAgentView,
   ProvidersView,
+  TaskSourceView,
 } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import type { Layout } from "../components";
@@ -89,6 +90,7 @@ import { UsagePage } from "../pages/usage/usage-page";
 import { follow, useHost } from "../services/host";
 import { chatMaxWidth } from "../shared/appearance-types";
 import { exitAppOnBack, registerBackHandler } from "../shared/back-handler";
+import { TaskSourceNavigation } from "../shared/task-source";
 import { openAgentChat } from "../shared/templates/agent-chat";
 import { pluginBundledAgentDraft } from "../shared/templates/gallery-helpers";
 import { requestedTemplate } from "../shared/templates/link";
@@ -447,6 +449,14 @@ export function Workspace(props: {
   function openMessage(conversationId: string, seq: number) {
     open(conversationId);
     anchor.set(anchorAt(conversationId, seq));
+  }
+  function openTaskSource(source: TaskSourceView) {
+    if (source.kind === "conversation") {
+      anchor.set(undefined);
+      open(source.conversationId);
+    } else {
+      openMessage(source.conversationId, source.seq);
+    }
   }
   function back() {
     showConversation(false);
@@ -1154,7 +1164,14 @@ export function Workspace(props: {
     </View>
   );
   return (
-    <If when={waitingForHost()} else={workspace()}>
+    <If
+      when={waitingForHost()}
+      else={
+        <TaskSourceNavigation.Provider value={openTaskSource}>
+          {workspace()}
+        </TaskSourceNavigation.Provider>
+      }
+    >
       <If when={desktopWindow}>
         <WindowBar />
       </If>

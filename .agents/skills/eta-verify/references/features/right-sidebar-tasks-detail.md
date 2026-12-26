@@ -12,6 +12,8 @@ Conversation-scoped task list (`NextTasksTab`), 3-zone `DockedTaskDetail`, comme
 
 Open the Tasks tab in the chat right sidebar, click a task row for `DockedTaskDetail`, click the expand-modal icon for `NextTaskDetailModal`, or click `+` to create a task.
 
+In a task detail, **View source message** opens the original card or reply from the task's creation. **Open source conversation** opens the original conversation when a message cannot be located. Tasks without an identifiable origin do not show a source action.
+
 ## How to verify
 
 ```sh
@@ -25,6 +27,8 @@ bun run --cwd apps/client test test/task-run-attribution.test.tsx
 - Create a task, transition status via `NextTaskStatusPicker` (confirming `NextTaskRunConfirm` if shown), and post a comment with an attachment.
 - Inspect `task`, `task_activity`, and attachment records in `eta.sqlite` to confirm persistence.
 - Follow a dependency chip (`next-docked-edge-*`), go back, verify per-task scroll restoration, and reload to confirm read-back.
+- Confirm a chat draft, relink the resulting task to a different group, and open it from Tasks. Use `next-task-view-source` (Colorful) or `task-view-source` (Minimalist) and check that the original conversation opens. Repeat after the source is outside the newest history window. Verify that only the original card highlights when neighboring cards share its row, including when the group is collapsed.
+- For an older direct `create_task`, verify the saved tool result resolves to the original reply. For a manually created task with a source conversation, verify that the action opens the group without a message highlight.
 - In a task returned by Captain, check the defects and verification steps on its timeline. The original executor resumes without a user decision. Resubmission re-enters review.
 - On a task whose creator differs from its assignee, let a run fail: the stuck/failed card, the status chip, and the `run_queued` / `run_started` / `run_failed` / blocked timeline entries must name the agent that ran it, while comments keep their own author and the header still shows assignee and creator as separate, labelled values.
 
