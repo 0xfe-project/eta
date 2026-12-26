@@ -2,7 +2,7 @@
  * Conversation watches (Captain & group chat agents, #1079 Phase 2): non-blocking, invisible
  * external waits with 4-layer automatic lifecycle GC and no dedicated client UI.
  *
- * - **Non-blocking creation**: `wait_external` validates, dry-runs one probe/check, persists the
+ * - **Non-blocking creation**: `wait_for` validates, dry-runs one probe/check, persists the
  *   watch (atomically replacing any active watch sharing `dedupeKey`), and returns immediately while
  *   the conversation carries on.
  * - **Hard TTL + silent timeout/failure**: group watches default to 2h (max 24h), Captain watches

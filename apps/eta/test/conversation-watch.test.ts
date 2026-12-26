@@ -1,5 +1,5 @@
 /**
- * Conversation & Captain watches (#1079 Phase 2): non-blocking `wait_external`, `list_watches`,
+ * Conversation & Captain watches (#1079 Phase 2): non-blocking `wait_for`, `list_watches`,
  * `cancel_watch`, targeted single-agent wakes, invisible system trigger rows, and 4-layer
  * automatic GC (hard TTL + silent timeout/failure, cascade cancel without DELETE, atomic
  * `dedupeKey` replacement + caps, and 1-line active-watch briefing hint).
@@ -11,6 +11,7 @@ import type { World } from "./support/world";
 import { createServer } from "node:http";
 import { isHiddenFromQueue, isWatchWake } from "@eta/client-contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { taskKey } from "../src/session-owner";
 import {
   CAPTAIN_WATCH_DEFAULT_TIMEOUT_MS,
   CAPTAIN_WATCH_MAX_ACTIVE,
@@ -20,6 +21,7 @@ import {
   GROUP_WATCH_MAX_TIMEOUT_MS,
 } from "../src/watches/conversation";
 import { until } from "./support/client";
+import { testHost } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -186,7 +188,7 @@ describe("conversation & captain non-blocking watches", () => {
         return say("Deploy reached ready state!");
       }
       if (request.last.includes("watch the deploy")) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "staging deploy status",
           dedupeKey: "deploy:staging",
           watch: deployMachine(outside.url),
@@ -203,7 +205,7 @@ describe("conversation & captain non-blocking watches", () => {
     )) as { conversationId: string };
     await w.watch(conversationId);
 
-    // 1. User asks Captain to watch deploy -> wait_external returns immediately.
+    // 1. User asks Captain to watch deploy -> wait_for returns immediately.
     const first = await w.send(conversationId, "Please watch the deploy.");
     const [firstReply] = await settledReplies(w, first, conversationId);
     expect(firstReply!.text).toContain("Watching that deploy");
@@ -266,7 +268,7 @@ describe("conversation & captain non-blocking watches", () => {
           return say("CI finished green.");
         }
         if (request.last.includes("Watch CI")) {
-          return call("wait_external", {
+          return call("wait_for", {
             summary: "CI run #42",
             watch: deployMachine(outside.url, {
               handoff: "ADA_PRIVATE_HANDOFF: verify CI build artifacts.",
@@ -349,20 +351,20 @@ describe("conversation & captain non-blocking watches", () => {
         return say("Wait timed out as requested.");
       }
       if (request.last.includes("silent timeout")) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "silent expiry watch",
           watch: deployMachine(outside.url),
         });
       }
       if (request.last.includes("notify timeout")) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "opt-in expiry watch",
           notifyOnTimeout: true,
           watch: deployMachine(outside.url),
         });
       }
       if (request.last.includes("failing probe")) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "flaky endpoint",
           watch: deployMachine(outside.url, { maxProbeFailures: 2 }),
         });
@@ -437,13 +439,13 @@ describe("conversation & captain non-blocking watches", () => {
         return say("Tool finished.");
       }
       if (request.last.includes("group-default")) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "g default",
           watch: deployMachine(outside.url),
         });
       }
       if (request.last.includes("group-over-max")) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "g too long",
           watch: deployMachine(outside.url, {
             timeoutMs: GROUP_WATCH_MAX_TIMEOUT_MS + 1,
@@ -451,13 +453,13 @@ describe("conversation & captain non-blocking watches", () => {
         });
       }
       if (request.last.includes("captain-default")) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "c default",
           watch: deployMachine(outside.url),
         });
       }
       if (request.last.includes("captain-72h")) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "c 72h",
           watch: deployMachine(outside.url, {
             timeoutMs: CAPTAIN_WATCH_MAX_TIMEOUT_MS,
@@ -465,7 +467,7 @@ describe("conversation & captain non-blocking watches", () => {
         });
       }
       if (request.last.includes("captain-over-max")) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "c too long",
           watch: deployMachine(outside.url, {
             timeoutMs: CAPTAIN_WATCH_MAX_TIMEOUT_MS + 1,
@@ -495,7 +497,9 @@ describe("conversation & captain non-blocking watches", () => {
     );
 
     await settledReplies(w, await w.send(group.id, "group-over-max"), group.id);
-    expect(toolResults.at(-1)!.text).toContain("The watch was not kept");
+    expect(toolResults.at(-1)!.text).toContain(
+      "The watch was not kept. Fix it and call wait_for again:",
+    );
     expect(watchesForOwner(w, group.id)).toHaveLength(1);
 
     // Captain default (6h), Captain 72h allowed & survives scheduler.tick(), Captain >72h rejected.
@@ -530,7 +534,7 @@ describe("conversation & captain non-blocking watches", () => {
       captainId,
     );
     expect(toolResults.at(-1)!.text).toContain(
-      "invalid arguments for wait_external",
+      "invalid arguments for wait_for",
     );
     expect(watchesForOwner(w, captainId)).toHaveLength(2);
   });
@@ -547,7 +551,7 @@ describe("conversation & captain non-blocking watches", () => {
       const match = /\bwatch=([^\s=]+)=(\S+)/.exec(triggerText(request));
       if (match) {
         const [, key, summary] = match;
-        return call("wait_external", {
+        return call("wait_for", {
           summary: summary!,
           dedupeKey: key === "none" ? undefined : key!,
           watch: deployMachine(outside.url),
@@ -671,7 +675,7 @@ describe("conversation & captain non-blocking watches", () => {
       if (request.lastRole === "toolResult") return say("Started.");
       const start = /\bstart:(\S+)/.exec(triggerText(request));
       if (start) {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: start[1]!,
           watch: deployMachine(outside.url),
         });
@@ -770,21 +774,21 @@ describe("conversation & captain non-blocking watches", () => {
       }
       if (request.agent === "Ada") {
         if (request.last.includes("watch:first")) {
-          return call("wait_external", {
+          return call("wait_for", {
             summary: "deploy alpha",
             dedupeKey: "deploy:alpha",
             watch: deployMachine(outside.url),
           });
         }
         if (request.last.includes("watch:second")) {
-          return call("wait_external", {
+          return call("wait_for", {
             summary: "deploy beta",
             dedupeKey: "deploy:beta",
             watch: deployMachine(outside.url),
           });
         }
         if (request.last.includes("watch:third")) {
-          return call("wait_external", {
+          return call("wait_for", {
             summary: "deploy gamma",
             dedupeKey: "deploy:gamma",
             watch: deployMachine(outside.url),
@@ -954,7 +958,7 @@ describe("conversation & captain non-blocking watches", () => {
           return say("Observed target task completion!");
         }
         if (request.last.includes("watch task")) {
-          return call("wait_external", {
+          return call("wait_for", {
             summary: "wait for task done",
             watch: {
               mode: "event",
@@ -968,7 +972,7 @@ describe("conversation & captain non-blocking watches", () => {
           });
         }
         if (request.last.includes("watch subtasks")) {
-          return call("wait_external", {
+          return call("wait_for", {
             summary: "bad subtasks watch",
             watch: {
               mode: "event",
@@ -1057,7 +1061,7 @@ describe("conversation & captain non-blocking watches", () => {
       }
       const text = triggerText(request);
       if (text === "timer-delay") {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "Check staging in 20m",
           watch: {
             mode: "timer",
@@ -1067,7 +1071,7 @@ describe("conversation & captain non-blocking watches", () => {
         });
       }
       if (text === "timer-kind-only") {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "Check canary at ISO",
           watch: {
             kind: "timer",
@@ -1077,7 +1081,7 @@ describe("conversation & captain non-blocking watches", () => {
         });
       }
       if (text === "timer-group-too-long") {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "Too long for group",
           watch: {
             mode: "timer",
@@ -1086,7 +1090,7 @@ describe("conversation & captain non-blocking watches", () => {
         });
       }
       if (text === "timer-both") {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "Both fields",
           watch: {
             mode: "timer",
@@ -1096,7 +1100,7 @@ describe("conversation & captain non-blocking watches", () => {
         });
       }
       if (text === "timer-past") {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "In the past",
           watch: {
             mode: "timer",
@@ -1105,7 +1109,7 @@ describe("conversation & captain non-blocking watches", () => {
         });
       }
       if (text === "timer-captain-48h") {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "Captain 48h reminder",
           watch: {
             mode: "timer",
@@ -1114,7 +1118,7 @@ describe("conversation & captain non-blocking watches", () => {
         });
       }
       if (text === "timer-captain-too-long") {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "Captain 80h reminder",
           watch: {
             mode: "timer",
@@ -1149,7 +1153,7 @@ describe("conversation & captain non-blocking watches", () => {
     // Both at once is refused by the advertised schema itself ("exactly one of delaySeconds or
     // wakeAt" is in its description), before the watch is checked.
     await settledReplies(w, await w.send(group.id, "timer-both"), group.id);
-    expect(toolResults.at(-1)).toContain("invalid arguments for wait_external");
+    expect(toolResults.at(-1)).toContain("invalid arguments for wait_for");
     await settledReplies(w, await w.send(group.id, "timer-past"), group.id);
     expect(toolResults.at(-1)).toContain("must be in the future");
     expect(watchesForOwner(w, group.id)).toHaveLength(0);
@@ -1248,7 +1252,7 @@ describe("conversation & captain non-blocking watches", () => {
       captainId,
     );
     // Over 72 h is refused by the advertised schema itself, before the watch is checked.
-    expect(toolResults.at(-1)).toContain("invalid arguments for wait_external");
+    expect(toolResults.at(-1)).toContain("invalid arguments for wait_for");
     expect(watchesForOwner(w, captainId)).toHaveLength(1);
   });
 
@@ -1261,7 +1265,7 @@ describe("conversation & captain non-blocking watches", () => {
         return say("Woke unexpectedly.");
       }
       if (triggerText(request) === "arm") {
-        return call("wait_external", {
+        return call("wait_for", {
           summary: "Check deploy later",
           watch: { mode: "timer", delaySeconds: 3600 },
         });
@@ -1400,7 +1404,7 @@ describe("conversation & captain non-blocking watches", () => {
         if (trigger === "arm-three") {
           phase = "arm-three";
           armed = 1;
-          return call("wait_external", {
+          return call("wait_for", {
             summary: "Background trigger 1",
             dedupeKey: "bg:1",
             watch: { mode: "timer", delaySeconds: 600 },
@@ -1409,7 +1413,7 @@ describe("conversation & captain non-blocking watches", () => {
         if (trigger === "replace-one") {
           phase = "replace-one";
           replacedCount++;
-          return call("wait_external", {
+          return call("wait_for", {
             summary: `Background trigger 1 replaced #${replacedCount}`,
             dedupeKey: "bg:1",
             watch: { mode: "timer", delaySeconds: 900 },
@@ -1421,7 +1425,7 @@ describe("conversation & captain non-blocking watches", () => {
       if (phase === "arm-three") {
         if (armed === 1) {
           armed = 2;
-          return call("wait_external", {
+          return call("wait_for", {
             summary: "Background trigger 2",
             dedupeKey: "bg:2",
             watch: { mode: "timer", delaySeconds: 1200 },
@@ -1429,7 +1433,7 @@ describe("conversation & captain non-blocking watches", () => {
         }
         if (armed === 2) {
           armed = 3;
-          return call("wait_external", {
+          return call("wait_for", {
             summary: "Background trigger 3",
             dedupeKey: "bg:3",
             watch: { mode: "timer", delaySeconds: 1800 },
@@ -1568,5 +1572,121 @@ describe("conversation & captain non-blocking watches", () => {
       consecutiveFailures: 2,
       lastError: "HTTP 502 Bad Gateway",
     });
+  });
+
+  it("offers wait_for (not wait_external) with three primitives and draft_routine boundary in conversations, while keeping wait_external on tasks", async () => {
+    const w = await world({ captain: true, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "tool-surface", ada.id);
+    const { identity } = (await w.client.call("captain", "ensure", {})) as {
+      identity: { agentId: string };
+    };
+    const { conversationId: captainId } = (await w.client.call(
+      "captain",
+      "direct",
+      {},
+    )) as { conversationId: string };
+    const task = w.host.product.board.create(
+      {
+        title: "Keep task wait_external",
+        description: "Verify task session tool surface stays unchanged.",
+        status: "in_progress",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      { kind: "agent", agentId: ada.id },
+    );
+
+    const toolsFor = (meta: {
+      id: string;
+      agentId: string;
+      conversationId: string;
+    }) =>
+      w.host.product.sessionHooks.sessionTools({
+        meta: { createdAt: 0, cwd: project.path, ...meta },
+        session: undefined as never,
+      });
+
+    for (const [id, agentId, conversationId] of [
+      ["s-group", ada.id, group.id],
+      ["s-captain", identity.agentId, captainId],
+    ] as const) {
+      const tools = toolsFor({ id, agentId, conversationId });
+      const names = tools.map((tool) => tool.name);
+      expect(names).toContain("wait_for");
+      expect(names).toContain("list_watches");
+      expect(names).toContain("cancel_watch");
+      expect(names).not.toContain("wait_external");
+      const waitFor = tools.find((tool) => tool.name === "wait_for")!;
+      expect(waitFor.description).toContain("timer");
+      expect(waitFor.description).toContain("delaySeconds");
+      expect(waitFor.description).toContain("wakeAt");
+      expect(waitFor.description).toContain("declarative");
+      expect(waitFor.description).toContain("esm");
+      expect(waitFor.description).toContain("event");
+      expect(waitFor.description).toContain("draft_routine");
+      expect(waitFor.description).toContain("one-shot");
+      expect(waitFor.description).toContain("recurring");
+    }
+
+    const taskTools = toolsFor({
+      id: "s-task",
+      agentId: ada.id,
+      conversationId: taskKey(task.id),
+    });
+    const taskNames = taskTools.map((tool) => tool.name);
+    expect(taskNames).toContain("wait_external");
+    expect(taskNames).not.toContain("wait_for");
+  });
+
+  it("strips stale wait_external pin from persisted conversation journals on reopen without configured_tools_unavailable", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const w = await world({ models, captain: true, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "pin-repair", ada.id);
+    await w.watch(group.id);
+    await settledReplies(w, await w.send(group.id, "hello"), group.id);
+
+    const participant = w.host.db
+      .query<{ session_id: string }, [string, string]>(
+        "SELECT session_id FROM participant WHERE conversation_id = ? AND agent_id = ?",
+      )
+      .get(group.id, ada.id)!;
+    const sessionId = participant.session_id;
+    const live = (await w.host.server.sessions.session(sessionId))!;
+    const pinned = live.session.kernel.config.read("activeToolNames");
+    expect(pinned).toContain("wait_for");
+    expect(pinned).not.toContain("wait_external");
+    live.session.kernel.config.update({
+      activeToolNames: [...pinned, "wait_external"],
+    });
+    // Flush the stale pin through the journal before restarting on the same dataDir.
+    const dataDir = w.host.dataDir;
+    w.client.close();
+    await w.host.close();
+
+    const host2 = await testHost({
+      dataDir,
+      models,
+      captain: true,
+      tasks: { runs: false },
+    });
+    try {
+      const reopened = (await host2.server.sessions.session(sessionId))!;
+      const reopenedPin = reopened.session.config.activeToolNames;
+      expect(reopenedPin).toContain("wait_for");
+      expect(reopenedPin).not.toContain("wait_external");
+      reopened.session.kernel.inject({
+        role: "user",
+        content: [{ type: "text", text: "after restart" }],
+        timestamp: 0,
+      });
+      const afterRestart = await reopened.session.runner.run();
+      expect(afterRestart).toMatchObject({ status: "completed" });
+    } finally {
+      await host2.close();
+    }
   });
 });

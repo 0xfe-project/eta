@@ -1,8 +1,8 @@
-/** Watch modes supported on conversation-owned external waits (`wait_external`). */
+/** Watch modes supported on conversation-owned background waits (`wait_for`). */
 export type ConversationWatchMode = "timer" | "declarative" | "esm" | "event";
 
 /**
- * One active external watch (`wait_external`) in a conversation, published on
+ * One active background watch (`wait_for`) in a conversation, published on
  * `conversations.<id>` section `watches` (`[]` when idle).
  */
 export interface ConversationWatchView {

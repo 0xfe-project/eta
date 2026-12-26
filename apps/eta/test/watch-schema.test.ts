@@ -1360,6 +1360,7 @@ describe("no tool advertises a free-form object parameter", () => {
     expect(task.number).toBeGreaterThan(0);
 
     const names = [...offered.keys()];
+    expect(names).toContain("wait_for");
     expect(names).toContain("wait_external");
     const problems: string[] = [];
     for (const [name, parameters] of offered) {
@@ -1372,7 +1373,7 @@ describe("no tool advertises a free-form object parameter", () => {
 });
 
 describe("what an MCP client is shown", () => {
-  it("lists wait_external with the union, over the host's own MCP server", async () => {
+  it("lists wait_for with the union, over the host's own MCP server", async () => {
     let served: { name: string; inputSchema: unknown }[] = [];
     const { models } = scriptedModels(() => {
       throw new Error("an eta model was asked");
@@ -1422,8 +1423,11 @@ describe("what an MCP client is shown", () => {
     await w.watch(chat.id);
     await w.settled(chat.id, (await w.send(chat.id, "hello")).replies[0]!.id);
 
-    const wait = served.find((tool) => tool.name === "wait_external");
+    const wait = served.find((tool) => tool.name === "wait_for");
     expect(wait).toBeDefined();
+    expect(
+      served.find((tool) => tool.name === "wait_external"),
+    ).toBeUndefined();
     const watch = asRecord(
       asRecord(asRecord(wait!.inputSchema).properties).watch,
     ) as { oneOf: Record<string, unknown>[]; patternProperties?: unknown };
@@ -1438,7 +1442,7 @@ describe("what an MCP client is shown", () => {
   }, 60_000);
 });
 
-describe("wait_external, end to end", () => {
+describe("wait_for, end to end", () => {
   it("keeps a valid declarative watch and refuses an invalid one at the schema", async () => {
     const url = await outsideWorld("PENDING");
     const results: string[] = [];
@@ -1450,7 +1454,7 @@ describe("wait_external, end to end", () => {
         return say("Noted.");
       }
       turn += 1;
-      return call("wait_external", {
+      return call("wait_for", {
         summary: "the staging deploy",
         watch:
           turn === 1
@@ -1478,7 +1482,7 @@ describe("wait_external, end to end", () => {
       conversationId,
       (await w.send(conversationId, "watch it again")).replies[0]!.id,
     );
-    expect(results[1]).toContain("invalid arguments for wait_external");
+    expect(results[1]).toContain("invalid arguments for wait_for");
     expect(results[1]).not.toContain("Watching");
   }, 60_000);
 });

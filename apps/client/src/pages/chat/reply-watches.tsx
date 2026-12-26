@@ -281,7 +281,7 @@ function ReplyWatchRow(props: {
 
 /**
  * Minimalist Legacy UI inline trigger attached directly beneath the agent reply that
- * registered one or more non-blocking conversation watches (`wait_external`).
+ * registered one or more non-blocking conversation watches (`wait_for`).
  * Strictly 0px corners, 1px hairline popover rules, weights 400/600 only, and
  * 0px DOM / zero timers when idle.
  */

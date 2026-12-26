@@ -1,7 +1,7 @@
 /**
  * The tools an agent has because it is in a conversation: reaching the other members,
  * looking at the room it is in, looking at the images the user attached, handing the user a
- * file, and managing non-blocking invisible external watches. They are registered on each
+ * file, and managing non-blocking background waits (`wait_for`). They are registered on each
  * (agent x conversation) session when it opens (`sessionTools`), so they know which
  * conversation and which agent they speak for without being told.
  */
@@ -407,13 +407,13 @@ function conversationWatchTools(
   agentId: string,
 ): KernelTool[] {
   const wait = defineTool({
-    name: "wait_external",
-    label: "wait_external",
-    description: conversationWaitExternalDescription(),
+    name: "wait_for",
+    label: "wait_for",
+    description: conversationWaitForDescription(),
     parameters: Type.Object({
       summary: Type.String({
         description:
-          'In a line, what you wait for ("CI of PR #1536", "the staging deploy")',
+          'In a line, what you wait for ("in 20 minutes, check staging", "CI of PR #1536", "task #42 done")',
       }),
       watch: conversationWatchSchema,
       url: Type.Optional(
@@ -622,23 +622,28 @@ function formatWatchLine(watch: WatchRecord): string {
   return `- ${watch.id}${key}: [${watch.status}] "${watch.summary}" · state="${watch.currentState}"${phase} · ${timing}`;
 }
 
-function conversationWaitExternalDescription(): string {
+function conversationWaitForDescription(): string {
   return (
-    "Start a non-blocking, background external watch (a PR's CI, a deploy, an HTTP check, or an eta " +
-    "event like a task reaching a status or a later reply) WITHOUT blocking this conversation. Unlike " +
-    "tasks, calling wait_external here returns immediately so you can finish your reply to the user " +
-    "and the conversation continues normally.\n\n" +
+    "Start a one-shot, non-blocking background wait in this conversation across three general " +
+    "wait primitives: elapsed or wall-clock time (`timer` with `delaySeconds` or `wakeAt`), " +
+    "external state polling (`declarative` or `esm` over GitHub PRs and HTTP endpoints), or " +
+    "internal Eta events (`event` on `task_status` or `reply`). Unlike tasks, calling `wait_for` " +
+    "returns immediately so you can finish your reply and the conversation continues normally.\n\n" +
+    "`wait_for` vs `draft_routine`: use `wait_for` for a one-shot non-blocking wait that wakes " +
+    "you back in this conversation; use `draft_routine` for recurring scheduled or persistent " +
+    "trigger-driven Automations.\n\n" +
     "When a condition wakes, ONLY you are woken privately in this conversation with your `handoff` and " +
-    "`lastResult`. Timeouts expire silently by default (`notifyOnTimeout: false`). Consecutive probe " +
-    "failures also trip silently. Group chats cap watches at 5 active (default TTL 2h, max 24h); " +
+    "`lastResult`. Timeouts expire silently by default (`notifyOnTimeout: false`; timers always wake when due). " +
+    "Consecutive probe failures also trip silently. Group chats cap watches at 5 active (default TTL 2h, max 24h); " +
     "Captain chats cap watches at 10 active (default TTL 6h, max 72h). Pass `dedupeKey` (such as " +
     '`"pr:1536"`) to replace your previous active watch for the same target. Use `list_watches` and ' +
     "`cancel_watch` to inspect or stop active watches (when a user says to stop watching).\n\n" +
-    "Supported watch modes:\n" +
-    '- `timer`: `{ mode: "timer", kind: "timer", delaySeconds?, wakeAt?, handoff? }` (one-shot reminder; pass exactly one of positive `delaySeconds` or future `wakeAt` epoch-ms/ISO-8601).\n' +
-    '- `declarative`: `{ mode: "declarative", probe: { adapter: "github_pr", repo, number } | { adapter: "http", url }, initial, states, handoff?, timeoutMs?, maxProbeFailures? }` (each state carries its own `intervalMs`, at least 15000; the watch itself has none).\n' +
-    '- `esm`: `{ mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }` (`eta:watch` provides `github.pr` and `http.get`).\n' +
-    '- `event`: `{ mode: "event", condition: { kind: "task_status", task, status: "done"|"in_review"|"blocked"|"ended" } | { kind: "reply", from? }, handoff?, timeoutMs? }`.\n\n' +
+    "Three wait primitives (`watch.mode`):\n" +
+    '1. Time (`timer`): `{ mode: "timer", kind?: "timer", delaySeconds?, wakeAt?, handoff? }` — one-shot delay or wall-clock wake-up; pass exactly one of positive `delaySeconds` or future `wakeAt` (epoch-ms or ISO-8601).\n' +
+    "2. External state polling (`declarative` / `esm`):\n" +
+    '   - `declarative`: `{ mode: "declarative", probe: { adapter: "github_pr", repo, number } | { adapter: "http", url }, initial, states, handoff?, timeoutMs?, maxProbeFailures? }` (each state carries its own `intervalMs`, at least 15000; the watch itself has none).\n' +
+    '   - `esm`: `{ mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }` (`eta:watch` provides `github.pr` and `http.get`).\n' +
+    '3. Internal events (`event`): `{ mode: "event", condition: { kind: "task_status", task, status: "done"|"in_review"|"blocked"|"ended" } | { kind: "reply", from? }, handoff?, timeoutMs? }`.\n\n' +
     "In a machine, `initial` must name one of the states and must not be a state with `wake: true`; and a state with " +
     "`wake: true` must be reachable from `initial` through `on` (every `to` must name a state), or the watch could only time out. " +
     "The schema cannot check the sizes either (a script of 65536 bytes of UTF-8, a handoff of 4000 characters, a label of 200, `vars` of 16 KiB), " +
@@ -652,7 +657,7 @@ function conversationWaitResult(outcome: ConversationWatchOutcome): ToolResult {
     case "invalid":
       return toolError(
         [
-          "The watch was not kept. Fix it and call wait_external again:",
+          "The watch was not kept. Fix it and call wait_for again:",
           ...outcome.dryRun.errors.map(
             (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
           ),
@@ -687,7 +692,7 @@ function conversationWaitResult(outcome: ConversationWatchOutcome): ToolResult {
     case "event_invalid":
       return toolError(
         [
-          "The watch was not kept. Fix it and call wait_external again:",
+          "The watch was not kept. Fix it and call wait_for again:",
           ...outcome.errors.map(
             (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
           ),

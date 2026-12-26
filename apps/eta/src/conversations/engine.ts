@@ -336,7 +336,7 @@ export class Engine {
     this.#closing = false;
   }
 
-  /** Attach the host's conversation watch service for non-blocking `wait_external` tools. */
+  /** Attach the host's conversation watch service for non-blocking `wait_for` tools. */
   setWatches(watches: ConversationWatchService): void {
     this.#watches = watches;
   }
@@ -346,7 +346,7 @@ export class Engine {
     this.#budgetCheckpoint = budgetCheckpoint;
   }
 
-  /** Whether conversation watches (`wait_external`, `list_watches`, `cancel_watch`) are active. */
+  /** Whether conversation watches (`wait_for`, `list_watches`, `cancel_watch`) are active. */
   hasWatches(): boolean {
     return this.#watches !== undefined;
   }
@@ -538,10 +538,18 @@ export class Engine {
     if (
       agentId === undefined ||
       conversationId === undefined ||
-      runtime === undefined ||
       heldIn(conversationId) !== "conversation"
     )
       return Promise.resolve();
+    if (input.session.kernel.tools?.get("wait_external") === undefined) {
+      const pinned = input.session.kernel.config.read("activeToolNames");
+      if (pinned.includes("wait_external")) {
+        input.session.kernel.config.update({
+          activeToolNames: pinned.filter((name) => name !== "wait_external"),
+        });
+      }
+    }
+    if (runtime === undefined) return Promise.resolve();
     kernelOn(input.session.kernel.ctx)("turn:run-start", () => {
       // A reply of the engine's is running on it (or its process is being released): skip unprompted capture.
       const key = keyOf(conversationId, agentId);

@@ -432,7 +432,7 @@ describe("the wait_external paragraph", () => {
     }
   });
 
-  it("is left out of sessions without wait_external", () => {
+  it("is left out of sessions without wait_for or wait_external", () => {
     for (const text of [
       renderPlatformBlock(eta),
       renderPlatformBlock({ ...eta, tools: ["draft_task", "finish_task"] }),
@@ -441,35 +441,65 @@ describe("the wait_external paragraph", () => {
         tools: ["draft_task", "comment_task"],
       }),
     ]) {
+      expect(text).not.toContain("wait_for");
       expect(text).not.toContain("wait_external");
       expect(text).not.toContain("Waiting on external state");
+      expect(text).not.toContain("Waiting on time, external state, or events");
     }
   });
 
   it("is enough on its own for a runtime session to get a block", () => {
-    const text = renderRuntimePlatformBlock({ tools: ["wait_external"] });
-    expect(text.startsWith("<platform>")).toBe(true);
-    expect(text.endsWith("</platform>")).toBe(true);
-    expect(text).toContain("Waiting on external state (`wait_external`):");
+    const taskText = renderRuntimePlatformBlock({ tools: ["wait_external"] });
+    expect(taskText.startsWith("<platform>")).toBe(true);
+    expect(taskText.endsWith("</platform>")).toBe(true);
+    expect(taskText).toContain("Waiting on external state (`wait_external`):");
+
+    const chatText = renderRuntimePlatformBlock({ tools: ["wait_for"] });
+    expect(chatText.startsWith("<platform>")).toBe(true);
+    expect(chatText.endsWith("</platform>")).toBe(true);
+    expect(chatText).toContain(
+      "Waiting on time, external state, or events (`wait_for`):",
+    );
   });
 
-  it("renders non-blocking conversation watch guidance when cancel_watch is also present", () => {
+  it("renders non-blocking conversation wait_for guidance with three primitives and draft_routine boundary", () => {
     for (const text of [
       renderPlatformBlock({
         ...eta,
-        tools: ["wait_external", "list_watches", "cancel_watch"],
+        tools: ["wait_for", "list_watches", "cancel_watch"],
       }),
       renderRuntimePlatformBlock({
         ...runtime,
-        tools: ["draft_task", "wait_external", "list_watches", "cancel_watch"],
+        tools: [
+          "draft_task",
+          "draft_routine",
+          "wait_for",
+          "list_watches",
+          "cancel_watch",
+        ],
       }),
     ]) {
-      expect(text).toContain("Waiting on external state (`wait_external`):");
+      expect(text).toContain(
+        "Waiting on time, external state, or events (`wait_for`):",
+      );
+      expect(text).toContain("mcp__eta__wait_for");
       expect(text).toContain("non-blocking");
+      expect(text).toContain("timer");
+      expect(text).toContain("delaySeconds");
+      expect(text).toContain("wakeAt");
+      expect(text).toContain("declarative");
+      expect(text).toContain("esm");
+      expect(text).toContain("event");
+      expect(text).toContain("task_status");
+      expect(text).toContain("reply");
+      expect(text).toContain("draft_routine");
+      expect(text).toContain("one-shot");
+      expect(text).toContain("recurring");
       expect(text).toContain("dedupeKey");
       expect(text).toContain("notifyOnTimeout");
       expect(text).toContain("list_watches");
       expect(text).toContain("cancel_watch");
+      expect(text).not.toContain("wait_external");
       expect(text).not.toContain("without calling `finish_task`");
     }
   });
