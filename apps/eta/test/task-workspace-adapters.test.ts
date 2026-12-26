@@ -116,7 +116,7 @@ esac
 
 /**
  * Stateful executable shim implementing the LayerFS v2 CLI surface used by `layerfsAdapter`.
- * Keeps projects, branches, commits, mounts, and overlay changes inside `stateDir`.
+ * Keeps projects, branches, mounts, and overlay changes inside `stateDir`.
  */
 async function writeLayerfsShim(
   binDir: string,
@@ -153,32 +153,25 @@ if (rawArgs[0] === "--version") {
 
 // Parse --caller and strip known options (LayerFS accepts flags before or after positionals).
 let caller = "";
-let json = false;
 let detail = false;
 let host = false;
-let discard = false;
+let by = "";
 let mountPath = "";
 let mountName = "";
 let sandbox = "";
 let at = "";
-let from = "main";
-let limit = 100;
 const pos = [];
 for (let i = 0; i < rawArgs.length; i += 1) {
   const a = rawArgs[i];
   if (a === "--caller") { caller = rawArgs[++i] ?? ""; continue; }
-  if (a === "--json") { json = true; continue; }
+  if (a === "--json") continue;
   if (a === "--detail") { detail = true; continue; }
   if (a === "--host") { host = true; continue; }
-  if (a === "--discard") { discard = true; continue; }
+  if (a === "--by") { by = rawArgs[++i]; continue; }
   if (a === "--path") { mountPath = rawArgs[++i] ?? ""; continue; }
   if (a === "--name") { mountName = rawArgs[++i] ?? ""; continue; }
   if (a === "--sandbox") { sandbox = rawArgs[++i] ?? ""; continue; }
   if (a === "--at") { at = rawArgs[++i] ?? ""; continue; }
-  if (a === "--from") { from = rawArgs[++i] ?? "main"; continue; }
-  if (a === "--limit") { limit = Number(rawArgs[++i] ?? "100"); continue; }
-  if (a === "--cursor") { i += 1; continue; }
-  if (a === "-m" || a === "--message") { i += 1; continue; }
   pos.push(a);
 }
 
@@ -191,15 +184,6 @@ if (!caller && family !== "help") {
 
 const state = load();
 
-if (family === "project" && call === "list") {
-  const items = Object.entries(state.projects).map(([project, info]) => ({
-    project,
-    state: info.state ?? "ready",
-  }));
-  console.log(JSON.stringify({ items }));
-  process.exit(0);
-}
-
 if (family === "project" && call === "get") {
   const project = pos[2];
   const info = state.projects[project];
@@ -211,33 +195,13 @@ if (family === "project" && call === "get") {
   process.exit(0);
 }
 
-if (family === "branch" && call === "list") {
-  const project = pos[2];
-  const map = state.branches[project] ?? { main: "11111111" };
-  const items = Object.entries(map).map(([branch, commit]) => ({ branch, commit }));
-  console.log(JSON.stringify({ items }));
-  process.exit(0);
-}
-
-if (family === "branch" && call === "get") {
-  const project = pos[2];
-  const branch = pos[3];
-  const commit = state.branches[project]?.[branch];
-  if (!commit) {
-    console.error("NotFound: no such branch " + branch);
-    process.exit(125);
-  }
-  console.log(JSON.stringify({ commit }));
-  process.exit(0);
-}
-
 if (family === "branch" && call === "fork") {
   const project = pos[2];
   const branch = pos[3];
   const fromBranch = pos[4] ?? "main";
   state.branches[project] ??= { main: "11111111" };
   if (state.branches[project][branch]) {
-    console.error("Exists: branch already exists");
+    console.error(JSON.stringify({error:"Exists"}));
     process.exit(125);
   }
   if (!at && !state.branches[project][fromBranch]) {
@@ -253,7 +217,7 @@ if (family === "branch" && call === "fork") {
 
 if (family === "workspace" && call === "list") {
   const items = Object.values(state.mounts)
-    .filter((m) => !sandbox || m.sandbox === sandbox)
+    .filter((m) => m.caller === by && m.sandbox === sandbox)
     .map((m) => detail ? m : { workspace: m.workspace, branch: m.branch });
   console.log(JSON.stringify({ items }));
   process.exit(0);
@@ -271,7 +235,7 @@ if (family === "workspace" && call === "mount") {
     process.exit(125);
   }
   const ws = "host:" + mountName;
-  state.mounts[ws] = { workspace: ws, sandbox: "host", project, branch, path: mountPath };
+  state.mounts[ws] = { workspace: ws, sandbox: "host", project, branch, caller, path: mountPath };
   save(state);
   console.log(JSON.stringify({ workspace: ws, path: mountPath }));
   process.exit(0);
@@ -295,30 +259,14 @@ if (family === "workspace" && call === "unmount") {
     process.exit(125);
   }
   const changes = state.statuses[ws] ?? [];
-  if (changes.length > 0 && !discard) {
-    console.error("Dirty: uncommitted changes");
+  if (changes.length > 0) {
+    console.error(JSON.stringify({error:"Dirty"}));
     process.exit(125);
   }
   delete state.mounts[ws];
   delete state.statuses[ws];
   save(state);
   console.log(JSON.stringify({ ok: true }));
-  process.exit(0);
-}
-
-if (family === "commit" && call === "diff") {
-  const project = pos[2];
-  const ref = pos[3];
-  const key = project + ":" + ref + ":" + from;
-  console.log(JSON.stringify({ items: state.diffs[key] ?? [] }));
-  process.exit(0);
-}
-
-if (family === "commit" && call === "list") {
-  const project = pos[2];
-  const ref = pos[3];
-  const key = project + ":" + ref;
-  console.log(JSON.stringify({ items: state.commits[key] ?? [] }));
   process.exit(0);
 }
 
@@ -604,7 +552,7 @@ describe("layerfs adapter", () => {
   });
 
   it(
-    "detects bindings (.layerfs, .eta/layerfs.json, AGENTS.md, project list) and reports unbound dirs",
+    "detects bindings (.layerfs, .eta/layerfs.json, AGENTS.md) and reports unbound dirs",
     async () => {
       const binDir = join(dir, "lfs-bin");
       const stateDir = join(dir, "lfs-state");
@@ -659,7 +607,7 @@ describe("layerfs adapter", () => {
       await mkdir(agentsDir, { recursive: true });
       await writeFile(
         join(agentsDir, "AGENTS.md"),
-        "# Guide\n\n## LayerFS\n- Project: lab/web\n- Sandbox: work\n\n## Other\n",
+        "# Guide\n\n## LayerFS\n- Project: lab/web (SQLite Store `lab` on `docker`)\n- Sandbox: work\n\n## Other\n",
       );
       expect(await layerfsAdapter.detect(transport, agentsDir)).toMatchObject({
         available: true,
@@ -667,13 +615,12 @@ describe("layerfs adapter", () => {
         metadata: { layerfsProject: "lab/web" },
       });
 
-      // 4. Unbound directory matching unique project basename via `layerfs project list` surfaces candidate without auto-selecting.
+      // The local name alone cannot identify a Store project.
       const namedDir = join(dir, "web");
       await mkdir(namedDir, { recursive: true });
       expect(await layerfsAdapter.detect(transport, namedDir)).toMatchObject({
         available: false,
-        reason: expect.stringMatching(/lab\/web/),
-        metadata: { layerfsCandidates: ["lab/web"] },
+        reason: expect.stringMatching(/no LayerFS project binding/i),
       });
 
       // 5. Completely unbound directory reports unavailable with a clear reason.
@@ -736,15 +683,13 @@ describe("layerfs adapter", () => {
       });
       expect(reused.path).toBe(first.path);
 
-      // Dirty overlay (non-.eta) is reported by undelivered and kept on remove.
+      // All unsaved files count, including Eta memory. A saved branch needs no Git push warning.
       const ws = `host:${layerfsMountName(11, "cafe1234")}`;
       const state = JSON.parse(readFileSync(stateFile, "utf8"));
       state.statuses[ws] = [
         { path: "/.eta/MEMORY.md", change: "modified" },
         { path: "/src/app.ts", change: "modified" },
       ];
-      state.diffs["lab/web:feat-layerfs-flow:main"] = [{ path: "/src/app.ts" }];
-      state.commits["lab/web:feat-layerfs-flow"] = [{ commit: "bbbbbbbb" }];
       await writeFile(stateFile, JSON.stringify(state));
 
       expect(
@@ -757,24 +702,22 @@ describe("layerfs adapter", () => {
         }),
       ).toEqual({
         branch: "feat-layerfs-flow",
-        changes: 1,
-        changed: ["src/app.ts"],
-        unpushed: 1,
-        hasRemote: true,
+        changes: 2,
+        changed: [".eta/MEMORY.md", "src/app.ts"],
+        unpushed: 0,
+        hasRemote: false,
       });
-      expect(
-        await layerfsAdapter.remove(transport, {
+      await expect(
+        layerfsAdapter.remove(transport, {
           projectPath: repoDir,
           path: first.path,
           number: 11,
           shortId: "cafe1234",
           branch: first.branch,
         }),
-      ).toBe("kept");
+      ).rejects.toThrow(/uncommitted changes/i);
 
-      // Only `.eta/` left in overlay: unmount passes `--discard` and cleans empty mount dir.
-      state.statuses[ws] = [{ path: "/.eta/MEMORY.md", change: "modified" }];
-      state.diffs["lab/web:feat-layerfs-flow:main"] = [];
+      state.statuses[ws] = [];
       await writeFile(stateFile, JSON.stringify(state));
       expect(
         await layerfsAdapter.undelivered(transport, {
@@ -822,12 +765,27 @@ describe("layerfs adapter", () => {
         if (line.startsWith("--version") || line.startsWith("help")) continue;
         expect(line).toContain("--caller ");
       }
+      expect(logAfter).not.toMatch(
+        /--discard|--force|branch list|project list|commit list/,
+      );
       expect(
-        lines.some(
-          (line) =>
-            line.includes("workspace unmount") && line.includes("--discard"),
-        ),
+        lines
+          .filter((line) => line.startsWith("workspace list "))
+          .every((line) => line.includes("--by eta_task_11")),
       ).toBe(true);
+      expect(reattached.context).toEqual(first.context);
+
+      // A collision forks a new branch with this task's id and uses it in the prompt.
+      const collision = await layerfsAdapter.prepare(transport, {
+        projectPath: repoDir,
+        projectId: "p1",
+        number: 12,
+        branch: first.branch!,
+        shortId: "1234cafe",
+        root: shellQuote(dataDir),
+      });
+      expect(collision.branch).toBe("feat-layerfs-flow-1234cafe");
+      expect(collision.context).toContain(`branch=${collision.branch}`);
     },
     timeout,
   );
@@ -1139,6 +1097,15 @@ describe("per-adapter prompt/skill injection and backward compatibility", () => 
         }, 15_000);
         const lfsReq = nextTaskRequest(beforeLfs);
         expect(lfsReq.system).toContain(LAYERFS_PROMPT);
+        const workspace = w.host.product.board.detail(lfsTask.id)!.workspace;
+        expect(lfsReq.last).toContain(
+          `export LAYERFS_CALLER=eta_task_${lfsTask.number} project=lab/web branch=${workspace.branch} ws=host:${layerfsMountName(lfsTask.number, lfsTask.id)}`,
+        );
+        expect(lfsReq.last).toContain(
+          `Work in ${workspace.path} on LayerFS branch ${workspace.branch}`,
+        );
+        expect(lfsReq.last).toContain("only with explicit authorization");
+        expect(lfsReq.tools).not.toContain("workspace_info");
         expect(lfsReq.system).not.toContain(GIT_TWIG_PROMPT);
         expect(lfsReq.system).not.toContain(GIT_WORKTREE_PROMPT);
         expect(lfsReq.system).not.toContain(LOCAL_PROMPT);
@@ -1167,6 +1134,10 @@ describe("per-adapter prompt/skill injection and backward compatibility", () => 
         const contDetail = w.host.product.board.detail(lfsTask.id)!;
         expect(contDetail.runs[1]!.sessionId).toBe(firstSessionId);
         expect(nextTaskRequest(beforeCont).system).toBe(lfsReq.system);
+        expect(lfsReq.system).not.toContain("eta_task_");
+        expect(nextTaskRequest(beforeCont).transcript.join("\n")).toContain(
+          `branch=${workspace.branch} ws=host:`,
+        );
 
         // 3. git-twig task gets ONLY GIT_TWIG_PROMPT.
         const beforeTwig = requests.length;

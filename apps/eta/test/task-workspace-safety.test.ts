@@ -1,5 +1,11 @@
 import type { SshTransport } from "@eta/ssh";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import {
   chmod,
   mkdir,
@@ -117,14 +123,14 @@ const pos = [];
 let mountPath = "";
 let mountName = "";
 let host = false;
-let discard = false;
+const caller = rawArgs[rawArgs.indexOf("--caller") + 1];
 for (let i = 0; i < rawArgs.length; i++) {
   const a = rawArgs[i];
   if (a === "--caller" || a === "--limit" || a === "--cursor" || a === "--from" || a === "--at" || a === "--sandbox") { i++; continue; }
   if (a === "--path") { mountPath = rawArgs[++i] ?? ""; continue; }
   if (a === "--name") { mountName = rawArgs[++i] ?? ""; continue; }
   if (a === "--host") { host = true; continue; }
-  if (a === "--discard") { discard = true; continue; }
+  if (a === "--by") { i++; continue; }
   if (a === "--json" || a === "--detail") continue;
   pos.push(a);
 }
@@ -132,22 +138,11 @@ for (let i = 0; i < rawArgs.length; i++) {
 const [family, call] = pos;
 const state = load();
 
-if (family === "project" && call === "list") {
-  const items = Object.entries(state.projects ?? {}).map(([project, info]) => ({ project, state: info.state ?? "ready" }));
-  console.log(JSON.stringify({ items }));
-  process.exit(0);
-}
 if (family === "project" && call === "get") {
   const proj = pos[2];
   const info = state.projects?.[proj];
   if (!info) { console.error("NotFound: " + proj); process.exit(125); }
   console.log(JSON.stringify({ project: proj, state: info.state ?? "ready" }));
-  process.exit(0);
-}
-if (family === "branch" && call === "list") {
-  const proj = pos[2];
-  const branches = state.branches?.[proj] ?? { main: "11111111" };
-  console.log(JSON.stringify({ items: Object.entries(branches).map(([branch, head]) => ({ branch, head })) }));
   process.exit(0);
 }
 if (family === "branch" && call === "get") {
@@ -192,7 +187,7 @@ if (family === "workspace" && call === "mount") {
   if (state.mountExitCode !== undefined) {
     if (state.mountLeaveActive && host && mountPath && mountName) {
       const ws = "host:" + mountName;
-      state.mounts[ws] = { workspace: ws, sandbox: "host", project: pos[2], branch: pos[3], path: mountPath };
+      state.mounts[ws] = { workspace: ws, sandbox: "host", caller, project: pos[2], branch: pos[3], path: mountPath };
       if (state.mountLeaveDirty) {
         state.statusPayloads ??= {};
         state.statusPayloads[ws] = { partial: false, changes: [{ path: "/wip.ts", change: "added" }] };
@@ -204,7 +199,7 @@ if (family === "workspace" && call === "mount") {
   }
   if (!host || !mountPath || !mountName) { console.error("bad mount args"); process.exit(2); }
   const ws = "host:" + mountName;
-  state.mounts[ws] = { workspace: ws, sandbox: "host", project: pos[2], branch: pos[3], path: mountPath };
+  state.mounts[ws] = { workspace: ws, sandbox: "host", caller, project: pos[2], branch: pos[3], path: mountPath };
   save(state);
   console.log(JSON.stringify({ workspace: ws, path: mountPath }));
   process.exit(0);
@@ -223,11 +218,16 @@ if (family === "workspace" && call === "status") {
 if (family === "workspace" && call === "unmount") {
   const ws = pos[2];
   if (!state.mounts?.[ws]) { console.error("NotFound: " + ws); process.exit(125); }
+  const dirty = state.statusPayloads?.[ws]?.changes?.length;
+  if (state.unmountError || dirty) {
+    console.error(JSON.stringify({error:state.unmountError ?? "Dirty"}));
+    process.exit(125);
+  }
   delete state.mounts[ws];
   delete state.statuses?.[ws];
   delete state.statusPayloads?.[ws];
   save(state);
-  console.log(JSON.stringify({ ok: true, discarded: discard }));
+  console.log(JSON.stringify({ ok: true }));
   process.exit(0);
 }
 console.error("unsupported: " + rawArgs.join(" "));
@@ -299,13 +299,14 @@ function seedStores(projectPath: string) {
 
 describe("item 1: LayerFS undelivered and mount release/cleanup safety", () => {
   it(
-    "preserves mounts and never passes --discard on partial+MEMORY, non-memory .eta paths, malformed status, handle/path conflicts, and list/status failures; discards only complete root memory",
+    "uses scoped listing and normal unmount, retaining dirty, busy, pre-existing and unverified mounts",
     async () => {
       const binDir = join(dir, "lfs-bin");
       const stateDir = join(dir, "lfs-state");
       const logPath = join(dir, "lfs.log");
       const projDir = join(dir, "proj");
-      const dataDir = join(dir, "data");
+      // Real LayerFS workspace listings return physical paths, even under a symlinked TMPDIR.
+      const dataDir = join(realpathSync(dir), "data");
       await mkdir(projDir, { recursive: true });
       await writeFile(join(projDir, ".layerfs"), "lab/web\n");
       await writeLayerfsSafetyShim(binDir, stateDir, logPath);
@@ -317,162 +318,100 @@ describe("item 1: LayerFS undelivered and mount release/cleanup safety", () => {
       const mountPath = join(dataDir, "worktrees", "p1", "task-1");
       await mkdir(mountPath, { recursive: true });
 
-      const baseState = () => ({
-        projects: { "lab/web": { state: "ready" } },
-        branches: { "lab/web": { main: "11111111", "task-1": "11111111" } },
-        mounts: {
-          [ws]: {
-            workspace: ws,
-            sandbox: "host",
-            project: "lab/web",
-            branch: "task-1",
-            path: mountPath,
-          },
-        },
-        statuses: {},
-        statusPayloads: {},
-      });
-
-      const writeAndResetLog = async (state: unknown) => {
-        await writeFile(stateFile, JSON.stringify(state));
+      const mount = {
+        workspace: ws,
+        caller: "eta_task_1",
+        sandbox: "host",
+        project: "lab/web",
+        branch: "task-1",
+        path: mountPath,
+      };
+      const input = {
+        projectPath: projDir,
+        path: mountPath,
+        number: 1,
+        shortId: "abcd1234",
+        branch: mount.branch,
+      };
+      const cleanup = { ...input, projectId: "p1", root: shellQuote(dataDir) };
+      const reset = async (state: object) => {
+        await writeFile(
+          stateFile,
+          JSON.stringify({ mounts: { [ws]: mount }, ...state }),
+        );
         await writeFile(logPath, "");
       };
 
-      const checkKeptNoUnmount = async (label: string, state: unknown) => {
-        await writeAndResetLog(state);
-        const rmOutcome = await layerfsAdapter
-          .remove(transport, {
-            projectPath: projDir,
-            path: mountPath,
-            number: 1,
-            shortId: "abcd1234",
-            branch: "task-1",
-          })
-          .catch(() => "threw" as const);
-        expect(rmOutcome, `remove(${label})`).not.toBe("removed");
-        expect(rmOutcome, `remove(${label})`).not.toBe("absent");
+      for (const state of [
+        { listExitCode: 1 },
+        { listPayload: {} },
+        { listPayload: { items: [{}] } },
+        { listPayload: { items: [mount], partial: true } },
+        { listPayload: { items: [], next_cursor: "more" } },
+        { listPayload: { items: [], not_listed: ["host"] } },
+        { listPayload: { items: [mount, mount] } },
+        ...[
+          { workspace: "host:other" },
+          { path: join(dir, "other") },
+          { caller: "eta_task_10" },
+          { branch: "other" },
+        ].map((change) => ({
+          listPayload: { items: [{ ...mount, ...change }] },
+        })),
+      ]) {
+        await reset(state);
+        await expect(layerfsAdapter.remove(transport, input)).rejects.toThrow();
+        expect((await cleanupFailedLayerfsPrepare(transport, cleanup)).ok).toBe(
+          false,
+        );
+        expect(readLog(logPath).join("\n")).not.toContain("workspace unmount");
+      }
 
-        const cleanupOutcome = await cleanupFailedLayerfsPrepare(transport, {
-          projectId: "p1",
-          number: 1,
-          shortId: "abcd1234",
-          root: shellQuote(dataDir),
-        });
-        expect(cleanupOutcome.ok, `cleanup(${label})`).toBe(false);
-        const log = readLog(logPath);
-        expect(
-          log.some((l) => l.includes("workspace unmount")),
-          `no unmount for ${label}`,
-        ).toBe(false);
-        expect(
-          log.some((l) => l.includes("--discard")),
-          `no --discard for ${label}`,
-        ).toBe(false);
-      };
+      await reset({});
+      expect(
+        (await cleanupFailedLayerfsPrepare(transport, cleanup)).reason,
+      ).toMatch(/pre-existing/);
+      expect(readLog(logPath).join("\n")).not.toContain("workspace unmount");
 
-      // 1a. partial: true + only /.eta/MEMORY.md.
-      const sPartial = baseState();
-      (sPartial.statusPayloads as Record<string, unknown>)[ws] = {
-        partial: true,
-        changes: [{ path: "/.eta/MEMORY.md", change: "modified" }],
-      };
-      await checkKeptNoUnmount("partial+MEMORY", sPartial);
-
-      // 1b. Non-memory .eta files (config & nested user files).
-      for (const badPath of [
+      for (const path of [
+        "/.eta/MEMORY.md",
+        "/.eta/memory/note.md",
         "/.eta/layerfs.json",
         "/packages/a/.eta/MEMORY.md",
-        "/sub/.eta/notes.md",
       ]) {
-        const sBadEta = baseState();
-        (sBadEta.statusPayloads as Record<string, unknown>)[ws] = {
-          partial: false,
-          changes: [{ path: badPath, change: "modified" }],
-        };
-        await writeAndResetLog(sBadEta);
-        const undeliv = await layerfsAdapter.undelivered(transport, {
-          projectPath: projDir,
-          path: mountPath,
-          number: 1,
-          shortId: "abcd1234",
-          branch: "task-1",
+        await reset({
+          statusPayloads: { [ws]: { partial: true, changes: [{ path }] } },
         });
-        expect(undeliv?.changes, `undelivered(${badPath})`).toBe(1);
-        await checkKeptNoUnmount(`badEta:${badPath}`, sBadEta);
+        expect(
+          (await layerfsAdapter.undelivered(transport, input))?.changes,
+        ).toBe(1);
+        await writeFile(logPath, "");
+        await expect(layerfsAdapter.remove(transport, input)).rejects.toThrow(
+          /uncommitted/,
+        );
+        const log = readLog(logPath).join("\n");
+        expect(log).toContain("--by eta_task_1 --sandbox host");
+        expect(log).toContain("workspace unmount");
+        expect(log).not.toMatch(/--discard|--force|workspace status/);
+        expect(
+          JSON.parse(await readFile(stateFile, "utf8")).mounts[ws],
+        ).toEqual(mount);
       }
 
-      // 1c. Malformed / unknown status payloads.
-      for (const [label, payload] of [
-        ["missing-changes", {}],
-        ["entry-missing-path", { changes: [{ file: "/a.ts" }] }],
-      ] as const) {
-        const sMalformed = baseState();
-        (sMalformed.statusPayloads as Record<string, unknown>)[ws] = payload;
-        await checkKeptNoUnmount(label, sMalformed);
+      for (const error of ["Busy", "Unavailable"]) {
+        await reset({ unmountError: error });
+        await expect(layerfsAdapter.remove(transport, input)).rejects.toThrow(
+          new RegExp(error, "i"),
+        );
+        expect(
+          JSON.parse(await readFile(stateFile, "utf8")).mounts[ws],
+        ).toEqual(mount);
       }
-
-      // 1d. Handle/path conflicts.
-      const sSamePathForeignHandle = baseState();
-      sSamePathForeignHandle.mounts = {
-        "host:someone-else": {
-          workspace: "host:someone-else",
-          sandbox: "host",
-          project: "lab/web",
-          branch: "other",
-          path: mountPath,
-        },
-      };
-      await checkKeptNoUnmount(
-        "same-path-foreign-handle",
-        sSamePathForeignHandle,
+      await reset({ statusExitCode: 1 });
+      expect(await layerfsAdapter.remove(transport, input)).toBe("removed");
+      expect(readLog(logPath).join("\n")).not.toMatch(
+        /--discard|--force|workspace status/,
       );
-
-      const sSameHandleOtherPath = baseState();
-      sSameHandleOtherPath.mounts = {
-        [ws]: {
-          workspace: ws,
-          sandbox: "host",
-          project: "lab/web",
-          branch: "task-1",
-          path: join(dir, "other-mount"),
-        },
-      };
-      await checkKeptNoUnmount("same-handle-other-path", sSameHandleOtherPath);
-
-      // 1e. workspace list & workspace status non-zero exits.
-      await checkKeptNoUnmount("list-exit-1", {
-        ...baseState(),
-        listExitCode: 1,
-      });
-      await checkKeptNoUnmount("status-exit-1", {
-        ...baseState(),
-        statusExitCode: 1,
-      });
-
-      // 1f. Positive control: complete non-partial status with only root memory files unmounts cleanly with --discard.
-      const sClean = baseState();
-      (sClean.statusPayloads as Record<string, unknown>)[ws] = {
-        partial: false,
-        changes: [
-          { path: "/.eta/MEMORY.md", change: "modified" },
-          { path: "/.eta/memory/topics/note.md", change: "added" },
-        ],
-      };
-      await writeAndResetLog(sClean);
-      expect(
-        await layerfsAdapter.remove(transport, {
-          projectPath: projDir,
-          path: mountPath,
-          number: 1,
-          shortId: "abcd1234",
-          branch: "task-1",
-        }),
-      ).toBe("removed");
-      expect(
-        readLog(logPath).some(
-          (l) => l.includes("workspace unmount") && l.includes("--discard"),
-        ),
-      ).toBe(true);
     },
     timeout,
   );
@@ -623,7 +562,7 @@ describe("item 2: pre-0088 legacy NULL Git tasks and unbound same-name LayerFS d
   );
 
   it(
-    "does not auto-select LayerFS solely from a unique basename match in layerfs project list",
+    "does not scan or auto-select LayerFS for an unbound same-name directory",
     async () => {
       const binDir = join(dir, "name-bin");
       const stateDir = join(dir, "name-state");
@@ -643,7 +582,7 @@ describe("item 2: pre-0088 legacy NULL Git tasks and unbound same-name LayerFS d
       const transport = withBinPath(binDir);
       const det = await layerfsAdapter.detect(transport, unboundWeb);
       expect(det.available).toBe(false);
-      expect(det.reason ?? "").toContain("lab/web");
+      expect(det.reason).toMatch(/no LayerFS project binding/i);
       await expect(
         defaultWorkspaceRegistry.resolveSelection(
           transport,
@@ -657,7 +596,8 @@ describe("item 2: pre-0088 legacy NULL Git tasks and unbound same-name LayerFS d
           unboundWeb,
           "layerfs",
         ),
-      ).rejects.toThrow(/lab\/web|no LayerFS project binding/i);
+      ).rejects.toThrow(/no LayerFS project binding/i);
+      expect(readLog(logPath)).toEqual([]);
     },
     timeout,
   );
@@ -1183,7 +1123,7 @@ describe("pR #1825 follow-up review regressions", () => {
         const synthShortId = "7777aaaa";
         const synthWs = `host:${layerfsMountName(synthNumber, synthShortId)}`;
         const synthPath = join(
-          w.host.dataDir,
+          realpathSync(w.host.dataDir),
           "worktrees",
           project.id,
           `task-${synthNumber}`,
@@ -1191,6 +1131,7 @@ describe("pR #1825 follow-up review regressions", () => {
         await mkdir(synthPath, { recursive: true });
         const synthRow: Record<string, unknown> = {
           workspace: synthWs,
+          caller: `eta_task_${synthNumber}`,
           sandbox: "host",
           branch: "foreign-branch",
           path: synthPath,
@@ -1277,7 +1218,7 @@ describe("pR #1825 follow-up review regressions", () => {
         const wsName = layerfsMountName(seeded.number, seeded.id.slice(0, 8));
         const ws = `host:${wsName}`;
         const mountPath = join(
-          w.host.dataDir,
+          realpathSync(w.host.dataDir),
           "worktrees",
           project.id,
           `task-${seeded.number}`,
@@ -1285,6 +1226,7 @@ describe("pR #1825 follow-up review regressions", () => {
         mkdirSync(mountPath, { recursive: true });
         const mountRow: Record<string, unknown> = {
           workspace: ws,
+          caller: `eta_task_${seeded.number}`,
           sandbox: "host",
           branch: "foreign-branch",
           path: mountPath,
@@ -1352,6 +1294,7 @@ describe("pR #1825 follow-up review regressions", () => {
           mounts: {
             [uWs]: {
               workspace: uWs,
+              caller: "eta_task_9",
               sandbox: "host",
               project: "lab/web",
               branch: "task-9",
@@ -1359,12 +1302,7 @@ describe("pR #1825 follow-up review regressions", () => {
             },
           },
           statuses: {},
-          statusPayloads: {
-            [uWs]: {
-              partial: false,
-              changes: [{ path: "/.eta/MEMORY.md", change: "modified" }],
-            },
-          },
+          statusPayloads: {},
         }),
       );
       await writeFile(logPath, "");
@@ -1394,7 +1332,7 @@ describe("pR #1825 follow-up review regressions", () => {
       ).toBe("removed");
       expect(
         readLog(logPath).some(
-          (l) => l.includes("workspace unmount") && l.includes("--discard"),
+          (l) => l.includes("workspace unmount") && !l.includes("--discard"),
         ),
       ).toBe(true);
     },
@@ -2077,7 +2015,7 @@ esac
         /uncommitted changes/i,
       );
       expect(String(blockedStatus?.data?.cleanupError)).toMatch(
-        /was also already forked/i,
+        /was already forked/i,
       );
       const runFailed = activity.find((a) => a.kind === "run_failed");
       expect(runFailed?.body ?? "").toMatch(/cleanup|residue/i);

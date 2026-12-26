@@ -1299,9 +1299,20 @@ export class TaskRunner implements TaskRuns {
         }),
       )
       .catch((error: unknown) => {
-        console.warn(
-          `[eta] could not remove a task's worktree: ${messageOf(error)}`,
-        );
+        const note = `Could not release ${task.worktreePath}: ${messageOf(error)}`;
+        if (
+          task.workspaceAdapter === "layerfs" &&
+          this.#deps.tasks.get(task.id)
+        ) {
+          this.#deps.board.comment(
+            task.id,
+            note,
+            { kind: "system", agentId: null },
+            { deliver: false },
+          );
+        } else {
+          this.#deps.warn(`[eta] ${note}`);
+        }
       });
   }
 
@@ -3533,6 +3544,7 @@ export class TaskRunner implements TaskRuns {
     let branch: string | null = null;
     const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
     let workspaceAdapter: WorkspaceAdapter | undefined;
+    let workspaceContext: string | undefined;
     if (!elsewhere) {
       let resolvedAdapterId = task.workspaceAdapter;
       const prepareEffects: WorkspacePrepareEffects = {};
@@ -3572,6 +3584,7 @@ export class TaskRunner implements TaskRuns {
             });
           cwd = made.cwd;
           branch = made.branch;
+          workspaceContext = made.context;
           if (
             task.worktreePath !== made.path ||
             task.worktreeBranch !== made.branch ||
@@ -3667,6 +3680,12 @@ export class TaskRunner implements TaskRuns {
     // on, anything said is this run's to read or the next one's.
     const words = [...this.#unpark(run), ...live.pending.splice(0)];
     live.read = true;
+    const where = [
+      workingIn(cwd, branch, elsewhere, workspaceAdapter?.describeWorkingIn),
+      workspaceContext,
+    ]
+      .filter(Boolean)
+      .join("\n");
     const told = mentioned
       ? // The work is in the project, whichever machine this agent answers from.
         this.#mentionedOf(
@@ -3675,6 +3694,7 @@ export class TaskRunner implements TaskRuns {
           elsewhere ? project.path : cwd,
           branch,
           carriesOn,
+          workspaceContext,
         )
       : carriesOn === true
         ? this.#carryOnOf(
@@ -3683,9 +3703,10 @@ export class TaskRunner implements TaskRuns {
             branch,
             words.length > 0,
             elsewhere,
+            where,
             workspaceAdapter,
           )
-        : this.#promptOf(task, cwd, branch, elsewhere, workspaceAdapter);
+        : this.#promptOf(task, cwd, branch, elsewhere, where, workspaceAdapter);
     const conversationId = task.originConversationId ?? key;
     const info: RunInfo = {
       conversationId,
@@ -3897,18 +3918,8 @@ export class TaskRunner implements TaskRuns {
     cwd: string,
     branch: string | null,
     elsewhere: boolean,
-    adapter?: {
-      describeWorkingIn?:
-        | ((input: { cwd: string; branch: string | null }) => string)
-        | undefined;
-      describeDelivering?:
-        | ((input: {
-            cwd: string;
-            branch: string | null;
-            again: boolean;
-          }) => string)
-        | undefined;
-    },
+    where: string,
+    adapter?: WorkspaceAdapter,
   ): string {
     const conversation =
       task.originConversationId === null
@@ -3920,7 +3931,7 @@ export class TaskRunner implements TaskRuns {
       conversation === undefined
         ? undefined
         : `It came from the conversation "${conversation.name}" (id ${conversation.id}); your result is posted there.`,
-      `## Where you work\n\n${workingIn(cwd, branch, elsewhere, adapter?.describeWorkingIn)}`,
+      `## Where you work\n\n${where}`,
       REVIEW_EVIDENCE,
       delivering(cwd, branch, elsewhere, false, adapter?.describeDelivering),
       `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group: task comments only wake an agent in the task's own thread (without the group's history). Use \`ask_group\` to ask members in the linked group mid-task (and \`wait_external\` with \`condition: { kind: "reply" }\` if you want to wait for their reply).\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When the work is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n${REPORTING_INVARIANTS}\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents mentioned on the task answer in its thread; their answers reach you while you work, or wake you again when they ask for more.\n- get_task shows the whole task with its timeline.`,
@@ -3942,18 +3953,8 @@ export class TaskRunner implements TaskRuns {
     branch: string | null,
     hasWords: boolean,
     elsewhere: boolean,
-    adapter?: {
-      describeWorkingIn?:
-        | ((input: { cwd: string; branch: string | null }) => string)
-        | undefined;
-      describeDelivering?:
-        | ((input: {
-            cwd: string;
-            branch: string | null;
-            again: boolean;
-          }) => string)
-        | undefined;
-    },
+    where: string,
+    adapter?: WorkspaceAdapter,
   ): string {
     const standing: Record<string, string> = {
       in_review:
@@ -3969,7 +3970,7 @@ export class TaskRunner implements TaskRuns {
         standing[task.status] ??
         `It is [${task.status}] and being worked on: what follows is what people on the task want of it now.`
       }\n\nRead what is above before you read the project again, and do not redo what you already did. get_task shows the whole task with its timeline, including anything changed since you were first briefed.`,
-      `## Where you work\n\n${workingIn(cwd, branch, elsewhere, adapter?.describeWorkingIn)}`,
+      `## Where you work\n\n${where}`,
       REVIEW_EVIDENCE,
       delivering(cwd, branch, elsewhere, true, adapter?.describeDelivering),
       `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group; use \`ask_group\` to reach members in the linked group.\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When this round is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n${REPORTING_INVARIANTS}`,
@@ -3989,6 +3990,7 @@ export class TaskRunner implements TaskRuns {
     cwd: string,
     branch: string | null,
     carriesOn: boolean,
+    workspaceContext?: string,
   ): string {
     const executor =
       this.#executorOf(task) === null
@@ -4002,6 +4004,7 @@ export class TaskRunner implements TaskRuns {
         ? undefined
         : `## The task\n\n${task.description.trim() === "" ? "(no description)" : task.description.trim()}`,
       `## Where the work is\n\n${cwd}${branch === null ? "" : ` (the branch ${branch})`}. The executor works there too: change nothing unless the comment asks you to.`,
+      workspaceContext,
       `## Answering\n\n- comment_task posts your answer in the task's thread, in your name; the user and the executor read it there. When you have answered, stop: there is nothing to finish, and you are woken again in this session the next time you are mentioned.\n- Without an @mention your answer goes to the executor and wakes it: do that when you ask for rework. When you only approve, acknowledge or answer the user, pass \`wake: false\` (or say it in the group). An @mention goes only to the agents named.\n- If you stop without comment_task, what you said last is posted as your answer.\n- When reviewing, checking, or answering, list every provable issue in one pass rather than stopping at the first one; explicitly mark anything unverified as a GAP (a GAP never counts as PASS), and keep your answer concise without pasting raw command or log dumps.\n- get_task shows the whole task with its timeline.`,
       "What you were asked is below.",
     ]
