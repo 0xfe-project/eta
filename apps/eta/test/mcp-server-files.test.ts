@@ -4,15 +4,16 @@
  * a temp home; the project's path is whatever the test's `projectDirectory` resolves.
  */
 import type { McpFileScope } from "@eta/client-contracts";
+import { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpHost } from "@eta/daemon";
 import { McpFileError } from "@eta/mcp";
-import { Database } from "bun:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { McpService } from "../src/mcp/service";
 import { loadSecretKey } from "../src/secret";
+import { until } from "./support/client";
 import { tempDir } from "./support/host";
 
 const GLOBAL: McpFileScope = { kind: "global" };
@@ -245,11 +246,10 @@ it("loads the first saved MCP server in an existing Captain session without reco
       },
     };
     mcp.saveServer(GLOBAL, entry);
-    await vi.waitFor(() => {
-      expect(captain.sink.search("get_issue")).toMatchObject([
-        { server: "ones", tool: { name: "get_issue" } },
-      ]);
-    });
+    await until(() => captain.sink.search("get_issue").length > 0);
+    expect(captain.sink.search("get_issue")).toMatchObject([
+      { server: "ones", tool: { name: "get_issue" } },
+    ]);
     expect(await captain.sink.load("ones")).toMatchObject([
       { name: "get_issue" },
     ]);

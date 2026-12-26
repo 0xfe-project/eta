@@ -1179,6 +1179,9 @@ describe("the catalog", () => {
   });
 
   it("restores the initial model in finally on error and timeout, and skips restore if peer disconnects", async () => {
+    // The catalog also uses this deadline to launch and initialize the peer.
+    // Only the delayed model switch should time out, not the Windows cold start.
+    const timeoutMs = process.platform === "win32" ? 3_000 : 600;
     const failing = fakeAgent("failing", {
       env: {
         FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
@@ -1202,7 +1205,7 @@ describe("the catalog", () => {
             values: ["low", "high"],
           },
         }),
-        FAKE_ACP_SET_MODEL_DELAY_MS: "model-slow:1200",
+        FAKE_ACP_SET_MODEL_DELAY_MS: `model-slow:${timeoutMs * 2}`,
       },
     });
     const crashing = fakeAgent("crashing", {
@@ -1225,7 +1228,7 @@ describe("the catalog", () => {
         await mkdtemp(join(tmpdir(), "eta-acp-err-cache-")),
         "err-cache.json",
       ),
-      timeoutMs: 600,
+      timeoutMs,
     });
 
     // Error during switch still restores initial model in finally and keeps effortsUnknown.
@@ -1267,7 +1270,7 @@ describe("the catalog", () => {
         )
         .map((entry) => `${String(entry.method)}:${String(entry.value)}`),
     ).toEqual(["session/set_config_option_exit:model-crash"]);
-  });
+  }, 20_000);
 });
 
 describe("dynamic per-model thought_level at runtime", () => {
