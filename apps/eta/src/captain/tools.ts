@@ -21,7 +21,10 @@ import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { TaskBoard } from "../tasks/board";
 import type { TaskRecord, TaskStore } from "../tasks/store";
-import type { WorkspaceAdapterRegistry } from "../tasks/workspace";
+import type {
+  WorkspaceAdapterRegistry,
+  WorkspaceTaskResolver,
+} from "../tasks/workspace";
 import type { CaptainMemory } from "./memory";
 import type { CaptainService } from "./service";
 import { readFile } from "node:fs/promises";
@@ -78,6 +81,7 @@ export interface CaptainToolDeps {
     | ((machine: NonNullable<ReturnType<MachineStore["get"]>>) => SshTransport)
     | undefined;
   workspaces?: WorkspaceAdapterRegistry | undefined;
+  workspaceTaskResolve?: WorkspaceTaskResolver | undefined;
   runtimes?: ((fresh: boolean) => Promise<AgentRuntimeInfo[]>) | undefined;
   machineRuntimes?:
     | ((machineId: string, fresh: boolean) => Promise<AgentRuntimeInfo[]>)
@@ -982,6 +986,12 @@ export function captainSessionTools(
                 "Start the executor's run, or carry it on when the task ran before. A status move alone starts nothing",
             }),
           ),
+          workspace: Type.Optional(
+            Type.String({
+              description:
+                "Compensating recovery only: explicitly switch the workspace adapter on a task whose workspace was never established and has no active/queued run or session (e.g. after rollback failed). Call `workspace_info` for the task's project and machine first; combine with `start: true` to retry.",
+            }),
+          ),
           stopRun: Type.Optional(
             Type.Boolean({
               description: "Stop the task's runs that are going or queued",
@@ -990,7 +1000,7 @@ export function captainSessionTools(
         },
         { additionalProperties: false },
       ),
-      execute(args) {
+      async execute(args) {
         try {
           const task = deps.board.find(args.taskId);
           if (task === undefined) return toolError("No such task.");
@@ -998,7 +1008,7 @@ export function captainSessionTools(
           if (turn && args.status === "done") checkedSubmission(task, turn);
           else if (
             turn &&
-            (args.status || args.start) &&
+            (args.status || args.start || args.workspace !== undefined) &&
             turn.reviews.some(
               (r) => r.kind === "task_in_review" && r.taskId === task.id,
             )
@@ -1006,6 +1016,21 @@ export function captainSessionTools(
             return toolError(
               "Request a revision with recommend_task_acceptance and specific notes instead of moving the task.",
             );
+          let workspaceSelection:
+            | { mode: "worktree" | "local"; adapter: string | null }
+            | undefined;
+          if (args.workspace !== undefined) {
+            deps.board.assertCanSwitchWorkspace(task.id);
+            if (deps.workspaceTaskResolve === undefined) {
+              return toolError(
+                "workspace switching is not configured on this host",
+              );
+            }
+            workspaceSelection = await deps.workspaceTaskResolve(
+              task.id,
+              args.workspace,
+            );
+          }
           const archived = archivedNotice.before(task.id);
           const updated = deps.board.update(
             task.id,
@@ -1015,12 +1040,19 @@ export function captainSessionTools(
                 ? {}
                 : { description: args.description }),
               ...(args.status === undefined ? {} : { status: args.status }),
+              ...(workspaceSelection === undefined
+                ? {}
+                : { workspaceSelection }),
             },
             { kind: "agent", agentId: captain.agentId },
             { start: args.start, stopRun: args.stopRun },
           );
           return text(
-            `Task #${updated.number} updated.${archived?.after() ?? ""}`,
+            `Task #${updated.number} updated${
+              workspaceSelection === undefined
+                ? ""
+                : ` (workspace: ${workspaceSelection.adapter ?? workspaceSelection.mode})`
+            }.${archived?.after() ?? ""}`,
             updated,
           );
         } catch (error) {

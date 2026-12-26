@@ -160,3 +160,32 @@ export interface ResolvedWorkspaceSelection {
   mode: TaskWorkspaceMode;
   adapter: string | null;
 }
+
+/**
+ * Thrown strictly when a workspace selector or adapter cannot serve a project during synchronous
+ * selection/validation (never for unrelated task/assignee/graph errors).
+ */
+export class WorkspaceSelectionError extends Error {
+  readonly requested: string;
+  readonly reason: string;
+  readonly adapterId: string | undefined;
+
+  constructor(input: {
+    message: string;
+    requested: string;
+    reason: string;
+    adapterId?: string | undefined;
+    phase?: "create" | "update" | undefined;
+    taskNumber?: number | undefined;
+  }) {
+    const recovery =
+      input.phase === "update"
+        ? `${input.taskNumber === undefined ? "The task" : `Task #${input.taskNumber}`} was kept unchanged. Call \`workspace_info\` for that project and machine to inspect available adapters before retrying with an explicit \`workspace\` choice.`
+        : `No task was created. Call \`workspace_info\` for that project and machine to inspect available adapters, then decide based on the failure reason and isolation requirements whether to re-initiate with an explicit \`workspace\` choice.`;
+    super(`${input.message}. ${recovery}`);
+    this.name = "WorkspaceSelectionError";
+    this.requested = input.requested;
+    this.reason = input.reason;
+    this.adapterId = input.adapterId;
+  }
+}

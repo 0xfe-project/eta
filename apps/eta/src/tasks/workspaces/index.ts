@@ -12,6 +12,7 @@ export {
   defaultWorkspaceRegistry,
   WorkspaceAdapterRegistry,
 } from "./registry";
+export { WorkspaceSelectionError } from "./types";
 export type {
   ResolvedWorkspaceSelection,
   Undelivered,

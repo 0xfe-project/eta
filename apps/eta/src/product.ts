@@ -241,6 +241,7 @@ import {
   defaultWorkspaceRegistry,
   workspaceChooser,
   workspaceResolver,
+  workspaceTaskResolver,
 } from "./tasks/workspace";
 import { busyAgents, savedToken } from "./upgrade/database";
 import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
@@ -1702,6 +1703,14 @@ export function createProduct(options: {
     transport,
     registry: workspaceRegistry,
   });
+  const taskWorkspaceTaskResolve = workspaceTaskResolver({
+    tasks: taskRows,
+    projects,
+    machines,
+    transport,
+    dataDir,
+    registry: workspaceRegistry,
+  });
   const taskWorkspaceFor = workspaceChooser({
     conversations,
     projects,
@@ -1973,6 +1982,8 @@ export function createProduct(options: {
     attachments,
     transport,
     workspaces: workspaceRegistry,
+    onWorkspaceFailure: (notice) =>
+      made.captain?.notifyWorkspaceFailure(notice),
     dataDir,
     hooks: runHooks,
     changed: (touched) => changed(touched),
@@ -2585,6 +2596,7 @@ export function createProduct(options: {
         machines,
         transport,
         workspaces: workspaceRegistry,
+        workspaceTaskResolve: taskWorkspaceTaskResolve,
         runtimes: options.runtimes,
         machineRuntimes,
         router,
@@ -2632,6 +2644,7 @@ export function createProduct(options: {
         asks: taskAsks,
         workspaceFor: taskWorkspaceFor,
         workspaceResolve: taskWorkspaceResolve,
+        workspaceTaskResolve: taskWorkspaceTaskResolve,
         workspaceInfo: {
           conversations,
           projects,
@@ -3329,6 +3342,7 @@ export function createProduct(options: {
             steps: taskSteps,
             workspaceFor: taskWorkspaceFor,
             workspaceResolve: taskWorkspaceResolve,
+            workspaceTaskResolve: taskWorkspaceTaskResolve,
             settings: taskSettings,
             attachments,
             settingsChanged: () => {

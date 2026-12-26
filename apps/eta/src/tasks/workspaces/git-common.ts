@@ -211,64 +211,74 @@ export async function prepareGitWorktree(
     `candidate=${shellQuote(branch)}`,
     `resolved="$candidate"`,
     `if [ -d "$wt" ]; then`,
-    `  actual=$(git -C "$wt" symbolic-ref --short -q HEAD 2>/dev/null || true)`,
-    `  if [ -n "$actual" ]; then`,
-    `    resolved="$actual"`,
-    `  fi`,
-    `elif [ ${reattach ? "1" : "0"} -eq 1 ]; then`,
-    `  if git show-ref --verify --quiet "refs/heads/$candidate"; then`,
-    `    mkdir -p "$(dirname "$wt")" || exit 4`,
-    attachExisting,
+    `  if [ -e "$wt/.git" ] && git -C "$wt" rev-parse --is-inside-work-tree >/dev/null 2>&1; then`,
+    `    actual=$(git -C "$wt" symbolic-ref --short -q HEAD 2>/dev/null || true)`,
+    `    if [ -n "$actual" ]; then`,
+    `      resolved="$actual"`,
+    `    fi`,
+    `  elif [ -z "$(ls -A "$wt" 2>/dev/null)" ]; then`,
+    `    rmdir "$wt" || exit 4`,
     `  else`,
-    ...verifyCommit,
-    `    mkdir -p "$(dirname "$wt")" || exit 4`,
-    createFromBase,
+    `    echo "refusing to overwrite existing non-worktree directory: $wt" >&2`,
+    `    exit 4`,
     `  fi`,
-    `else`,
-    ...verifyCommit,
-    `  wt_branches=$(git worktree list --porcelain 2>/dev/null | sed -n 's|^branch refs/heads/||p')`,
-    `  is_taken() {`,
-    `    probe="$1"`,
-    `    git show-ref --verify --quiet "refs/heads/$probe" && return 0`,
-    `    git show-ref --verify --quiet "refs/remotes/origin/$probe" && return 0`,
-    `    printf '%s\\n' "$wt_branches" | grep -qxF -- "$probe" && return 0`,
-    `    return 1`,
-    `  }`,
-    `  if is_taken "$resolved"; then`,
-    `    found=""`,
-    `    i=2`,
-    `    while [ "$i" -le 50 ]; do`,
-    `      probe="\${candidate}-\${i}"`,
-    `      if ! is_taken "$probe"; then`,
-    `        found="$probe"`,
-    `        break`,
-    `      fi`,
-    `      i=$((i + 1))`,
-    `    done`,
-    `    if [ -z "$found" ]; then`,
-    `      base_probe="\${candidate}-${shortId}"`,
-    `      if ! is_taken "$base_probe"; then`,
-    `        found="$base_probe"`,
-    `      else`,
-    `        j=2`,
-    `        while [ "$j" -le 50 ]; do`,
-    `          probe="\${base_probe}-\${j}"`,
-    `          if ! is_taken "$probe"; then`,
-    `            found="$probe"`,
-    `            break`,
+    `fi`,
+    `if [ ! -e "$wt" ]; then`,
+    `  if [ ${reattach ? "1" : "0"} -eq 1 ]; then`,
+    `    if git show-ref --verify --quiet "refs/heads/$candidate"; then`,
+    `      mkdir -p "$(dirname "$wt")" || exit 4`,
+    `  ${attachExisting}`,
+    `    else`,
+    ...verifyCommit.map((line) => `  ${line}`),
+    `      mkdir -p "$(dirname "$wt")" || exit 4`,
+    `  ${createFromBase}`,
+    `    fi`,
+    `  else`,
+    ...verifyCommit.map((line) => `  ${line}`),
+    `    wt_branches=$(git worktree list --porcelain 2>/dev/null | sed -n 's|^branch refs/heads/||p')`,
+    `    is_taken() {`,
+    `      probe="$1"`,
+    `      git show-ref --verify --quiet "refs/heads/$probe" && return 0`,
+    `      git show-ref --verify --quiet "refs/remotes/origin/$probe" && return 0`,
+    `      printf '%s\\n' "$wt_branches" | grep -qxF -- "$probe" && return 0`,
+    `      return 1`,
+    `    }`,
+    `    if is_taken "$resolved"; then`,
+    `      found=""`,
+    `      i=2`,
+    `      while [ "$i" -le 50 ]; do`,
+    `        probe="\${candidate}-\${i}"`,
+    `        if ! is_taken "$probe"; then`,
+    `          found="$probe"`,
+    `          break`,
+    `        fi`,
+    `        i=$((i + 1))`,
+    `      done`,
+    `      if [ -z "$found" ]; then`,
+    `        base_probe="\${candidate}-${shortId}"`,
+    `        if ! is_taken "$base_probe"; then`,
+    `          found="$base_probe"`,
+    `        else`,
+    `          j=2`,
+    `          while [ "$j" -le 50 ]; do`,
+    `            probe="\${base_probe}-\${j}"`,
+    `            if ! is_taken "$probe"; then`,
+    `              found="$probe"`,
+    `              break`,
+    `            fi`,
+    `            j=$((j + 1))`,
+    `          done`,
+    `          if [ -z "$found" ]; then`,
+    `            echo "could not find a free branch name starting from $candidate" >&2`,
+    `            exit 7`,
     `          fi`,
-    `          j=$((j + 1))`,
-    `        done`,
-    `        if [ -z "$found" ]; then`,
-    `          echo "could not find a free branch name starting from $candidate" >&2`,
-    `          exit 7`,
     `        fi`,
     `      fi`,
+    `      resolved="$found"`,
     `    fi`,
-    `    resolved="$found"`,
+    `    mkdir -p "$(dirname "$wt")" || exit 4`,
+    `  ${createFromBase}`,
     `  fi`,
-    `  mkdir -p "$(dirname "$wt")" || exit 4`,
-    createFromBase,
     `fi`,
     `printf '%s\\n%s\\n%s' "$wt" "$resolved" "$prefix"`,
   ].join("\n");
@@ -297,4 +307,82 @@ export async function prepareGitWorktree(
     cwd: inside === "" ? nativePath : `${nativePath}/${inside}`,
     branch: resolvedBranch.trim() || branch,
   };
+}
+
+/**
+ * Clean up strictly provably owned, clean artifacts left by a failed initial Git worktree
+ * `prepare` call (`git-twig` or `git-worktree`). Refuses to touch non-empty unowned/dirty paths.
+ */
+export async function cleanupFailedGitPrepare(
+  transport: SshTransport,
+  input: {
+    projectPath: string;
+    projectId: string;
+    number: number;
+    root: string;
+    useTwig: boolean;
+  },
+): Promise<{ ok: boolean; reason?: string | undefined }> {
+  const removeCmd = input.useTwig
+    ? `if command -v git-twig >/dev/null 2>&1; then git twig remove "$wt" >&2 || exit 5; else git worktree remove "$wt" >&2 || exit 5; fi`
+    : `git worktree remove "$wt" >&2 || exit 5`;
+  const script = [
+    `wt=${input.root}/worktrees/${shellQuote(input.projectId)}/task-${input.number}`,
+    `if [ ! -e "$wt" ]; then`,
+    `  git -C ${shellQuote(input.projectPath)} worktree prune >/dev/null 2>&1 || true`,
+    `  echo CLEAN; exit 0`,
+    `fi`,
+    `if [ -d "$wt" ] && [ -z "$(ls -A "$wt" 2>/dev/null)" ]; then`,
+    `  rmdir "$wt" || { echo "could not remove empty workspace directory $wt" >&2; exit 6; }`,
+    `  git -C ${shellQuote(input.projectPath)} worktree prune >/dev/null 2>&1 || true`,
+    `  echo CLEAN; exit 0`,
+    `fi`,
+    `if [ -e "$wt/.git" ] && git -C "$wt" rev-parse --is-inside-work-tree >/dev/null 2>&1; then`,
+    `  if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then`,
+    `    echo DIRTY; exit 0`,
+    `  fi`,
+    `  cd ${shellQuote(input.projectPath)} 2>/dev/null || { echo UNOWNED; exit 0; }`,
+    `  ${removeCmd}`,
+    `  git worktree prune >/dev/null 2>&1 || true`,
+    `  echo CLEAN; exit 0`,
+    `fi`,
+    `echo PARTIAL; exit 0`,
+  ].join("\n");
+  try {
+    const result = await transport.run(script, { timeoutMs: GIT_TIMEOUT_MS });
+    if (result.code !== 0 || result.timedOut === true) {
+      return {
+        ok: false,
+        reason:
+          result.stderr.trim() ||
+          `failed to clean partial workspace (exit ${result.code})`,
+      };
+    }
+    const tag = result.stdout.trim();
+    if (tag === "CLEAN") return { ok: true };
+    if (tag === "DIRTY") {
+      return {
+        ok: false,
+        reason:
+          "partially created worktree has uncommitted files and was preserved",
+      };
+    }
+    if (tag === "UNOWNED") {
+      return {
+        ok: false,
+        reason:
+          "project repository was unavailable while verifying worktree ownership; directory preserved",
+      };
+    }
+    return {
+      ok: false,
+      reason:
+        "partially created workspace directory contains files and was preserved",
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
 }

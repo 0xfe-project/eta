@@ -30,7 +30,7 @@ import type { TaskRunner } from "./runner";
 import type { TaskSteps } from "./steps";
 import type { WorkspaceChoice } from "./tools";
 import type { TaskUsageStore } from "./usage";
-import type { WorkspaceResolver } from "./workspace";
+import type { WorkspaceResolver, WorkspaceTaskResolver } from "./workspace";
 import { TASK_ARCHIVED_FILTERS } from "@eta/client-contracts";
 import { Args, productPlugin, publish } from "../wire";
 import { boardSettings, saveBoardSettings } from "./archiver";
@@ -49,6 +49,8 @@ export interface TasksDeps {
   workspaceFor?: WorkspaceChoice;
   /** Full resolver mapping `"auto"` / `"worktree"` / `"local"` / `<adapterId>` into `{ mode, adapter }`. */
   workspaceResolve?: WorkspaceResolver;
+  /** Task-scoped resolver validating explicit compensating `workspace` updates. */
+  workspaceTaskResolve?: WorkspaceTaskResolver;
   /** Where the board's settings (how soon quiet tasks are archived) are kept. */
   settings: Pick<SettingStore, "get" | "set">;
   /** The settings changed: a shorter wait may have made tasks due now. */
@@ -427,11 +429,33 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           if (kind !== "removed") wire.pushNow(`tasks.${taskId}`);
         }),
 
-        wire.handle("tasks", "update", (call) => {
+        wire.handle("tasks", "update", async (call) => {
           const args = new Args(call);
+          const taskId = args.string("taskId");
+          const workspaceArg = args.optionalString("workspace");
+          let workspaceSelection:
+            | { mode: TaskWorkspaceMode; adapter: string | null }
+            | undefined;
+          if (workspaceArg !== undefined) {
+            board.assertCanSwitchWorkspace(taskId);
+            if (deps.workspaceTaskResolve === undefined) {
+              throw new Error(
+                "workspace switching is not configured on this host",
+              );
+            }
+            workspaceSelection = await deps.workspaceTaskResolve(
+              taskId,
+              workspaceArg,
+            );
+          }
           const task = board.update(
-            args.string("taskId"),
-            fieldsOf(args),
+            taskId,
+            {
+              ...fieldsOf(args),
+              ...(workspaceSelection === undefined
+                ? {}
+                : { workspaceSelection }),
+            },
             USER,
             {
               start: args.optionalBoolean("start"),

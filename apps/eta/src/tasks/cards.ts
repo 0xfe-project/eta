@@ -514,6 +514,7 @@ export class TaskCards {
         conversationId: input.conversationId,
         origin: {
           draftId: row.id,
+          draftSnapshot: draft,
           ...(input.auto === undefined ? {} : { auto: input.auto }),
         },
       });
@@ -595,6 +596,44 @@ export class TaskCards {
       ...row.data,
       autoFailure: error,
     });
+  }
+
+  /**
+   * Revert a confirmed draft row back to a settled `task_draft` when initial workspace setup fails
+   * and the created task is rolled back, preventing stale `task_card` rows or auto-reconfirmation.
+   */
+  rollbackConfirm(input: {
+    draftId: string;
+    draftSnapshot?: Record<string, unknown> | undefined;
+    reason: string;
+  }): string | undefined {
+    const row = this.#deps.timeline.get(input.draftId);
+    if (row === undefined) return undefined;
+    const base = input.draftSnapshot ?? row.data;
+    this.#deps.timeline.retype(row.id, "task_draft", {
+      ...base,
+      discarded: true,
+      rollbackError: input.reason,
+    });
+    return row.conversationId;
+  }
+
+  /**
+   * Mark a Captain `dispatch_task` group card rolled back without waking group chat members.
+   */
+  rollbackDispatchCard(input: {
+    messageId: string;
+    failedAdapter: string;
+    reason: string;
+  }): string | undefined {
+    const row = this.#deps.timeline.get(input.messageId);
+    if (row === undefined) return undefined;
+    this.#deps.timeline.setData(row.id, {
+      ...row.data,
+      deleted: true,
+      summary: `Rolled back: ${input.failedAdapter} workspace setup failed (${input.reason}).`,
+    });
+    return row.conversationId;
   }
 
   /**

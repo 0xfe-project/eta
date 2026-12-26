@@ -10,6 +10,7 @@ import type { SshTransport } from "@eta/ssh";
 import type { ConversationStore } from "../conversations/store";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
+import type { TaskStore } from "./store";
 import type { WorkspaceChoice } from "./tools";
 import type {
   ResolvedWorkspaceSelection,
@@ -18,6 +19,7 @@ import type {
   WorkspaceInfoResult,
   Worktree,
 } from "./workspaces";
+import { shellQuote } from "@eta/ssh";
 import { defaultWorkspaceRegistry, gitWorktreeAdapter } from "./workspaces";
 
 export {
@@ -35,6 +37,10 @@ export interface WorkspaceResolver {
     conversationId: string,
     requested: string | undefined,
   ): Promise<ResolvedWorkspaceSelection>;
+}
+
+export interface WorkspaceTaskResolver {
+  (taskId: string, requested: string): Promise<ResolvedWorkspaceSelection>;
 }
 
 /**
@@ -120,7 +126,77 @@ export function workspaceResolver(deps: {
       deps.transport(machine),
       project.path,
       requested,
+      { phase: "create" },
     );
+  };
+}
+
+/**
+ * Resolve and validate an explicit compensating `workspace` change against a task's actual
+ * project and machine, refusing when an existing or partially created non-empty workspace
+ * directory is already present on disk.
+ */
+export function workspaceTaskResolver(deps: {
+  tasks: Pick<TaskStore, "find">;
+  projects: Pick<ProjectStore, "get">;
+  machines: Pick<MachineStore, "get">;
+  transport: (machine: MachineRecord) => SshTransport;
+  dataDir: string;
+  registry?: WorkspaceAdapterRegistry | undefined;
+}): WorkspaceTaskResolver {
+  const registry = deps.registry ?? defaultWorkspaceRegistry;
+  return async (
+    taskId: string,
+    requested: string,
+  ): Promise<ResolvedWorkspaceSelection> => {
+    const task = deps.tasks.find(taskId);
+    if (task === undefined) throw new Error(`no such task: ${taskId}`);
+    const project =
+      task.projectId === null ? undefined : deps.projects.get(task.projectId);
+    const machine =
+      project === undefined ? undefined : deps.machines.get(project.machineId);
+    if (project === undefined || machine === undefined) {
+      throw new Error(`task #${task.number}'s project is gone`);
+    }
+    const transport = deps.transport(machine);
+    const resolved = await registry.resolveSelection(
+      transport,
+      project.path,
+      requested,
+      { phase: "update", taskNumber: task.number },
+    );
+    const root =
+      machine.kind === "primary" ? shellQuote(deps.dataDir) : '"$HOME/.eta"';
+    const checkScript = [
+      `wt=${root}/worktrees/${shellQuote(project.id)}/task-${task.number}`,
+      `if [ ! -e "$wt" ]; then echo ABSENT; exit 0; fi`,
+      `if [ -d "$wt" ] && [ ! -e "$wt/.git" ] && [ -z "$(ls -A "$wt" 2>/dev/null)" ]; then`,
+      `  rmdir "$wt" >/dev/null 2>&1 || { echo EXISTS; exit 0; }`,
+      `  echo ABSENT; exit 0`,
+      `fi`,
+      `echo EXISTS`,
+    ].join("\n");
+    try {
+      const check = await transport.run(checkScript, { timeoutMs: 15_000 });
+      if (
+        check.code === 0 &&
+        check.timedOut !== true &&
+        check.stdout.trim() === "EXISTS"
+      ) {
+        throw new Error(
+          `cannot switch workspace of task #${task.number}: a workspace directory already exists or was partially created on disk for this task; remove or resolve it before retrying`,
+        );
+      }
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.startsWith("cannot switch workspace of task #")
+      ) {
+        throw error;
+      }
+      // Machine unreachable: match resolveSelection offline tolerance so later start reports it.
+    }
+    return resolved;
   };
 }
 

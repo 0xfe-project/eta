@@ -6,11 +6,16 @@ import type {
   WorkspaceDetection,
   WorkspaceProbeContext,
 } from "./types";
-import { noCommitsMessage, notGitRepoMessage } from "./git-common";
+import {
+  cleanupFailedGitPrepare,
+  noCommitsMessage,
+  notGitRepoMessage,
+} from "./git-common";
 import { gitTwigAdapter } from "./git-twig";
 import { gitWorktreeAdapter } from "./git-worktree";
-import { layerfsAdapter } from "./layerfs";
+import { cleanupFailedLayerfsPrepare, layerfsAdapter } from "./layerfs";
 import { localAdapter } from "./local";
+import { WorkspaceSelectionError } from "./types";
 
 function createProbeContext(): WorkspaceProbeContext {
   const cache = new Map<string, Promise<unknown>>();
@@ -123,8 +128,13 @@ export class WorkspaceAdapterRegistry {
     transport: SshTransport,
     projectPath: string,
     requested: string | undefined,
+    options?: {
+      phase?: "create" | "update" | undefined;
+      taskNumber?: number | undefined;
+    },
   ): Promise<ResolvedWorkspaceSelection> {
     const normalized = requested?.trim();
+    const selector = normalized || "auto";
     if (normalized === "local") {
       return { mode: "local", adapter: "local" };
     }
@@ -136,9 +146,14 @@ export class WorkspaceAdapterRegistry {
     ) {
       const adapter = this.#adapters.get(normalized);
       if (adapter === undefined) {
-        throw new Error(
-          `unknown workspace adapter "${normalized}"; expected "auto", "worktree", "local", or one of: ${this.ids().join(", ")}`,
-        );
+        const reason = `expected "auto", "worktree", "local", or one of: ${this.ids().join(", ")}`;
+        throw new WorkspaceSelectionError({
+          message: `unknown workspace adapter "${normalized}"; ${reason}`,
+          requested: selector,
+          reason,
+          phase: options?.phase,
+          taskNumber: options?.taskNumber,
+        });
       }
       let detection: WorkspaceDetection;
       try {
@@ -156,11 +171,25 @@ export class WorkspaceAdapterRegistry {
       }
       if (!detection.available) {
         if (detection.emptyGitRepo) {
-          throw new Error(noCommitsMessage(projectPath));
+          const msg = noCommitsMessage(projectPath);
+          throw new WorkspaceSelectionError({
+            message: msg,
+            requested: selector,
+            reason: msg,
+            adapterId: adapter.id,
+            phase: options?.phase,
+            taskNumber: options?.taskNumber,
+          });
         }
-        throw new Error(
-          `workspace adapter "${adapter.id}" is unavailable for ${projectPath}${detection.reason ? `: ${detection.reason}` : ""}`,
-        );
+        const reason = detection.reason ?? "unavailable for this project";
+        throw new WorkspaceSelectionError({
+          message: `workspace adapter "${adapter.id}" is unavailable for ${projectPath}${detection.reason ? `: ${detection.reason}` : ""}`,
+          requested: selector,
+          reason,
+          adapterId: adapter.id,
+          phase: options?.phase,
+          taskNumber: options?.taskNumber,
+        });
       }
       return {
         mode: adapter.kind === "isolated" ? "worktree" : "local",
@@ -201,11 +230,58 @@ export class WorkspaceAdapterRegistry {
     }
     if (normalized === "worktree") {
       if (detections.some((entry) => entry.detection.emptyGitRepo)) {
-        throw new Error(noCommitsMessage(projectPath));
+        const msg = noCommitsMessage(projectPath);
+        throw new WorkspaceSelectionError({
+          message: msg,
+          requested: selector,
+          reason: msg,
+          phase: options?.phase,
+          taskNumber: options?.taskNumber,
+        });
       }
-      throw new Error(notGitRepoMessage(projectPath));
+      const msg = notGitRepoMessage(projectPath);
+      throw new WorkspaceSelectionError({
+        message: msg,
+        requested: selector,
+        reason: msg,
+        phase: options?.phase,
+        taskNumber: options?.taskNumber,
+      });
     }
     return { mode: "local", adapter: "local" };
+  }
+
+  /**
+   * Clean up strictly provably owned, clean artifacts left by a failed initial `prepare` call.
+   * Non-empty unowned directories and dirty mounts are preserved and return `{ ok: false, reason }`.
+   */
+  async cleanupFailedPrepare(
+    transport: SshTransport,
+    input: {
+      adapterId: string | null;
+      projectPath: string;
+      projectId: string;
+      number: number;
+      shortId: string;
+      root: string;
+    },
+  ): Promise<{ ok: boolean; reason?: string | undefined }> {
+    if (input.adapterId === "local") return { ok: true };
+    if (input.adapterId === "layerfs") {
+      return await cleanupFailedLayerfsPrepare(transport, {
+        projectId: input.projectId,
+        number: input.number,
+        shortId: input.shortId,
+        root: input.root,
+      });
+    }
+    return await cleanupFailedGitPrepare(transport, {
+      projectPath: input.projectPath,
+      projectId: input.projectId,
+      number: input.number,
+      root: input.root,
+      useTwig: input.adapterId === "git-twig",
+    });
   }
 
   /**

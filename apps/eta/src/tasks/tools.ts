@@ -38,7 +38,11 @@ import type { TaskBoard } from "./board";
 import type { ParkOutcome, TaskRunner } from "./runner";
 import type { RunRecord } from "./runs";
 import type { TaskRecord } from "./store";
-import type { WorkspaceAdapterRegistry, WorkspaceResolver } from "./workspace";
+import type {
+  WorkspaceAdapterRegistry,
+  WorkspaceResolver,
+  WorkspaceTaskResolver,
+} from "./workspace";
 import {
   archivedEntry,
   dependencyEntry,
@@ -211,6 +215,8 @@ export interface TaskToolDeps {
   workspaceFor: WorkspaceChoice;
   /** Full resolver returning `{ mode, adapter }` for `"auto"`, `"worktree"`, `"local"`, or adapter ids. */
   workspaceResolve?: WorkspaceResolver;
+  /** Task-scoped resolver validating compensating `update_task(..., { workspace })` against the task's project/machine. */
+  workspaceTaskResolve?: WorkspaceTaskResolver;
   /** Optional stores + transport powering the read-only `workspace_info` tool. */
   workspaceInfo?: {
     conversations: Pick<ConversationStore, "get">;
@@ -268,7 +274,10 @@ const ASSIGNEE_PARALLEL_NOTE =
 export const WORKSPACE_PARAMETER_DESCRIPTION =
   "Where the executor works: `auto` (default; chooses the recommended adapter for the project), " +
   "`worktree` (isolated workspace using the best available adapter, e.g. CoW worktree or store branch), " +
-  "`local` (the shared project directory in place), or an explicit adapter id returned by `workspace_info`.";
+  "`local` (the shared project directory in place), or an explicit adapter id returned by `workspace_info`. " +
+  "Normal default `auto`/`worktree` calls do not need `workspace_info` first; when choosing a specific adapter " +
+  "or after a workspace error, call `workspace_info` for that project and machine first and decide based on " +
+  "the failure reason and isolation requirements.";
 
 const workspaceParameter = Type.Optional(
   Type.String({
@@ -1004,6 +1013,12 @@ function conversationTools(
               "Start the executor's run, or carry it on in its session when the task ran before. A run already going or queued is left as it is",
           }),
         ),
+        workspace: Type.Optional(
+          Type.String({
+            description:
+              "Compensating recovery only: explicitly switch the workspace adapter on a task whose workspace was never established and has no active/queued run or session (e.g. after rollback failed). Call `workspace_info` for the task's project and machine first; combine with `start: true` to retry.",
+          }),
+        ),
         stopRun: Type.Optional(
           Type.Boolean({
             description: "Stop the task's runs that are going or queued",
@@ -1012,7 +1027,7 @@ function conversationTools(
       },
       { additionalProperties: false },
     ),
-    execute(args) {
+    async execute(args) {
       try {
         const {
           task: which,
@@ -1021,9 +1036,22 @@ function conversationTools(
           removeDependencies,
           start,
           stopRun,
+          workspace,
           ...fields
         } = args;
         const id = taskOf(which).id;
+        let workspaceSelection:
+          | { mode: TaskWorkspaceMode; adapter: string | null }
+          | undefined;
+        if (workspace !== undefined) {
+          board.assertCanSwitchWorkspace(id);
+          if (deps.workspaceTaskResolve === undefined) {
+            throw new Error(
+              "workspace switching is not configured on this host",
+            );
+          }
+          workspaceSelection = await deps.workspaceTaskResolve(id, workspace);
+        }
         const archived = archivedNotice.before(id);
         if (parent !== undefined)
           board.setParent(id, parent.trim() === "" ? null : parent, actor);
@@ -1036,9 +1064,18 @@ function conversationTools(
             { requireDone: edge.requireDone },
             actor,
           );
-        const task = board.update(id, fields, actor, { start, stopRun });
+        const task = board.update(
+          id,
+          { ...fields, ...(workspaceSelection ? { workspaceSelection } : {}) },
+          actor,
+          { start, stopRun },
+        );
         return text(
-          `#${task.number} is now [${task.status}] "${task.title}".${archived?.after() ?? ""}`,
+          `#${task.number} is now [${task.status}] "${task.title}"${
+            workspaceSelection === undefined
+              ? ""
+              : ` (workspace: ${workspaceSelection.adapter ?? workspaceSelection.mode})`
+          }.${archived?.after() ?? ""}`,
           { id: task.id, status: task.status },
         );
       } catch (error) {

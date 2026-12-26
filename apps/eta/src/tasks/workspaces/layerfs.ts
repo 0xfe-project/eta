@@ -823,3 +823,97 @@ export const layerfsAdapter: WorkspaceAdapter = {
     return "removed";
   },
 };
+
+/**
+ * Clean up strictly provably owned, clean LayerFS mounts or empty mount stubs left by a failed
+ * initial `prepare` call. Preserves dirty overlays and non-empty directories.
+ */
+export async function cleanupFailedLayerfsPrepare(
+  transport: SshTransport,
+  input: {
+    projectId: string;
+    number: number;
+    shortId: string;
+    root: string;
+  },
+): Promise<{ ok: boolean; reason?: string | undefined }> {
+  try {
+    const caller = callerFor(input.number);
+    const wsName = layerfsMountName(input.number, input.shortId);
+    const wt = await resolveMountPath(
+      transport,
+      input.root,
+      input.projectId,
+      input.number,
+    );
+    const mounts = await listHostWorkspaces(transport, caller);
+    const mount = findMatchingMount(mounts, wt, wsName);
+    if (mount !== undefined) {
+      const statusRes = await transport.run(
+        `layerfs workspace status --caller ${shellQuote(caller)} ${shellQuote(mount.workspace)} --json`,
+        { timeoutMs: 15_000 },
+      );
+      if (statusRes.code !== 0 || statusRes.timedOut === true) {
+        return {
+          ok: false,
+          reason:
+            statusRes.stderr.trim() ||
+            `could not inspect LayerFS workspace "${mount.workspace}"`,
+        };
+      }
+      const status = parseJsonObject(statusRes.stdout);
+      const rawChanges = Array.isArray(status?.changes)
+        ? (status.changes as Record<string, unknown>[])
+        : [];
+      const nonEta = rawChanges.filter(
+        (entry) => typeof entry.path === "string" && !isEtaPath(entry.path),
+      );
+      if (
+        nonEta.length > 0 ||
+        (status?.partial === true && rawChanges.length === 0)
+      ) {
+        return {
+          ok: false,
+          reason: "LayerFS mount has uncommitted changes and was preserved",
+        };
+      }
+      const discardFlag = rawChanges.length > 0 ? " --discard" : "";
+      const unmountRes = await transport.run(
+        `layerfs workspace unmount --caller ${shellQuote(caller)} ${shellQuote(mount.workspace)}${discardFlag}`,
+        { timeoutMs: LAYERFS_TIMEOUT_MS },
+      );
+      if (unmountRes.code !== 0) {
+        return {
+          ok: false,
+          reason:
+            unmountRes.stderr.trim() ||
+            `could not unmount LayerFS workspace "${mount.workspace}" (exit ${unmountRes.code})`,
+        };
+      }
+    }
+    const dirCheck = await transport.run(
+      `if [ ! -e ${shellQuote(wt)} ]; then echo CLEAN; elif [ -d ${shellQuote(wt)} ] && [ -z "$(ls -A ${shellQuote(wt)} 2>/dev/null)" ]; then rmdir ${shellQuote(wt)} && echo CLEAN || echo FAIL; else echo PARTIAL; fi`,
+      { timeoutMs: 10_000 },
+    );
+    const tag = dirCheck.stdout.trim();
+    if (tag === "CLEAN") return { ok: true };
+    if (tag === "PARTIAL") {
+      return {
+        ok: false,
+        reason:
+          "partially created workspace directory is non-empty and was preserved",
+      };
+    }
+    return {
+      ok: false,
+      reason:
+        dirCheck.stderr.trim() ||
+        "could not remove empty LayerFS mount directory",
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+}

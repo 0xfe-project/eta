@@ -100,6 +100,7 @@ import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
 import type { Undelivered, WorkspaceAdapterRegistry } from "./workspace";
+import type { WorkspaceAdapter } from "./workspaces/types";
 import { homedir } from "node:os";
 import { isExternalRuntime } from "@eta/client-contracts";
 import { LinkError } from "@eta/daemon";
@@ -271,6 +272,20 @@ export interface TaskRunnerDeps {
   transport: (machine: MachineRecord) => SshTransport;
   /** Pluggable workspace adapter registry; defaults to `defaultWorkspaceRegistry`. */
   workspaces?: WorkspaceAdapterRegistry | undefined;
+  /** Optional rollback override (defaults to `board.rollbackInitialCreation`; used for fault-injection tests). */
+  rollbackTask?:
+    | ((
+        taskId: string,
+        runId: string,
+        info: { failedAdapter: string; reason: string },
+      ) => {
+        draftId?: string | undefined;
+        fromDraft: boolean;
+        draftAgentId?: string | null | undefined;
+      })
+    | undefined;
+  /** Optional hook delivering workspace failure notices to Captain without waking group chat. */
+  onWorkspaceFailure?: ((notice: WorkspaceFailureNotice) => void) | undefined;
   dataDir: string;
   /** The features that act around a run (memory, akhook), as they do around a reply. */
   hooks: RunHooks | undefined;
@@ -838,12 +853,52 @@ export interface TaskRunFinishedNotice {
   task: TaskRecord | undefined;
 }
 
+export interface WorkspaceFailureNotice {
+  kind: "rolled_back" | "retained" | "retry_failed";
+  taskId: string;
+  taskNumber: number;
+  taskTitle: string;
+  conversationId: string | null;
+  assignmentId: string | null;
+  failedAdapter: string;
+  reason: string;
+  rollbackError?: string | undefined;
+  restored?: boolean | undefined;
+  fromDraft?: boolean | undefined;
+}
+
+class WorkspaceSetupFailure extends Error {
+  readonly failedAdapter: string;
+  readonly reason: string;
+  readonly project: NonNullable<ReturnType<ProjectStore["get"]>>;
+  readonly task: TaskRecord;
+  readonly machine: MachineRecord;
+
+  constructor(input: {
+    failedAdapter: string;
+    reason: string;
+    project: NonNullable<ReturnType<ProjectStore["get"]>>;
+    task: TaskRecord;
+    machine: MachineRecord;
+    cause?: unknown;
+  }) {
+    super(input.reason, { cause: input.cause });
+    this.name = "WorkspaceSetupFailure";
+    this.failedAdapter = input.failedAdapter;
+    this.reason = input.reason;
+    this.project = input.project;
+    this.task = input.task;
+    this.machine = input.machine;
+  }
+}
+
 export class TaskRunner implements TaskRuns {
   readonly #deps: TaskRunnerDeps;
   readonly #live = new Map<string, Live>();
   /** Comments waiting for the next run of a lane to read, oldest first, by `laneKey`. */
   readonly #waiting = new Map<string, { lane: Lane; texts: Said[] }>();
   readonly #work = new Set<Promise<void>>();
+  readonly #workspaceNotified = new Set<string>();
   readonly #runFinishedListeners = new Set<
     (notice: TaskRunFinishedNotice) => void
   >();
@@ -2927,6 +2982,17 @@ export class TaskRunner implements TaskRuns {
       ended = made.ended;
       info = made.info;
     } catch (error) {
+      if (
+        error instanceof WorkspaceSetupFailure &&
+        live.stopped === undefined
+      ) {
+        const handled = await this.#handleWorkspaceSetupFailure(
+          run,
+          live,
+          error,
+        );
+        if (handled) return;
+      }
       // A link cut under the run, or a call over it that timed out: what the machine did is
       // unknown. It is the infrastructure's failure, which is tried once more (`#failed`).
       const lost =
@@ -3004,6 +3070,244 @@ export class TaskRunner implements TaskRuns {
     const parkedOn = live.watch;
     if (ended.status === "completed" && parkedOn !== undefined)
       await this.#releaseParked(run, live, parkedOn);
+  }
+
+  /**
+   * Handle a pre-session `resolveForRun`/`prepare` failure:
+   * - Brand-new unstarted task creation (primary path): clean provably owned clean artifacts,
+   *   atomically roll back the task (reverting any confirmed draft and refreshing Captain
+   *   assignments), and notify the initiator once without suggesting `update_task`.
+   * - Rollback refused/failed (compensating path): retain the task as `[blocked]` and notify the
+   *   initiator once with `#<number>` and `workspace_info` -> `update_task` recovery guidance.
+   * - Pre-existing task retry/reattach failure: never delete the task; restore any pre-switch
+   *   workspace configuration and notify once if the task still has no session/workspace.
+   */
+  async #handleWorkspaceSetupFailure(
+    run: RunRecord,
+    live: Live,
+    failure: WorkspaceSetupFailure,
+  ): Promise<boolean> {
+    const { board, runs } = this.#deps;
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    const { task, project, machine, failedAdapter, reason } = failure;
+    const root =
+      machine.kind === "primary"
+        ? shellQuote(this.#deps.dataDir)
+        : '"$HOME/.eta"';
+    const initial =
+      run.agentId === null && board.isInitialUnstartedCreation(task.id, run.id);
+
+    if (initial) {
+      const cleanup = await registry.cleanupFailedPrepare(
+        this.#deps.transport(machine),
+        {
+          adapterId: failedAdapter,
+          projectPath: project.path,
+          projectId: project.id,
+          number: task.number,
+          shortId: shortTaskId(task.id),
+          root,
+        },
+      );
+      let rollbackError: string | undefined;
+      if (!cleanup.ok) {
+        rollbackError =
+          cleanup.reason ?? "partial workspace could not be cleaned safely";
+      } else {
+        try {
+          const rollback =
+            this.#deps.rollbackTask ??
+            ((id, rId, info) => board.rollbackInitialCreation(id, rId, info));
+          const outcome = rollback(task.id, run.id, { failedAdapter, reason });
+          this.#live.delete(run.id);
+          live.unwatchPending?.();
+          this.#pendingChanged(run.id);
+          this.#waiting.delete(laneKey(run));
+          this.#notifyWorkspaceFailure(
+            {
+              kind: "rolled_back",
+              taskId: task.id,
+              taskNumber: task.number,
+              taskTitle: task.title,
+              conversationId: task.originConversationId ?? task.conversationId,
+              assignmentId: task.captainAssignmentId,
+              failedAdapter,
+              reason,
+              fromDraft: outcome.fromDraft,
+            },
+            task,
+            `${task.id}:rollback`,
+          );
+          this.pump();
+          return true;
+        } catch (error) {
+          rollbackError = messageOf(error);
+        }
+      }
+      // Compensating path: rollback could not complete; retain task as [blocked].
+      const errorText = `Workspace setup failed on adapter "${failedAdapter}": ${reason}. Automatic rollback did not complete (${rollbackError}), so task #${task.number} remains [blocked]. Call workspace_info for this project and machine, then recover in place with update_task({ task: "#${task.number}", workspace: "<adapter>", start: true }) (or update_task_fields for Captain).`;
+      this.#live.delete(run.id);
+      live.unwatchPending?.();
+      this.#pendingChanged(run.id);
+      this.#waiting.delete(laneKey(run));
+      const done = runs.finish(run.id, "failed", errorText);
+      if (done !== undefined) {
+        board.runEvent(task.id, {
+          kind: "run_failed",
+          runId: run.id,
+          actor: this.#actorOf(run),
+          body: errorText,
+        });
+        this.#emitRunFinished(done);
+        board.blockOnRunFailure(task.id, {
+          runId: run.id,
+          error: errorText,
+          retried: false,
+          statusData: {
+            workspacePrepareFailed: true,
+            failedAdapter,
+            rollbackError,
+          },
+        });
+      }
+      this.#notifyWorkspaceFailure(
+        {
+          kind: "retained",
+          taskId: task.id,
+          taskNumber: task.number,
+          taskTitle: task.title,
+          conversationId: task.originConversationId ?? task.conversationId,
+          assignmentId: task.captainAssignmentId,
+          failedAdapter,
+          reason,
+          rollbackError,
+        },
+        task,
+        `${task.id}:retained:${run.id}`,
+      );
+      this.pump();
+      return true;
+    }
+
+    // Pre-existing task (retry or reattach): never delete the task; restore switch snapshot.
+    const restored = board.restoreWorkspaceSwitchSnapshot(task.id);
+    const currentTask = this.#deps.tasks.get(task.id) ?? task;
+    const stillUnstarted =
+      currentTask.worktreePath === null &&
+      runs
+        .ofTask(task.id)
+        .every(
+          (other) =>
+            other.sessionId === null &&
+            other.workspace === null &&
+            other.status !== "completed",
+        );
+    if (stillUnstarted) {
+      try {
+        await registry.cleanupFailedPrepare(this.#deps.transport(machine), {
+          adapterId: failedAdapter,
+          projectPath: project.path,
+          projectId: project.id,
+          number: task.number,
+          shortId: shortTaskId(task.id),
+          root,
+        });
+      } catch {
+        // Best-effort cleanup on pre-existing unstarted task retries; dirty/unowned dirs are preserved.
+      }
+    }
+    const errorText = stillUnstarted
+      ? `Workspace setup failed on adapter "${failedAdapter}": ${reason}.${restored ? " Previous workspace configuration was restored." : ""} Task #${task.number} was preserved and remains [blocked]. Call workspace_info for this project and machine before retrying with update_task({ task: "#${task.number}", workspace: "<adapter>", start: true }).`
+      : `Workspace setup failed on adapter "${failedAdapter}": ${reason}.`;
+    this.#live.delete(run.id);
+    live.unwatchPending?.();
+    this.#pendingChanged(run.id);
+    this.#waiting.delete(laneKey(run));
+    const done = runs.finish(run.id, "failed", errorText);
+    if (done !== undefined) {
+      board.runEvent(task.id, {
+        kind: "run_failed",
+        runId: run.id,
+        actor: this.#actorOf(run),
+        body: errorText,
+      });
+      this.#emitRunFinished(done);
+      board.blockOnRunFailure(task.id, {
+        runId: run.id,
+        error: errorText,
+        retried: false,
+        ...(stillUnstarted
+          ? {
+              statusData: {
+                workspacePrepareFailed: true,
+                failedAdapter,
+                ...(restored ? { restored: true } : {}),
+              },
+            }
+          : {}),
+      });
+    }
+    if (stillUnstarted && run.agentId === null) {
+      this.#notifyWorkspaceFailure(
+        {
+          kind: "retry_failed",
+          taskId: task.id,
+          taskNumber: task.number,
+          taskTitle: task.title,
+          conversationId: task.originConversationId ?? task.conversationId,
+          assignmentId: task.captainAssignmentId,
+          failedAdapter,
+          reason,
+          restored,
+        },
+        currentTask,
+        `${task.id}:retry:${run.id}`,
+      );
+    }
+    this.pump();
+    return true;
+  }
+
+  #notifyWorkspaceFailure(
+    notice: WorkspaceFailureNotice,
+    task: TaskRecord,
+    dedupeKey: string,
+  ): void {
+    if (this.#workspaceNotified.has(dedupeKey)) return;
+    this.#workspaceNotified.add(dedupeKey);
+    const makerId = task.createdBy.agentId;
+    const captainInitiated =
+      task.captainAssignmentId !== null ||
+      (makerId !== null && this.#deps.isCaptain?.(makerId) === true);
+    if (captainInitiated) {
+      this.#deps.onWorkspaceFailure?.(notice);
+      return;
+    }
+    const conversationId = notice.conversationId;
+    if (conversationId === null) return;
+    const body =
+      notice.kind === "rolled_back"
+        ? `Workspace setup failed on adapter "${notice.failedAdapter}": ${notice.reason}. Task #${notice.taskNumber} ("${notice.taskTitle}") and its unstarted run were automatically rolled back${notice.fromDraft ? " and the draft card was reverted as discarded" : ""}. Do NOT call update_task on #${notice.taskNumber}. Call workspace_info for this project and machine first, then decide based on the failure reason and isolation requirements whether to re-initiate with an explicit workspace adapter (${notice.fromDraft ? "via draft_task to keep user confirmation" : "via create_task"}).`
+        : notice.kind === "retained"
+          ? `Workspace setup failed on adapter "${notice.failedAdapter}": ${notice.reason}. Automatic rollback did not complete (${notice.rollbackError ?? "unknown error"}), so task #${notice.taskNumber} ("${notice.taskTitle}") remains [blocked]. Call workspace_info for this project and machine first, then decide based on the failure reason and isolation requirements whether to recover in place with update_task({ task: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`
+          : `Workspace retry failed on adapter "${notice.failedAdapter}" for task #${notice.taskNumber} ("${notice.taskTitle}"): ${notice.reason}.${notice.restored ? " The previous workspace configuration was restored." : ""} Task #${notice.taskNumber} was preserved and remains [blocked]. Call workspace_info for this project and machine first before choosing another explicit workspace with update_task({ task: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`;
+    if (makerId !== null) {
+      this.#postToGroup({
+        task,
+        conversationId,
+        executorId: makerId,
+        body,
+        wake: [makerId],
+        event: "task_result",
+      });
+      return;
+    }
+    const systemRow = this.#deps.timeline.system(
+      conversationId,
+      `#${notice.taskNumber} ${notice.taskTitle}\n\n${body}`,
+      { event: "task_workspace_failure", taskId: notice.taskId },
+    );
+    this.#deps.changed([systemRow.conversationId]);
   }
 
   /**
@@ -3107,60 +3411,74 @@ export class TaskRunner implements TaskRuns {
       : project.path;
     let branch: string | null = null;
     const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
-    const workspaceAdapter = elsewhere
-      ? undefined
-      : await registry.resolveForRun(
+    let workspaceAdapter: WorkspaceAdapter | undefined;
+    if (!elsewhere) {
+      let resolvedAdapterId = task.workspaceAdapter;
+      try {
+        workspaceAdapter = await registry.resolveForRun(
           this.#deps.transport(machine),
           project.path,
           task,
         );
-    if (
-      workspaceAdapter !== undefined &&
-      workspaceAdapter.kind === "isolated"
-    ) {
-      // The base is worked out now: one the task depends on may be done, and its branch gone.
-      const { base, why } = board.baseFor(task);
-      const candidateBranch =
-        task.worktreeBranch?.trim() ||
-        resolveTaskBranch({ title: task.title, taskId: task.id, base });
-      const made = await workspaceAdapter
-        .prepare(this.#deps.transport(machine), {
-          projectPath: project.path,
-          projectId: project.id,
-          number: task.number,
-          branch: candidateBranch,
-          reattach: task.worktreePath !== null,
-          shortId: shortTaskId(task.id),
-          base,
-          root:
-            machine.kind === "primary"
-              ? shellQuote(this.#deps.dataDir)
-              : '"$HOME/.eta"',
-        })
-        .catch((error: unknown) => {
-          if (why === undefined) throw error;
-          throw new Error(
-            `The worktree could not be made: ${why}. (${messageOf(error)})`,
-          );
+        resolvedAdapterId = workspaceAdapter.id;
+        if (workspaceAdapter.kind === "isolated") {
+          // The base is worked out now: one the task depends on may be done, and its branch gone.
+          const { base, why } = board.baseFor(task);
+          const candidateBranch =
+            task.worktreeBranch?.trim() ||
+            resolveTaskBranch({ title: task.title, taskId: task.id, base });
+          const made = await workspaceAdapter
+            .prepare(this.#deps.transport(machine), {
+              projectPath: project.path,
+              projectId: project.id,
+              number: task.number,
+              branch: candidateBranch,
+              reattach: task.worktreePath !== null,
+              shortId: shortTaskId(task.id),
+              base,
+              root:
+                machine.kind === "primary"
+                  ? shellQuote(this.#deps.dataDir)
+                  : '"$HOME/.eta"',
+            })
+            .catch((error: unknown) => {
+              if (why === undefined) throw error;
+              throw new Error(
+                `The worktree could not be made: ${why}. (${messageOf(error)})`,
+              );
+            });
+          cwd = made.cwd;
+          branch = made.branch;
+          if (
+            task.worktreePath !== made.path ||
+            task.worktreeBranch !== made.branch ||
+            task.workspaceAdapter !== workspaceAdapter.id
+          )
+            board.setWorktree(
+              task.id,
+              made.path,
+              made.branch ?? candidateBranch,
+              workspaceAdapter.id,
+            );
+        } else if (task.workspaceAdapter !== workspaceAdapter.id) {
+          board.setWorkspaceAdapter(task.id, workspaceAdapter.id);
+        }
+      } catch (error) {
+        if (
+          error instanceof LinkError &&
+          (error.kind === "lost" || error.kind === "timeout")
+        ) {
+          throw error;
+        }
+        throw new WorkspaceSetupFailure({
+          failedAdapter: resolvedAdapterId ?? task.workspaceMode,
+          reason: messageOf(error),
+          project,
+          task,
+          machine,
+          cause: error,
         });
-      cwd = made.cwd;
-      branch = made.branch;
-      if (
-        task.worktreePath !== made.path ||
-        task.worktreeBranch !== made.branch ||
-        task.workspaceAdapter !== workspaceAdapter.id
-      )
-        board.setWorktree(
-          task.id,
-          made.path,
-          made.branch ?? candidateBranch,
-          workspaceAdapter.id,
-        );
-    } else if (
-      workspaceAdapter !== undefined &&
-      task.workspaceAdapter !== workspaceAdapter.id
-    ) {
-      board.setWorkspaceAdapter(task.id, workspaceAdapter.id);
+      }
     }
     if (live.stopped !== undefined) return { ended: { status: "interrupted" } };
 
@@ -3192,6 +3510,7 @@ export class TaskRunner implements TaskRuns {
       awayFrom,
       workspacePrompt: !elsewhere ? workspaceAdapter?.prompt : undefined,
     });
+    board.clearWorkspaceSwitchSnapshot(task.id);
     runs.setSession(run.id, handle.id, cwd, key);
     live.machine = machine;
     live.agentId = agent.id;

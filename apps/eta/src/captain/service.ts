@@ -40,7 +40,7 @@ import type { ProjectStore } from "../projects/store";
 import type { RoutineCards } from "../routines/cards";
 import type { RoutineService } from "../routines/service";
 import type { DependencyInput, TaskBoard } from "../tasks/board";
-import type { TaskRunner } from "../tasks/runner";
+import type { TaskRunner, WorkspaceFailureNotice } from "../tasks/runner";
 import type { TaskRunStore } from "../tasks/runs";
 import type { TaskStore } from "../tasks/store";
 import type { WorkspaceChoice } from "../tasks/tools";
@@ -2137,6 +2137,73 @@ export class CaptainService {
   }
 
   /**
+   * Queue a single durable Captain review when a Captain-initiated task hits a pre-session
+   * workspace setup failure (either rolled back on primary path, or retained as `[blocked]` when
+   * rollback could not complete). Shares `taskReviewKey` with `CaptainSupervisor` so retained
+   * tasks never wake Captain twice.
+   */
+  notifyWorkspaceFailure(notice: WorkspaceFailureNotice): void {
+    if (notice.kind === "rolled_back") {
+      this.#deps.store.createReview({
+        kind: "workspace_rollback",
+        dedupeKey: `workspace-rollback:${notice.taskId}`,
+        conversationId: notice.conversationId,
+        assignmentId: notice.assignmentId,
+        body: `Task #${notice.taskNumber} “${notice.taskTitle}” was rolled back after workspace adapter "${notice.failedAdapter}" failed: ${notice.reason}. Do NOT call update_task_fields on #${notice.taskNumber}. Call workspace_info for this project and machine first, then decide whether to re-dispatch with dispatch_task using an explicit workspace adapter.`,
+        data: {
+          taskId: notice.taskId,
+          taskNumber: notice.taskNumber,
+          taskTitle: notice.taskTitle,
+          conversationId: notice.conversationId,
+          failedAdapter: notice.failedAdapter,
+          reason: notice.reason,
+          rolledBack: true,
+        },
+      });
+    } else {
+      const dedupeKey = taskReviewKey(
+        this.#deps.board,
+        notice.taskId,
+        "blocked",
+      );
+      if (this.#deps.store.reviewByDedupe(dedupeKey) === undefined) {
+        const detail =
+          notice.kind === "retained"
+            ? `Automatic rollback did not complete (${notice.rollbackError ?? "unknown error"})`
+            : notice.restored
+              ? "Previous workspace configuration was restored"
+              : "Task was preserved";
+        this.#deps.store.createReview({
+          kind: "task_blocked",
+          dedupeKey,
+          taskId: notice.taskId,
+          conversationId: notice.conversationId,
+          assignmentId: notice.assignmentId,
+          body: `Task #${notice.taskNumber} “${notice.taskTitle}” is blocked after workspace adapter "${notice.failedAdapter}" failed: ${notice.reason}. ${detail}. Call workspace_info for this project and machine first, then recover in place with update_task_fields({ taskId: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`,
+          data: {
+            taskId: notice.taskId,
+            taskNumber: notice.taskNumber,
+            failedAdapter: notice.failedAdapter,
+            reason: notice.reason,
+            workspacePrepareFailed: true,
+            ...(notice.rollbackError === undefined
+              ? {}
+              : { rollbackError: notice.rollbackError }),
+            ...(notice.restored === undefined
+              ? {}
+              : { restored: notice.restored }),
+          },
+        });
+      }
+    }
+    void this.observeReviews().catch((error: unknown) => {
+      this.#deps.warn(
+        `[eta] Captain could not deliver workspace failure notice: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }
+
+  /**
    * A reply ended `done`. If a dispatch woke it and the agent made no task in it, the work is
    * answered and the dispatch closes: nothing else would, and until it does the whole group reads
    * as having open Captain work. A draft the user confirms later reopens it through
@@ -3142,6 +3209,19 @@ function reviewPrompt(
             ? "For each task_in_review, call captain_read_task, compare deliverables and test evidence against the requirements and prior feedback. Inspect artifacts as needed. Parents derive status from their children. Only if verified, use update_task_fields with status done. " +
               "If any requirement fails or evidence is missing, immediately call recommend_task_acceptance with recommendation revise on that same task. Put all concrete defects, fixes needed and how to verify them in notes. This wakes its executor to fix and resubmit. Do not ask for approval, report only in chat, create another task or send a second continuation. Review each new submission against the original requirements and all unresolved findings. For tasks without an executor, record the issues and report the missing executor."
             : "For task_in_review, observe only: acceptance belongs to the user or creator. Do not change its status, post comments or repeat a success notification.",
+        ]
+      : []),
+    ...(reviews.some((r) => r.kind === "workspace_rollback")
+      ? [
+          "For each workspace_rollback, the task was already rolled back and deleted; do NOT call update_task_fields on that task number. Call workspace_info for the project and machine first, then decide based on the failure reason and isolation requirements whether to re-dispatch via dispatch_task with an explicit workspace adapter.",
+        ]
+      : []),
+    ...(reviews.some(
+      (r) =>
+        r.kind === "task_blocked" && r.data.workspacePrepareFailed === true,
+    )
+      ? [
+          'For each task_blocked with workspacePrepareFailed: true, rollback did not complete (or a workspace retry failed) and the task remains [blocked]. Call workspace_info for its project and machine first, then recover in place via update_task_fields({ taskId: "#<number>", workspace: "<adapter>", start: true }).',
         ]
       : []),
     "For assignment_inbox, call relay_inbox_to_user. Do not answer the assigned agent's question directly.",

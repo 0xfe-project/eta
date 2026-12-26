@@ -821,6 +821,8 @@ export interface TaskDraftData {
   autoHandled?: "timeout" | undefined;
   /** Why the host's own confirmation failed; it keeps the draft waiting and does not try again. */
   autoFailure?: string | undefined;
+  /** Why a confirmed draft's task creation was automatically rolled back after workspace setup failed. */
+  rollbackError?: string | undefined;
   /** The Captain instruction that authorized this draft, when it came from one. */
   captainAssignmentId?: string | undefined;
   captainMessageId?: string | undefined;
@@ -1151,7 +1153,12 @@ export interface TaskArgs {
    * Moving a task to `done` or `cancelled` stops its runs. Any other move changes only the status
    * unless `start` or `stopRun` says otherwise (`TaskRunChoices`); `moveAnswer` says when to ask.
    */
-  update: TaskFields & TaskRunChoices & { taskId: string };
+  update: TaskFields &
+    TaskRunChoices & {
+      taskId: string;
+      /** Explicit adapter recovery selector (`"auto"`, `"worktree"`, `"local"`, or adapter id). */
+      workspace?: TaskWorkspaceMode | (string & {}) | undefined;
+    };
   /** Whether moving the task to `status` needs the user to choose what happens to its runs. */
   moveAnswer: { taskId: string; status: BoardTaskStatus };
   /**
