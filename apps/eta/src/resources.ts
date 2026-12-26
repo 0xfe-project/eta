@@ -228,7 +228,11 @@ export async function builtinPluginsDir(dataDir: string): Promise<string> {
  * from source, or unpacked under `<dataDir>/unpacked/workspace-skills-<digest>` inside a compiled
  * host.
  */
-export async function workspaceSkillsDir(dataDir: string): Promise<string> {
+export async function workspaceSkillsDir(
+  dataDir: string,
+): Promise<string | undefined> {
+  const files = embeddedFiles("workspace-skills");
+  if (files !== undefined && Object.keys(files).length === 0) return undefined;
   return await unpackedDir(dataDir, "workspace-skills");
 }
 
