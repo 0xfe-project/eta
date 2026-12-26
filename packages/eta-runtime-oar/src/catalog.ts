@@ -14,6 +14,7 @@ import type {
 import type { RuntimeCapabilities } from "@eta/server";
 import { createHash } from "node:crypto";
 import { installedSessionCapabilities } from "@botiverse/oar";
+import { antigravityFallback } from "./antigravity";
 
 /** The runtimes eta offers, in the order a picker shows them. */
 export const RUNTIME_IDS = [
@@ -209,9 +210,15 @@ function readUsage(
   );
 }
 
+interface Launch {
+  installation: AvailableInstallation;
+  env?: Readonly<Record<string, string>>;
+}
+
 interface Entry {
   info: RuntimeInfo;
-  installation: AvailableInstallation | undefined;
+  launch?: Launch;
+  current?: () => Promise<boolean>;
   at: number;
 }
 
@@ -244,7 +251,7 @@ export class RuntimeCatalog {
   capabilities(id: RuntimeId): RuntimeCapabilities | undefined {
     const runtime = this.#registry.get(id);
     if (runtime === undefined) return undefined;
-    const installation = this.#entries.get(id)?.installation;
+    const installation = this.#entries.get(id)?.launch?.installation;
     const declared =
       installation !== undefined
         ? installedSessionCapabilities(runtime, installation)
@@ -291,15 +298,20 @@ export class RuntimeCatalog {
   }
 
   /** The installation a session opens on; throws with the reason when there is none. */
-  async installation(id: RuntimeId): Promise<AvailableInstallation> {
+  async launch(id: RuntimeId): Promise<Launch> {
     let entry = await this.#entry(id, false);
-    // A runtime installed since the last answer should not wait out the cache.
-    if (entry.installation === undefined) entry = await this.#entry(id, true);
-    if (entry.installation === undefined)
+    // A new install should not wait out the cache. Never repeat an agy listing error
+    // (including a failed file attempt) as if it meant the binary was missing.
+    if (
+      entry.launch === undefined &&
+      (id !== "antigravity" || entry.info.status === "missing")
+    )
+      entry = await this.#entry(id, true);
+    if (entry.launch === undefined)
       throw new Error(
         `runtime_unavailable: ${entry.info.label} ${entry.info.detail ?? "is not installed"}`,
       );
-    return entry.installation;
+    return entry.launch;
   }
 
   /**
@@ -312,8 +324,8 @@ export class RuntimeCatalog {
     const runtime = this.#registry.require(id);
     if (runtime.authStatus === undefined && runtime.accountUsage === undefined)
       return {};
-    const installation = await this.installation(id);
-    const options = { timeoutMs: this.#timeoutMs };
+    const { installation, env } = await this.launch(id);
+    const options = { timeoutMs: this.#timeoutMs, env };
     const [auth, usage] = await Promise.all([
       runtime.authStatus === undefined
         ? undefined
@@ -362,8 +374,9 @@ export class RuntimeCatalog {
     if (!isRuntimeId(id)) return undefined;
     const runtime = this.#registry.require(id);
     if (runtime.accountUsage === undefined) return null;
-    const installation = await this.installation(id);
+    const { installation, env } = await this.launch(id);
     const usage = await readUsage(runtime.accountUsage, installation, {
+      env,
       timeoutMs: this.#timeoutMs,
       // A page that looks often asks only for the count of limit resets.
       limitResetDetails: false,
@@ -383,15 +396,22 @@ export class RuntimeCatalog {
 
   async #entry(id: RuntimeId, fresh: boolean): Promise<Entry> {
     const known = this.#entries.get(id);
-    if (!fresh && known !== undefined && Date.now() - known.at < this.#ttlMs)
-      return known;
+    if (!fresh && known !== undefined && Date.now() - known.at < this.#ttlMs) {
+      // A fresh scan can start while the cached login's file metadata is being checked.
+      if (known.current === undefined || (await known.current()))
+        return this.#inflight.get(id) ?? this.#entries.get(id)!;
+    }
     const running = this.#inflight.get(id);
     if (running !== undefined) return await running;
-    const asking = this.#ask(id).finally(() => this.#inflight.delete(id));
+    const asking = this.#ask(id);
     this.#inflight.set(id, asking);
-    const entry = await asking;
-    this.#entries.set(id, entry);
-    return entry;
+    try {
+      const entry = await asking;
+      this.#entries.set(id, entry);
+      return entry;
+    } finally {
+      this.#inflight.delete(id);
+    }
   }
 
   async #ask(id: RuntimeId): Promise<Entry> {
@@ -410,14 +430,14 @@ export class RuntimeCatalog {
               ? { detail: `cannot run here: ${snapshot.reason}` }
               : {}),
           },
-          installation: undefined,
           at,
         };
       }
       const version =
         snapshot.via === "executable" ? snapshot.version : undefined;
       const options = { timeoutMs: this.#timeoutMs };
-      const [listed, signedOut] = await Promise.all([
+      const deadline = Date.now() + this.#timeoutMs;
+      const [native, signedOut] = await Promise.all([
         runtime.listModels?.(snapshot, options),
         // Asked apart only where the listing cannot tell; a sign-in it cannot read is no answer.
         LISTS_SIGNED_OUT.has(id) && runtime.authStatus !== undefined
@@ -427,6 +447,18 @@ export class RuntimeCatalog {
             )
           : false,
       ]);
+      const fallback =
+        id === "antigravity" &&
+        native?.kind === "unauthenticated" &&
+        runtime.listModels
+          ? await antigravityFallback(
+              runtime.listModels,
+              snapshot,
+              native,
+              deadline,
+            )
+          : undefined;
+      const listed = fallback?.listed ?? native;
       const unauthenticated = listed?.kind === "unauthenticated" || signedOut;
       const info: RuntimeInfo = {
         ...base,
@@ -453,7 +485,12 @@ export class RuntimeCatalog {
                 }))
             : [],
       };
-      return { info, installation: snapshot, at };
+      return {
+        info,
+        launch: { installation: snapshot, env: fallback?.env },
+        at,
+        current: fallback?.current,
+      };
     } catch (error) {
       return {
         info: {
@@ -461,7 +498,6 @@ export class RuntimeCatalog {
           status: "error",
           detail: messageOf(error),
         },
-        installation: undefined,
         at,
       };
     }

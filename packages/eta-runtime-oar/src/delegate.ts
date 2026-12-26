@@ -806,7 +806,7 @@ export class OarDelegate implements RunDelegate {
   /** The conversation on this delegate's runtime, for a compaction and nothing after it. */
   async #openForCompaction(config: KernelConfig): Promise<Session> {
     const { runtime: id, catalog } = this.#options;
-    const installation = await catalog.installation(id);
+    const { installation, env } = await catalog.launch(id);
     return await catalog
       .runtime(id)
       .session(
@@ -816,6 +816,7 @@ export class OarDelegate implements RunDelegate {
           this.#resume,
           [],
           this.#refused(installation),
+          env,
         ),
       );
   }
@@ -969,7 +970,7 @@ export class OarDelegate implements RunDelegate {
   ): Promise<Opened> {
     const { runtime: id, catalog } = this.#options;
     const runtime = catalog.runtime(id);
-    const installation = await catalog.installation(id);
+    const { installation, env: launchEnv } = await catalog.launch(id);
     const declaredCapabilities = installedSessionCapabilities(
       catalog.runtime(id),
       installation,
@@ -1008,7 +1009,7 @@ export class OarDelegate implements RunDelegate {
     const bridgeLauncher = canBridge
       ? (this.#options.mcpBridge ?? defaultMcpBridge())
       : undefined;
-    const bridgeEnv: Record<string, string> = {};
+    const bridgeEnv: Record<string, string> = { ...launchEnv };
     let hostServer: McpServer | undefined;
     if (!noServers) {
       if (!noCredentials) {
