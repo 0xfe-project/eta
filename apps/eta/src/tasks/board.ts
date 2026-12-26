@@ -475,6 +475,8 @@ export class TaskBoard {
       assignee?: string | undefined;
       captainAssignmentId?: string | null | undefined;
       captainMessageId?: string | null | undefined;
+      /** Optional provenance written into `created` activity `data` (e.g. `{ createdInTaskId }`). */
+      origin?: Record<string, unknown> | undefined;
       /** What it waits for before its work starts. */
       dependsOn?: readonly DependencyInput[] | undefined;
       /** The task it is a subtask of (`#N` or id). */
@@ -540,6 +542,7 @@ export class TaskBoard {
         projectId: this.#deps.conversations.get(conversationId)?.projectId,
         workspaceMode: input.workspace,
         workspaceAdapter: input.workspaceAdapter,
+        ...(input.origin === undefined ? {} : { origin: input.origin }),
       });
       // The parent first: what the subtask inherits is part of the cycles its edges could close.
       if (parent !== undefined) this.#setParent(made.id, parent.id, actor);
@@ -1835,9 +1838,11 @@ export class TaskBoard {
     draftId?: string | undefined;
     fromDraft: boolean;
     draftAgentId?: string | null | undefined;
+    createdInTaskId?: string | undefined;
   } {
     let draftId: string | undefined;
     let draftAgentId: string | null | undefined;
+    let createdInTaskId: string | undefined;
     let parentId: string | null = null;
     const touchedConversations = new Set<string>();
     let moved: Moved[] = [];
@@ -1850,6 +1855,9 @@ export class TaskBoard {
       const task = this.#existing(taskId);
       parentId = task.parentId;
       const origin = this.#deps.tasks.createdOrigin(taskId);
+      if (typeof origin?.createdInTaskId === "string") {
+        createdInTaskId = origin.createdInTaskId;
+      }
       if (typeof origin?.draftId === "string") {
         draftId = origin.draftId;
         const draftRow = this.#deps.tasks.get(taskId);
@@ -1869,6 +1877,7 @@ export class TaskBoard {
       if (task.captainMessageId !== null) {
         const conv = this.#deps.cards.rollbackDispatchCard({
           messageId: task.captainMessageId,
+          taskId: task.id,
           failedAdapter: info.failedAdapter,
           reason: info.reason,
         });
@@ -1878,17 +1887,55 @@ export class TaskBoard {
         touchedConversations.add(task.conversationId);
       if (task.originConversationId !== null)
         touchedConversations.add(task.originConversationId);
+      if (parentId !== null) {
+        this.#deps.tasks.record(parentId, "subtask", SYSTEM, {
+          data: { action: "deleted", ...this.#refOf(task) },
+        });
+      }
       this.#deps.tasks.remove(taskId);
-      if (parentId !== null) moved = this.#deriveIn(parentId);
+      if (parentId !== null) {
+        moved = this.#deriveIn(parentId);
+        if (!this.graph().hasChildren(parentId)) {
+          const parent = this.#deps.tasks.get(parentId);
+          if (
+            parent !== undefined &&
+            !finished(parent.status) &&
+            parent.status !== "in_review" &&
+            parent.status !== "in_progress" &&
+            this.#runs?.active(parentId) === true
+          ) {
+            this.#deps.tasks.update(
+              parentId,
+              { status: "in_progress" },
+              SYSTEM,
+            );
+            moved.push({
+              id: parentId,
+              from: parent.status,
+              status: "in_progress",
+              reason: "subtasks_rolled_back",
+              touched: this.#deps.cards.sync(parentId),
+            });
+          } else if (parent !== undefined) {
+            for (const c of this.#deps.cards.sync(parentId)) {
+              touchedConversations.add(c);
+            }
+          }
+        }
+      }
     })();
     if (draftId !== undefined) this.#notifyDraftsChanged(draftId);
     this.#announce(taskId, "removed", [...touchedConversations], draftId);
-    if (parentId !== null) this.#derived(moved);
+    if (parentId !== null) {
+      this.#announce(parentId, "changed", []);
+      this.#derived(moved);
+    }
     this.#graphChanged();
     return {
       ...(draftId === undefined ? {} : { draftId }),
       fromDraft: draftId !== undefined,
       ...(draftAgentId === undefined ? {} : { draftAgentId }),
+      ...(createdInTaskId === undefined ? {} : { createdInTaskId }),
     };
   }
 

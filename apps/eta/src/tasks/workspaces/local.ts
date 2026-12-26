@@ -39,4 +39,8 @@ export const localAdapter: WorkspaceAdapter = {
   async remove() {
     return "absent";
   },
+
+  async cleanupFailedPrepare() {
+    return { ok: true };
+  },
 };

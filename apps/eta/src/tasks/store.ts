@@ -568,6 +568,31 @@ export class TaskStore {
     }
   }
 
+  /** Distinct workspace adapter ids recorded on failed `status` activity entries for a task. */
+  failedWorkspaceAdapters(taskId: string): string[] {
+    const rows = this.#db
+      .query<{ data: string }, [string]>(
+        "SELECT data FROM task_activity WHERE task_id = ? AND kind = 'status' ORDER BY rowid ASC",
+      )
+      .all(taskId);
+    const seen = new Set<string>();
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.data) as Record<string, unknown>;
+        if (
+          parsed.workspacePrepareFailed === true &&
+          typeof parsed.failedAdapter === "string" &&
+          parsed.failedAdapter.trim() !== ""
+        ) {
+          seen.add(parsed.failedAdapter.trim());
+        }
+      } catch {
+        // Ignore malformed activity data rows.
+      }
+    }
+    return [...seen];
+  }
+
   /** Something that happened to a task besides a change to its fields; it counts as touching it. */
   record(
     taskId: string,

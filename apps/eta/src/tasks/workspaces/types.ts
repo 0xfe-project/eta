@@ -25,6 +25,8 @@ export interface Worktree {
 
 /** Result returned by `WorkspaceAdapter.prepare`. */
 interface PreparedWorkspace {
+  /** Run-specific instructions derived from the workspace we actually prepared. */
+  context?: string;
   /** The workspace root persisted on `task.worktree_path` (null/projectPath for local). */
   path: string;
   /** Working directory for the task session. */
@@ -54,6 +56,35 @@ export interface WorkspaceDetection {
   metadata?: Record<string, unknown> | undefined;
 }
 
+/** Side effects recorded during a `WorkspaceAdapter.prepare` attempt for safe rollback cleanup. */
+export interface WorkspacePrepareEffects {
+  gitCandidateBranch?:
+    | {
+        branch: string;
+        existedBefore: boolean;
+        expectedSha?: string | undefined;
+        claimToken?: string | undefined;
+      }
+    | undefined;
+  layerfsFork?:
+    | {
+        project: string;
+        branch: string;
+        completed: boolean;
+      }
+    | undefined;
+  layerfsMount?: { project: string; branch: string } | undefined;
+}
+
+interface WorkspaceCleanupInput {
+  projectPath: string;
+  projectId: string;
+  number: number;
+  shortId: string;
+  root: string;
+  effects?: WorkspacePrepareEffects | undefined;
+}
+
 interface WorkspacePrepareInput {
   projectPath: string;
   projectId: string;
@@ -68,6 +99,8 @@ interface WorkspacePrepareInput {
   root: string;
   /** Base branch, tag, or commit SHA the workspace starts at; absent is the checkout/store default. */
   base?: string | null | undefined;
+  /** Optional mutable bag filled with side effects observed before/during `prepare`. */
+  effects?: WorkspacePrepareEffects | undefined;
 }
 
 export interface WorkspaceRemoveInput {
@@ -119,6 +152,33 @@ export interface WorkspaceAdapter {
     transport: SshTransport,
     input: WorkspaceRemoveInput,
   ) => Promise<"removed" | "kept" | "absent">;
+  /**
+   * Clean up strictly provably owned, clean artifacts created by a failed initial `prepare`.
+   * Must preserve dirty overlays, unowned directories, and persistent branches when unsure.
+   */
+  cleanupFailedPrepare?:
+    | ((
+        transport: SshTransport,
+        input: WorkspaceCleanupInput,
+      ) => Promise<{ ok: boolean; reason?: string | undefined }>)
+    | undefined;
+  /**
+   * Check whether this adapter still has active/unverified workspace residue for a task before
+   * allowing a compensating workspace switch.
+   */
+  checkSwitchResidue?:
+    | ((
+        transport: SshTransport,
+        input: {
+          projectPath: string;
+          projectId: string;
+          number: number;
+          shortId: string;
+          root: string;
+          previouslyFailed: boolean;
+        },
+      ) => Promise<{ hasResidue: boolean; reason?: string | undefined }>)
+    | undefined;
   /** Optional branch name normalizer applied when persisting `worktree_branch` on create. */
   normalizeBranch?: ((branch: string, shortId?: string) => string) | undefined;
   /** Optional override for the prompt's `## Where you work` sentence. */
