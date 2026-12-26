@@ -154,7 +154,12 @@ function isEtaPath(path: string): boolean {
 }
 
 function normalizeComparePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/\/+$/, "");
+  const forward = path.replaceAll("\\", "/").replace(/\/+$/, "");
+  if (process.platform !== "win32") return forward;
+  const msysDrive = /^\/([a-z])\/(.*)$/i.exec(forward);
+  return msysDrive !== null
+    ? `${msysDrive[1]!.toLowerCase()}:/${msysDrive[2]!.toLowerCase()}`
+    : forward.toLowerCase();
 }
 
 function parseJsonObject(stdout: string): Record<string, unknown> | null {

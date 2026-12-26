@@ -54,16 +54,26 @@ const sh = async (cmd: string, transport: SshTransport = baseTransport) => {
   return res.stdout;
 };
 
+function posixPathForShell(dirPath: string): string {
+  if (process.platform !== "win32") return dirPath;
+  const normalized = dirPath.replaceAll("\\", "/");
+  const drive = /^([a-z]):\/(.*)$/i.exec(normalized);
+  return drive !== null
+    ? `/${drive[1]!.toLowerCase()}/${drive[2]!}`
+    : normalized;
+}
+
 function withBinPath(
   binDir: string,
   inner: SshTransport = baseTransport,
 ): SshTransport {
+  const shellBinDir = posixPathForShell(binDir);
   return {
     overSsh: inner.overSsh,
     home: inner.home,
     async run(command, options) {
       return await inner.run(
-        `export PATH=${shellQuote(binDir)}:"$PATH"\n${command}`,
+        `export PATH=${shellQuote(shellBinDir)}:"$PATH"\n${command}`,
         options,
       );
     },
@@ -78,7 +88,7 @@ async function writeGitTwigShim(
   await mkdir(binDir, { recursive: true });
   const script = `#!/usr/bin/env bash
 set -euo pipefail
-echo "$*" >> ${shellQuote(logPath)}
+echo "$*" >> ${shellQuote(logPath.replaceAll("\\", "/"))}
 cmd="\${1:-}"
 shift || true
 case "$cmd" in
@@ -550,7 +560,7 @@ describe("git-twig adapter", () => {
       expect(existsSync(reattached.path)).toBe(true);
       expect(reattached.branch).toBe("feat/cow");
 
-      const calls = (await readFile(logPath, "utf8")).trim().split("\n");
+      const calls = (await readFile(logPath, "utf8")).trim().split(/\r?\n/);
       expect(
         calls.some((line) => line.startsWith("new --no-track -b feat/cow ")),
       ).toBe(true);
@@ -802,7 +812,7 @@ describe("layerfs adapter", () => {
       });
       expect(reattached.branch).toBe("feat-layerfs-flow");
       const logAfter = await readFile(logPath, "utf8");
-      const lines = logAfter.trim().split("\n");
+      const lines = logAfter.trim().split(/\r?\n/);
       const forksAfter = lines.filter((line) =>
         line.startsWith("branch fork "),
       ).length;
