@@ -348,6 +348,24 @@ export class Timeline {
       .map(viewOf);
   }
 
+  /** A historical tool call can only belong to a reply that spanned the task's creation. */
+  repliesAt(
+    conversationId: string,
+    agentId: string,
+    at: number,
+  ): MessageView[] {
+    return this.#db
+      .query<Row, [string, string, number, number]>(
+        `SELECT * FROM message
+          WHERE conversation_id = ? AND agent_id = ? AND author = 'agent'
+            AND created_at <= ? AND updated_at >= ?
+            AND json_type(data, '$.activity') = 'array'
+          ORDER BY seq`,
+      )
+      .all(conversationId, agentId, at, at)
+      .map(viewOf);
+  }
+
   /** All routine drafts still waiting for a decision, oldest first. */
   pendingRoutineDrafts(): MessageView[] {
     return this.#db

@@ -327,6 +327,8 @@ export const tasksMessages = {
   taskBlocked: ["Blocked", "已阻塞"],
   taskDone: ["Done", "完成"],
   taskNeedsYou: ["Needs you", "待你处理"],
+  taskSourceMessage: ["View source message", "查看来源消息"],
+  taskSourceConversation: ["Open source conversation", "打开来源会话"],
   taskWaitingForOthers: ["Waiting for others", "等待其他任务"],
   taskNeedsDecision: ["Needs your decision", "等待你的决定"],
   parentTaskProgress: [

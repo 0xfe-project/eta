@@ -439,6 +439,10 @@ export class TaskBoard {
     return this.#deps.tasks.find(idOrNumber);
   }
 
+  source(id: string) {
+    return this.#deps.cards.sourceOf(this.#existing(id));
+  }
+
   detail(id: string): BoardTaskDetail | undefined {
     const task = this.#deps.tasks.get(id);
     return task === undefined ? undefined : this.#detailOf(task);
@@ -475,6 +479,7 @@ export class TaskBoard {
       assignee?: string | undefined;
       captainAssignmentId?: string | null | undefined;
       captainMessageId?: string | null | undefined;
+      sourceMessageId?: string | undefined;
       /** What it waits for before its work starts. */
       dependsOn?: readonly DependencyInput[] | undefined;
       /** The task it is a subtask of (`#N` or id). */
@@ -540,6 +545,10 @@ export class TaskBoard {
         projectId: this.#deps.conversations.get(conversationId)?.projectId,
         workspaceMode: input.workspace,
         workspaceAdapter: input.workspaceAdapter,
+        origin:
+          input.sourceMessageId === undefined
+            ? undefined
+            : { sourceMessageId: input.sourceMessageId },
       });
       // The parent first: what the subtask inherits is part of the cycles its edges could close.
       if (parent !== undefined) this.#setParent(made.id, parent.id, actor);

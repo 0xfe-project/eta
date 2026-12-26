@@ -2642,6 +2642,8 @@ export function createProduct(options: {
         agents,
         runner: taskRunner,
         asks: taskAsks,
+        activeReplyId: (conversationId, agentId) =>
+          engine.activeReply(conversationId, agentId),
         workspaceFor: taskWorkspaceFor,
         workspaceResolve: taskWorkspaceResolve,
         workspaceTaskResolve: taskWorkspaceTaskResolve,

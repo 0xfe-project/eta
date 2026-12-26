@@ -341,6 +341,10 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           if (targets.has(taskId)) wire.push(`tasks.${taskId}`);
         }) ?? (() => undefined),
 
+        wire.handle("tasks", "source", (call) => ({
+          result: { source: board.source(new Args(call).string("taskId")) },
+        })),
+
         wire.handle("tasks", "usage", (call) => {
           if (usage === undefined)
             throw new Error("tasks.usage: this host does not count usage");

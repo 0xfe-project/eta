@@ -3,6 +3,56 @@ import { sizes } from "../src/shared/tokens";
 
 const fixture = "./fixtures/next-workspace.tsx";
 
+for (const collapsed of [false, true]) {
+  test(`task source opens the original group and highlights the old ${collapsed ? "collapsed" : "expanded"} card`, async () => {
+    const app = await open(fixture, {
+      width: 1280,
+      height: 800,
+      locale: "en-US",
+      reducedMotion: true,
+      storage: {
+        nextWorkspaceMode: "task-source",
+        "eta.card-folds.v1": JSON.stringify({
+          "neighbor-card": collapsed ? 0 : 1,
+        }),
+      },
+    });
+
+    await app.press("id:next-conv-row-design");
+    await app.waitFor("text:Current linked conversation");
+    await app.press("id:next-nav-tasks");
+    await app.press("id:next-tasks-row-source-task");
+    await app.waitFor("id:next-task-view-source");
+    expect(app.shows("id:next-card-folded-row-card:source-card")).toBe(false);
+    await app.press("id:next-task-view-source");
+    await app.waitFor("id:next-jump-highlight-card:source-card");
+    expect(app.shows("id:next-jump-highlight-card:neighbor-card")).toBe(false);
+    expect(app.shows("id:next-card-folded-row-card:source-card")).toBe(
+      collapsed,
+    );
+    app.dispose();
+  });
+}
+
+test("task source opens the original conversation when its message is unavailable", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    reducedMotion: true,
+    storage: { nextWorkspaceMode: "task-source-conversation" },
+  });
+  await app.press("id:next-conv-row-design");
+  await app.waitFor("text:Current linked conversation");
+  await app.press("id:next-nav-tasks");
+  await app.press("id:next-tasks-row-source-task");
+  await app.waitFor("label:Open source conversation");
+  await app.press("label:Open source conversation");
+  await app.waitFor("text:Latest chat message");
+  expect(app.shows("id:next-jump-highlight-card:source-card")).toBe(false);
+  app.dispose();
+});
+
 test("NextWorkspace renders Captain card, collapsible More nav, real Plugins & Settings routes, and sidebar collapse", async () => {
   const app = await open(fixture, {
     width: 1280,

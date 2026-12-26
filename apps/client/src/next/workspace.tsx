@@ -2,6 +2,7 @@ import type {
   AgentView,
   ArtifactView,
   PluginBundledAgentView,
+  TaskSourceView,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
 import type { HostAddress } from "../services/host";
@@ -53,6 +54,7 @@ import { link, linkAutomation, workspaceLocation } from "../shared/routes";
 import { keyboardShown } from "../shared/safe-area";
 import { rememberPlace } from "../shared/search/recent";
 import { bindSystemNotifications } from "../shared/system-notifications";
+import { TaskSourceNavigation } from "../shared/task-source";
 import { openAgentChat } from "../shared/templates/agent-chat";
 import { pluginBundledAgentDraft } from "../shared/templates/gallery-helpers";
 import { requestedTemplate } from "../shared/templates/link";
@@ -459,6 +461,20 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     phoneChatOpen.set(true);
     page.set("chat");
     link("chat", conversation() || undefined);
+  }
+
+  function openTaskSource(source: TaskSourceView) {
+    selectConversation(
+      source.conversationId,
+      source.kind === "conversation"
+        ? undefined
+        : {
+            messageId: source.messageId,
+            seq: source.seq,
+            cardKey:
+              source.kind === "card" ? `card:${source.messageId}` : undefined,
+          },
+    );
   }
 
   function selectPhoneTab(tab: PhoneTabId) {
@@ -982,7 +998,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     </View>
   );
 
-  return (
+  const content = () => (
     <NextEditorSkinScope>
       <View
         testID="next-workspace"
@@ -1113,5 +1129,10 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         <NextTaskRunConfirm />
       </View>
     </NextEditorSkinScope>
+  );
+  return (
+    <TaskSourceNavigation.Provider value={openTaskSource}>
+      {content()}
+    </TaskSourceNavigation.Provider>
   );
 }

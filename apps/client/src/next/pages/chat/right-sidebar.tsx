@@ -832,6 +832,7 @@ export function NextRightSidebar(props: {
                 onSelectTask={props.onSelectTask}
                 onCreateTask={props.onCreateTask}
                 onOpenArtifact={props.onOpenArtifact}
+                onCloseDrawer={props.onCloseDrawer}
               />
             </View>
           </If>

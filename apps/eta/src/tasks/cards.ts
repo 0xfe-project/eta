@@ -5,6 +5,7 @@ import type {
   TaskCardData,
   TaskDraftData,
   TaskDraftStatus,
+  TaskSourceView,
   TaskWorkspaceMode,
 } from "@eta/client-contracts";
 /**
@@ -30,7 +31,11 @@ import type { Timeline } from "../conversations/timeline";
 import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { TaskRecord, TaskStore } from "./store";
-import { draftStatus } from "@eta/client-contracts";
+import {
+  createdTaskRefs,
+  draftStatus,
+  savedTools,
+} from "@eta/client-contracts";
 import { checkExternalAgentProject } from "../agents/bounds";
 import {
   assigneeScopeFor,
@@ -156,6 +161,33 @@ export function taskCardData(
       ? {}
       : { captainNote: extra.captainNote }),
     ...(extra.taskNumber === undefined ? {} : { taskNumber: extra.taskNumber }),
+  };
+}
+
+function isCardOf(
+  row: MessageView | undefined,
+  taskId: string,
+): row is MessageView {
+  return (
+    row !== undefined &&
+    row.data.taskId === taskId &&
+    row.data.deleted !== true &&
+    (row.kind === "task_card" ||
+      (row.kind === "message" &&
+        row.author === "captain" &&
+        typeof row.data.captainAssignmentId === "string"))
+  );
+}
+
+function messageSource(
+  row: MessageView,
+  kind: "card" | "reply",
+): TaskSourceView {
+  return {
+    kind,
+    conversationId: row.conversationId,
+    messageId: row.id,
+    seq: row.seq,
   };
 }
 
@@ -669,6 +701,57 @@ export class TaskCards {
         ...(task === undefined ? {} : { taskId: task.id, number: task.number }),
       },
     );
+  }
+
+  /** Resolve the creation record without depending on the group's current task link. */
+  sourceOf(task: TaskRecord): TaskSourceView | null {
+    const { tasks, timeline, conversations } = this.#deps;
+    const origin = tasks.createdOrigin(task.id);
+    const conversationId = task.originConversationId;
+    if (typeof origin?.draftId === "string") {
+      const card = timeline.get(origin.draftId);
+      if (isCardOf(card, task.id)) return messageSource(card, "card");
+    }
+    if (typeof origin?.sourceMessageId === "string") {
+      const reply = timeline.get(origin.sourceMessageId);
+      if (reply && reply.conversationId === conversationId)
+        return messageSource(reply, "reply");
+    }
+    if (task.captainMessageId !== null) {
+      const card = timeline.get(task.captainMessageId);
+      if (isCardOf(card, task.id)) return messageSource(card, "card");
+    }
+    const cards = timeline
+      .cardsOf(task.id)
+      .filter((row) => isCardOf(row, task.id));
+    const card =
+      conversationId === null && cards.length === 1
+        ? cards[0]
+        : cards.find((row) => row.conversationId === conversationId);
+    if (card) return messageSource(card, "card");
+    if (
+      conversationId === null ||
+      conversations.get(conversationId) === undefined
+    )
+      return null;
+
+    const agentId = task.createdBy.agentId;
+    if (agentId !== null) {
+      const replies = timeline.repliesAt(
+        conversationId,
+        agentId,
+        task.createdAt,
+      );
+      const matches = replies.filter((reply) =>
+        createdTaskRefs(savedTools(reply.data)).some((ref) =>
+          ref.id === undefined
+            ? ref.number === task.number
+            : ref.id === task.id,
+        ),
+      );
+      if (matches.length === 1) return messageSource(matches[0]!, "reply");
+    }
+    return { kind: "conversation", conversationId };
   }
 
   /**

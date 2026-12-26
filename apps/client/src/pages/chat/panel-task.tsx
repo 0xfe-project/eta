@@ -50,6 +50,7 @@ import { TaskDetailDialogs } from "../tasks/task-detail-dialogs";
 import { TaskDetailMissing } from "../tasks/task-detail-missing";
 import { createTaskDetailState } from "../tasks/task-detail-state";
 import { TaskCommentBox, TaskCommentHint } from "../tasks/task-fields";
+import { TaskSourceButton } from "../tasks/task-source-button";
 import { TaskTopBar } from "../tasks/top-bar";
 import { TaskWatchPanel } from "../tasks/watch-panel";
 import { messageTime } from "./message-time";
@@ -146,6 +147,7 @@ export function PanelTask(props: {
               inset={inset}
               onBack={props.onClose}
             >
+              <TaskSourceButton taskId={props.id} />
               <If when={!item().children?.length}>
                 <StatusSelect item={item()} state={state} align="end" />
               </If>
