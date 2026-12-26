@@ -147,7 +147,7 @@ describe("on a real host", () => {
     const world = await withAda((request) =>
       request.lastRole === "toolResult"
         ? say("I will wait.")
-        : call("wait_external", {
+        : call("wait_for", {
             summary: "the nightly build",
             dedupeKey: "build",
             watch: { mode: "timer", delaySeconds: 600, handoff: "Check it." },
