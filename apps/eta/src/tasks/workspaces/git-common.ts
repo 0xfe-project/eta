@@ -1,6 +1,7 @@
 import type { SshTransport } from "@eta/ssh";
 import type {
   Undelivered,
+  WorkspacePrepareEffects,
   WorkspaceProbeContext,
   WorkspaceRemoveInput,
   Worktree,
@@ -179,6 +180,8 @@ export async function prepareGitWorktree(
      * HEAD, which is where a worktree has always started.
      */
     base?: string | null | undefined;
+    /** Optional mutable bag filled with branch side effects before invoking `git twig new` / `git worktree add`. */
+    effects?: WorkspacePrepareEffects | undefined;
   },
   options: { useTwig: boolean },
 ): Promise<Worktree> {
@@ -190,6 +193,9 @@ export async function prepareGitWorktree(
   const hasBase = base !== "";
   const reattach = input.reattach === true;
   const shortId = shortTaskId(input.shortId?.trim() || crypto.randomUUID());
+  const baseCommitExpr = hasBase
+    ? shellQuote(`${base}^{commit}`)
+    : `"HEAD^{commit}"`;
   const verifyCommit = hasBase
     ? [
         `    if ! git rev-parse --verify ${shellQuote(`${base}^{commit}`)} >/dev/null 2>&1; then`,
@@ -197,12 +203,23 @@ export async function prepareGitWorktree(
         `    fi`,
       ]
     : [`    git rev-parse --verify HEAD >/dev/null 2>&1 || exit 6`];
+  const recordAttempt = (refVar: string, indent: string): string =>
+    [
+      `${indent}if git show-ref --verify --quiet "refs/heads/$${refVar}"; then`,
+      `${indent}  __eta_pre=1`,
+      `${indent}  __eta_sha=$(git rev-parse --verify --quiet "refs/heads/$${refVar}" || true)`,
+      `${indent}else`,
+      `${indent}  __eta_pre=0`,
+      `${indent}  __eta_sha=$(git rev-parse --verify --quiet ${baseCommitExpr} || git rev-parse --verify --quiet "HEAD^{commit}" || true)`,
+      `${indent}fi`,
+      `${indent}printf '__ETA_GIT_ATTEMPT__\\t%s\\t%s\\t%s\\n' "$${refVar}" "$__eta_pre" "$__eta_sha"`,
+    ].join("\n");
   const attachExisting = options.useTwig
-    ? `    git twig new "$wt" "$candidate" >&2 || exit 5`
-    : `    git worktree add "$wt" "$candidate" >&2 || exit 5`;
+    ? `${recordAttempt("candidate", "    ")}\n    git twig new "$wt" "$candidate" >&2 || exit 5`
+    : `${recordAttempt("candidate", "    ")}\n    git worktree add "$wt" "$candidate" >&2 || exit 5`;
   const createFromBase = options.useTwig
-    ? `    git twig new --no-track -b "$resolved" "$wt"${hasBase ? ` ${shellQuote(base)}` : ""} >&2 || exit 5`
-    : `    git worktree add -b "$resolved" "$wt"${hasBase ? ` ${shellQuote(base)}` : ""} >&2 || exit 5`;
+    ? `${recordAttempt("resolved", "    ")}\n    git twig new --no-track -b "$resolved" "$wt"${hasBase ? ` ${shellQuote(base)}` : ""} >&2 || exit 5`
+    : `${recordAttempt("resolved", "    ")}\n    git worktree add -b "$resolved" "$wt"${hasBase ? ` ${shellQuote(base)}` : ""} >&2 || exit 5`;
   const script = [
     `cd ${shellQuote(input.projectPath)} || { echo ${shellQuote(`no such directory: ${input.projectPath}`)} >&2; exit 2; }`,
     `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo ${shellQuote(`${input.projectPath} is not a git repository, so its tasks can only run in local mode`)} >&2; exit 3; }`,
@@ -280,9 +297,23 @@ export async function prepareGitWorktree(
     `  ${createFromBase}`,
     `  fi`,
     `fi`,
-    `printf '%s\\n%s\\n%s' "$wt" "$resolved" "$prefix"`,
+    `printf '__ETA_GIT_RESULT__\\n%s\\n%s\\n%s' "$wt" "$resolved" "$prefix"`,
   ].join("\n");
   const result = await transport.run(script, { timeoutMs: GIT_TIMEOUT_MS });
+  const attemptLine = result.stdout
+    .split(/\r?\n/)
+    .find((line) => line.startsWith("__ETA_GIT_ATTEMPT__\t"));
+  if (attemptLine !== undefined && input.effects !== undefined) {
+    const [, attemptedBranch = "", preFlag = "", sha = ""] =
+      attemptLine.split("\t");
+    if (attemptedBranch !== "") {
+      input.effects.gitCandidateBranch = {
+        branch: attemptedBranch,
+        existedBefore: preFlag === "1",
+        expectedSha: sha === "" ? undefined : sha,
+      };
+    }
+  }
   if (result.code === 6) {
     throw new Error(noCommitsMessage(input.projectPath));
   }
@@ -292,8 +323,13 @@ export async function prepareGitWorktree(
         `could not make the worktree (exit ${result.code})`,
     );
   }
-  const [path = "", resolvedBranch = "", prefix = ""] =
-    result.stdout.split("\n");
+  const marker = "__ETA_GIT_RESULT__";
+  const markerIdx = result.stdout.indexOf(marker);
+  const payload =
+    markerIdx === -1
+      ? result.stdout
+      : result.stdout.slice(markerIdx + marker.length).replace(/^\r?\n/, "");
+  const [path = "", resolvedBranch = "", prefix = ""] = payload.split(/\r?\n/);
   if (path === "") throw new Error("the worktree has no path");
   const inside = prefix.replace(/\/$/, "");
   // Git Bash reports drive paths with forward slashes. The primary's task rows and the Node
@@ -311,7 +347,9 @@ export async function prepareGitWorktree(
 
 /**
  * Clean up strictly provably owned, clean artifacts left by a failed initial Git worktree
- * `prepare` call (`git-twig` or `git-worktree`). Refuses to touch non-empty unowned/dirty paths.
+ * `prepare` call (`git-twig` or `git-worktree`). Refuses to touch non-empty unowned/dirty paths,
+ * never runs unscoped `git worktree prune`, and CAS-removes only a newly created untouched branch
+ * recorded in `effects.gitCandidateBranch`.
  */
 export async function cleanupFailedGitPrepare(
   transport: SshTransport,
@@ -321,20 +359,40 @@ export async function cleanupFailedGitPrepare(
     number: number;
     root: string;
     useTwig: boolean;
+    effects?: WorkspacePrepareEffects | undefined;
   },
 ): Promise<{ ok: boolean; reason?: string | undefined }> {
   const removeCmd = input.useTwig
     ? `if command -v git-twig >/dev/null 2>&1; then git twig remove "$wt" >&2 || exit 5; else git worktree remove "$wt" >&2 || exit 5; fi`
     : `git worktree remove "$wt" >&2 || exit 5`;
+  const checkOwnReg = [
+    `wt_norm=$(printf '%s' "$wt" | tr '\\\\' '/' | sed 's|/*$||')`,
+    `common_dir=$(git -C ${shellQuote(input.projectPath)} rev-parse --git-common-dir 2>/dev/null || true)`,
+    `if [ -n "$common_dir" ]; then`,
+    `  case "$common_dir" in`,
+    `    /*|[A-Za-z]:*) ;;`,
+    `    *) common_dir=${shellQuote(input.projectPath)}/"$common_dir" ;;`,
+    `  esac`,
+    `  if [ -d "$common_dir/worktrees" ]; then`,
+    `    for gd in "$common_dir"/worktrees/*/gitdir; do`,
+    `      [ -f "$gd" ] || continue`,
+    `      rec=$(tr -d '\\r' < "$gd" | tr '\\\\' '/' | sed 's|/*$||')`,
+    `      if [ "$rec" = "$wt_norm/.git" ]; then`,
+    `        echo STILL_REGISTERED; exit 0`,
+    `      fi`,
+    `    done`,
+    `  fi`,
+    `fi`,
+  ].join("\n");
   const script = [
     `wt=${input.root}/worktrees/${shellQuote(input.projectId)}/task-${input.number}`,
     `if [ ! -e "$wt" ]; then`,
-    `  git -C ${shellQuote(input.projectPath)} worktree prune >/dev/null 2>&1 || true`,
+    checkOwnReg,
     `  echo CLEAN; exit 0`,
     `fi`,
     `if [ -d "$wt" ] && [ -z "$(ls -A "$wt" 2>/dev/null)" ]; then`,
     `  rmdir "$wt" || { echo "could not remove empty workspace directory $wt" >&2; exit 6; }`,
-    `  git -C ${shellQuote(input.projectPath)} worktree prune >/dev/null 2>&1 || true`,
+    checkOwnReg,
     `  echo CLEAN; exit 0`,
     `fi`,
     `if [ -e "$wt/.git" ] && git -C "$wt" rev-parse --is-inside-work-tree >/dev/null 2>&1; then`,
@@ -343,7 +401,7 @@ export async function cleanupFailedGitPrepare(
     `  fi`,
     `  cd ${shellQuote(input.projectPath)} 2>/dev/null || { echo UNOWNED; exit 0; }`,
     `  ${removeCmd}`,
-    `  git worktree prune >/dev/null 2>&1 || true`,
+    checkOwnReg,
     `  echo CLEAN; exit 0`,
     `fi`,
     `echo PARTIAL; exit 0`,
@@ -359,7 +417,6 @@ export async function cleanupFailedGitPrepare(
       };
     }
     const tag = result.stdout.trim();
-    if (tag === "CLEAN") return { ok: true };
     if (tag === "DIRTY") {
       return {
         ok: false,
@@ -374,11 +431,59 @@ export async function cleanupFailedGitPrepare(
           "project repository was unavailable while verifying worktree ownership; directory preserved",
       };
     }
-    return {
-      ok: false,
-      reason:
-        "partially created workspace directory contains files and was preserved",
-    };
+    if (tag === "STILL_REGISTERED") {
+      return {
+        ok: false,
+        reason:
+          "partially created worktree registration still exists in Git metadata and was preserved",
+      };
+    }
+    if (tag !== "CLEAN") {
+      return {
+        ok: false,
+        reason:
+          "partially created workspace directory contains files and was preserved",
+      };
+    }
+
+    const candidate = input.effects?.gitCandidateBranch;
+    if (candidate !== undefined && !candidate.existedBefore) {
+      const expectedSha = candidate.expectedSha ?? "";
+      const refName = `refs/heads/${candidate.branch}`;
+      const branchScript = [
+        `cd ${shellQuote(input.projectPath)} 2>/dev/null || { echo REPO_GONE; exit 0; }`,
+        `actual=$(git rev-parse --verify --quiet ${shellQuote(refName)} || true)`,
+        `if [ -z "$actual" ]; then echo ABSENT; exit 0; fi`,
+        `if [ -z ${shellQuote(expectedSha)} ] || [ "$actual" != ${shellQuote(expectedSha)} ]; then`,
+        `  echo MOVED; exit 0`,
+        `fi`,
+        `if git worktree list --porcelain 2>/dev/null | grep -qxF -- ${shellQuote(`branch ${refName}`)}; then`,
+        `  echo ATTACHED; exit 0`,
+        `fi`,
+        `if ! git update-ref -d ${shellQuote(refName)} ${shellQuote(expectedSha)} >/dev/null 2>&1; then`,
+        `  echo LOCKED; exit 0`,
+        `fi`,
+        `if git show-ref --verify --quiet ${shellQuote(refName)}; then`,
+        `  echo STILL_EXISTS; exit 0`,
+        `fi`,
+        `echo DELETED; exit 0`,
+      ].join("\n");
+      const branchRes = await transport.run(branchScript, {
+        timeoutMs: 15_000,
+      });
+      const branchTag = branchRes.stdout.trim();
+      if (
+        branchRes.code !== 0 ||
+        branchRes.timedOut === true ||
+        (branchTag !== "ABSENT" && branchTag !== "DELETED")
+      ) {
+        return {
+          ok: false,
+          reason: `Git branch "${candidate.branch}" was created before workspace setup failed and could not be safely removed (${branchTag || `exit ${branchRes.code}`}); branch preserved`,
+        };
+      }
+    }
+    return { ok: true };
   } catch (error) {
     return {
       ok: false,

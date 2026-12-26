@@ -2,6 +2,7 @@ import type { SshTransport } from "@eta/ssh";
 import type {
   Undelivered,
   WorkspaceAdapter,
+  WorkspacePrepareEffects,
   WorkspaceProbeContext,
 } from "./types";
 import process from "node:process";
@@ -148,9 +149,23 @@ function callerFor(number?: number): string {
   return number === undefined ? "eta_host" : `eta_task_${number}`;
 }
 
-function isEtaPath(path: string): boolean {
-  const normalized = path.replaceAll("\\", "/").replace(/^\/+/, "");
-  return normalized.split("/").includes(".eta");
+/**
+ * True strictly for Eta's root-anchored host memory paths inside a LayerFS mount overlay
+ * (`.eta/MEMORY.md`, `.eta/memory`, `.eta/memory/**`). Rejects `.eta/layerfs.json`, nested
+ * `subdir/.eta/**`, empty paths, and `..` segments.
+ */
+function isDiscardableEtaMemoryPath(rawPath: string): boolean {
+  const normalized = rawPath.replaceAll("\\", "/").replace(/^\/+/, "");
+  if (normalized === "") return false;
+  const segments = normalized.split("/");
+  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+    return false;
+  }
+  return (
+    normalized === ".eta/MEMORY.md" ||
+    normalized === ".eta/memory" ||
+    normalized.startsWith(".eta/memory/")
+  );
 }
 
 function normalizeComparePath(path: string): string {
@@ -248,6 +263,7 @@ interface LayerfsBindingProbe {
   hasCli: boolean;
   dirExists: boolean;
   binding: LayerfsBinding | null;
+  candidates?: string[] | undefined;
   reason?: string | undefined;
 }
 
@@ -341,55 +357,52 @@ async function probeLayerfsBinding(
       }
     }
     if (candidateProject === null) {
+      // Unbound directory: surface matching basename candidates in `workspace_info` hints only,
+      // never auto-binding or selecting an unrelated LayerFS project solely by directory name.
       const normalizedBase = normalizeLayerfsBranchName(dirBase, "00000000");
-      const listRes = await transport.run(
-        `layerfs project list --caller ${DETECT_CALLER} --limit 1000 --json`,
-        { timeoutMs: 15_000 },
-      );
-      if (listRes.code !== 0 || listRes.timedOut === true) {
+      let candidates: string[] = [];
+      try {
+        const listRes = await transport.run(
+          `layerfs project list --caller ${DETECT_CALLER} --limit 1000 --json`,
+          { timeoutMs: 15_000 },
+        );
+        if (listRes.code === 0 && listRes.timedOut !== true) {
+          const listed = parseJsonObject(listRes.stdout);
+          const items = Array.isArray(listed?.items)
+            ? (listed.items as Record<string, unknown>[])
+            : [];
+          candidates = items
+            .map((item) =>
+              typeof item.project === "string" ? item.project : "",
+            )
+            .filter((project) => {
+              if (!LAYERFS_PROJECT_RE.test(project)) return false;
+              const name = project.split("/")[1] ?? "";
+              return (
+                name === dirBase.toLowerCase() ||
+                (normalizedBase !== "" && name === normalizedBase)
+              );
+            });
+        }
+      } catch {
+        // Best-effort hint only.
+      }
+      if (candidates.length > 0) {
         return {
           hasCli: true,
           dirExists: true,
           binding: null,
-          reason:
-            "no LayerFS project binding found (add .layerfs or .eta/layerfs.json, or run layerfs project init)",
+          candidates,
+          reason: `no explicit LayerFS project binding found for this directory (matching candidate${candidates.length === 1 ? "" : "s"}: ${candidates.join(", ")}); add .layerfs or .eta/layerfs.json to bind it`,
         };
       }
-      const listed = parseJsonObject(listRes.stdout);
-      const items = Array.isArray(listed?.items)
-        ? (listed.items as Record<string, unknown>[])
-        : [];
-      const matches = items
-        .map((item) => ({
-          project: typeof item.project === "string" ? item.project : "",
-          state: typeof item.state === "string" ? item.state : "ready",
-        }))
-        .filter((item) => {
-          if (!LAYERFS_PROJECT_RE.test(item.project)) return false;
-          const name = item.project.split("/")[1] ?? "";
-          return (
-            name === dirBase.toLowerCase() ||
-            (normalizedBase !== "" && name === normalizedBase)
-          );
-        });
-      if (matches.length === 0) {
-        return {
-          hasCli: true,
-          dirExists: true,
-          binding: null,
-          reason:
-            "no LayerFS project binding found for this directory (add .layerfs or .eta/layerfs.json, or import into a LayerFS store)",
-        };
-      }
-      if (matches.length > 1) {
-        return {
-          hasCli: true,
-          dirExists: true,
-          binding: null,
-          reason: `multiple LayerFS projects match "${dirBase}" (${matches.map((m) => m.project).join(", ")}); add .layerfs to disambiguate`,
-        };
-      }
-      candidateProject = matches[0]!.project;
+      return {
+        hasCli: true,
+        dirExists: true,
+        binding: null,
+        reason:
+          "no LayerFS project binding found for this directory (add .layerfs or .eta/layerfs.json, or import into a LayerFS store)",
+      };
     }
 
     const getRes = await transport.run(
@@ -435,20 +448,63 @@ async function probeLayerfsBinding(
 async function listHostWorkspaces(
   transport: SshTransport,
   caller: string,
-): Promise<LayerfsWorkspaceRow[]> {
-  const result = await transport.run(
-    `layerfs workspace list --caller ${shellQuote(caller)} --sandbox host --limit 1000 --detail --json`,
-    { timeoutMs: 15_000 },
-  );
-  if (result.code !== 0 || result.timedOut === true) return [];
-  const parsed = parseJsonObject(result.stdout);
-  if (!Array.isArray(parsed?.items)) return [];
-  return parsed.items.filter(
-    (item): item is LayerfsWorkspaceRow =>
-      typeof item === "object" &&
-      item !== null &&
-      typeof (item as LayerfsWorkspaceRow).workspace === "string",
-  );
+): Promise<
+  { ok: true; mounts: LayerfsWorkspaceRow[] } | { ok: false; reason: string }
+> {
+  const mounts: LayerfsWorkspaceRow[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page += 1) {
+    const cursorArg =
+      cursor === undefined ? "" : ` --cursor ${shellQuote(cursor)}`;
+    const result = await transport.run(
+      `layerfs workspace list --caller ${shellQuote(caller)} --sandbox host --limit 1000${cursorArg} --detail --json`,
+      { timeoutMs: 15_000 },
+    );
+    if (result.code !== 0 || result.timedOut === true) {
+      return {
+        ok: false,
+        reason:
+          result.stderr.trim() ||
+          `layerfs workspace list failed (exit ${result.code}${result.timedOut ? ", timeout" : ""})`,
+      };
+    }
+    const parsed = parseJsonObject(result.stdout);
+    if (parsed === null || !Array.isArray(parsed.items)) {
+      return {
+        ok: false,
+        reason: "layerfs workspace list returned malformed JSON",
+      };
+    }
+    if (parsed.partial === true) {
+      return {
+        ok: false,
+        reason: "layerfs workspace list returned a partial listing",
+      };
+    }
+    for (const item of parsed.items) {
+      if (
+        typeof item !== "object" ||
+        item === null ||
+        typeof (item as LayerfsWorkspaceRow).workspace !== "string"
+      ) {
+        return {
+          ok: false,
+          reason: "layerfs workspace list returned an invalid mount entry",
+        };
+      }
+      mounts.push(item as LayerfsWorkspaceRow);
+    }
+    const next =
+      typeof parsed.next_cursor === "string" && parsed.next_cursor !== ""
+        ? parsed.next_cursor
+        : undefined;
+    if (next === undefined) return { ok: true, mounts };
+    cursor = next;
+  }
+  return {
+    ok: false,
+    reason: "layerfs workspace list exceeded pagination limit",
+  };
 }
 
 async function resolveMountPath(
@@ -507,19 +563,240 @@ function nativePathFor(transport: SshTransport, path: string): string {
     : path;
 }
 
-function findMatchingMount(
+function matchOwnedLayerfsMount(
   mounts: readonly LayerfsWorkspaceRow[],
   targetPath: string,
-  wsName?: string,
-): LayerfsWorkspaceRow | undefined {
-  const expectedHandle = wsName === undefined ? undefined : `host:${wsName}`;
+  wsName: string | undefined,
+  expectedProject?: string,
+):
+  | { kind: "absent" }
+  | { kind: "owned"; mount: LayerfsWorkspaceRow }
+  | { kind: "conflict"; reason: string } {
+  if (wsName === undefined) {
+    return {
+      kind: "conflict",
+      reason:
+        "LayerFS mount ownership could not be verified without task number and id",
+    };
+  }
+  const expectedHandle = `host:${wsName}`;
   const normalizedTarget = normalizeComparePath(targetPath);
-  return mounts.find(
+  const related = mounts.filter(
     (row) =>
-      (expectedHandle !== undefined && row.workspace === expectedHandle) ||
-      (row.path !== undefined &&
+      row.workspace === expectedHandle ||
+      (typeof row.path === "string" &&
         normalizeComparePath(row.path) === normalizedTarget),
   );
+  if (related.length === 0) return { kind: "absent" };
+  if (related.length > 1) {
+    return {
+      kind: "conflict",
+      reason:
+        "multiple LayerFS mounts match this task handle or path; preserving mounts",
+    };
+  }
+  const only = related[0]!;
+  if (only.workspace !== expectedHandle) {
+    return {
+      kind: "conflict",
+      reason: `LayerFS mount path "${targetPath}" belongs to "${only.workspace}", not "${expectedHandle}"`,
+    };
+  }
+  if (
+    typeof only.path !== "string" ||
+    normalizeComparePath(only.path) !== normalizedTarget
+  ) {
+    return {
+      kind: "conflict",
+      reason: `LayerFS mount handle "${expectedHandle}" points to "${only.path ?? "<unknown>"}", not "${targetPath}"`,
+    };
+  }
+  if (expectedProject !== undefined && only.project !== expectedProject) {
+    return {
+      kind: "conflict",
+      reason: `LayerFS mount "${expectedHandle}" belongs to project "${only.project ?? "<unknown>"}", not "${expectedProject}"`,
+    };
+  }
+  return { kind: "owned", mount: only };
+}
+
+/**
+ * Shared conservative inspection and unmount routine for both normal task release (`remove`)
+ * and failed initial prepare rollback (`cleanupFailedLayerfsPrepare`). Refuses to unmount or
+ * pass `--discard` unless ownership matches strictly, `workspace status` is complete and well-formed,
+ * and every reported overlay entry is a root-anchored discardable Eta memory path.
+ */
+async function inspectAndUnmountLayerfs(
+  transport: SshTransport,
+  input: {
+    path: string;
+    number?: number | undefined;
+    shortId?: string | undefined;
+    expectedProject?: string | undefined;
+  },
+): Promise<
+  | { kind: "absent" }
+  | { kind: "removed" }
+  | { kind: "kept"; reason: string }
+  | { kind: "refused"; reason: string }
+  | { kind: "error"; reason: string }
+> {
+  if (input.number === undefined || !input.shortId?.trim()) {
+    return {
+      kind: "refused",
+      reason:
+        "LayerFS mount ownership could not be verified without task number and shortId",
+    };
+  }
+  const caller = callerFor(input.number);
+  const wsName = layerfsMountName(input.number, input.shortId);
+  const listed = await listHostWorkspaces(transport, caller);
+  if (!listed.ok) return { kind: "refused", reason: listed.reason };
+  const match = matchOwnedLayerfsMount(
+    listed.mounts,
+    input.path,
+    wsName,
+    input.expectedProject,
+  );
+  if (match.kind === "absent") return { kind: "absent" };
+  if (match.kind === "conflict") {
+    return { kind: "refused", reason: match.reason };
+  }
+  const mount = match.mount;
+  const statusRes = await transport.run(
+    `layerfs workspace status --caller ${shellQuote(caller)} ${shellQuote(mount.workspace)} --json`,
+    { timeoutMs: 15_000 },
+  );
+  if (statusRes.code !== 0 || statusRes.timedOut === true) {
+    return {
+      kind: "refused",
+      reason:
+        statusRes.stderr.trim() ||
+        `could not inspect LayerFS workspace "${mount.workspace}"`,
+    };
+  }
+  const status = parseJsonObject(statusRes.stdout);
+  if (status === null || !Array.isArray(status.changes)) {
+    return {
+      kind: "refused",
+      reason: `LayerFS workspace "${mount.workspace}" status returned malformed JSON`,
+    };
+  }
+  if (
+    (status.partial !== undefined && status.partial !== false) ||
+    status.truncated === true ||
+    status.has_more === true
+  ) {
+    return {
+      kind: "kept",
+      reason: `LayerFS workspace "${mount.workspace}" status is incomplete (partial/truncated) and was preserved`,
+    };
+  }
+  if (
+    status.changes_count !== undefined &&
+    status.changes_count !== status.changes.length
+  ) {
+    return {
+      kind: "kept",
+      reason: `LayerFS workspace "${mount.workspace}" status count mismatch and was preserved`,
+    };
+  }
+  for (const entry of status.changes) {
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      Array.isArray(entry) ||
+      typeof (entry as Record<string, unknown>).path !== "string" ||
+      ((entry as Record<string, unknown>).path as string).trim() === ""
+    ) {
+      return {
+        kind: "refused",
+        reason: `LayerFS workspace "${mount.workspace}" status contained an unrecognized change entry`,
+      };
+    }
+    if (
+      !isDiscardableEtaMemoryPath(
+        (entry as Record<string, unknown>).path as string,
+      )
+    ) {
+      return {
+        kind: "kept",
+        reason: "LayerFS mount has uncommitted changes and was preserved",
+      };
+    }
+  }
+  const discardFlag = status.changes.length > 0 ? " --discard" : "";
+  const unmountRes = await transport.run(
+    `layerfs workspace unmount --caller ${shellQuote(caller)} ${shellQuote(mount.workspace)}${discardFlag}`,
+    { timeoutMs: LAYERFS_TIMEOUT_MS },
+  );
+  if (unmountRes.code !== 0 || unmountRes.timedOut === true) {
+    return {
+      kind: "error",
+      reason:
+        unmountRes.stderr.trim() ||
+        `could not unmount LayerFS workspace "${mount.workspace}" (exit ${unmountRes.code})`,
+    };
+  }
+  await transport.run(`rmdir ${shellQuote(input.path)} 2>/dev/null || true`, {
+    timeoutMs: 10_000,
+  });
+  return { kind: "removed" };
+}
+
+/**
+ * Check whether an active/conflicting LayerFS host mount exists for a task before compensating
+ * workspace switching. Fails closed when CLI check is required and listing/matching cannot prove
+ * absence.
+ */
+export async function hasLayerfsWorkspaceResidue(
+  transport: SshTransport,
+  input: {
+    projectId: string;
+    number: number;
+    shortId: string;
+    root: string;
+    requireCliCheck: boolean;
+  },
+): Promise<{ hasResidue: boolean; reason?: string | undefined }> {
+  const cli = await transport.run(
+    `command -v layerfs >/dev/null 2>&1 && echo YES || echo NO`,
+    { timeoutMs: 10_000 },
+  );
+  if (cli.code !== 0 || cli.timedOut === true) {
+    return {
+      hasResidue: true,
+      reason: "could not verify layerfs CLI availability for residue check",
+    };
+  }
+  if (cli.stdout.trim() !== "YES") {
+    return input.requireCliCheck
+      ? {
+          hasResidue: true,
+          reason:
+            "layerfs CLI is unavailable to verify whether a LayerFS mount remains active",
+        }
+      : { hasResidue: false };
+  }
+  const wt = await resolveMountPath(
+    transport,
+    input.root,
+    input.projectId,
+    input.number,
+  );
+  const caller = callerFor(input.number);
+  const wsName = layerfsMountName(input.number, input.shortId);
+  const listed = await listHostWorkspaces(transport, caller);
+  if (!listed.ok) return { hasResidue: true, reason: listed.reason };
+  const match = matchOwnedLayerfsMount(listed.mounts, wt, wsName);
+  if (match.kind === "absent") return { hasResidue: false };
+  return {
+    hasResidue: true,
+    reason:
+      match.kind === "conflict"
+        ? match.reason
+        : `LayerFS mount "${match.mount.workspace}" still exists for this task`,
+  };
 }
 
 export const layerfsAdapter: WorkspaceAdapter = {
@@ -552,6 +829,9 @@ export const layerfsAdapter: WorkspaceAdapter = {
       return {
         available: false,
         reason: probe.reason ?? "layerfs is not available for this project",
+        ...(probe.candidates && probe.candidates.length > 0
+          ? { metadata: { layerfsCandidates: probe.candidates } }
+          : {}),
       };
     }
     return {
@@ -587,9 +867,21 @@ export const layerfsAdapter: WorkspaceAdapter = {
         ? nativeRoot
         : `${nativeRoot}${transport.overSsh === false && process.platform === "win32" ? "\\" : "/"}${inside}`;
 
-    const mounts = await listHostWorkspaces(transport, caller);
-    const existing = findMatchingMount(mounts, wt, wsName);
-    if (existing !== undefined) {
+    const listed = await listHostWorkspaces(transport, caller);
+    if (!listed.ok) {
+      throw new Error(listed.reason);
+    }
+    const existingMatch = matchOwnedLayerfsMount(
+      listed.mounts,
+      wt,
+      wsName,
+      project,
+    );
+    if (existingMatch.kind === "conflict") {
+      throw new Error(existingMatch.reason);
+    }
+    if (existingMatch.kind === "owned") {
+      const existing = existingMatch.mount;
       const checkDir = await transport.run(`[ -d ${shellQuote(wt)} ]`, {
         timeoutMs: 10_000,
       });
@@ -651,6 +943,14 @@ export const layerfsAdapter: WorkspaceAdapter = {
         ...(atCommit === undefined ? [] : [`--at ${shellQuote(atCommit)}`]),
         `--json`,
       ].join(" ");
+      if (input.effects !== undefined) {
+        input.effects.layerfsFork = {
+          project,
+          branch: resolved,
+          existedBefore: false,
+          completed: false,
+        };
+      }
       const forkRes = await transport.run(forkCmd, {
         timeoutMs: LAYERFS_TIMEOUT_MS,
       });
@@ -659,6 +959,9 @@ export const layerfsAdapter: WorkspaceAdapter = {
           forkRes.stderr.trim() ||
             `could not fork LayerFS branch "${resolved}" (exit ${forkRes.code})`,
         );
+      }
+      if (input.effects?.layerfsFork !== undefined) {
+        input.effects.layerfsFork.completed = true;
       }
     }
 
@@ -672,6 +975,14 @@ export const layerfsAdapter: WorkspaceAdapter = {
       );
     }
 
+    if (input.effects !== undefined) {
+      input.effects.layerfsMount = {
+        project,
+        branch: resolved,
+        wsName,
+        path: wt,
+      };
+    }
     const mountCmd = [
       `layerfs workspace mount`,
       `--caller ${shellQuote(caller)}`,
@@ -701,9 +1012,11 @@ export const layerfsAdapter: WorkspaceAdapter = {
         input.number === undefined
           ? undefined
           : layerfsMountName(input.number, input.shortId);
-      const mounts = await listHostWorkspaces(transport, caller);
-      const mount = findMatchingMount(mounts, input.path, wsName);
-      if (mount === undefined) return null;
+      const listed = await listHostWorkspaces(transport, caller);
+      if (!listed.ok) return null;
+      const match = matchOwnedLayerfsMount(listed.mounts, input.path, wsName);
+      if (match.kind !== "owned") return null;
+      const mount = match.mount;
 
       const statusRes = await transport.run(
         `layerfs workspace status --caller ${shellQuote(caller)} ${shellQuote(mount.workspace)} --json`,
@@ -713,10 +1026,11 @@ export const layerfsAdapter: WorkspaceAdapter = {
       const status = parseJsonObject(statusRes.stdout);
       const rawChanges = Array.isArray(status?.changes)
         ? (status.changes as Record<string, unknown>[])
-        : [];
+        : null;
+      if (rawChanges === null) return null;
       const changed = rawChanges
         .map((entry) => (typeof entry.path === "string" ? entry.path : ""))
-        .filter((file) => file !== "" && !isEtaPath(file))
+        .filter((file) => file !== "" && !isDiscardableEtaMemoryPath(file))
         .map((file) => file.replace(/^\/+/, ""));
 
       const branch =
@@ -768,65 +1082,38 @@ export const layerfsAdapter: WorkspaceAdapter = {
   },
 
   async remove(transport, input) {
-    const caller = callerFor(input.number);
-    const wsName =
-      input.number === undefined
-        ? undefined
-        : layerfsMountName(input.number, input.shortId);
-    const mounts = await listHostWorkspaces(transport, caller);
-    const mount = findMatchingMount(mounts, input.path, wsName);
-    if (mount === undefined) {
-      const check = await transport.run(
-        `if [ ! -d ${shellQuote(input.path)} ]; then echo absent; elif [ -z "$(ls -A ${shellQuote(input.path)} 2>/dev/null)" ]; then rmdir ${shellQuote(input.path)} 2>/dev/null || true; echo absent; else echo kept; fi`,
-        { timeoutMs: 15_000 },
-      );
-      return check.stdout.trim() === "kept" ? "kept" : "absent";
+    const outcome = await inspectAndUnmountLayerfs(transport, {
+      path: input.path,
+      number: input.number,
+      shortId: input.shortId,
+    });
+    if (outcome.kind === "removed") return "removed";
+    if (outcome.kind === "kept") return "kept";
+    if (outcome.kind === "refused" || outcome.kind === "error") {
+      throw new Error(outcome.reason);
     }
-
-    const statusRes = await transport.run(
-      `layerfs workspace status --caller ${shellQuote(caller)} ${shellQuote(mount.workspace)} --json`,
+    const check = await transport.run(
+      `if [ ! -d ${shellQuote(input.path)} ]; then echo absent; elif [ -z "$(ls -A ${shellQuote(input.path)} 2>/dev/null)" ]; then rmdir ${shellQuote(input.path)} 2>/dev/null || true; echo absent; else echo kept; fi`,
       { timeoutMs: 15_000 },
     );
-    if (statusRes.code !== 0 || statusRes.timedOut === true) {
-      throw new Error(
-        statusRes.stderr.trim() ||
-          `could not inspect LayerFS workspace "${mount.workspace}"`,
-      );
-    }
-    const status = parseJsonObject(statusRes.stdout);
-    const rawChanges = Array.isArray(status?.changes)
-      ? (status.changes as Record<string, unknown>[])
-      : [];
-    const nonEta = rawChanges.filter(
-      (entry) => typeof entry.path === "string" && !isEtaPath(entry.path),
-    );
-    if (
-      nonEta.length > 0 ||
-      (status?.partial === true && rawChanges.length === 0)
-    ) {
-      return "kept";
-    }
-    const discardFlag = rawChanges.length > 0 ? " --discard" : "";
-    const unmountRes = await transport.run(
-      `layerfs workspace unmount --caller ${shellQuote(caller)} ${shellQuote(mount.workspace)}${discardFlag}`,
-      { timeoutMs: LAYERFS_TIMEOUT_MS },
-    );
-    if (unmountRes.code !== 0) {
-      throw new Error(
-        unmountRes.stderr.trim() ||
-          `could not unmount LayerFS workspace "${mount.workspace}" (exit ${unmountRes.code})`,
-      );
-    }
-    await transport.run(`rmdir ${shellQuote(input.path)} 2>/dev/null || true`, {
-      timeoutMs: 10_000,
+    return check.stdout.trim() === "kept" ? "kept" : "absent";
+  },
+
+  async cleanupFailedPrepare(transport, input) {
+    return await cleanupFailedLayerfsPrepare(transport, {
+      projectId: input.projectId,
+      number: input.number,
+      shortId: input.shortId,
+      root: input.root,
+      effects: input.effects,
     });
-    return "removed";
   },
 };
 
 /**
  * Clean up strictly provably owned, clean LayerFS mounts or empty mount stubs left by a failed
- * initial `prepare` call. Preserves dirty overlays and non-empty directories.
+ * initial `prepare` call. Preserves dirty overlays, conflicting/unverifiable mounts, non-empty
+ * directories, and already-forked persistent LayerFS branches (returning `{ ok: false, reason }`).
  */
 export async function cleanupFailedLayerfsPrepare(
   transport: SshTransport,
@@ -835,68 +1122,37 @@ export async function cleanupFailedLayerfsPrepare(
     number: number;
     shortId: string;
     root: string;
+    effects?: WorkspacePrepareEffects | undefined;
   },
 ): Promise<{ ok: boolean; reason?: string | undefined }> {
   try {
     const caller = callerFor(input.number);
-    const wsName = layerfsMountName(input.number, input.shortId);
     const wt = await resolveMountPath(
       transport,
       input.root,
       input.projectId,
       input.number,
     );
-    const mounts = await listHostWorkspaces(transport, caller);
-    const mount = findMatchingMount(mounts, wt, wsName);
-    if (mount !== undefined) {
-      const statusRes = await transport.run(
-        `layerfs workspace status --caller ${shellQuote(caller)} ${shellQuote(mount.workspace)} --json`,
-        { timeoutMs: 15_000 },
-      );
-      if (statusRes.code !== 0 || statusRes.timedOut === true) {
-        return {
-          ok: false,
-          reason:
-            statusRes.stderr.trim() ||
-            `could not inspect LayerFS workspace "${mount.workspace}"`,
-        };
-      }
-      const status = parseJsonObject(statusRes.stdout);
-      const rawChanges = Array.isArray(status?.changes)
-        ? (status.changes as Record<string, unknown>[])
-        : [];
-      const nonEta = rawChanges.filter(
-        (entry) => typeof entry.path === "string" && !isEtaPath(entry.path),
-      );
-      if (
-        nonEta.length > 0 ||
-        (status?.partial === true && rawChanges.length === 0)
-      ) {
-        return {
-          ok: false,
-          reason: "LayerFS mount has uncommitted changes and was preserved",
-        };
-      }
-      const discardFlag = rawChanges.length > 0 ? " --discard" : "";
-      const unmountRes = await transport.run(
-        `layerfs workspace unmount --caller ${shellQuote(caller)} ${shellQuote(mount.workspace)}${discardFlag}`,
-        { timeoutMs: LAYERFS_TIMEOUT_MS },
-      );
-      if (unmountRes.code !== 0) {
-        return {
-          ok: false,
-          reason:
-            unmountRes.stderr.trim() ||
-            `could not unmount LayerFS workspace "${mount.workspace}" (exit ${unmountRes.code})`,
-        };
-      }
+    const outcome = await inspectAndUnmountLayerfs(transport, {
+      path: wt,
+      number: input.number,
+      shortId: input.shortId,
+      expectedProject:
+        input.effects?.layerfsMount?.project ??
+        input.effects?.layerfsFork?.project,
+    });
+    if (
+      outcome.kind === "refused" ||
+      outcome.kind === "kept" ||
+      outcome.kind === "error"
+    ) {
+      return { ok: false, reason: outcome.reason };
     }
     const dirCheck = await transport.run(
       `if [ ! -e ${shellQuote(wt)} ]; then echo CLEAN; elif [ -d ${shellQuote(wt)} ] && [ -z "$(ls -A ${shellQuote(wt)} 2>/dev/null)" ]; then rmdir ${shellQuote(wt)} && echo CLEAN || echo FAIL; else echo PARTIAL; fi`,
       { timeoutMs: 10_000 },
     );
     const tag = dirCheck.stdout.trim();
-    if (tag === "CLEAN") return { ok: true };
     if (tag === "PARTIAL") {
       return {
         ok: false,
@@ -904,12 +1160,38 @@ export async function cleanupFailedLayerfsPrepare(
           "partially created workspace directory is non-empty and was preserved",
       };
     }
-    return {
-      ok: false,
-      reason:
-        dirCheck.stderr.trim() ||
-        "could not remove empty LayerFS mount directory",
-    };
+    if (tag !== "CLEAN") {
+      return {
+        ok: false,
+        reason:
+          dirCheck.stderr.trim() ||
+          "could not remove empty LayerFS mount directory",
+      };
+    }
+    const fork = input.effects?.layerfsFork;
+    if (fork !== undefined && !fork.existedBefore) {
+      if (fork.completed) {
+        return {
+          ok: false,
+          reason: `LayerFS branch "${fork.branch}" in project "${fork.project}" was already forked before workspace setup failed and was preserved`,
+        };
+      }
+      const branchCheck = await transport.run(
+        `layerfs branch get --caller ${shellQuote(caller)} ${shellQuote(fork.project)} ${shellQuote(fork.branch)} --json`,
+        { timeoutMs: 15_000 },
+      );
+      if (
+        branchCheck.code === 0 ||
+        branchCheck.timedOut === true ||
+        !/not\s*found/i.test(branchCheck.stderr)
+      ) {
+        return {
+          ok: false,
+          reason: `LayerFS branch "${fork.branch}" in project "${fork.project}" was already forked (or could not be confirmed absent) before workspace setup failed and was preserved`,
+        };
+      }
+    }
+    return { ok: true };
   } catch (error) {
     return {
       ok: false,

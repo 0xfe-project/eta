@@ -1,5 +1,6 @@
 import type { WorkspaceAdapter } from "./types";
 import {
+  cleanupFailedGitPrepare,
   gitUndelivered,
   prepareGitWorktree,
   probeGitEnvironment,
@@ -45,5 +46,16 @@ export const gitWorktreeAdapter: WorkspaceAdapter = {
 
   async remove(transport, input) {
     return await removeGitWorktree(transport, input, { useTwig: false });
+  },
+
+  async cleanupFailedPrepare(transport, input) {
+    return await cleanupFailedGitPrepare(transport, {
+      projectPath: input.projectPath,
+      projectId: input.projectId,
+      number: input.number,
+      root: input.root,
+      useTwig: false,
+      effects: input.effects,
+    });
   },
 };

@@ -20,7 +20,9 @@ import type {
   Worktree,
 } from "./workspaces";
 import { shellQuote } from "@eta/ssh";
+import { shortTaskId } from "./branch";
 import { defaultWorkspaceRegistry, gitWorktreeAdapter } from "./workspaces";
+import { hasLayerfsWorkspaceResidue } from "./workspaces/layerfs";
 
 export {
   defaultWorkspaceRegistry,
@@ -163,7 +165,11 @@ export function workspaceTaskResolver(deps: {
       transport,
       project.path,
       requested,
-      { phase: "update", taskNumber: task.number },
+      {
+        phase: "update",
+        taskNumber: task.number,
+        disallowImplicitLocal: task.workspaceMode === "worktree",
+      },
     );
     const root =
       machine.kind === "primary" ? shellQuote(deps.dataDir) : '"$HOME/.eta"';
@@ -176,25 +182,30 @@ export function workspaceTaskResolver(deps: {
       `fi`,
       `echo EXISTS`,
     ].join("\n");
-    try {
-      const check = await transport.run(checkScript, { timeoutMs: 15_000 });
-      if (
-        check.code === 0 &&
-        check.timedOut !== true &&
-        check.stdout.trim() === "EXISTS"
-      ) {
+    const check = await transport.run(checkScript, { timeoutMs: 15_000 });
+    if (check.code !== 0 || check.timedOut === true) {
+      throw new Error(
+        `cannot switch workspace of task #${task.number}: could not verify whether a workspace directory exists on disk (${check.stderr.trim() || `exit ${check.code}${check.timedOut ? ", timeout" : ""}`})`,
+      );
+    }
+    if (check.stdout.trim() !== "ABSENT") {
+      throw new Error(
+        `cannot switch workspace of task #${task.number}: a workspace directory already exists or was partially created on disk for this task; remove or resolve it before retrying`,
+      );
+    }
+    if (task.workspaceAdapter === "layerfs" || resolved.adapter === "layerfs") {
+      const residue = await hasLayerfsWorkspaceResidue(transport, {
+        projectId: project.id,
+        number: task.number,
+        shortId: shortTaskId(task.id),
+        root,
+        requireCliCheck: task.workspaceAdapter === "layerfs",
+      });
+      if (residue.hasResidue) {
         throw new Error(
-          `cannot switch workspace of task #${task.number}: a workspace directory already exists or was partially created on disk for this task; remove or resolve it before retrying`,
+          `cannot switch workspace of task #${task.number}: ${residue.reason ?? "a LayerFS mount still exists for this task"}`,
         );
       }
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message.startsWith("cannot switch workspace of task #")
-      ) {
-        throw error;
-      }
-      // Machine unreachable: match resolveSelection offline tolerance so later start reports it.
     }
     return resolved;
   };

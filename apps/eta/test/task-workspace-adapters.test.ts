@@ -667,13 +667,13 @@ describe("layerfs adapter", () => {
         metadata: { layerfsProject: "lab/web" },
       });
 
-      // 4. Unbound directory matching unique project basename via `layerfs project list`.
+      // 4. Unbound directory matching unique project basename via `layerfs project list` surfaces candidate without auto-selecting.
       const namedDir = join(dir, "web");
       await mkdir(namedDir, { recursive: true });
       expect(await layerfsAdapter.detect(transport, namedDir)).toMatchObject({
-        available: true,
-        explicitBinding: false,
-        metadata: { layerfsProject: "lab/web" },
+        available: false,
+        reason: expect.stringMatching(/lab\/web/),
+        metadata: { layerfsCandidates: ["lab/web"] },
       });
 
       // 5. Completely unbound directory reports unavailable with a clear reason.
