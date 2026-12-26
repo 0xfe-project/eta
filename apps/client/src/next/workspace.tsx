@@ -81,6 +81,7 @@ import {
 import { AutomationsPage } from "./pages/automations";
 import { NextChatPage } from "./pages/chat/chat-page";
 import { NextNewConversation } from "./pages/chat/new-conversation";
+import { NextTilingWorkspace } from "./pages/chat/tiling-workspace";
 import { NextInboxPage } from "./pages/inbox/inbox-page";
 import { PluginsPage } from "./pages/plugins";
 import { nextSettingsColumn, NextSettingsPage } from "./pages/settings";
@@ -103,6 +104,8 @@ export interface NextWorkspaceProps {
   onChatWidth: (width: ChatWidth) => void;
   chatRail: boolean;
   onChatRail: (on: boolean) => void;
+  scrollableTiling?: boolean;
+  onScrollableTiling?: (on: boolean) => void;
   onFonts: (fonts: { interface: string; mono: string }) => void;
   uiVersion: UiVersion;
   onUiVersion: (version: UiVersion) => void;
@@ -911,6 +914,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               page={workspacePage()}
               selectedConversation={conversation()}
               collapsed={responsive().sidebarCollapsed}
+              hideGroups={Boolean(props.scrollableTiling) && !isPhone()}
               previewStyle={
                 sidebarPreviewActive()
                   ? { transformOrigin: "left center", ...sidebarPreview.style }
@@ -931,7 +935,28 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           <If
             when={workspacePage() === "chat" || workspacePage() === "captain"}
           >
-            {renderChatPage()}
+            <If
+              when={
+                Boolean(props.scrollableTiling) && workspacePage() === "chat"
+              }
+              else={renderChatPage()}
+            >
+              <NextTilingWorkspace
+                selectedConversation={conversation()}
+                chatWidth={props.chatWidth}
+                dockedTaskId={dockedTask()}
+                focusMessage={chatFocus()}
+                onSelectConversation={selectConversation}
+                onDockedTaskChange={dockedTask.set}
+                onNavigateCaptain={() => {
+                  phoneChatOpen.set(true);
+                  navigate("captain");
+                }}
+                onNewConversation={() => newGroup.set(true)}
+                onPending={openPending}
+                onOpenRoutines={openRoutines}
+              />
+            </If>
           </If>
           <If when={workspacePage() === "pending"}>
             <NextInboxPage
@@ -1001,6 +1026,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               onChatWidth={props.onChatWidth}
               chatRail={props.chatRail}
               onChatRail={props.onChatRail}
+              scrollableTiling={props.scrollableTiling}
+              onScrollableTiling={props.onScrollableTiling}
               onFonts={props.onFonts}
               uiVersion={props.uiVersion}
               onUiVersion={props.onUiVersion}

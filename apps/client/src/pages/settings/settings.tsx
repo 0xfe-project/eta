@@ -568,6 +568,8 @@ export function Settings(
                     onChatWidth={props.onChatWidth}
                     chatRail={props.chatRail}
                     onChatRail={props.onChatRail}
+                    scrollableTiling={props.scrollableTiling}
+                    onScrollableTiling={props.onScrollableTiling}
                     onFonts={props.onFonts}
                     uiVersion={props.uiVersion}
                     onUiVersion={props.onUiVersion}

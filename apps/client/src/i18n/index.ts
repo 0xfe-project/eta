@@ -125,6 +125,12 @@ const messages = {
     "When on, the chat's right edge shows a rail of replies (squares) and your messages (circles); click one to jump to it.",
     "打开后，聊天区右侧显示回复（方块）和你的消息（圆点）。点击即可跳转。",
   ],
+  scrollableTiling: ["Scrollable tiling", "滚动式平铺布局"],
+  scrollableTilingHint: [
+    "Move groups above the chat and tile conversations side by side on a horizontally scrollable strip.",
+    "将群组移至对话顶部，以横向滚动式平铺布局同时查看多个对话。",
+  ],
+  closeTile: ["Close tile", "关闭平铺栏"],
   uiVersion: ["Interface style", "界面风格"],
   uiVersionHint: [
     "Switch between the Colorful and Minimalist interfaces.",

@@ -20,7 +20,9 @@ import {
   computed,
   createMotion,
   effect,
+  LayoutAnimation,
   Overlay,
+  platform,
   reduceMotion,
   safeArea,
   signal,
@@ -117,6 +119,9 @@ const minRightDrawerWidth = 260;
 const drawerTargetWidth = 320;
 // design-value: matching the legacy late-insert toast card width
 const lateInsertWidth = 356;
+// design-value: smooth right-panel collapse/expand curves matching NextSidebar
+const rightPanelCollapseCurve = "cubic-bezier(0.23, 1, 0.32, 1)" as const;
+const rightPanelExpandCurve = "cubic-bezier(0.32, 0.72, 0, 1)" as const;
 
 function DrawerDismiss(props: { onDismiss: () => void }) {
   createDismissable({ onDismiss: props.onDismiss });
@@ -143,6 +148,13 @@ export function NextChatPage(props: {
   onNewConversation?: () => void;
   onPending?: (focus?: string) => void;
   onOpenRoutines?: (target?: { routineId: string; runId?: string }) => void;
+  /** Optional controlled desktop right-sidebar state (used per-tile in Scrollable Tiling). */
+  panelOpen?: boolean;
+  onTogglePanel?: () => void;
+  /** When true, always use inline right sidebar (never overlay drawer) inside a horizontal tile. */
+  tilingTile?: boolean;
+  /** Fixed chat column width in Scrollable Tiling so right-panel transitions glide smoothly. */
+  tilingChatWidth?: number;
 }) {
   const host = useHost();
   const c = colors();
@@ -155,14 +167,72 @@ export function NextChatPage(props: {
   const narrowRightDrawerOpen = signal(false);
   const rightSheetDetent = signal<SheetDetent>("medium");
   const dockedTaskLeaving = signal(false);
-  const responsive = () =>
-    resolveNextResponsiveLayout({
+  const controlledPanelOpen = () =>
+    props.panelOpen !== undefined ? props.panelOpen : desktopPanelOpen();
+  const responsive = () => {
+    const base = resolveNextResponsiveLayout({
       width: windowSize().width,
       desktopSidebarCollapsed: false,
-      desktopRightPanelOpen: desktopPanelOpen(),
+      desktopRightPanelOpen: controlledPanelOpen(),
       narrowSidebarExpanded: false,
       narrowRightDrawerOpen: narrowRightDrawerOpen(),
     });
+    if (props.tilingTile && !base.phone) {
+      const open = controlledPanelOpen();
+      return {
+        ...base,
+        narrowRightRail: false,
+        rightSidebarInline: open,
+        rightSidebarDrawer: false,
+        rightSidebarVisible: open,
+      };
+    }
+    return base;
+  };
+  const inlinePanelMounted = signal(responsive().rightSidebarInline);
+  const inlinePanelPhase = signal<"collapsing" | "expanding" | null>(null);
+  let inlinePanelTimer: ReturnType<typeof setTimeout> | undefined;
+  let prevInlineOpen = responsive().rightSidebarInline;
+  cleanup(() => {
+    if (inlinePanelTimer !== undefined) {
+      clearTimeout(inlinePanelTimer);
+      inlinePanelTimer = undefined;
+    }
+  });
+  effect(() => {
+    const nextOpen = responsive().rightSidebarInline;
+    if (nextOpen === prevInlineOpen) return;
+    prevInlineOpen = nextOpen;
+    if (inlinePanelTimer !== undefined) {
+      clearTimeout(inlinePanelTimer);
+      inlinePanelTimer = undefined;
+    }
+    if (reduceMotion()) {
+      inlinePanelPhase.set(null);
+      inlinePanelMounted.set(nextOpen);
+      return;
+    }
+    if (platform.os !== "web") {
+      LayoutAnimation.configureNext({
+        duration: nextOpen ? motion.pageIn : motion.pageOut,
+      });
+    }
+    if (nextOpen) {
+      inlinePanelMounted.set(true);
+      inlinePanelPhase.set("expanding");
+      inlinePanelTimer = setTimeout(() => {
+        inlinePanelTimer = undefined;
+        inlinePanelPhase.set(null);
+      }, motion.pageIn);
+    } else {
+      inlinePanelPhase.set("collapsing");
+      inlinePanelTimer = setTimeout(() => {
+        inlinePanelTimer = undefined;
+        inlinePanelPhase.set(null);
+        inlinePanelMounted.set(false);
+      }, motion.pageOut);
+    }
+  });
   effect(() => {
     if (!responsive().narrowRightRail && narrowRightDrawerOpen()) {
       narrowRightDrawerOpen.set(false);
@@ -171,6 +241,8 @@ export function NextChatPage(props: {
   function toggleRightSidebar() {
     if (responsive().narrowRightRail) {
       narrowRightDrawerOpen.set(!narrowRightDrawerOpen());
+    } else if (props.onTogglePanel) {
+      props.onTogglePanel();
     } else {
       setDesktopPanelOpen(!desktopPanelOpen());
     }
@@ -777,7 +849,9 @@ export function NextChatPage(props: {
       userPickedRightTab = true;
       rightTab.set("tasks");
       if (responsive().narrowRightRail) narrowRightDrawerOpen.set(true);
-      else setDesktopPanelOpen(true);
+      else if (props.onTogglePanel) {
+        if (!controlledPanelOpen()) props.onTogglePanel();
+      } else setDesktopPanelOpen(true);
     }
   }
 
@@ -844,7 +918,9 @@ export function NextChatPage(props: {
         <View
           testID="next-chat-canvas"
           style={{
-            ...grow,
+            ...(props.tilingChatWidth
+              ? { width: props.tilingChatWidth, flexShrink: 0 }
+              : grow),
             position: "relative",
             backgroundColor: c().canvas,
           }}
@@ -1120,10 +1196,41 @@ export function NextChatPage(props: {
           </If>
         </View>
 
-        <If when={responsive().rightSidebarInline}>
-          <Palette.Provider value={() => materialPalette(c())}>
-            {renderRightSidebar()}
-          </Palette.Provider>
+        <If when={!responsive().narrowRightRail}>
+          <View
+            testID="next-right-sidebar-slot"
+            style={{
+              ...row,
+              alignItems: "stretch",
+              width: responsive().rightSidebarInline
+                ? paneWidth("nextPanel")
+                : 0,
+              flexShrink: 0,
+              overflow:
+                inlinePanelPhase() !== null || !responsive().rightSidebarInline
+                  ? "hidden"
+                  : undefined,
+              ...(platform.os === "web" && !reduceMotion()
+                ? {
+                    transitionProperty: "width",
+                    transitionDuration:
+                      inlinePanelPhase() === "collapsing"
+                        ? motion.pageOut
+                        : motion.pageIn,
+                    transitionTimingFunction:
+                      inlinePanelPhase() === "collapsing"
+                        ? rightPanelCollapseCurve
+                        : rightPanelExpandCurve,
+                  }
+                : {}),
+            }}
+          >
+            <If when={inlinePanelMounted() || responsive().rightSidebarInline}>
+              <Palette.Provider value={() => materialPalette(c())}>
+                {renderRightSidebar()}
+              </Palette.Provider>
+            </If>
+          </View>
         </If>
 
         <If when={responsive().rightSidebarDrawer}>

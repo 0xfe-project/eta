@@ -173,6 +173,8 @@ export interface AppearanceSectionProps {
   onChatWidth: (width: ChatWidth) => void;
   chatRail: boolean;
   onChatRail: (on: boolean) => void;
+  scrollableTiling?: boolean;
+  onScrollableTiling?: (on: boolean) => void;
   onFonts: (fonts: { interface: string; mono: string }) => void;
   uiVersion: UiVersion;
   onUiVersion: (version: UiVersion) => void;
@@ -463,6 +465,24 @@ export function AppearanceSection(props: AppearanceSectionProps) {
             />
           }
         />
+        <If when={props.onScrollableTiling}>
+          {(onToggle) => (
+            <SetRow
+              divider
+              searchRowId="appearance-scrollable-tiling"
+              title={text("scrollableTiling")}
+              description={text("scrollableTilingHint")}
+              trailing={
+                <SetToggle
+                  testID="next-settings-scrollable-tiling-toggle"
+                  label={text("scrollableTiling")}
+                  checked={Boolean(props.scrollableTiling)}
+                  onChange={onToggle()}
+                />
+              }
+            />
+          )}
+        </If>
         <SetRow
           divider
           title={text("processDetail")}

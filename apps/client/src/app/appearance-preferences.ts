@@ -14,6 +14,8 @@ const chatWidthKey = "eta.chat.width";
 
 const chatRailKey = "eta.chat.rail";
 
+const scrollableTilingKey = "eta.appearance.scrollableTiling";
+
 const fontsKey = "eta.appearance.fonts";
 
 const paletteKey = "eta.appearance.palette";
@@ -43,6 +45,7 @@ function isIconVariant(value: string | null | undefined): value is IconVariant {
 export function createAppearancePreferences() {
   const theme = signal<Theme>("system");
   const chatRail = signal(false);
+  const scrollableTiling = signal(false);
   const paletteId = signal<PaletteId>("default");
   const flavor = signal<Flavor>("mocha");
   const uiVersion = signal<UiVersion>("minimalist");
@@ -103,6 +106,12 @@ export function createAppearancePreferences() {
   void Storage.getItem(chatRailKey)
     .then((value) => chatRail.set(value === "true"))
     .catch(() => {});
+  let tilingChanged = false;
+  void Storage.getItem(scrollableTilingKey)
+    .then((value) => {
+      if (!tilingChanged) scrollableTiling.set(value === "true");
+    })
+    .catch(() => {});
   void Storage.getItem(fontsKey)
     .then((value) => {
       if (!value) return;
@@ -117,6 +126,11 @@ export function createAppearancePreferences() {
   function changeChatRail(next: boolean) {
     chatRail.set(next);
     void Storage.setItem(chatRailKey, String(next)).catch(() => {});
+  }
+  function changeScrollableTiling(next: boolean) {
+    tilingChanged = true;
+    scrollableTiling.set(next);
+    void Storage.setItem(scrollableTilingKey, String(next)).catch(() => {});
   }
   function changeFonts(next: { interface: string; mono: string }) {
     const normalized = {
@@ -160,6 +174,7 @@ export function createAppearancePreferences() {
     fonts,
     chatWidth,
     chatRail,
+    scrollableTiling,
     paletteId,
     flavor,
     uiVersion,
@@ -170,6 +185,7 @@ export function createAppearancePreferences() {
     changeFonts,
     changeChatWidth,
     changeChatRail,
+    changeScrollableTiling,
     changeUiVersion,
     changeIconVariant,
   };

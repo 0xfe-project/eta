@@ -133,6 +133,8 @@ export interface AppearanceProps {
   onChatWidth: (width: ChatWidth) => void;
   chatRail: boolean;
   onChatRail: (on: boolean) => void;
+  scrollableTiling?: boolean;
+  onScrollableTiling?: (on: boolean) => void;
   onFonts: (fonts: { interface: string; mono: string }) => void;
   uiVersion?: UiVersion;
   onUiVersion?: (version: UiVersion) => void;
@@ -715,6 +717,17 @@ export function Appearance(
         phone={props.phone}
         set={props.onChatRail}
       />
+      <If when={props.phone ? undefined : props.onScrollableTiling}>
+        {(onToggle) => (
+          <ToggleRow
+            title={text("scrollableTiling")}
+            hint={text("scrollableTilingHint")}
+            checked={Boolean(props.scrollableTiling)}
+            phone={props.phone}
+            set={onToggle()}
+          />
+        )}
+      </If>
       <If when={desktopWindow && props.showUiVersion}>
         <ToggleRow
           title={text("windowMaterial")}

@@ -243,6 +243,7 @@ function App() {
     fonts,
     chatWidth,
     chatRail,
+    scrollableTiling,
     paletteId,
     flavor,
     uiVersion,
@@ -253,6 +254,7 @@ function App() {
     changeFonts,
     changeChatWidth,
     changeChatRail,
+    changeScrollableTiling,
     changeUiVersion,
     changeIconVariant,
   } = createAppearancePreferences();
@@ -634,6 +636,16 @@ function App() {
                                       onChatWidth={changeChatWidth}
                                       chatRail={chatRail()}
                                       onChatRail={changeChatRail}
+                                      scrollableTiling={scrollableTiling()}
+                                      onScrollableTiling={(next) => {
+                                        changeScrollableTiling(next);
+                                        if (
+                                          next &&
+                                          uiVersion() !== "colorful"
+                                        ) {
+                                          changeUiVersion("colorful");
+                                        }
+                                      }}
                                       onFonts={changeFonts}
                                       uiVersion={uiVersion()}
                                       onUiVersion={changeUiVersion}
@@ -664,6 +676,8 @@ function App() {
                                     onChatWidth={changeChatWidth}
                                     chatRail={chatRail()}
                                     onChatRail={changeChatRail}
+                                    scrollableTiling={scrollableTiling()}
+                                    onScrollableTiling={changeScrollableTiling}
                                     onFonts={changeFonts}
                                     uiVersion={uiVersion()}
                                     onUiVersion={changeUiVersion}
