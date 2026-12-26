@@ -1200,11 +1200,16 @@ export function NextChatPage(props: {
           <View
             testID="next-right-sidebar-slot"
             style={{
+              ...row,
+              alignItems: "stretch",
               width: responsive().rightSidebarInline
                 ? paneWidth("nextPanel")
                 : 0,
               flexShrink: 0,
-              overflow: "hidden",
+              overflow:
+                inlinePanelPhase() !== null || !responsive().rightSidebarInline
+                  ? "hidden"
+                  : undefined,
               ...(platform.os === "web" && !reduceMotion()
                 ? {
                     transitionProperty: "width",
@@ -1221,17 +1226,9 @@ export function NextChatPage(props: {
             }}
           >
             <If when={inlinePanelMounted() || responsive().rightSidebarInline}>
-              <View
-                style={{
-                  width: paneWidth("nextPanel"),
-                  height: "100%",
-                  flexShrink: 0,
-                }}
-              >
-                <Palette.Provider value={() => materialPalette(c())}>
-                  {renderRightSidebar()}
-                </Palette.Provider>
-              </View>
+              <Palette.Provider value={() => materialPalette(c())}>
+                {renderRightSidebar()}
+              </Palette.Provider>
             </If>
           </View>
         </If>
