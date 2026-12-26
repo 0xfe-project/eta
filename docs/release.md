@@ -4,7 +4,7 @@ The host and the desktop app are released separately, each with its own version 
 
 | tag          | Workflow                                | What ships                                                                    |
 | ------------ | --------------------------------------- | ----------------------------------------------------------------------------- |
-| `v*`         | `.github/workflows/release.yml`         | `eta-host`, one file each for Linux, macOS, Windows                           |
+| `v*`         | `.github/workflows/release.yml`         | `eta-host` and `eta`, one file each for Linux, macOS, Windows                 |
 | `desktop-v*` | `.github/workflows/release-desktop.yml` | Client app: desktop installers, Android APK, iOS IPA, see "Desktop app" below |
 
 GitHub's Latest is always the host: desktop releases are published with `--latest=false`. `eta-host upgrade` and the settings page button also don't look at who Latest is, they only take `v*` tags (`packages/releases/src/releases.ts`), so even if a desktop Release is manually marked Latest, the host still picks up the newest host.
@@ -43,7 +43,7 @@ Pipeline order:
 2. `check`: runs alongside the build, the full `bun run check`, not `--affected`. If it fails nothing is published and the draft stays.
    `migrations` runs alongside it too: every migration in the previous `v*` tag (pre-release tags included) must be unchanged, see "Pre-releases".
 3. `daemons`: builds `eta-daemon` for every platform once (`bun run --cwd apps/daemon build:release`), uploads each as `eta-daemon-<platform>.gz` to the draft, and hands its `manifest.json` to the builds. Hosts do not carry daemons: a machine downloads its own from the release, with the hash from this manifest.
-4. `build`: each platform on its own runner, clean checkout, frozen lockfile build. The host is run separately once to check `--version`, `/up` and the page, and only then uploaded to the draft. The Linux one also writes `eta-host.json` (`eta-host --version --json`) and uploads it too.
+4. `build`: each platform on its own runner, clean checkout, frozen lockfile build. The host is run separately once to check `--version`, `/up` and the page, and the terminal app `eta` (`bun run --cwd apps/tui build:binaries <platform>`, which also gzips it): its `.gz` is unpacked and `--version` has to say `eta <version>`; only then are the host and the `.gz` uploaded to the draft. The Linux one also writes `eta-host.json` (`eta-host --version --json`) and uploads it too.
 5. `cross`: `upgrade-cross.yml` upgrades from the previous stable release to this draft on Linux — and, for a pre-release tag, from the pre-release before it as well — see "Cross-version upgrade test" below. With no previous release, or if the previous one is older than the earliest seed (e.g. v0.1.0, which cannot self-upgrade), it is skipped and noted in the run summary; a skipped `cross` publishes nothing, so an rc with no seed for its predecessor is the one case worth checking by hand.
 6. `publish`: only runs if everything before it succeeded, checks the daemons in the draft against the manifest the hosts were built with, computes `SHA256SUMS` from the draft, then publishes. If any step fails the Release stays a draft and users cannot see it.
 
@@ -66,6 +66,9 @@ Releases for `v*`:
 | `eta-host-linux-x64`       | Linux x64                      | host                                                                          |
 | `eta-host-darwin-arm64`    | macOS arm64                    | host                                                                          |
 | `eta-host-windows-x64.exe` | Windows x64                    | host                                                                          |
+| `eta-linux-x64.gz`         | Linux x64                      | terminal app, gzipped                                                         |
+| `eta-darwin-arm64.gz`      | macOS arm64                    | terminal app, gzipped                                                         |
+| `eta-windows-x64.exe.gz`   | Windows x64                    | terminal app, gzipped                                                         |
 | `eta-daemon-<platform>.gz` | Linux and macOS, x64 and arm64 | the daemon, gzipped; what a new machine downloads                             |
 | `eta-host.json`            |                                | `{"version","commit","minDesktop"}`, see "Desktop app and host compatibility" |
 | `SHA256SUMS`               |                                | Checksums of everything above                                                 |
@@ -77,6 +80,74 @@ The host is a single file containing the page, database migrations and CLIProxyA
 Build the same file locally with `bun run --cwd apps/client package:web && bun apps/eta/scripts/build-host.ts`; the artifact is in `apps/eta/out/host/`. The web build compiles the nshms' wasm glue with the `wasm-bindgen` CLI of the version `nsh package` names (0.2.129 for the pinned `0.9.0`): `cargo install wasm-bindgen-cli --version <version> --locked` installs it, and `NSH_WASM_BINDGEN` points at one elsewhere than on `PATH`. CI installs nothing by hand: the release, nightly and host-upgrade-e2e jobs pass that version to `./.github/actions/setup-nsh` as its `wasm-bindgen` input, which downloads the prebuilt archive for the runner's platform, checks its `.sha256sum`, and exports `NSH_WASM_BINDGEN`.
 
 The CLIProxyAPI bundled in the host depends on the machine that builds it, so each platform must be built on its own runner. Adding a platform means adding a row to the `build` matrix; verify that the platform compiles first. There is no `darwin-x64` and no Windows daemon (it is not in the platform table in `apps/daemon/scripts/build.ts`).
+
+## Terminal app and install scripts
+
+The terminal app `eta` is released with the host, at the same version: it reads and writes only through the host's `/ws`. It does not carry a host; it looks for one in `ETA_HOST_BIN`, on `PATH` and at `~/.eta/bin/eta-host`.
+
+`scripts/install/install.sh` (Linux x64, macOS arm64) and `scripts/install/install.ps1` (Windows x64, Windows PowerShell 5.1 and PowerShell 7) put `eta` and `eta-host` from a host release into `~/.eta/bin` (`%USERPROFILE%\.eta\bin` on Windows):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/0xfe-project/eta/main/scripts/install/install.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/0xfe-project/eta/main/scripts/install/install.ps1 | iex
+```
+
+- Without an option they take the newest full host release, by the rule of `Releases.latest()` (`packages/releases/src/releases.ts`); desktop releases do not count.
+- `--rc` (`-Rc`) takes the newest `v*` release, release candidates included, by semantic version: `-rc.10` is above `-rc.9`, and `1.2.0` above `1.2.0-rc.3`. Drafts do not count. It cannot be given together with a version.
+- `--version 0.3.0` (`-Version 0.3.0`) takes that release.
+- Piped, the options go like this; `irm | iex` cannot pass any, so PowerShell takes the script block form:
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/0xfe-project/eta/main/scripts/install/install.sh | sh -s -- --rc
+  ```
+
+  ```powershell
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/0xfe-project/eta/main/scripts/install/install.ps1))) -Rc
+  ```
+- `eta` is downloaded as `eta-<platform>.gz` and unpacked with `gzip` (`install.sh`, which stops before downloading when there is none) or .NET's `GZipStream` (`install.ps1`).
+- What they download is checked against the release's `SHA256SUMS`, unpacked, and run once with `--version`, before anything in `~/.eta/bin` is replaced. When the download or any of these fails, the files there stay as they were.
+- `eta` is replaced every time. `eta-host` is installed only when there is none; one of another version stays, because `eta-host upgrade` backs up the database, restarts the service and rolls back. `eta-host upgrade` does not upgrade `eta`: run the script again for that. An `eta-host` that does not run is also left: delete it and run the script again.
+- They do not edit `PATH` or a shell's startup file; they say what to add.
+- On Windows one `File.Replace` puts the new `eta.exe` in place and renames the one there to `eta.exe.<id>.old`, so an interrupted script does not leave the directory without an `eta.exe`. When the replace fails after the rename, the script renames the old file back. A running `eta` keeps running from the renamed file, which the next run removes once nothing holds it.
+- Before the replace, `install.ps1` clears the old file's read-only attribute, which `File.Replace` refuses, and its `Zone.Identifier` mark, which `File.Replace` would copy to the new file.
+- `ETA_RELEASES_URL` names another repository: `owner/name`, a `https://github.com/` address, or the address of a server that answers like GitHub's releases API. `GH_TOKEN` or `GITHUB_TOKEN` is sent to `api.github.com` only, `ETA_RELEASES_TOKEN` to the other server only, never on the command line.
+- They leave the desktop app's host, `~/.eta/desktop/host/`, alone.
+
+What constrains their code:
+
+- `install.sh` needs no `jq`: it reads the release JSON key by key with `grep -o`. A quote inside a JSON string is escaped, so release notes cannot look like a key. It relies on GitHub writing an asset's `url` before its `name`.
+- The token reaches `curl` on stdin. `curl` does not repeat the header to another host that a redirect leads to.
+- A shell under Rosetta reports `x86_64` on an Apple silicon Mac, so `sysctl hw.optional.arm64` decides there.
+- `install.ps1` runs its body in a child scope, so `irm | iex` leaves no preference or function in the session.
+- It hashes with .NET, not `Get-FileHash`, which Windows PowerShell started from PowerShell 7 does not find.
+- It compares the unpacked length with the last four bytes of the `.gz`: Windows PowerShell's `GZipStream` accepts a file that is cut short without an error.
+- It checks the token's characters first, because PowerShell 7 repeats a header value it refuses in its error. It hides the progress bar, which slows a large download in Windows PowerShell many times over.
+
+Their tests are `scripts/test/install.test.ts` (part of `bun run test:scripts`), against a release server on `127.0.0.1`. On Windows they run `install.ps1` under both Windows PowerShell 5.1 and PowerShell 7 and fail when either is missing.
+
+To install `eta` by hand, download its `.gz` and `SHA256SUMS` from the release, check it (see "Download and run") and unpack it. On Linux, or on macOS with `darwin-arm64` in the name, then make it executable:
+
+```sh
+curl -LO https://github.com/0xfe-project/eta/releases/latest/download/eta-linux-x64.gz
+curl -LO https://github.com/0xfe-project/eta/releases/latest/download/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+gzip -d eta-linux-x64.gz
+chmod +x eta-linux-x64
+./eta-linux-x64 --version
+```
+
+On Windows, 7-Zip opens the `.gz`, or PowerShell unpacks it:
+
+```powershell
+$packed = [IO.File]::OpenRead("$PWD\eta-windows-x64.exe.gz")
+$file = [IO.File]::Create("$PWD\eta.exe")
+(New-Object IO.Compression.GZipStream($packed, [IO.Compression.CompressionMode]::Decompress)).CopyTo($file)
+$file.Dispose(); $packed.Dispose()
+.\eta.exe --version
+```
 
 ## Desktop app
 
@@ -255,7 +326,7 @@ On macOS, drag eta from the DMG into Applications, then remove the quarantine fl
 xattr -dr com.apple.quarantine /Applications/eta.app
 ```
 
-Do the same for the downloaded host: `xattr -d com.apple.quarantine eta-host-darwin-arm64`.
+Do the same for a host or terminal app downloaded with a browser, the terminal app after unpacking it: `xattr -d com.apple.quarantine eta-host-darwin-arm64 eta-darwin-arm64`. The install script downloads with `curl`, which sets no quarantine flag.
 
 On Windows, unzip and run `eta-Setup.exe`. When SmartScreen says "Windows protected your PC", click "More info", then "Run anyway".
 
@@ -269,7 +340,7 @@ curl -LO https://github.com/0xfe-project/eta/releases/latest/download/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-`latest/download` is the newest full release; for a given version use `releases/download/v0.2.0/<file>`, or `gh release download v0.2.0 --repo 0xfe-project/eta --pattern 'eta-*' --pattern SHA256SUMS` for every platform at once.
+`latest/download` is the newest full release; for a given version use `releases/download/v0.2.0/<file>`, or `gh release download v0.2.0 --repo 0xfe-project/eta --pattern 'eta-*' --pattern SHA256SUMS` for every platform at once. The terminal app and the daemon are gzipped (`gzip -d`).
 
 macOS has no `sha256sum`; use `shasum -a 256 -c SHA256SUMS --ignore-missing`. On Windows use PowerShell's `Get-FileHash <file>` and compare against that line in `SHA256SUMS`.
 

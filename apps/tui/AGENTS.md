@@ -29,5 +29,5 @@ bun run --cwd apps/tui dev             # run from source
 bun run --cwd apps/tui test
 bun run --cwd apps/tui typecheck
 bun run --cwd apps/tui docs            # regenerate docs/tui/commands*.md
-bun run --cwd apps/tui build:binaries  # cross-compile into apps/tui/out/
+bun run --cwd apps/tui build:binaries  # cross-compile into apps/tui/out/, each also as <file>.gz
 ```

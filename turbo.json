@@ -63,6 +63,7 @@
         "tsconfig.scripts.json",
         "scripts/**/*.ts",
         "apps/eta/scripts/notices.ts",
+        "apps/tui/scripts/native-platform.ts",
         "apps/eta/src/running.ts",
         "packages/client-contracts/src/host-launcher.ts",
         "packages/releases/src/**/*.ts"
@@ -75,6 +76,8 @@
         "package.json",
         "turbo.json",
         ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "apps/tui/scripts/native-platform.ts",
         "apps/*/package.json",
         "packages/*/package.json"
       ],
