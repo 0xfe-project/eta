@@ -61,6 +61,38 @@ const variantOf = (schema: TSchema, mode: string): Record<string, unknown> => {
 const propertiesOf = (schema: unknown): string[] =>
   Object.keys(asRecord(asRecord(schema).properties)).sort();
 
+/** Local JSON Schema references are resolved from the complete serialized parameters document. */
+function unresolvedLocalReferences(schema: unknown): string[] {
+  const root = JSON.parse(JSON.stringify(schema)) as unknown;
+  const unresolved: string[] = [];
+  const resolves = (reference: string): boolean => {
+    let value = root;
+    for (const encoded of reference.slice(2).split("/")) {
+      const key = encoded.replaceAll("~1", "/").replaceAll("~0", "~");
+      if (typeof value !== "object" || value === null || !(key in value))
+        return false;
+      value = asRecord(value)[key];
+    }
+    return true;
+  };
+  const walk = (node: unknown, at: string): void => {
+    if (Array.isArray(node))
+      return node.forEach((item, index) => walk(item, `${at}[${index}]`));
+    if (typeof node !== "object" || node === null) return;
+    const record = asRecord(node);
+    if (
+      typeof record.$ref === "string" &&
+      record.$ref.startsWith("#/") &&
+      !resolves(record.$ref)
+    )
+      unresolved.push(`${at}: ${record.$ref}`);
+    for (const [key, value] of Object.entries(record))
+      walk(value, `${at}.${key}`);
+  };
+  walk(root, "$parameters");
+  return unresolved;
+}
+
 // ---- What the validators say -----------------------------------------------------------------
 
 const NOW = 1_800_000_000_000;
@@ -1369,6 +1401,17 @@ describe("no tool advertises a free-form object parameter", () => {
         problems.push(...freeFormObjects(property, `${name}.${field}`));
     }
     expect(problems).toEqual([]);
+    for (const name of ["wait_for", "wait_external"]) {
+      const parameters = JSON.parse(
+        JSON.stringify(offered.get(name)),
+      ) as Record<string, unknown>;
+      expect(asRecord(parameters.$defs).operand).toBeDefined();
+      expect(JSON.stringify(parameters)).toContain('"$ref":"#/$defs/operand"');
+      expect(
+        asRecord(asRecord(parameters.properties).watch).$defs,
+      ).toBeUndefined();
+      expect(unresolvedLocalReferences(parameters)).toEqual([]);
+    }
   }, 60_000);
 });
 
@@ -1439,6 +1482,7 @@ describe("what an MCP client is shown", () => {
     expect(modes).toEqual(["timer", "declarative", "esm", "event"]);
     for (const variant of watch.oneOf)
       expect(asRecord(variant).additionalProperties).toBe(false);
+    expect(unresolvedLocalReferences(wait!.inputSchema)).toEqual([]);
   }, 60_000);
 });
 

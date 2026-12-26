@@ -57,7 +57,7 @@ import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
 import { resolveNamed } from "../conversations/routing";
 import { heldIn, taskOf } from "../session-owner";
-import { taskWatchSchema } from "../watches/schema";
+import { taskWatchSchema, watchToolParameters } from "../watches/schema";
 import { ARCHIVED_RULE, archivedNote, archivedSaid } from "./archived";
 import { resolveTaskBranch } from "./branch";
 import { GROUP_WAKE_BUDGET } from "./group-wake";
@@ -1552,19 +1552,21 @@ function runTools(
     name: "wait_external",
     label: "wait_external",
     description: waitExternalDescription(),
-    parameters: Type.Object({
-      summary: Type.String({
-        description:
-          'In a line, what you wait for ("CI of PR #12", "the staging deploy")',
-      }),
-      watch: taskWatchSchema,
-      url: Type.Optional(
-        Type.String({
+    parameters: watchToolParameters(
+      {
+        summary: Type.String({
           description:
-            "Optional http(s) URL to link from the wait card (auto-derived for GitHub PR CI watches)",
+            'In a line, what you wait for ("CI of PR #12", "the staging deploy")',
         }),
-      ),
-    }),
+        url: Type.Optional(
+          Type.String({
+            description:
+              "Optional http(s) URL to link from the wait card (auto-derived for GitHub PR CI watches)",
+          }),
+        ),
+      },
+      taskWatchSchema,
+    ),
     prepareArguments: (args) => {
       // A model sends the machine as a JSON string now and then.
       if (

@@ -23,7 +23,7 @@
  *   no deeper and have no more parts than the validator allows, and that an event's `task` and
  *   `from` name something that exists.
  */
-import type { TSchema } from "typebox";
+import type { TProperties, TSchema } from "typebox";
 import { Type } from "typebox";
 import {
   EVENT_MAX_HANDOFF,
@@ -544,6 +544,25 @@ function watchSchemaFor(options: WatchSchemaOptions): TSchema {
       `\`intervalMs\` (at least ${WATCH_MIN_INTERVAL_MS}) belongs to a state, not to the watch.`,
   };
   return Type.Unsafe<WatchInput>(schema as never);
+}
+
+/**
+ * Put a watch inside a complete tool-parameters document.
+ *
+ * Local `$ref`s are resolved from the document root, not from the object that contains them. Keep
+ * the strict watch union inline for callers, but move its definitions beside the tool's top-level
+ * `properties` so providers receive valid JSON Schema after serialization.
+ */
+export function watchToolParameters<Properties extends TProperties>(
+  properties: Properties,
+  watch: TSchema,
+) {
+  const { $defs, ...inlineWatch } = watch as Schema;
+  if ($defs === undefined) throw new Error("watch schema has no definitions");
+  return Type.Object(
+    { ...properties, watch: Type.Unsafe<WatchInput>(inlineWatch as never) },
+    { $defs },
+  );
 }
 
 /** What a conversation's `wait_for` takes: timeouts and probe failures have defaults there. */
