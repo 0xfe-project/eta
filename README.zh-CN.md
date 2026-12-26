@@ -124,6 +124,7 @@ docker compose -f deploy/compose.yaml exec eta cat /data/.eta/access-token
 - **一室多角，分工协同：** 把 `Claude Code`、`Codex`、`Antigravity`、`OpenCode` 与内置 Eta Agent 放进同一个项目群聊；用 `@` 点名指定成员，或设置默认 **Steward** 统一接管，Agent 之间也能主动互相交接任务。
 - **并行推进，随时纠偏：** 多个 Agent 可以同时开工互不等待；运行途中随时插话引导方向，或先把下一条指令排进队列。
 - **决策与产出同屏直达：** 在对话流里直接确认任务草案、追踪实时任务卡进度，并一键打开 Agent 交付的交互式网页预览。
+- **看头像就知道进展：** 每个 Agent 的头像都会演出自己的状态：干活、等你回复、完成或出错。头像由 [etavatar](https://github.com/0xfe-project/etavatar) 实时绘制，也可以[自己搭一个](https://0xfe-project.github.io/etavatar/)。
 
 ---
 
