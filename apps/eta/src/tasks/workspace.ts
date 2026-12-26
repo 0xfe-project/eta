@@ -1,160 +1,73 @@
 /**
- * Where a task's executor works, made on the project's own machine.
+ * Backward-compatible task workspace facade backed by `WorkspaceAdapterRegistry`.
  *
- * Both are one shell script run through the machine's transport, so the primary does it in its own
- * shell and a daemon does it over the link, with the same text. A task in `worktree` mode works in
- * a git worktree of the project's repository, on its persisted semantic (or legacy) git branch,
- * which starts at the base ref or the commit the project's checkout is on. The worktree lives
- * outside the project's directory, in the machine's own eta data
- * (`<data dir>/worktrees/<project id>/task-<number>` on the primary, `~/.eta/worktrees/...` on a
- * daemon's machine): the project's `git status` stays clean, the internal cache path stays stable
- * across reruns, and it stays while the task is open, since it holds the work that is being
- * reviewed; a finished, archived or deleted task's clean worktree is removed (`removeWorktree`).
- * A task in `local` mode works in the project's directory itself.
+ * Existing callers (`prepareWorktree`, `removeWorktree`, `undelivered`, `workspaceChooser`) keep
+ * their exact signatures and Git worktree behavior while new callers use `workspaceResolver`,
+ * `workspaceInspector`, and `defaultWorkspaceRegistry` from `./workspaces`.
  */
 import type { TaskWorkspaceMode } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
 import type { ConversationStore } from "../conversations/store";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
+import type { TaskStore } from "./store";
 import type { WorkspaceChoice } from "./tools";
-import process from "node:process";
+import type {
+  ResolvedWorkspaceSelection,
+  Undelivered,
+  WorkspaceAdapterRegistry,
+  WorkspaceInfoResult,
+  Worktree,
+} from "./workspaces";
 import { shellQuote } from "@eta/ssh";
-import { shortTaskId, validateBaseRef } from "./branch";
+import { defaultWorkspaceRegistry, gitWorktreeAdapter } from "./workspaces";
 
-const TIMEOUT_MS = 60_000;
+export {
+  defaultWorkspaceRegistry,
+  WorkspaceAdapterRegistry,
+} from "./workspaces";
+export type {
+  Undelivered,
+  WorkspaceInfoResult,
+  Worktree,
+} from "./workspaces";
 
-const noCommitsMessage = (path: string): string =>
-  `${path} has no commits yet, so a git worktree cannot be created; use local mode or make an initial commit first`;
+export interface WorkspaceResolver {
+  (
+    conversationId: string,
+    requested: string | undefined,
+  ): Promise<ResolvedWorkspaceSelection>;
+}
 
-type GitRepoState = "none" | "empty" | "ready";
-
-/**
- * Whether a directory is outside git (`"none"`), inside an unborn git repository with no commits
- * yet (`"empty"`), or inside a repository with a `HEAD` commit (`"ready"`). A machine that cannot
- * be asked says so.
- */
-async function gitRepoState(
-  transport: SshTransport,
-  path: string,
-): Promise<GitRepoState> {
-  const script = [
-    `cd ${shellQuote(path)} 2>/dev/null || exit 1`,
-    `git rev-parse --is-inside-work-tree >/dev/null 2>&1`,
-    `rc=$?`,
-    `if [ "$rc" -eq 127 ]; then exit 127; fi`,
-    `if [ "$rc" -ne 0 ]; then exit 1; fi`,
-    `git rev-parse --verify HEAD >/dev/null 2>&1 || exit 2`,
-  ].join("\n");
-  const result = await transport.run(script, { timeoutMs: 15_000 });
-  if (result.code === 127 || result.timedOut === true)
-    throw new Error(result.stderr.trim() || "the machine did not answer");
-  if (result.code === 0) return "ready";
-  if (result.code === 2) return "empty";
-  return "none";
+export interface WorkspaceTaskResolver {
+  (taskId: string, requested: string): Promise<ResolvedWorkspaceSelection>;
 }
 
 /**
- * Take a task's worktree away once the task is finished, archived or deleted. Only a clean one
- * goes: uncommitted work is left where it is, and the branch always stays (it holds the commits,
- * and a task brought back makes its worktree again from it). Says what it did.
+ * Remove a task's Git worktree once finished, archived, or deleted (clean-only; branches stay).
  */
 export async function removeWorktree(
   transport: SshTransport,
   input: { projectPath: string; path: string },
 ): Promise<"removed" | "kept" | "absent"> {
-  const script = [
-    `wt=${shellQuote(input.path)}`,
-    `[ -d "$wt" ] || { echo absent; exit 0; }`,
-    `cd ${shellQuote(input.projectPath)} 2>/dev/null || { echo absent; exit 0; }`,
-    `if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then echo kept; exit 0; fi`,
-    `git worktree remove "$wt" >&2 || exit 5`,
-    `echo removed`,
-  ].join("\n");
-  const result = await transport.run(script, { timeoutMs: TIMEOUT_MS });
-  if (result.code !== 0)
-    throw new Error(
-      result.stderr.trim() ||
-        `could not remove the worktree (exit ${result.code})`,
-    );
-  const said = result.stdout.trim();
-  return said === "removed" || said === "kept" ? said : "absent";
-}
-
-/** What of a task's worktree the user cannot see yet: see `undelivered`. */
-export interface Undelivered {
-  /** The branch checked out, or null on a detached HEAD. */
-  branch: string | null;
-  /** How many paths `git status` lists, and the first few of them. */
-  changes: number;
-  changed: string[];
-  /** Commits on HEAD that no remote has; with no remote, that no other local branch has. */
-  unpushed: number;
-  /** Whether the repository has a remote at all. */
-  hasRemote: boolean;
+  return await gitWorktreeAdapter.remove(transport, input);
 }
 
 /**
- * Whether a task's worktree holds work the user cannot see from outside it: uncommitted changes,
- * or commits no remote has. One cheap script through the machine's transport. Anything that goes
- * wrong (the machine is away, the path is gone, it is not a git work tree) is null: this only
- * informs, so it never fails anything.
+ * Check uncommitted changes (ignoring `.eta/`) and unpushed commits in a Git worktree.
  */
 export async function undelivered(
   transport: SshTransport,
   path: string,
 ): Promise<Undelivered | null> {
-  const script = [
-    `cd ${shellQuote(path)} 2>/dev/null || exit 3`,
-    `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 3`,
-    `branch=$(git symbolic-ref --short -q HEAD)`,
-    `if [ -n "$(git remote)" ]; then`,
-    `  remote=1`,
-    `  unpushed=$(git rev-list --count HEAD --not --remotes) || exit 4`,
-    `else`,
-    `  remote=0`,
-    // Without a remote, what only this branch has: the commits made on it.
-    `  unpushed=$(git rev-list --count HEAD --not $(git for-each-ref --format='%(refname)' refs/heads | grep -vxF "refs/heads/$branch")) || exit 4`,
-    `fi`,
-    `status=$(git status --porcelain) || exit 4`,
-    `printf '%s\\n%s\\n%s\\n%s\\n' "$branch" "$remote" "$unpushed" "$status"`,
-  ].join("\n");
-  try {
-    const result = await transport.run(script, { timeoutMs: 15_000 });
-    if (result.code !== 0 || result.timedOut === true) return null;
-    const [branch = "", remote = "", unpushed = "", ...status] =
-      result.stdout.split("\n");
-    const count = Number(unpushed.trim());
-    if (!Number.isInteger(count)) return null;
-    // eta's own project memory (`.eta/MEMORY.md`, which the harness writes where the session
-    // works) is not the work.
-    const changed = status
-      .filter((line) => line.trim() !== "")
-      .map((line) => line.slice(3))
-      .filter((file) => !file.replace(/"/g, "").split("/").includes(".eta"));
-    return {
-      branch: branch.trim() === "" ? null : branch.trim(),
-      changes: changed.length,
-      changed: changed.slice(0, 5),
-      unpushed: count,
-      hasRemote: remote.trim() === "1",
-    };
-  } catch {
-    return null;
-  }
-}
-
-export interface Worktree {
-  /** The worktree's root: the path the task shows and the next run finds. */
-  path: string;
-  /** Where the session works: the worktree's root, or the same subdirectory the project is in. */
-  cwd: string;
-  branch: string;
+  return await gitWorktreeAdapter.undelivered(transport, {
+    projectPath: path,
+    path,
+  });
 }
 
 /**
- * Make the worktree of a task, or find the one an earlier run made. `root` is a shell word for the
- * eta data directory of the machine: `"$HOME/.eta"`, since that is where it always is.
+ * Make or reuse a linked Git worktree for a task on the project's machine.
  */
 export async function prepareWorktree(
   transport: SshTransport,
@@ -176,136 +89,30 @@ export async function prepareWorktree(
     base?: string | null | undefined;
   },
 ): Promise<Worktree> {
-  const branch = input.branch.trim();
-  if (branch === "" || branch.startsWith("-")) {
-    throw new Error(`invalid worktree branch name: "${input.branch}"`);
-  }
-  const base = input.base == null ? "" : validateBaseRef(input.base);
-  const hasBase = base !== "";
-  const reattach = input.reattach === true;
-  const shortId = shortTaskId(input.shortId?.trim() || crypto.randomUUID());
-  const verifyCommit = hasBase
-    ? [
-        `    if ! git rev-parse --verify ${shellQuote(`${base}^{commit}`)} >/dev/null 2>&1; then`,
-        `      git rev-parse --verify HEAD >/dev/null 2>&1 || exit 6`,
-        `    fi`,
-      ]
-    : [`    git rev-parse --verify HEAD >/dev/null 2>&1 || exit 6`];
-  const createFromBase = `    git worktree add -b "$resolved" "$wt"${hasBase ? ` ${shellQuote(base)}` : ""} >&2 || exit 5`;
-  const script = [
-    `cd ${shellQuote(input.projectPath)} || { echo ${shellQuote(`no such directory: ${input.projectPath}`)} >&2; exit 2; }`,
-    `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo ${shellQuote(`${input.projectPath} is not a git repository, so its tasks can only run in local mode`)} >&2; exit 3; }`,
-    `prefix=$(git rev-parse --show-prefix)`,
-    `wt=${input.root}/worktrees/${shellQuote(input.projectId)}/task-${input.number}`,
-    `candidate=${shellQuote(branch)}`,
-    `resolved="$candidate"`,
-    `if [ -d "$wt" ]; then`,
-    `  actual=$(git -C "$wt" symbolic-ref --short -q HEAD 2>/dev/null || true)`,
-    `  if [ -n "$actual" ]; then`,
-    `    resolved="$actual"`,
-    `  fi`,
-    `elif [ ${reattach ? "1" : "0"} -eq 1 ]; then`,
-    `  if git show-ref --verify --quiet "refs/heads/$candidate"; then`,
-    `    mkdir -p "$(dirname "$wt")" || exit 4`,
-    `    git worktree add "$wt" "$candidate" >&2 || exit 5`,
-    `  else`,
-    ...verifyCommit,
-    `    mkdir -p "$(dirname "$wt")" || exit 4`,
-    createFromBase,
-    `  fi`,
-    `else`,
-    ...verifyCommit,
-    `  wt_branches=$(git worktree list --porcelain 2>/dev/null | sed -n 's|^branch refs/heads/||p')`,
-    `  is_taken() {`,
-    `    probe="$1"`,
-    `    git show-ref --verify --quiet "refs/heads/$probe" && return 0`,
-    `    git show-ref --verify --quiet "refs/remotes/origin/$probe" && return 0`,
-    `    printf '%s\\n' "$wt_branches" | grep -qxF -- "$probe" && return 0`,
-    `    return 1`,
-    `  }`,
-    `  if is_taken "$resolved"; then`,
-    `    found=""`,
-    `    i=2`,
-    `    while [ "$i" -le 50 ]; do`,
-    `      probe="\${candidate}-\${i}"`,
-    `      if ! is_taken "$probe"; then`,
-    `        found="$probe"`,
-    `        break`,
-    `      fi`,
-    `      i=$((i + 1))`,
-    `    done`,
-    `    if [ -z "$found" ]; then`,
-    `      base_probe="\${candidate}-${shortId}"`,
-    `      if ! is_taken "$base_probe"; then`,
-    `        found="$base_probe"`,
-    `      else`,
-    `        j=2`,
-    `        while [ "$j" -le 50 ]; do`,
-    `          probe="\${base_probe}-\${j}"`,
-    `          if ! is_taken "$probe"; then`,
-    `            found="$probe"`,
-    `            break`,
-    `          fi`,
-    `          j=$((j + 1))`,
-    `        done`,
-    `        if [ -z "$found" ]; then`,
-    `          echo "could not find a free branch name starting from $candidate" >&2`,
-    `          exit 7`,
-    `        fi`,
-    `      fi`,
-    `    fi`,
-    `    resolved="$found"`,
-    `  fi`,
-    `  mkdir -p "$(dirname "$wt")" || exit 4`,
-    createFromBase,
-    `fi`,
-    `printf '%s\\n%s\\n%s' "$wt" "$resolved" "$prefix"`,
-  ].join("\n");
-  const result = await transport.run(script, { timeoutMs: TIMEOUT_MS });
-  if (result.code === 6) {
-    throw new Error(noCommitsMessage(input.projectPath));
-  }
-  if (result.code !== 0) {
-    throw new Error(
-      result.stderr.trim() ||
-        `could not make the worktree (exit ${result.code})`,
-    );
-  }
-  const [path = "", resolvedBranch = "", prefix = ""] =
-    result.stdout.split("\n");
-  if (path === "") throw new Error("the worktree has no path");
-  const inside = prefix.replace(/\/$/, "");
-  // Git Bash reports drive paths with forward slashes. The primary's task rows and the Node
-  // process use native Windows separators; a daemon keeps its own POSIX form.
-  const nativePath =
-    transport.overSsh === false && process.platform === "win32"
-      ? path.replaceAll("/", "\\")
-      : path;
+  const made = await gitWorktreeAdapter.prepare(transport, input);
   return {
-    path: nativePath,
-    cwd: inside === "" ? nativePath : `${nativePath}/${inside}`,
-    branch: resolvedBranch.trim() || branch,
+    path: made.path,
+    cwd: made.cwd,
+    branch: made.branch ?? input.branch,
   };
 }
 
 /**
- * The workspace of a task proposed in a conversation: what the agent asked for, or, when it did
- * not say, a worktree for a project that is a git repository with commits and the directory itself
- * for one that is not a git repository or has no commits yet. A worktree in a project with no
- * repository or no commits is refused, so the agent hears it when it proposes the task and not
- * when the run fails. A machine that cannot be asked (it is away) does not keep a task from being
- * proposed: the choice stands, and the run says what is wrong.
+ * Resolve `undefined` / `"auto"` / `"worktree"` / `"local"` / `<adapterId>` for a conversation's
+ * project into `{ mode, adapter }`.
  */
-export function workspaceChooser(deps: {
+export function workspaceResolver(deps: {
   conversations: ConversationStore;
   projects: ProjectStore;
   machines: MachineStore;
   transport: (machine: MachineRecord) => SshTransport;
-}): WorkspaceChoice {
+  registry?: WorkspaceAdapterRegistry | undefined;
+}): WorkspaceResolver {
+  const registry = deps.registry ?? defaultWorkspaceRegistry;
   return async (
     conversationId: string,
-    requested: TaskWorkspaceMode | undefined,
-  ) => {
+    requested: string | undefined,
+  ): Promise<ResolvedWorkspaceSelection> => {
     const conversation = deps.conversations.get(conversationId);
     const project =
       conversation === undefined
@@ -315,20 +122,157 @@ export function workspaceChooser(deps: {
       project === undefined ? undefined : deps.machines.get(project.machineId);
     if (project === undefined || machine === undefined)
       throw new Error("this conversation's project is gone");
-    let git: GitRepoState | undefined;
-    try {
-      git = await gitRepoState(deps.transport(machine), project.path);
-    } catch {
-      git = undefined;
-    }
-    if (requested === "worktree" && git === "none")
-      throw new Error(
-        `${project.path} is not a git repository, so the task can only run in local mode (the project directory)`,
-      );
-    if (requested === "worktree" && git === "empty")
-      throw new Error(noCommitsMessage(project.path));
-    return (
-      requested ?? (git === "none" || git === "empty" ? "local" : "worktree")
+    return await registry.resolveSelection(
+      deps.transport(machine),
+      project.path,
+      requested,
+      { phase: "create" },
     );
+  };
+}
+
+/**
+ * Resolve and validate an explicit compensating `workspace` change against a task's actual
+ * project and machine, refusing when an existing or partially created non-empty workspace
+ * directory is already present on disk.
+ */
+export function workspaceTaskResolver(deps: {
+  tasks: Pick<TaskStore, "find">;
+  projects: Pick<ProjectStore, "get">;
+  machines: Pick<MachineStore, "get">;
+  transport: (machine: MachineRecord) => SshTransport;
+  dataDir: string;
+  registry?: WorkspaceAdapterRegistry | undefined;
+}): WorkspaceTaskResolver {
+  const registry = deps.registry ?? defaultWorkspaceRegistry;
+  return async (
+    taskId: string,
+    requested: string,
+  ): Promise<ResolvedWorkspaceSelection> => {
+    const task = deps.tasks.find(taskId);
+    if (task === undefined) throw new Error(`no such task: ${taskId}`);
+    const project =
+      task.projectId === null ? undefined : deps.projects.get(task.projectId);
+    const machine =
+      project === undefined ? undefined : deps.machines.get(project.machineId);
+    if (project === undefined || machine === undefined) {
+      throw new Error(`task #${task.number}'s project is gone`);
+    }
+    const transport = deps.transport(machine);
+    const resolved = await registry.resolveSelection(
+      transport,
+      project.path,
+      requested,
+      { phase: "update", taskNumber: task.number },
+    );
+    const root =
+      machine.kind === "primary" ? shellQuote(deps.dataDir) : '"$HOME/.eta"';
+    const checkScript = [
+      `wt=${root}/worktrees/${shellQuote(project.id)}/task-${task.number}`,
+      `if [ ! -e "$wt" ]; then echo ABSENT; exit 0; fi`,
+      `if [ -d "$wt" ] && [ ! -e "$wt/.git" ] && [ -z "$(ls -A "$wt" 2>/dev/null)" ]; then`,
+      `  rmdir "$wt" >/dev/null 2>&1 || { echo EXISTS; exit 0; }`,
+      `  echo ABSENT; exit 0`,
+      `fi`,
+      `echo EXISTS`,
+    ].join("\n");
+    try {
+      const check = await transport.run(checkScript, { timeoutMs: 15_000 });
+      if (
+        check.code === 0 &&
+        check.timedOut !== true &&
+        check.stdout.trim() === "EXISTS"
+      ) {
+        throw new Error(
+          `cannot switch workspace of task #${task.number}: a workspace directory already exists or was partially created on disk for this task; remove or resolve it before retrying`,
+        );
+      }
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.startsWith("cannot switch workspace of task #")
+      ) {
+        throw error;
+      }
+      // Machine unreachable: match resolveSelection offline tolerance so later start reports it.
+    }
+    return resolved;
+  };
+}
+
+/**
+ * Backward-compatible mode-only chooser returning `"worktree" | "local"`.
+ */
+export function workspaceChooser(deps: {
+  conversations: ConversationStore;
+  projects: ProjectStore;
+  machines: MachineStore;
+  transport: (machine: MachineRecord) => SshTransport;
+  registry?: WorkspaceAdapterRegistry | undefined;
+}): WorkspaceChoice {
+  const resolve = workspaceResolver(deps);
+  return async (
+    conversationId: string,
+    requested: TaskWorkspaceMode | undefined,
+  ): Promise<TaskWorkspaceMode> =>
+    (await resolve(conversationId, requested)).mode;
+}
+
+/**
+ * Inspect workspace adapters for a project/machine pair (backing `workspace_info`).
+ */
+export function workspaceInspector(deps: {
+  projects: ProjectStore;
+  machines: MachineStore;
+  transport: (machine: MachineRecord) => SshTransport;
+  registry?: WorkspaceAdapterRegistry | undefined;
+}) {
+  const registry = deps.registry ?? defaultWorkspaceRegistry;
+  return async (input: {
+    project: { id: string; name: string } | null;
+    machine: MachineRecord;
+    path: string;
+  }): Promise<WorkspaceInfoResult> => {
+    if (input.machine.status !== "online" && input.machine.kind !== "primary") {
+      return {
+        project: input.project,
+        machine: {
+          id: input.machine.id,
+          name: input.machine.name,
+          kind: input.machine.kind,
+          status: input.machine.status,
+        },
+        path: input.path,
+        recommended: "local",
+        defaultBranch: null,
+        adapters: registry.list().map((adapter) => ({
+          id: adapter.id,
+          available: false,
+          recommended: adapter.id === "local",
+          summary: adapter.summary,
+          reason: `machine "${input.machine.name}" is ${input.machine.status}`,
+        })),
+      };
+    }
+    const inspected = await registry.inspect(
+      deps.transport(input.machine),
+      input.path,
+    );
+    return {
+      project: input.project,
+      machine: {
+        id: input.machine.id,
+        name: input.machine.name,
+        kind: input.machine.kind,
+        status: input.machine.status,
+      },
+      path: input.path,
+      recommended: inspected.recommended,
+      defaultBranch: inspected.defaultBranch,
+      adapters: inspected.adapters,
+      ...(inspected.metadata === undefined
+        ? {}
+        : { metadata: inspected.metadata }),
+    };
   };
 }

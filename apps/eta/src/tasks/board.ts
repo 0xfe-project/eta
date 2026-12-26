@@ -120,6 +120,10 @@ export interface FieldsInput {
   title?: string | undefined;
   description?: string | undefined;
   status?: string | undefined;
+  /** Validated compensating workspace switch applied before starting an unstarted task. */
+  workspaceSelection?:
+    | { mode: TaskWorkspaceMode; adapter: string | null }
+    | undefined;
 }
 
 /** The same fields once they have been checked. */
@@ -289,6 +293,9 @@ const viewOf = (task: TaskRecord, graph: TaskGraph): BoardTaskView => ({
   assigneeAgentId: task.assigneeAgentId,
   conversationId: task.conversationId,
   workspaceMode: task.workspaceMode,
+  ...(task.workspaceAdapter === null
+    ? {}
+    : { workspaceAdapter: task.workspaceAdapter }),
   captainAssignmentId: task.captainAssignmentId,
   captainMessageId: task.captainMessageId,
   runStatus: task.runStatus,
@@ -315,6 +322,15 @@ export class TaskBoard {
   #runs: TaskRuns | undefined;
   #budgetCheckpoint: BudgetCheckpoint | undefined;
   #captainAgentId: (() => string | undefined) | undefined;
+  /** Pre-switch workspace snapshots for compensating `update_task` retries, restored if `prepare` fails. */
+  readonly #workspaceSwitchSnapshots = new Map<
+    string,
+    {
+      workspaceMode: TaskWorkspaceMode;
+      workspaceAdapter: string | null;
+      worktreeBranch: string | null;
+    }
+  >();
   /** Settling the graph changes statuses, which asks for settling again: once is enough. */
   #settling = false;
 
@@ -449,6 +465,8 @@ export class TaskBoard {
       title: string;
       conversationId: string;
       workspace: TaskWorkspaceMode;
+      /** Optional concrete workspace adapter id persisted alongside `workspaceMode`. */
+      workspaceAdapter?: string | null | undefined;
       /** The git branch, tag, or commit SHA the worktree starts at. */
       base?: string | undefined;
       /** Optional semantic git branch name for a `worktree` task. */
@@ -521,6 +539,7 @@ export class TaskBoard {
         worktreeBranch: branch,
         projectId: this.#deps.conversations.get(conversationId)?.projectId,
         workspaceMode: input.workspace,
+        workspaceAdapter: input.workspaceAdapter,
       });
       // The parent first: what the subtask inherits is part of the cycles its edges could close.
       if (parent !== undefined) this.#setParent(made.id, parent.id, actor);
@@ -560,6 +579,8 @@ export class TaskBoard {
       status?: string | undefined;
       /** Where they work; absent is the parent's, else what `workspaceFor` chose for the conversation. */
       workspace?: TaskWorkspaceMode | undefined;
+      /** Optional concrete workspace adapter id; absent inherits the parent's when `workspace` is omitted. */
+      workspaceAdapter?: string | null | undefined;
     },
     actor: TaskActor,
   ): BoardTaskDetail[] {
@@ -590,6 +611,14 @@ export class TaskBoard {
         "a task needs a project to work in: give it a parent, or a conversation in a project",
       );
     const workspace = input.workspace ?? parent?.workspaceMode ?? "local";
+    const workspaceAdapter =
+      input.workspaceAdapter !== undefined
+        ? input.workspaceAdapter
+        : input.workspace === undefined
+          ? (parent?.workspaceAdapter ?? null)
+          : workspace === "local"
+            ? "local"
+            : null;
     const project = this.#deps.projects.get(projectId);
     const scope = assigneeScopeFor(conversationId, this.#deps.conversations);
     // Everything named is checked before anything is written.
@@ -642,6 +671,7 @@ export class TaskBoard {
           conversationId,
           projectId,
           workspaceMode: workspace,
+          workspaceAdapter,
           baseBranch: entry.base,
           worktreeBranch: entry.branch,
         }),
@@ -695,10 +725,21 @@ export class TaskBoard {
     choices: TaskRunChoices = {},
   ): BoardTaskDetail {
     const before = this.#existing(id);
-    const fields = this.#fieldsOf(input);
+    const { workspaceSelection, ...fieldInput } = input;
+    const fields = this.#fieldsOf(fieldInput);
     const graph = this.graph();
     if (choices.start === true && choices.stopRun === true)
       throw new Error("start and stopRun cannot both be asked for");
+    if (workspaceSelection !== undefined) {
+      this.assertCanSwitchWorkspace(id);
+      if (
+        choices.start === true &&
+        fields.status === undefined &&
+        before.status === "blocked"
+      ) {
+        fields.status = "todo";
+      }
+    }
     if (choices.start === true) {
       const status = fields.status ?? before.status;
       if (!workable(status))
@@ -743,6 +784,26 @@ export class TaskBoard {
       id,
       "changed",
       () => {
+        if (workspaceSelection !== undefined) {
+          this.assertCanSwitchWorkspace(id);
+          const nextBranch = this.#deps.tasks.computeBranchForAdapter(
+            before,
+            workspaceSelection.mode,
+            workspaceSelection.adapter,
+          );
+          if (!this.#workspaceSwitchSnapshots.has(id)) {
+            this.#workspaceSwitchSnapshots.set(id, {
+              workspaceMode: before.workspaceMode,
+              workspaceAdapter: before.workspaceAdapter,
+              worktreeBranch: before.worktreeBranch,
+            });
+          }
+          this.#deps.tasks.setWorkspaceConfig(id, {
+            workspaceMode: workspaceSelection.mode,
+            workspaceAdapter: workspaceSelection.adapter,
+            worktreeBranch: nextBranch,
+          });
+        }
         for (const below of cancelled)
           this.#deps.tasks.update(below.id, { status: "cancelled" }, actor);
         this.#deps.tasks.update(id, fields, actor);
@@ -858,7 +919,12 @@ export class TaskBoard {
    */
   blockOnRunFailure(
     taskId: string,
-    failure: { runId: string; error: string; retried: boolean },
+    failure: {
+      runId: string;
+      error: string;
+      retried: boolean;
+      statusData?: Record<string, unknown> | undefined;
+    },
   ): void {
     const task = this.#deps.tasks.get(taskId);
     if (
@@ -883,6 +949,7 @@ export class TaskBoard {
               runId: failure.runId,
               error: failure.error,
               ...(failure.retried ? { retried: true } : {}),
+              ...failure.statusData,
             },
           },
           actor,
@@ -1649,9 +1716,180 @@ export class TaskBoard {
     return this.#named(task).workspaceMode;
   }
 
-  setWorktree(id: string, path: string, branch: string): void {
-    this.#deps.tasks.setWorktree(id, path, branch);
+  setWorktree(
+    id: string,
+    path: string,
+    branch: string,
+    adapter?: string | null,
+  ): void {
+    this.#deps.tasks.setWorktree(id, path, branch, adapter);
     this.#commit(id, "changed", () => undefined);
+  }
+
+  /** Persist the resolved concrete workspace adapter id without changing `worktree_path`. */
+  setWorkspaceAdapter(id: string, adapter: string | null): void {
+    this.#deps.tasks.setWorkspaceAdapter(id, adapter);
+    this.#commit(id, "changed", () => undefined);
+  }
+
+  /**
+   * Guard compensating workspace switching strictly to tasks with no established workspace, no
+   * prior session/run completion, no active or queued run, and no subtasks.
+   */
+  assertCanSwitchWorkspace(id: string): TaskRecord {
+    const task = this.#existing(id);
+    if (
+      this.#runs?.active(id) === true ||
+      this.#deps.runs.openOf(id).length > 0
+    ) {
+      throw new Error(
+        `cannot change workspace of #${task.number} while a run is active or queued`,
+      );
+    }
+    if (task.worktreePath !== null) {
+      throw new Error(
+        `cannot change workspace of #${task.number}: workspace ${task.worktreePath} is already established`,
+      );
+    }
+    if (
+      this.#deps.runs
+        .ofTask(id)
+        .some(
+          (run) =>
+            run.sessionId !== null ||
+            run.workspace !== null ||
+            run.status === "completed",
+        )
+    ) {
+      throw new Error(
+        `cannot change workspace of #${task.number}: the task has already started a session or run in its workspace`,
+      );
+    }
+    if (this.graph().hasChildren(id)) {
+      throw new Error(
+        `#${task.number} has subtasks and does not run in a workspace of its own`,
+      );
+    }
+    return task;
+  }
+
+  clearWorkspaceSwitchSnapshot(taskId: string): void {
+    this.#workspaceSwitchSnapshots.delete(taskId);
+  }
+
+  restoreWorkspaceSwitchSnapshot(taskId: string): boolean {
+    const snapshot = this.#workspaceSwitchSnapshots.get(taskId);
+    if (snapshot === undefined) return false;
+    this.#workspaceSwitchSnapshots.delete(taskId);
+    if (this.#deps.tasks.get(taskId) === undefined) return false;
+    this.#commit(taskId, "changed", () => {
+      this.#deps.tasks.setWorkspaceConfig(taskId, snapshot);
+    });
+    return true;
+  }
+
+  /**
+   * True only for a brand-new task whose very first run failed in workspace resolution/prepare
+   * before any session, comment, artifact, subtask, dependent, or post-creation edit existed.
+   */
+  isInitialUnstartedCreation(taskId: string, runId: string): boolean {
+    if (this.#workspaceSwitchSnapshots.has(taskId)) return false;
+    const task = this.#deps.tasks.get(taskId);
+    if (task === undefined || task.worktreePath !== null || task.comments > 0)
+      return false;
+    const graph = this.graph();
+    if (graph.hasChildren(taskId) || graph.dependentsOf(taskId).length > 0)
+      return false;
+    if (this.#deps.artifactsOf(taskId).length > 0) return false;
+    const allRuns = this.#deps.runs.ofTask(taskId);
+    if (
+      allRuns.length !== 1 ||
+      allRuns[0]!.id !== runId ||
+      allRuns[0]!.sessionId !== null ||
+      allRuns[0]!.workspace !== null
+    ) {
+      return false;
+    }
+    const allowedKinds = new Set([
+      "created",
+      "parent",
+      "dependency",
+      "run_queued",
+    ]);
+    return this.#deps.tasks
+      .activity(taskId)
+      .every((entry) => allowedKinds.has(entry.kind));
+  }
+
+  /**
+   * Atomically roll back a brand-new unstarted task whose initial workspace setup failed:
+   * re-checks eligibility inside the SQLite transaction, reverts any confirmed draft back to a
+   * discarded `task_draft` with `rollbackError`, marks any Captain dispatch card rolled back,
+   * re-derives the parent, and deletes the task (cascading `task_run` and `task_activity`).
+   */
+  rollbackInitialCreation(
+    taskId: string,
+    runId: string,
+    info: { failedAdapter: string; reason: string },
+  ): {
+    draftId?: string | undefined;
+    fromDraft: boolean;
+    draftAgentId?: string | null | undefined;
+  } {
+    let draftId: string | undefined;
+    let draftAgentId: string | null | undefined;
+    let parentId: string | null = null;
+    const touchedConversations = new Set<string>();
+    let moved: Moved[] = [];
+    this.#deps.db.transaction(() => {
+      if (!this.isInitialUnstartedCreation(taskId, runId)) {
+        throw new Error(
+          "task state changed concurrently before initial rollback could complete",
+        );
+      }
+      const task = this.#existing(taskId);
+      parentId = task.parentId;
+      const origin = this.#deps.tasks.createdOrigin(taskId);
+      if (typeof origin?.draftId === "string") {
+        draftId = origin.draftId;
+        const draftRow = this.#deps.tasks.get(taskId);
+        draftAgentId = draftRow?.createdBy.agentId ?? null;
+        const snapshot =
+          typeof origin.draftSnapshot === "object" &&
+          origin.draftSnapshot !== null
+            ? (origin.draftSnapshot as Record<string, unknown>)
+            : undefined;
+        const conv = this.#deps.cards.rollbackConfirm({
+          draftId,
+          draftSnapshot: snapshot,
+          reason: `${info.failedAdapter}: ${info.reason}`,
+        });
+        if (conv !== undefined) touchedConversations.add(conv);
+      }
+      if (task.captainMessageId !== null) {
+        const conv = this.#deps.cards.rollbackDispatchCard({
+          messageId: task.captainMessageId,
+          failedAdapter: info.failedAdapter,
+          reason: info.reason,
+        });
+        if (conv !== undefined) touchedConversations.add(conv);
+      }
+      if (task.conversationId !== null)
+        touchedConversations.add(task.conversationId);
+      if (task.originConversationId !== null)
+        touchedConversations.add(task.originConversationId);
+      this.#deps.tasks.remove(taskId);
+      if (parentId !== null) moved = this.#deriveIn(parentId);
+    })();
+    if (draftId !== undefined) this.#notifyDraftsChanged(draftId);
+    this.#announce(taskId, "removed", [...touchedConversations], draftId);
+    if (parentId !== null) this.#derived(moved);
+    this.#graphChanged();
+    return {
+      ...(draftId === undefined ? {} : { draftId }),
+      fromDraft: draftId !== undefined,
+      ...(draftAgentId === undefined ? {} : { draftAgentId }),
+    };
   }
 
   /* ---------------------------------------------------------------- drafts */
@@ -2183,6 +2421,7 @@ export class TaskBoard {
       description,
       projectId,
       workspaceMode,
+      workspaceAdapter,
       baseBranch,
       worktreePath,
       worktreeBranch,
@@ -2196,6 +2435,7 @@ export class TaskBoard {
       originConversationId,
       workspace: {
         mode: workspaceMode,
+        ...(workspaceAdapter === null ? {} : { adapter: workspaceAdapter }),
         base: baseBranch ?? this.baseFor(task).base,
         path: worktreePath,
         branch: worktreeBranch,

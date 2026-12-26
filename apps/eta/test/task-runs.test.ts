@@ -554,6 +554,7 @@ describe("a task run", () => {
     );
     expect(taskOf(r.w, task.id).workspace).toEqual({
       mode: "local",
+      adapter: "local",
       base: null,
       path: null,
       branch: null,

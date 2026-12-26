@@ -10,6 +10,7 @@ import type {
 } from "@eta/client-contracts";
 import type { KernelTool } from "@eta/core";
 import type { AssembledServer, SessionMeta } from "@eta/server";
+import type { SshTransport } from "@eta/ssh";
 import type { AgentStore } from "../agents/store";
 import type { AttachmentStore } from "../conversations/attachments";
 import type { ConversationStore } from "../conversations/store";
@@ -20,6 +21,10 @@ import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { TaskBoard } from "../tasks/board";
 import type { TaskRecord, TaskStore } from "../tasks/store";
+import type {
+  WorkspaceAdapterRegistry,
+  WorkspaceTaskResolver,
+} from "../tasks/workspace";
 import type { CaptainMemory } from "./memory";
 import type { CaptainService } from "./service";
 import { readFile } from "node:fs/promises";
@@ -33,7 +38,6 @@ import {
   providerLabel,
   runtimeModelThinking,
   TASK_STATUSES,
-  TASK_WORKSPACE_MODES,
 } from "@eta/client-contracts";
 import {
   consolidateMemory,
@@ -55,6 +59,8 @@ import {
 } from "../routines/cards";
 import { heldIn } from "../session-owner";
 import { ARCHIVED_RULE, archivedNote } from "../tasks/archived";
+import { WORKSPACE_PARAMETER_DESCRIPTION } from "../tasks/tools";
+import { createWorkspaceInfoTool } from "../tasks/workspace-info";
 import { GroupConflictError } from "./propose-group";
 import { redactJson, redactText, redactValue } from "./redact";
 
@@ -71,6 +77,11 @@ export interface CaptainToolDeps {
   memory: CaptainMemory;
   server: () => AssembledServer | undefined;
   machines?: MachineStore | undefined;
+  transport?:
+    | ((machine: NonNullable<ReturnType<MachineStore["get"]>>) => SshTransport)
+    | undefined;
+  workspaces?: WorkspaceAdapterRegistry | undefined;
+  workspaceTaskResolve?: WorkspaceTaskResolver | undefined;
   runtimes?: ((fresh: boolean) => Promise<AgentRuntimeInfo[]>) | undefined;
   machineRuntimes?:
     | ((machineId: string, fresh: boolean) => Promise<AgentRuntimeInfo[]>)
@@ -528,13 +539,9 @@ export function captainSessionTools(
             }),
           ),
           workspace: Type.Optional(
-            Type.Union(
-              TASK_WORKSPACE_MODES.map((mode) => Type.Literal(mode)),
-              {
-                description:
-                  "worktree or local; defaults to the conversation project's mode.",
-              },
-            ),
+            Type.String({
+              description: WORKSPACE_PARAMETER_DESCRIPTION,
+            }),
           ),
           base: Type.Optional(
             Type.String({
@@ -979,6 +986,12 @@ export function captainSessionTools(
                 "Start the executor's run, or carry it on when the task ran before. A status move alone starts nothing",
             }),
           ),
+          workspace: Type.Optional(
+            Type.String({
+              description:
+                "Compensating recovery only: explicitly switch the workspace adapter on a task whose workspace was never established and has no active/queued run or session (e.g. after rollback failed). Call `workspace_info` for the task's project and machine first; combine with `start: true` to retry.",
+            }),
+          ),
           stopRun: Type.Optional(
             Type.Boolean({
               description: "Stop the task's runs that are going or queued",
@@ -987,7 +1000,7 @@ export function captainSessionTools(
         },
         { additionalProperties: false },
       ),
-      execute(args) {
+      async execute(args) {
         try {
           const task = deps.board.find(args.taskId);
           if (task === undefined) return toolError("No such task.");
@@ -995,7 +1008,7 @@ export function captainSessionTools(
           if (turn && args.status === "done") checkedSubmission(task, turn);
           else if (
             turn &&
-            (args.status || args.start) &&
+            (args.status || args.start || args.workspace !== undefined) &&
             turn.reviews.some(
               (r) => r.kind === "task_in_review" && r.taskId === task.id,
             )
@@ -1003,6 +1016,21 @@ export function captainSessionTools(
             return toolError(
               "Request a revision with recommend_task_acceptance and specific notes instead of moving the task.",
             );
+          let workspaceSelection:
+            | { mode: "worktree" | "local"; adapter: string | null }
+            | undefined;
+          if (args.workspace !== undefined) {
+            deps.board.assertCanSwitchWorkspace(task.id);
+            if (deps.workspaceTaskResolve === undefined) {
+              return toolError(
+                "workspace switching is not configured on this host",
+              );
+            }
+            workspaceSelection = await deps.workspaceTaskResolve(
+              task.id,
+              args.workspace,
+            );
+          }
           const archived = archivedNotice.before(task.id);
           const updated = deps.board.update(
             task.id,
@@ -1012,12 +1040,19 @@ export function captainSessionTools(
                 ? {}
                 : { description: args.description }),
               ...(args.status === undefined ? {} : { status: args.status }),
+              ...(workspaceSelection === undefined
+                ? {}
+                : { workspaceSelection }),
             },
             { kind: "agent", agentId: captain.agentId },
             { start: args.start, stopRun: args.stopRun },
           );
           return text(
-            `Task #${updated.number} updated.${archived?.after() ?? ""}`,
+            `Task #${updated.number} updated${
+              workspaceSelection === undefined
+                ? ""
+                : ` (workspace: ${workspaceSelection.adapter ?? workspaceSelection.mode})`
+            }.${archived?.after() ?? ""}`,
             updated,
           );
         } catch (error) {
@@ -2067,6 +2102,19 @@ export function captainSessionTools(
       },
     });
 
+    const workspaceInfoTool =
+      deps.machines === undefined || deps.transport === undefined
+        ? undefined
+        : createWorkspaceInfoTool({
+            conversations: deps.conversations,
+            projects: deps.projects,
+            machines: deps.machines,
+            transport: deps.transport,
+            registry: deps.workspaces,
+            defaultConversationId: meta.conversationId,
+            formatJson: json,
+          });
+
     return [
       listAgents,
       readAgent,
@@ -2075,6 +2123,7 @@ export function captainSessionTools(
       readSession,
       listTasks,
       readTask,
+      ...(workspaceInfoTool === undefined ? [] : [workspaceInfoTool]),
       readInbox,
       readMemory,
       readAttachment,

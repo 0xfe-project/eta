@@ -30,6 +30,7 @@ import type { TaskRunner } from "./runner";
 import type { TaskSteps } from "./steps";
 import type { WorkspaceChoice } from "./tools";
 import type { TaskUsageStore } from "./usage";
+import type { WorkspaceResolver, WorkspaceTaskResolver } from "./workspace";
 import { TASK_ARCHIVED_FILTERS } from "@eta/client-contracts";
 import { Args, productPlugin, publish } from "../wire";
 import { boardSettings, saveBoardSettings } from "./archiver";
@@ -46,6 +47,10 @@ export interface TasksDeps {
   steps?: Pick<TaskSteps, "ofRuns" | "onChange">;
   /** The workspace a task made in a conversation gets, when its parent does not say. */
   workspaceFor?: WorkspaceChoice;
+  /** Full resolver mapping `"auto"` / `"worktree"` / `"local"` / `<adapterId>` into `{ mode, adapter }`. */
+  workspaceResolve?: WorkspaceResolver;
+  /** Task-scoped resolver validating explicit compensating `workspace` updates. */
+  workspaceTaskResolve?: WorkspaceTaskResolver;
   /** Where the board's settings (how soon quiet tasks are archived) are kept. */
   settings: Pick<SettingStore, "get" | "set">;
   /** The settings changed: a shorter wait may have made tasks due now. */
@@ -424,11 +429,33 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           if (kind !== "removed") wire.pushNow(`tasks.${taskId}`);
         }),
 
-        wire.handle("tasks", "update", (call) => {
+        wire.handle("tasks", "update", async (call) => {
           const args = new Args(call);
+          const taskId = args.string("taskId");
+          const workspaceArg = args.optionalString("workspace");
+          let workspaceSelection:
+            | { mode: TaskWorkspaceMode; adapter: string | null }
+            | undefined;
+          if (workspaceArg !== undefined) {
+            board.assertCanSwitchWorkspace(taskId);
+            if (deps.workspaceTaskResolve === undefined) {
+              throw new Error(
+                "workspace switching is not configured on this host",
+              );
+            }
+            workspaceSelection = await deps.workspaceTaskResolve(
+              taskId,
+              workspaceArg,
+            );
+          }
           const task = board.update(
-            args.string("taskId"),
-            fieldsOf(args),
+            taskId,
+            {
+              ...fieldsOf(args),
+              ...(workspaceSelection === undefined
+                ? {}
+                : { workspaceSelection }),
+            },
             USER,
             {
               start: args.optionalBoolean("start"),
@@ -593,28 +620,48 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           const tasks = newTasksOf(call);
           const parent = args.optionalString("parent");
           const conversationId = args.optionalString("conversationId");
-          const workspace = args.optionalString("workspace") as
-            | TaskWorkspaceMode
-            | undefined;
-          if (
-            workspace !== undefined &&
-            workspace !== "local" &&
-            workspace !== "worktree"
-          )
-            throw new TypeError("tasks.create: workspace is local or worktree");
-          // With no parent to take it from, the conversation's project says (a repository or not).
-          const chosen =
-            workspace ??
-            (parent === undefined && conversationId !== undefined
-              ? await workspaceFor?.(conversationId, undefined)
-              : undefined);
+          const workspaceArg = args.optionalString("workspace");
+          let chosenMode: TaskWorkspaceMode | undefined;
+          let chosenAdapter: string | null | undefined;
+          if (workspaceArg === "local" || workspaceArg === "worktree") {
+            chosenMode = workspaceArg;
+            chosenAdapter = workspaceArg === "local" ? "local" : undefined;
+          } else if (workspaceArg !== undefined) {
+            if (
+              deps.workspaceResolve !== undefined &&
+              conversationId !== undefined
+            ) {
+              const resolved = await deps.workspaceResolve(
+                conversationId,
+                workspaceArg,
+              );
+              chosenMode = resolved.mode;
+              chosenAdapter = resolved.adapter;
+            } else {
+              throw new TypeError(
+                'tasks.create: workspace must be "auto", "worktree", "local", or a registered adapter id (with conversationId)',
+              );
+            }
+          } else if (parent === undefined && conversationId !== undefined) {
+            if (deps.workspaceResolve !== undefined) {
+              const resolved = await deps.workspaceResolve(
+                conversationId,
+                undefined,
+              );
+              chosenMode = resolved.mode;
+              chosenAdapter = resolved.adapter;
+            } else {
+              chosenMode = await workspaceFor?.(conversationId, undefined);
+            }
+          }
           const made = board.make(
             {
               tasks,
               parent,
               conversationId,
               status: args.optionalString("status"),
-              workspace: chosen,
+              workspace: chosenMode,
+              workspaceAdapter: chosenAdapter,
             },
             USER,
           );

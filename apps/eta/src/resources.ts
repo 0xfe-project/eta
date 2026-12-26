@@ -51,6 +51,7 @@ export interface Embedded {
 const CHECKOUT: Readonly<Record<string, URL>> = {
   migrations: new URL("migrations/", import.meta.url),
   "builtin-plugins": new URL("../builtin-plugins/", import.meta.url),
+  "workspace-skills": new URL("../workspace-skills/", import.meta.url),
 };
 
 /** Set once, before anything reads a resource; a test puts it back with `undefined`. */
@@ -219,12 +220,39 @@ async function write(
  * unpacked under `<dataDir>/unpacked/builtin-plugins-<digest>` inside a compiled host.
  */
 export async function builtinPluginsDir(dataDir: string): Promise<string> {
-  const files = embeddedFiles("builtin-plugins");
-  if (files === undefined) return resource("builtin-plugins");
+  return await unpackedDir(dataDir, "builtin-plugins");
+}
+
+/**
+ * Where bundled per-adapter workspace skills live: directly in the source checkout when running
+ * from source, or unpacked under `<dataDir>/unpacked/workspace-skills-<digest>` inside a compiled
+ * host.
+ */
+export async function workspaceSkillsDir(
+  dataDir: string,
+): Promise<string | undefined> {
+  const files = embeddedFiles("workspace-skills");
+  if (files !== undefined && Object.keys(files).length === 0) return undefined;
+  return await unpackedDir(dataDir, "workspace-skills");
+}
+
+/** Synchronous workspace-skills root for prompt/skill hooks once unpacked (or straight from checkout). */
+export function workspaceSkillsDirSync(
+  unpackedRoot?: string,
+): string | undefined {
+  return (
+    unpackedRoot ??
+    (embedded === undefined ? resource("workspace-skills") : undefined)
+  );
+}
+
+async function unpackedDir(dataDir: string, group: string): Promise<string> {
+  const files = embeddedFiles(group);
+  if (files === undefined) return resource(group);
   const names = Object.keys(files);
-  if (names.length === 0) throw new Error("no embedded builtin-plugins");
+  if (names.length === 0) throw new Error(`no embedded ${group}`);
   const paths = await Promise.all(
-    names.map((file) => unpack(dataDir, `builtin-plugins/${file}`)),
+    names.map((file) => unpack(dataDir, `${group}/${file}`)),
   );
   let root = paths[0]!;
   const depth = names[0]!.split("/").length;

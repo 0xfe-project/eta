@@ -16,13 +16,16 @@ import type {
  * without asking anyone.
  */
 import type { Database } from "bun:sqlite";
-import { dedupeBranchName, resolveTaskBranch } from "./branch";
+import { dedupeBranchName, resolveTaskBranch, shortTaskId } from "./branch";
+import { defaultWorkspaceRegistry } from "./workspaces";
 
 /** A task as stored: the view, and the description only its own page shows. */
 export interface TaskRecord extends BoardTaskView {
   description: string;
   projectId: string | null;
   workspaceMode: TaskWorkspaceMode;
+  /** Concrete workspace adapter id (`git-twig`, `git-worktree`, `layerfs`, `local`, …); null on legacy rows. */
+  workspaceAdapter: string | null;
   /** The branch or commit the worktree starts at, as the proposer named it; null is the checkout's HEAD. */
   baseBranch: string | null;
   captainAssignmentId: string | null;
@@ -83,6 +86,8 @@ export interface NewTask {
   conversationId?: string | undefined;
   projectId?: string | undefined;
   workspaceMode?: TaskWorkspaceMode | undefined;
+  /** Optional concrete workspace adapter id persisted alongside `workspaceMode`. */
+  workspaceAdapter?: string | null | undefined;
   /** More for the `created` entry, e.g. the draft this task was confirmed from. */
   origin?: Record<string, unknown> | undefined;
 }
@@ -134,6 +139,7 @@ interface TaskRow {
   conversation_id: string | null;
   project_id: string | null;
   workspace_mode: string;
+  workspace_adapter: string | null;
   base_branch: string | null;
   captain_assignment_id: string | null;
   captain_message_id: string | null;
@@ -171,6 +177,7 @@ const recordOf = (row: TaskRow): TaskRecord => ({
   status: row.status as BoardTaskStatus,
   projectId: row.project_id,
   workspaceMode: row.workspace_mode as TaskWorkspaceMode,
+  workspaceAdapter: row.workspace_adapter ?? null,
   baseBranch: row.base_branch,
   captainAssignmentId: row.captain_assignment_id,
   captainMessageId: row.captain_message_id,
@@ -255,15 +262,25 @@ export class TaskStore {
     const now = Date.now();
     const status = input.status ?? "todo";
     const workspaceMode = input.workspaceMode ?? "local";
+    const workspaceAdapter =
+      input.workspaceAdapter ?? (workspaceMode === "local" ? "local" : null);
     this.#db.transaction(() => {
       let worktreeBranch: string | null = null;
       if (workspaceMode === "worktree") {
-        const candidate = resolveTaskBranch({
+        const rawCandidate = resolveTaskBranch({
           requestedBranch: input.worktreeBranch,
           title: input.title,
           taskId: id,
           base: input.baseBranch,
         });
+        const normalizer =
+          workspaceAdapter === null
+            ? undefined
+            : defaultWorkspaceRegistry.get(workspaceAdapter)?.normalizeBranch;
+        const candidate =
+          normalizer === undefined
+            ? rawCandidate
+            : normalizer(rawCandidate, shortTaskId(id));
         const taken = new Set<string>();
         if (input.projectId !== undefined && input.projectId !== null) {
           for (const row of this.#db
@@ -274,18 +291,35 @@ export class TaskStore {
             taken.add(row.worktree_branch);
           }
         }
-        worktreeBranch = dedupeBranchName(candidate, taken, {
-          base: input.baseBranch,
-          taskId: id,
-        });
+        if (normalizer !== undefined) {
+          let chosen = candidate;
+          if (taken.has(chosen)) {
+            for (let suffix = 2; suffix < 10_000; suffix += 1) {
+              const probe = normalizer(
+                `${candidate}-${suffix}`,
+                shortTaskId(id),
+              );
+              if (!taken.has(probe)) {
+                chosen = probe;
+                break;
+              }
+            }
+          }
+          worktreeBranch = chosen;
+        } else {
+          worktreeBranch = dedupeBranchName(candidate, taken, {
+            base: input.baseBranch,
+            taskId: id,
+          });
+        }
       }
       this.#db
         .query(
           `INSERT INTO task
              (id, title, description, status, created_by_agent, assignee_agent, conversation_id, origin_conversation_id,
-              project_id, workspace_mode, base_branch, worktree_branch, captain_assignment_id, captain_message_id,
+              project_id, workspace_mode, workspace_adapter, base_branch, worktree_branch, captain_assignment_id, captain_message_id,
               parent_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -298,6 +332,7 @@ export class TaskStore {
           input.conversationId ?? null,
           input.projectId ?? null,
           workspaceMode,
+          workspaceAdapter,
           input.baseBranch ?? null,
           worktreeBranch,
           input.captainAssignmentId ?? null,
@@ -412,12 +447,125 @@ export class TaskStore {
   }
 
   /** The worktree a run made for the task: kept for the next run, and shown on the task. */
-  setWorktree(id: string, path: string, branch: string): void {
+  setWorktree(
+    id: string,
+    path: string,
+    branch: string,
+    adapter?: string | null,
+  ): void {
+    if (adapter !== undefined) {
+      this.#db
+        .query(
+          "UPDATE task SET worktree_path = ?, worktree_branch = ?, workspace_adapter = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(path, branch, adapter, Date.now(), id);
+      return;
+    }
     this.#db
       .query(
         "UPDATE task SET worktree_path = ?, worktree_branch = ?, updated_at = ? WHERE id = ?",
       )
       .run(path, branch, Date.now(), id);
+  }
+
+  /** Persist the resolved concrete workspace adapter id without touching `worktree_path`. */
+  setWorkspaceAdapter(id: string, adapter: string | null): void {
+    this.#db
+      .query(
+        "UPDATE task SET workspace_adapter = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(adapter, Date.now(), id);
+  }
+
+  /** Persist a validated compensating workspace switch or rollback snapshot before a run starts. */
+  setWorkspaceConfig(
+    id: string,
+    config: {
+      workspaceMode: TaskWorkspaceMode;
+      workspaceAdapter: string | null;
+      worktreeBranch: string | null;
+    },
+  ): void {
+    this.#db
+      .query(
+        "UPDATE task SET workspace_mode = ?, workspace_adapter = ?, worktree_branch = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(
+        config.workspaceMode,
+        config.workspaceAdapter,
+        config.worktreeBranch,
+        Date.now(),
+        id,
+      );
+  }
+
+  /** Compute the deduplicated branch name for a task switching to `(workspaceMode, workspaceAdapter)`. */
+  computeBranchForAdapter(
+    task: TaskRecord,
+    workspaceMode: TaskWorkspaceMode,
+    workspaceAdapter: string | null,
+  ): string | null {
+    if (workspaceMode === "local") return null;
+    const rawCandidate =
+      task.worktreeBranch?.trim() ||
+      resolveTaskBranch({
+        title: task.title,
+        taskId: task.id,
+        base: task.baseBranch,
+      });
+    const normalizer =
+      workspaceAdapter === null
+        ? undefined
+        : defaultWorkspaceRegistry.get(workspaceAdapter)?.normalizeBranch;
+    const candidate =
+      normalizer === undefined
+        ? rawCandidate
+        : normalizer(rawCandidate, shortTaskId(task.id));
+    const taken = new Set<string>();
+    if (task.projectId !== null) {
+      for (const row of this.#db
+        .query<{ worktree_branch: string }, [string, string]>(
+          "SELECT worktree_branch FROM task WHERE project_id = ? AND id != ? AND worktree_branch IS NOT NULL",
+        )
+        .all(task.projectId, task.id)) {
+        taken.add(row.worktree_branch);
+      }
+    }
+    if (normalizer !== undefined) {
+      let chosen = candidate;
+      if (taken.has(chosen)) {
+        for (let suffix = 2; suffix < 10_000; suffix += 1) {
+          const probe = normalizer(
+            `${candidate}-${suffix}`,
+            shortTaskId(task.id),
+          );
+          if (!taken.has(probe)) {
+            chosen = probe;
+            break;
+          }
+        }
+      }
+      return chosen;
+    }
+    return dedupeBranchName(candidate, taken, {
+      base: task.baseBranch,
+      taskId: task.id,
+    });
+  }
+
+  /** Read the `created` activity `data` payload (e.g. `draftId` and `draftSnapshot`). */
+  createdOrigin(taskId: string): Record<string, unknown> | undefined {
+    const row = this.#db
+      .query<{ data: string }, [string]>(
+        "SELECT data FROM task_activity WHERE task_id = ? AND kind = 'created' ORDER BY rowid ASC LIMIT 1",
+      )
+      .get(taskId);
+    if (row === null) return undefined;
+    try {
+      return JSON.parse(row.data) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Something that happened to a task besides a change to its fields; it counts as touching it. */

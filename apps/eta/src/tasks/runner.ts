@@ -99,7 +99,8 @@ import type { TaskBoard, TaskRuns, TaskRunState } from "./board";
 import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
-import type { Undelivered } from "./workspace";
+import type { Undelivered, WorkspaceAdapterRegistry } from "./workspace";
+import type { WorkspaceAdapter } from "./workspaces/types";
 import { homedir } from "node:os";
 import { isExternalRuntime } from "@eta/client-contracts";
 import { LinkError } from "@eta/daemon";
@@ -144,7 +145,7 @@ import {
 } from "./group-wake";
 import { workable } from "./status";
 import { executorOf, workingAgentOf } from "./store";
-import { prepareWorktree, removeWorktree, undelivered } from "./workspace";
+import { defaultWorkspaceRegistry } from "./workspace";
 
 /**
  * What a run says when the agent that is to execute the task is not in the registry. It names the
@@ -214,6 +215,8 @@ export interface TaskRunnerDeps {
       created: (sessionId: string) => void;
       /** The machine the task's project is on, when the session is made on another one. */
       awayFrom?: MachineRecord | undefined;
+      /** Static per-adapter guidance injected only into this task session. */
+      workspacePrompt?: string | undefined;
     }) => Promise<SessionHandle>;
     /**
      * Write a message in an agent's name into a conversation, waking `wake` of the members it
@@ -267,6 +270,22 @@ export interface TaskRunnerDeps {
   attachments?: Pick<AttachmentStore, "carried"> | undefined;
   /** A way to run a script on a machine: this process's shell, or the daemon over the link. */
   transport: (machine: MachineRecord) => SshTransport;
+  /** Pluggable workspace adapter registry; defaults to `defaultWorkspaceRegistry`. */
+  workspaces?: WorkspaceAdapterRegistry | undefined;
+  /** Optional rollback override (defaults to `board.rollbackInitialCreation`; used for fault-injection tests). */
+  rollbackTask?:
+    | ((
+        taskId: string,
+        runId: string,
+        info: { failedAdapter: string; reason: string },
+      ) => {
+        draftId?: string | undefined;
+        fromDraft: boolean;
+        draftAgentId?: string | null | undefined;
+      })
+    | undefined;
+  /** Optional hook delivering workspace failure notices to Captain without waking group chat. */
+  onWorkspaceFailure?: ((notice: WorkspaceFailureNotice) => void) | undefined;
   dataDir: string;
   /** The features that act around a run (memory, akhook), as they do around a reply. */
   hooks: RunHooks | undefined;
@@ -748,12 +767,15 @@ const workingIn = (
   cwd: string,
   branch: string | null,
   elsewhere: boolean,
+  describe?: (input: { cwd: string; branch: string | null }) => string,
 ): string =>
   elsewhere
     ? `You start in ${cwd}.`
-    : branch === null
-      ? `You work in the project's directory, ${cwd}, itself: your changes are made in place.`
-      : `You work in ${cwd}, a git worktree of the project on the branch ${branch}. Commit your work there; the worktree stays after you finish, for the user to review.`;
+    : describe !== undefined
+      ? describe({ cwd, branch })
+      : branch === null
+        ? `You work in the project's directory, ${cwd}, itself: your changes are made in place.`
+        : `You work in ${cwd}, a git worktree of the project on the branch ${branch}. Commit your work there; the worktree stays after you finish, for the user to review.`;
 
 /**
  * Where the executor puts its result before it reports the task done, by the kind of work and,
@@ -762,15 +784,23 @@ const workingIn = (
  * its reply share the report; this says that the result has to be out of the session at all.
  */
 const delivering = (
+  cwd: string,
   branch: string | null,
   elsewhere: boolean,
   again: boolean,
+  describe?: (input: {
+    cwd: string;
+    branch: string | null;
+    again: boolean;
+  }) => string,
 ): string => {
   const code = elsewhere
     ? "- Code: in a git repository with a GitHub remote, commit on a branch of its own, push it and open a pull request, and put its URL in the summary. Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are."
-    : branch !== null
-      ? `- Code: commit it on ${branch}, push the branch and open a pull request, and put its URL in the summary.${again ? " A pull request already open for it follows the branch: push again, and say so in the summary." : ""} Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are.`
-      : "- Code: this is the user's own checkout. Commit, or leave the changes uncommitted, as the task says, and list the changed files and any commits in the summary. Do not push or open a pull request unless the task asks.";
+    : describe !== undefined
+      ? describe({ cwd, branch, again })
+      : branch !== null
+        ? `- Code: commit it on ${branch}, push the branch and open a pull request, and put its URL in the summary.${again ? " A pull request already open for it follows the branch: push again, and say so in the summary." : ""} Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are.`
+        : "- Code: this is the user's own checkout. Commit, or leave the changes uncommitted, as the task says, and list the changed files and any commits in the summary. Do not push or open a pull request unless the task asks.";
   return [
     "## Delivering the result",
     "",
@@ -823,12 +853,52 @@ export interface TaskRunFinishedNotice {
   task: TaskRecord | undefined;
 }
 
+export interface WorkspaceFailureNotice {
+  kind: "rolled_back" | "retained" | "retry_failed";
+  taskId: string;
+  taskNumber: number;
+  taskTitle: string;
+  conversationId: string | null;
+  assignmentId: string | null;
+  failedAdapter: string;
+  reason: string;
+  rollbackError?: string | undefined;
+  restored?: boolean | undefined;
+  fromDraft?: boolean | undefined;
+}
+
+class WorkspaceSetupFailure extends Error {
+  readonly failedAdapter: string;
+  readonly reason: string;
+  readonly project: NonNullable<ReturnType<ProjectStore["get"]>>;
+  readonly task: TaskRecord;
+  readonly machine: MachineRecord;
+
+  constructor(input: {
+    failedAdapter: string;
+    reason: string;
+    project: NonNullable<ReturnType<ProjectStore["get"]>>;
+    task: TaskRecord;
+    machine: MachineRecord;
+    cause?: unknown;
+  }) {
+    super(input.reason, { cause: input.cause });
+    this.name = "WorkspaceSetupFailure";
+    this.failedAdapter = input.failedAdapter;
+    this.reason = input.reason;
+    this.project = input.project;
+    this.task = input.task;
+    this.machine = input.machine;
+  }
+}
+
 export class TaskRunner implements TaskRuns {
   readonly #deps: TaskRunnerDeps;
   readonly #live = new Map<string, Live>();
   /** Comments waiting for the next run of a lane to read, oldest first, by `laneKey`. */
   readonly #waiting = new Map<string, { lane: Lane; texts: Said[] }>();
   readonly #work = new Set<Promise<void>>();
+  readonly #workspaceNotified = new Set<string>();
   readonly #runFinishedListeners = new Set<
     (notice: TaskRunFinishedNotice) => void
   >();
@@ -1181,8 +1251,12 @@ export class TaskRunner implements TaskRuns {
   release(
     task: {
       id: string;
+      number?: number | undefined;
       projectId: string | null;
+      workspaceMode?: "worktree" | "local" | undefined;
+      workspaceAdapter?: string | null | undefined;
       worktreePath: string | null;
+      worktreeBranch?: string | null | undefined;
     },
     attempt = 0,
   ): void {
@@ -1197,14 +1271,27 @@ export class TaskRunner implements TaskRuns {
         ? undefined
         : this.#deps.machines.get(project.machineId);
     if (project === undefined || machine === undefined) return;
-    removeWorktree(this.#deps.transport(machine), {
-      projectPath: project.path,
-      path: task.worktreePath,
-    }).catch((error: unknown) => {
-      console.warn(
-        `[eta] could not remove a task's worktree: ${messageOf(error)}`,
-      );
-    });
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    const transport = this.#deps.transport(machine);
+    void registry
+      .resolveForRun(transport, project.path, {
+        workspaceMode: task.workspaceMode ?? "worktree",
+        workspaceAdapter: task.workspaceAdapter ?? null,
+      })
+      .then((adapter) =>
+        adapter.remove(transport, {
+          projectPath: project.path,
+          path: task.worktreePath!,
+          number: task.number,
+          shortId: shortTaskId(task.id),
+          branch: task.worktreeBranch ?? null,
+        }),
+      )
+      .catch((error: unknown) => {
+        console.warn(
+          `[eta] could not remove a task's worktree: ${messageOf(error)}`,
+        );
+      });
   }
 
   withdraw(taskId: string, which: "start" | "executor" = "start"): void {
@@ -2215,10 +2302,21 @@ export class TaskRunner implements TaskRuns {
         return undefined;
       const machine = this.#deps.machines.get(project.machineId);
       if (machine === undefined) return undefined;
-      const found = await undelivered(
-        this.#deps.transport(machine),
-        task.worktreePath,
+      const transport = this.#deps.transport(machine);
+      const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+      const adapter = await registry.resolveForRun(
+        transport,
+        project.path,
+        task,
       );
+      if (adapter.kind !== "isolated") return undefined;
+      const found = await adapter.undelivered(transport, {
+        projectPath: project.path,
+        path: task.worktreePath,
+        number: task.number,
+        shortId: shortTaskId(task.id),
+        branch: task.worktreeBranch,
+      });
       if (found === null) return undefined;
       return undeliveredNote(found, task.worktreePath);
     } catch {
@@ -2884,6 +2982,17 @@ export class TaskRunner implements TaskRuns {
       ended = made.ended;
       info = made.info;
     } catch (error) {
+      if (
+        error instanceof WorkspaceSetupFailure &&
+        live.stopped === undefined
+      ) {
+        const handled = await this.#handleWorkspaceSetupFailure(
+          run,
+          live,
+          error,
+        );
+        if (handled) return;
+      }
       // A link cut under the run, or a call over it that timed out: what the machine did is
       // unknown. It is the infrastructure's failure, which is tried once more (`#failed`).
       const lost =
@@ -2961,6 +3070,244 @@ export class TaskRunner implements TaskRuns {
     const parkedOn = live.watch;
     if (ended.status === "completed" && parkedOn !== undefined)
       await this.#releaseParked(run, live, parkedOn);
+  }
+
+  /**
+   * Handle a pre-session `resolveForRun`/`prepare` failure:
+   * - Brand-new unstarted task creation (primary path): clean provably owned clean artifacts,
+   *   atomically roll back the task (reverting any confirmed draft and refreshing Captain
+   *   assignments), and notify the initiator once without suggesting `update_task`.
+   * - Rollback refused/failed (compensating path): retain the task as `[blocked]` and notify the
+   *   initiator once with `#<number>` and `workspace_info` -> `update_task` recovery guidance.
+   * - Pre-existing task retry/reattach failure: never delete the task; restore any pre-switch
+   *   workspace configuration and notify once if the task still has no session/workspace.
+   */
+  async #handleWorkspaceSetupFailure(
+    run: RunRecord,
+    live: Live,
+    failure: WorkspaceSetupFailure,
+  ): Promise<boolean> {
+    const { board, runs } = this.#deps;
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    const { task, project, machine, failedAdapter, reason } = failure;
+    const root =
+      machine.kind === "primary"
+        ? shellQuote(this.#deps.dataDir)
+        : '"$HOME/.eta"';
+    const initial =
+      run.agentId === null && board.isInitialUnstartedCreation(task.id, run.id);
+
+    if (initial) {
+      const cleanup = await registry.cleanupFailedPrepare(
+        this.#deps.transport(machine),
+        {
+          adapterId: failedAdapter,
+          projectPath: project.path,
+          projectId: project.id,
+          number: task.number,
+          shortId: shortTaskId(task.id),
+          root,
+        },
+      );
+      let rollbackError: string | undefined;
+      if (!cleanup.ok) {
+        rollbackError =
+          cleanup.reason ?? "partial workspace could not be cleaned safely";
+      } else {
+        try {
+          const rollback =
+            this.#deps.rollbackTask ??
+            ((id, rId, info) => board.rollbackInitialCreation(id, rId, info));
+          const outcome = rollback(task.id, run.id, { failedAdapter, reason });
+          this.#live.delete(run.id);
+          live.unwatchPending?.();
+          this.#pendingChanged(run.id);
+          this.#waiting.delete(laneKey(run));
+          this.#notifyWorkspaceFailure(
+            {
+              kind: "rolled_back",
+              taskId: task.id,
+              taskNumber: task.number,
+              taskTitle: task.title,
+              conversationId: task.originConversationId ?? task.conversationId,
+              assignmentId: task.captainAssignmentId,
+              failedAdapter,
+              reason,
+              fromDraft: outcome.fromDraft,
+            },
+            task,
+            `${task.id}:rollback`,
+          );
+          this.pump();
+          return true;
+        } catch (error) {
+          rollbackError = messageOf(error);
+        }
+      }
+      // Compensating path: rollback could not complete; retain task as [blocked].
+      const errorText = `Workspace setup failed on adapter "${failedAdapter}": ${reason}. Automatic rollback did not complete (${rollbackError}), so task #${task.number} remains [blocked]. Call workspace_info for this project and machine, then recover in place with update_task({ task: "#${task.number}", workspace: "<adapter>", start: true }) (or update_task_fields for Captain).`;
+      this.#live.delete(run.id);
+      live.unwatchPending?.();
+      this.#pendingChanged(run.id);
+      this.#waiting.delete(laneKey(run));
+      const done = runs.finish(run.id, "failed", errorText);
+      if (done !== undefined) {
+        board.runEvent(task.id, {
+          kind: "run_failed",
+          runId: run.id,
+          actor: this.#actorOf(run),
+          body: errorText,
+        });
+        this.#emitRunFinished(done);
+        board.blockOnRunFailure(task.id, {
+          runId: run.id,
+          error: errorText,
+          retried: false,
+          statusData: {
+            workspacePrepareFailed: true,
+            failedAdapter,
+            rollbackError,
+          },
+        });
+      }
+      this.#notifyWorkspaceFailure(
+        {
+          kind: "retained",
+          taskId: task.id,
+          taskNumber: task.number,
+          taskTitle: task.title,
+          conversationId: task.originConversationId ?? task.conversationId,
+          assignmentId: task.captainAssignmentId,
+          failedAdapter,
+          reason,
+          rollbackError,
+        },
+        task,
+        `${task.id}:retained:${run.id}`,
+      );
+      this.pump();
+      return true;
+    }
+
+    // Pre-existing task (retry or reattach): never delete the task; restore switch snapshot.
+    const restored = board.restoreWorkspaceSwitchSnapshot(task.id);
+    const currentTask = this.#deps.tasks.get(task.id) ?? task;
+    const stillUnstarted =
+      currentTask.worktreePath === null &&
+      runs
+        .ofTask(task.id)
+        .every(
+          (other) =>
+            other.sessionId === null &&
+            other.workspace === null &&
+            other.status !== "completed",
+        );
+    if (stillUnstarted) {
+      try {
+        await registry.cleanupFailedPrepare(this.#deps.transport(machine), {
+          adapterId: failedAdapter,
+          projectPath: project.path,
+          projectId: project.id,
+          number: task.number,
+          shortId: shortTaskId(task.id),
+          root,
+        });
+      } catch {
+        // Best-effort cleanup on pre-existing unstarted task retries; dirty/unowned dirs are preserved.
+      }
+    }
+    const errorText = stillUnstarted
+      ? `Workspace setup failed on adapter "${failedAdapter}": ${reason}.${restored ? " Previous workspace configuration was restored." : ""} Task #${task.number} was preserved and remains [blocked]. Call workspace_info for this project and machine before retrying with update_task({ task: "#${task.number}", workspace: "<adapter>", start: true }).`
+      : `Workspace setup failed on adapter "${failedAdapter}": ${reason}.`;
+    this.#live.delete(run.id);
+    live.unwatchPending?.();
+    this.#pendingChanged(run.id);
+    this.#waiting.delete(laneKey(run));
+    const done = runs.finish(run.id, "failed", errorText);
+    if (done !== undefined) {
+      board.runEvent(task.id, {
+        kind: "run_failed",
+        runId: run.id,
+        actor: this.#actorOf(run),
+        body: errorText,
+      });
+      this.#emitRunFinished(done);
+      board.blockOnRunFailure(task.id, {
+        runId: run.id,
+        error: errorText,
+        retried: false,
+        ...(stillUnstarted
+          ? {
+              statusData: {
+                workspacePrepareFailed: true,
+                failedAdapter,
+                ...(restored ? { restored: true } : {}),
+              },
+            }
+          : {}),
+      });
+    }
+    if (stillUnstarted && run.agentId === null) {
+      this.#notifyWorkspaceFailure(
+        {
+          kind: "retry_failed",
+          taskId: task.id,
+          taskNumber: task.number,
+          taskTitle: task.title,
+          conversationId: task.originConversationId ?? task.conversationId,
+          assignmentId: task.captainAssignmentId,
+          failedAdapter,
+          reason,
+          restored,
+        },
+        currentTask,
+        `${task.id}:retry:${run.id}`,
+      );
+    }
+    this.pump();
+    return true;
+  }
+
+  #notifyWorkspaceFailure(
+    notice: WorkspaceFailureNotice,
+    task: TaskRecord,
+    dedupeKey: string,
+  ): void {
+    if (this.#workspaceNotified.has(dedupeKey)) return;
+    this.#workspaceNotified.add(dedupeKey);
+    const makerId = task.createdBy.agentId;
+    const captainInitiated =
+      task.captainAssignmentId !== null ||
+      (makerId !== null && this.#deps.isCaptain?.(makerId) === true);
+    if (captainInitiated) {
+      this.#deps.onWorkspaceFailure?.(notice);
+      return;
+    }
+    const conversationId = notice.conversationId;
+    if (conversationId === null) return;
+    const body =
+      notice.kind === "rolled_back"
+        ? `Workspace setup failed on adapter "${notice.failedAdapter}": ${notice.reason}. Task #${notice.taskNumber} ("${notice.taskTitle}") and its unstarted run were automatically rolled back${notice.fromDraft ? " and the draft card was reverted as discarded" : ""}. Do NOT call update_task on #${notice.taskNumber}. Call workspace_info for this project and machine first, then decide based on the failure reason and isolation requirements whether to re-initiate with an explicit workspace adapter (${notice.fromDraft ? "via draft_task to keep user confirmation" : "via create_task"}).`
+        : notice.kind === "retained"
+          ? `Workspace setup failed on adapter "${notice.failedAdapter}": ${notice.reason}. Automatic rollback did not complete (${notice.rollbackError ?? "unknown error"}), so task #${notice.taskNumber} ("${notice.taskTitle}") remains [blocked]. Call workspace_info for this project and machine first, then decide based on the failure reason and isolation requirements whether to recover in place with update_task({ task: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`
+          : `Workspace retry failed on adapter "${notice.failedAdapter}" for task #${notice.taskNumber} ("${notice.taskTitle}"): ${notice.reason}.${notice.restored ? " The previous workspace configuration was restored." : ""} Task #${notice.taskNumber} was preserved and remains [blocked]. Call workspace_info for this project and machine first before choosing another explicit workspace with update_task({ task: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`;
+    if (makerId !== null) {
+      this.#postToGroup({
+        task,
+        conversationId,
+        executorId: makerId,
+        body,
+        wake: [makerId],
+        event: "task_result",
+      });
+      return;
+    }
+    const systemRow = this.#deps.timeline.system(
+      conversationId,
+      `#${notice.taskNumber} ${notice.taskTitle}\n\n${body}`,
+      { event: "task_workspace_failure", taskId: notice.taskId },
+    );
+    this.#deps.changed([systemRow.conversationId]);
   }
 
   /**
@@ -3063,37 +3410,75 @@ export class TaskRunner implements TaskRuns {
       ? (machine.home ?? (machine.kind === "primary" ? homedir() : "/"))
       : project.path;
     let branch: string | null = null;
-    if (task.workspaceMode === "worktree" && !elsewhere) {
-      // The base is worked out now: one the task depends on may be done, and its branch gone.
-      const { base, why } = board.baseFor(task);
-      const candidateBranch =
-        task.worktreeBranch?.trim() ||
-        resolveTaskBranch({ title: task.title, taskId: task.id, base });
-      const made = await prepareWorktree(this.#deps.transport(machine), {
-        projectPath: project.path,
-        projectId: project.id,
-        number: task.number,
-        branch: candidateBranch,
-        reattach: task.worktreePath !== null,
-        shortId: shortTaskId(task.id),
-        base,
-        root:
-          machine.kind === "primary"
-            ? shellQuote(this.#deps.dataDir)
-            : '"$HOME/.eta"',
-      }).catch((error: unknown) => {
-        if (why === undefined) throw error;
-        throw new Error(
-          `The worktree could not be made: ${why}. (${messageOf(error)})`,
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    let workspaceAdapter: WorkspaceAdapter | undefined;
+    if (!elsewhere) {
+      let resolvedAdapterId = task.workspaceAdapter;
+      try {
+        workspaceAdapter = await registry.resolveForRun(
+          this.#deps.transport(machine),
+          project.path,
+          task,
         );
-      });
-      cwd = made.cwd;
-      branch = made.branch;
-      if (
-        task.worktreePath !== made.path ||
-        task.worktreeBranch !== made.branch
-      )
-        board.setWorktree(task.id, made.path, made.branch);
+        resolvedAdapterId = workspaceAdapter.id;
+        if (workspaceAdapter.kind === "isolated") {
+          // The base is worked out now: one the task depends on may be done, and its branch gone.
+          const { base, why } = board.baseFor(task);
+          const candidateBranch =
+            task.worktreeBranch?.trim() ||
+            resolveTaskBranch({ title: task.title, taskId: task.id, base });
+          const made = await workspaceAdapter
+            .prepare(this.#deps.transport(machine), {
+              projectPath: project.path,
+              projectId: project.id,
+              number: task.number,
+              branch: candidateBranch,
+              reattach: task.worktreePath !== null,
+              shortId: shortTaskId(task.id),
+              base,
+              root:
+                machine.kind === "primary"
+                  ? shellQuote(this.#deps.dataDir)
+                  : '"$HOME/.eta"',
+            })
+            .catch((error: unknown) => {
+              if (why === undefined) throw error;
+              throw new Error(
+                `The worktree could not be made: ${why}. (${messageOf(error)})`,
+              );
+            });
+          cwd = made.cwd;
+          branch = made.branch;
+          if (
+            task.worktreePath !== made.path ||
+            task.worktreeBranch !== made.branch ||
+            task.workspaceAdapter !== workspaceAdapter.id
+          )
+            board.setWorktree(
+              task.id,
+              made.path,
+              made.branch ?? candidateBranch,
+              workspaceAdapter.id,
+            );
+        } else if (task.workspaceAdapter !== workspaceAdapter.id) {
+          board.setWorkspaceAdapter(task.id, workspaceAdapter.id);
+        }
+      } catch (error) {
+        if (
+          error instanceof LinkError &&
+          (error.kind === "lost" || error.kind === "timeout")
+        ) {
+          throw error;
+        }
+        throw new WorkspaceSetupFailure({
+          failedAdapter: resolvedAdapterId ?? task.workspaceMode,
+          reason: messageOf(error),
+          project,
+          task,
+          machine,
+          cause: error,
+        });
+      }
     }
     if (live.stopped !== undefined) return { ended: { status: "interrupted" } };
 
@@ -3123,7 +3508,9 @@ export class TaskRunner implements TaskRuns {
       cwd,
       created: (sessionId) => runs.setSession(run.id, sessionId, cwd, key),
       awayFrom,
+      workspacePrompt: !elsewhere ? workspaceAdapter?.prompt : undefined,
     });
+    board.clearWorkspaceSwitchSnapshot(task.id);
     runs.setSession(run.id, handle.id, cwd, key);
     live.machine = machine;
     live.agentId = agent.id;
@@ -3166,8 +3553,15 @@ export class TaskRunner implements TaskRuns {
           carriesOn,
         )
       : carriesOn === true
-        ? this.#carryOnOf(task, cwd, branch, words.length > 0, elsewhere)
-        : this.#promptOf(task, cwd, branch, elsewhere);
+        ? this.#carryOnOf(
+            task,
+            cwd,
+            branch,
+            words.length > 0,
+            elsewhere,
+            workspaceAdapter,
+          )
+        : this.#promptOf(task, cwd, branch, elsewhere, workspaceAdapter);
     const conversationId = task.originConversationId ?? key;
     const info: RunInfo = {
       conversationId,
@@ -3379,6 +3773,18 @@ export class TaskRunner implements TaskRuns {
     cwd: string,
     branch: string | null,
     elsewhere: boolean,
+    adapter?: {
+      describeWorkingIn?:
+        | ((input: { cwd: string; branch: string | null }) => string)
+        | undefined;
+      describeDelivering?:
+        | ((input: {
+            cwd: string;
+            branch: string | null;
+            again: boolean;
+          }) => string)
+        | undefined;
+    },
   ): string {
     const conversation =
       task.originConversationId === null
@@ -3390,9 +3796,9 @@ export class TaskRunner implements TaskRuns {
       conversation === undefined
         ? undefined
         : `It came from the conversation "${conversation.name}" (id ${conversation.id}); your result is posted there.`,
-      `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
+      `## Where you work\n\n${workingIn(cwd, branch, elsewhere, adapter?.describeWorkingIn)}`,
       REVIEW_EVIDENCE,
-      delivering(branch, elsewhere, false),
+      delivering(cwd, branch, elsewhere, false, adapter?.describeDelivering),
       `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group: task comments only wake an agent in the task's own thread (without the group's history). Use \`ask_group\` to ask members in the linked group mid-task (and \`wait_external\` with \`condition: { kind: "reply" }\` if you want to wait for their reply).\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When the work is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n${REPORTING_INVARIANTS}\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents mentioned on the task answer in its thread; their answers reach you while you work, or wake you again when they ask for more.\n- get_task shows the whole task with its timeline.`,
     ]
       .filter((part) => part !== undefined)
@@ -3412,6 +3818,18 @@ export class TaskRunner implements TaskRuns {
     branch: string | null,
     hasWords: boolean,
     elsewhere: boolean,
+    adapter?: {
+      describeWorkingIn?:
+        | ((input: { cwd: string; branch: string | null }) => string)
+        | undefined;
+      describeDelivering?:
+        | ((input: {
+            cwd: string;
+            branch: string | null;
+            again: boolean;
+          }) => string)
+        | undefined;
+    },
   ): string {
     const standing: Record<string, string> = {
       in_review:
@@ -3427,9 +3845,9 @@ export class TaskRunner implements TaskRuns {
         standing[task.status] ??
         `It is [${task.status}] and being worked on: what follows is what people on the task want of it now.`
       }\n\nRead what is above before you read the project again, and do not redo what you already did. get_task shows the whole task with its timeline, including anything changed since you were first briefed.`,
-      `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
+      `## Where you work\n\n${workingIn(cwd, branch, elsewhere, adapter?.describeWorkingIn)}`,
       REVIEW_EVIDENCE,
-      delivering(branch, elsewhere, true),
+      delivering(cwd, branch, elsewhere, true, adapter?.describeDelivering),
       `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group; use \`ask_group\` to reach members in the linked group.\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When this round is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n${REPORTING_INVARIANTS}`,
       hasWords
         ? "What was said on the task is below."

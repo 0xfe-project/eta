@@ -23,6 +23,7 @@ import {
   resource,
   resourceNames,
   unpack,
+  workspaceSkillsDir,
 } from "../src/resources";
 import { tempDir } from "./support/host";
 
@@ -216,5 +217,49 @@ describe("the daemon builds in a directory", () => {
 
     await rm(join(dir, "manifest.json"));
     expect(builds.version()).toBeUndefined();
+  });
+});
+
+describe("workspaceSkillsDir", () => {
+  it("returns undefined when an embedded table omits workspace-skills", async () => {
+    const dir = await tempDir("eta-carried-");
+    const dataDir = await tempDir("eta-data-");
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>eta</title>");
+    embedResources({
+      files: { "web/index.html": join(dir, "index.html") },
+      digests: {},
+    });
+    expect(await workspaceSkillsDir(dataDir)).toBeUndefined();
+  });
+
+  it("unpacks embedded workspace-skills and returns the unpacked root", async () => {
+    const dir = await tempDir("eta-carried-");
+    const dataDir = await tempDir("eta-data-");
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      "---\nname: develop-in-layerfs\n---\n",
+    );
+    embedResources({
+      files: {
+        "workspace-skills/layerfs/develop-in-layerfs/SKILL.md": join(
+          dir,
+          "SKILL.md",
+        ),
+      },
+      digests: { "workspace-skills": "testws0001" },
+    });
+    const root = await workspaceSkillsDir(dataDir);
+    const expectedRoot = join(
+      dataDir,
+      "unpacked",
+      "workspace-skills-testws0001",
+    );
+    expect(root).toBe(expectedRoot);
+    expect(
+      readFileSync(
+        join(expectedRoot, "layerfs", "develop-in-layerfs", "SKILL.md"),
+        "utf8",
+      ),
+    ).toContain("name: develop-in-layerfs");
   });
 });
