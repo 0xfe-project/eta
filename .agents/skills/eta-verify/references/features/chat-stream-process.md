@@ -17,6 +17,10 @@ Select any conversation or Captain chat. Send a prompt, hover a completed messag
 
 ## How to verify
 
+- In both desktop UIs, wheel over a fully visible HTML card, including its buttons: the transcript should scroll and the buttons should still work. A card taller than the height cap must still scroll internally. Resize back below the cap and check that the transcript takes the wheel again.
+
+- With Antigravity over ACP, call Eta's `show_html` with a widget larger than 400 characters and a `sendPrompt` button. Check desktop chat both immediately and after reopening the conversation: the button fills the composer without sending. Unrelated MCP servers and failed calls must not draw cards. Old rows that retained only truncated arguments cannot be replayed as widgets.
+
 ```sh
 bun run --cwd apps/client test test/next-chat-stack3.test.tsx
 bun run --cwd apps/client test test/next-colorful-typography.test.tsx

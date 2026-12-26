@@ -160,9 +160,7 @@ export function NextWidgetCard(props: {
       typeof message.height === "number" &&
       Number.isFinite(message.height)
     ) {
-      height.set(
-        Math.min(WIDGET_MAX_HEIGHT, Math.max(0, Math.ceil(message.height))),
-      );
+      height.set(Math.max(0, Math.ceil(message.height)));
     } else if (
       message.kind === "draft" &&
       typeof message.text === "string" &&
@@ -243,9 +241,13 @@ export function NextWidgetCard(props: {
               accessibilityLabel={props.value.title}
               html={html}
               incognito
+              scrollable={height() > WIDGET_MAX_HEIGHT}
               style={{
                 alignSelf: "stretch",
-                height: Math.max(border.hair, height()),
+                height: Math.min(
+                  WIDGET_MAX_HEIGHT,
+                  Math.max(border.hair, height()),
+                ),
               }}
               ref={(node) => {
                 frame = node;

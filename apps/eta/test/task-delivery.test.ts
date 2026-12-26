@@ -7,14 +7,14 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { Request } from "./support/models";
 import type { World } from "./support/world";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LocalTransport, shellQuote } from "@eta/ssh";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { undeliveredNote } from "../src/tasks/runner";
 import { undelivered } from "../src/tasks/workspace";
 import { until } from "./support/client";
+import { tempDir } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -28,10 +28,7 @@ const GIT = "git -c user.name=t -c user.email=t@t";
 
 let dir: string;
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "eta-delivery-"));
-});
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  dir = await tempDir("eta-delivery-");
 });
 
 /** A repository with a pushed main, cloned from a bare remote, on a task branch of its own. */
@@ -178,7 +175,7 @@ async function room(options: {
     },
     { kind: "agent", agentId: ada.id },
   );
-  await until(() => results.length > 0, 15_000);
+  await until(() => results.length > 0);
   return { w, task, results, briefs };
 }
 

@@ -399,6 +399,42 @@ test("neededExtensions, readsDirectly, markLineEnds, and selectedText support cu
   expect(quoted).not.toContain('[{"label"');
 });
 
+test("Antigravity cards need a completed Eta gateway result, not the input preview", () => {
+  const input = {
+    ServerName: "eta",
+    ToolName: "show_html",
+    Arguments: '{"widget_code":"<button…',
+  };
+  const details = { title: "Choose", widget_code: "<button>Choose</button>" };
+  const block: RunBlock = {
+    type: "tool",
+    id: "gateway",
+    name: "call_mcp_tool",
+    status: "completed",
+    input,
+    details,
+  };
+  expect(widgetFrom(block)?.code).toBe(details.widget_code);
+  expect(widgetFrom({ ...block, name: "mcp_eta_show_html" })?.code).toBe(
+    details.widget_code,
+  );
+  expect(widgetFrom({ ...block, details: undefined })).toBeUndefined();
+  expect(widgetFrom({ ...block, status: "failed" })).toBeUndefined();
+  expect(
+    widgetFrom({
+      ...block,
+      status: "running",
+      input: { ...input, ...details },
+    }),
+  ).toBeUndefined();
+  expect(
+    widgetFrom({ ...block, input: { ...input, ServerName: "other" } }),
+  ).toBeUndefined();
+  expect(
+    widgetFrom({ ...block, input: { ...input, ToolName: "other" } }),
+  ).toBeUndefined();
+});
+
 test("widgetFrom renders both show_html and historical show_widget blocks", () => {
   const showHtml: RunBlock = {
     type: "tool",
