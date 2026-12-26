@@ -2,7 +2,6 @@ import type { JSX, ListRef } from "nsh";
 import { effect, List, untracked, View } from "nsh";
 import { onWindows } from "../../../app/platform";
 import { Button, grow, Label } from "../../../components";
-import { wheelScroll } from "../../../components/scroll-follow";
 import { control, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
@@ -21,9 +20,6 @@ export function FeedList<T>(props: {
 }) {
   let list: ListRef | undefined;
   let offset = 0;
-  const glide = wheelScroll((y, animated) =>
-    list?.scrollToOffset({ offset: y, animated }),
-  );
   // A reader at the top goes on seeing the newest.
   effect(() => {
     void props.items[0];
@@ -41,19 +37,16 @@ export function FeedList<T>(props: {
       each={props.items}
       keyExtractor={props.id}
       estimatedItemSize={props.rowHeight}
+      smoothWheel={onWindows}
       scrollbar={false}
       scrollEventThrottle={16}
       onScroll={(event) => {
         offset = event.offset.y;
-        if (onWindows) glide.onScroll(event);
       }}
       header={props.header}
       footer={props.footer}
     >
-      {(item) => {
-        const row = props.row(item);
-        return onWindows ? <View onWheel={glide.onWheel}>{row}</View> : row;
-      }}
+      {(item) => props.row(item)}
     </List>
   );
 }

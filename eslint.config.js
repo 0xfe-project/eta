@@ -72,8 +72,9 @@ export default antfu(
     rules: { "no-console": "off" },
   },
   {
-    // A vertical scroll area is a SmoothScroll: it glides on the mouse wheel on
-    // Windows and is a plain Scroll elsewhere. Only a horizontal one stays a Scroll.
+    // A vertical scroll area is a SmoothScroll (or NextScroll in src/next/ui):
+    // it enables nsh's native `smoothWheel` on Windows and is a plain Scroll
+    // elsewhere. Only a horizontal one stays a Scroll.
     files: ["apps/client/src/**/*.tsx"],
     ignores: [
       "apps/client/src/components/smooth-scroll.tsx",
