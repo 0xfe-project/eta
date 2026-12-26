@@ -867,9 +867,11 @@ export interface WorkspaceFailureNotice {
   failedAdapter: string;
   reason: string;
   rollbackError?: string | undefined;
+  cleanupError?: string | undefined;
   restored?: boolean | undefined;
   fromDraft?: boolean | undefined;
   createdInTaskId?: string | undefined;
+  parentNumber?: number | undefined;
 }
 
 class WorkspaceSetupFailure extends Error {
@@ -3110,6 +3112,12 @@ export class TaskRunner implements TaskRuns {
       const originTaskId = this.#deps.tasks.createdOrigin(
         task.id,
       )?.createdInTaskId;
+      const resolvedOriginTaskId =
+        typeof originTaskId === "string" ? originTaskId : undefined;
+      const parentNumber =
+        resolvedOriginTaskId === undefined
+          ? undefined
+          : this.#deps.tasks.get(resolvedOriginTaskId)?.number;
       const cleanup = await registry.cleanupFailedPrepare(
         this.#deps.transport(machine),
         {
@@ -3132,6 +3140,13 @@ export class TaskRunner implements TaskRuns {
             this.#deps.rollbackTask ??
             ((id, rId, info) => board.rollbackInitialCreation(id, rId, info));
           const outcome = rollback(task.id, run.id, { failedAdapter, reason });
+          const finalOriginTaskId =
+            outcome.createdInTaskId ?? resolvedOriginTaskId;
+          const finalParentNumber =
+            parentNumber ??
+            (finalOriginTaskId === undefined
+              ? undefined
+              : this.#deps.tasks.get(finalOriginTaskId)?.number);
           this.#live.delete(run.id);
           live.unwatchPending?.();
           this.#pendingChanged(run.id);
@@ -3147,9 +3162,10 @@ export class TaskRunner implements TaskRuns {
               failedAdapter,
               reason,
               fromDraft: outcome.fromDraft,
-              createdInTaskId:
-                outcome.createdInTaskId ??
-                (typeof originTaskId === "string" ? originTaskId : undefined),
+              createdInTaskId: finalOriginTaskId,
+              ...(finalParentNumber === undefined
+                ? {}
+                : { parentNumber: finalParentNumber }),
             },
             task,
             `${task.id}:rollback`,
@@ -3197,8 +3213,8 @@ export class TaskRunner implements TaskRuns {
           failedAdapter,
           reason,
           rollbackError,
-          createdInTaskId:
-            typeof originTaskId === "string" ? originTaskId : undefined,
+          createdInTaskId: resolvedOriginTaskId,
+          ...(parentNumber === undefined ? {} : { parentNumber }),
         },
         task,
         `${task.id}:retained:${run.id}`,
@@ -3220,23 +3236,32 @@ export class TaskRunner implements TaskRuns {
             other.workspace === null &&
             other.status !== "completed",
         );
+    let cleanupError: string | undefined;
     if (stillUnstarted) {
       try {
-        await registry.cleanupFailedPrepare(this.#deps.transport(machine), {
-          adapterId: failedAdapter,
-          projectPath: project.path,
-          projectId: project.id,
-          number: task.number,
-          shortId: shortTaskId(task.id),
-          root,
-          effects: failure.effects,
-        });
-      } catch {
-        // Best-effort cleanup on pre-existing unstarted task retries; dirty/unowned dirs are preserved.
+        const cleanup = await registry.cleanupFailedPrepare(
+          this.#deps.transport(machine),
+          {
+            adapterId: failedAdapter,
+            projectPath: project.path,
+            projectId: project.id,
+            number: task.number,
+            shortId: shortTaskId(task.id),
+            root,
+            effects: failure.effects,
+          },
+        );
+        if (!cleanup.ok) {
+          cleanupError =
+            cleanup.reason ??
+            `artifacts from failed adapter "${failedAdapter}" could not be cleaned safely`;
+        }
+      } catch (error) {
+        cleanupError = messageOf(error);
       }
     }
     const errorText = stillUnstarted
-      ? `Workspace setup failed on adapter "${failedAdapter}": ${reason}.${restored ? " Previous workspace configuration was restored." : ""} Task #${task.number} was preserved and remains [blocked]. Call workspace_info for this project and machine before retrying with update_task({ task: "#${task.number}", workspace: "<adapter>", start: true }).`
+      ? `Workspace setup failed on adapter "${failedAdapter}": ${reason}.${restored ? " Previous workspace configuration was restored." : ""}${cleanupError === undefined ? "" : ` Cleanup left residue or could not complete (${cleanupError}).`} Task #${task.number} was preserved and remains [blocked]. Call workspace_info for this project and machine before retrying with update_task({ task: "#${task.number}", workspace: "<adapter>", start: true }).`
       : `Workspace setup failed on adapter "${failedAdapter}": ${reason}.`;
     this.#live.delete(run.id);
     live.unwatchPending?.();
@@ -3261,6 +3286,7 @@ export class TaskRunner implements TaskRuns {
                 workspacePrepareFailed: true,
                 failedAdapter,
                 ...(restored ? { restored: true } : {}),
+                ...(cleanupError === undefined ? {} : { cleanupError }),
               },
             }
           : {}),
@@ -3270,6 +3296,12 @@ export class TaskRunner implements TaskRuns {
       const originTaskId = this.#deps.tasks.createdOrigin(
         task.id,
       )?.createdInTaskId;
+      const resolvedOriginTaskId =
+        typeof originTaskId === "string" ? originTaskId : undefined;
+      const parentNumber =
+        resolvedOriginTaskId === undefined
+          ? undefined
+          : this.#deps.tasks.get(resolvedOriginTaskId)?.number;
       this.#notifyWorkspaceFailure(
         {
           kind: "retry_failed",
@@ -3281,8 +3313,9 @@ export class TaskRunner implements TaskRuns {
           failedAdapter,
           reason,
           restored,
-          createdInTaskId:
-            typeof originTaskId === "string" ? originTaskId : undefined,
+          ...(cleanupError === undefined ? {} : { cleanupError }),
+          createdInTaskId: resolvedOriginTaskId,
+          ...(parentNumber === undefined ? {} : { parentNumber }),
         },
         currentTask,
         `${task.id}:retry:${run.id}`,
@@ -3299,18 +3332,32 @@ export class TaskRunner implements TaskRuns {
   ): void {
     if (this.#workspaceNotified.has(dedupeKey)) return;
     this.#workspaceNotified.add(dedupeKey);
+    const parentClause =
+      notice.parentNumber === undefined
+        ? ""
+        : ` Preserve the parent-child relationship by passing parent: "#${notice.parentNumber}" (do NOT create a top-level task).`;
+    const cleanupClause =
+      notice.cleanupError === undefined
+        ? ""
+        : ` Cleanup left residue or could not complete (${notice.cleanupError}); resolve or verify that residue before switching adapters.`;
     const body =
       notice.kind === "rolled_back"
-        ? `Workspace setup failed on adapter "${notice.failedAdapter}": ${notice.reason}. Task #${notice.taskNumber} ("${notice.taskTitle}") and its unstarted run were automatically rolled back${notice.fromDraft ? " and the draft card was reverted as discarded" : ""}. Do NOT call update_task on #${notice.taskNumber}. Call workspace_info for this project and machine first, then decide based on the failure reason and isolation requirements whether to re-initiate with an explicit workspace adapter (${notice.fromDraft ? "via draft_task to keep user confirmation" : "via create_task"}).`
+        ? `Workspace setup failed on adapter "${notice.failedAdapter}": ${notice.reason}. Task #${notice.taskNumber} ("${notice.taskTitle}") and its unstarted run were automatically rolled back${notice.fromDraft ? " and the draft card was reverted as discarded" : ""}. Do NOT call update_task on #${notice.taskNumber}. Call workspace_info for this project and machine first, then decide based on the failure reason and isolation requirements whether to re-initiate with an explicit workspace adapter (${notice.fromDraft ? "via draft_task to keep user confirmation" : "via create_task"}).${parentClause}`
         : notice.kind === "retained"
           ? `Workspace setup failed on adapter "${notice.failedAdapter}": ${notice.reason}. Automatic rollback did not complete (${notice.rollbackError ?? "unknown error"}), so task #${notice.taskNumber} ("${notice.taskTitle}") remains [blocked]. Call workspace_info for this project and machine first, then decide based on the failure reason and isolation requirements whether to recover in place with update_task({ task: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`
-          : `Workspace retry failed on adapter "${notice.failedAdapter}" for task #${notice.taskNumber} ("${notice.taskTitle}"): ${notice.reason}.${notice.restored ? " The previous workspace configuration was restored." : ""} Task #${notice.taskNumber} was preserved and remains [blocked]. Call workspace_info for this project and machine first before choosing another explicit workspace with update_task({ task: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`;
+          : `Workspace retry failed on adapter "${notice.failedAdapter}" for task #${notice.taskNumber} ("${notice.taskTitle}"): ${notice.reason}.${notice.restored ? " The previous workspace configuration was restored." : ""}${cleanupClause} Task #${notice.taskNumber} was preserved and remains [blocked]. Call workspace_info for this project and machine first before choosing another explicit workspace with update_task({ task: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`;
     if (notice.createdInTaskId !== undefined) {
       const parentTask = this.#deps.tasks.get(notice.createdInTaskId);
       if (parentTask !== undefined && parentTask.status !== "cancelled") {
+        const parentBody =
+          notice.kind === "rolled_back"
+            ? `Subtask #${notice.taskNumber} ("${notice.taskTitle}") of parent #${parentTask.number} failed workspace setup on adapter "${notice.failedAdapter}": ${notice.reason}. It was automatically rolled back${notice.fromDraft ? " and its draft card was reverted as discarded" : ""}. Do NOT call update_task here (update_task only edits parent #${parentTask.number}, and #${notice.taskNumber} no longer exists). \`workspace_info\` and \`create_task\` are not available in this task session, and \`create_subtask\` always inherits parent #${parentTask.number}'s workspace adapter. Hand off via \`ask_group\` (asking a group member, user, or Captain) to run \`workspace_info\` for this project and machine and re-create the subtask with \`${notice.fromDraft ? "draft_task" : "create_task"}\` passing \`parent: "#${parentTask.number}"\` and an explicit \`workspace: "<adapter>"\` (do NOT create a top-level task), then park with \`wait_external\` (\`mode: "event", condition: { kind: "reply" }\`) while waiting for the reply.`
+            : notice.kind === "retained"
+              ? `Subtask #${notice.taskNumber} ("${notice.taskTitle}") of parent #${parentTask.number} failed workspace setup on adapter "${notice.failedAdapter}": ${notice.reason}. Automatic rollback did not complete (${notice.rollbackError ?? "unknown error"}), so subtask #${notice.taskNumber} remains [blocked]. Do NOT call update_task here (update_task only modifies parent #${parentTask.number}, not subtask #${notice.taskNumber}). \`workspace_info\` and cross-task \`update_task\` are not available in this task session. Hand off via \`ask_group\` (asking a group member, user, or Captain) to run \`workspace_info\` for this project and machine and recover #${notice.taskNumber} in place with \`update_task({ task: "#${notice.taskNumber}", workspace: "<adapter>", start: true })\` (or \`update_task_fields\` for Captain), then park with \`wait_external\` (\`mode: "event", condition: { kind: "subtasks_done" }\`) if waiting for it.`
+              : `Workspace retry failed on adapter "${notice.failedAdapter}" for subtask #${notice.taskNumber} ("${notice.taskTitle}") of parent #${parentTask.number}: ${notice.reason}.${notice.restored ? " The previous workspace configuration was restored." : ""}${cleanupClause} Subtask #${notice.taskNumber} was preserved and remains [blocked]. Do NOT call update_task here (update_task only modifies parent #${parentTask.number}, not subtask #${notice.taskNumber}). \`workspace_info\` and cross-task \`update_task\` are not available in this task session. Hand off via \`ask_group\` (asking a group member, user, or Captain) to run \`workspace_info\` for this project and machine and recover #${notice.taskNumber} in place with \`update_task({ task: "#${notice.taskNumber}", workspace: "<adapter>", start: true })\` (or \`update_task_fields\` for Captain), then park with \`wait_external\` (\`mode: "event", condition: { kind: "subtasks_done" }\`) if waiting for it.`;
         this.#deps.board.comment(
           parentTask.id,
-          body,
+          parentBody,
           { kind: "system", agentId: null },
           { deliver: false },
         );
@@ -3320,19 +3367,37 @@ export class TaskRunner implements TaskRuns {
         const parentIsBranch = this.#deps.board.isParent(parentTask.id);
         if (parentOpen || parentWatch !== undefined || !parentIsBranch) {
           if (parentWatch !== undefined) {
-            this.#cancelWatch(
-              parentTask.id,
-              "A subtask workspace setup failed.",
-            );
+            if (parentIsBranch) {
+              const ended = this.#deps.watches?.store.finish(
+                parentWatch.id,
+                "woken",
+                { phaseLabel: "A subtask workspace setup failed." },
+              );
+              if (ended !== undefined) {
+                this.#unwatch(ended.id);
+                this.#deps.watches?.poke();
+              }
+            } else {
+              this.#cancelWatch(
+                parentTask.id,
+                "A subtask workspace setup failed.",
+              );
+            }
           }
           if (parentIsBranch) {
-            this.#wakeParent(parentTask, { text: body, files: [] });
+            this.#wakeParent(parentTask, { text: parentBody, files: [] });
           } else {
             this.#hand(
               { taskId: parentTask.id, agentId: null },
-              { text: body, files: [] },
+              { text: parentBody, files: [] },
               true,
             );
+          }
+          if (
+            notice.kind !== "rolled_back" &&
+            task.captainAssignmentId !== null
+          ) {
+            this.#deps.onWorkspaceFailure?.(notice);
           }
           return;
         }

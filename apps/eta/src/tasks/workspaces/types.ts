@@ -61,8 +61,11 @@ export interface WorkspacePrepareEffects {
         branch: string;
         existedBefore: boolean;
         expectedSha?: string | undefined;
+        claimToken?: string | undefined;
       }
     | undefined;
+  layerfsProject?: string | undefined;
+  layerfsPreexistingConflict?: string | undefined;
   layerfsFork?:
     | {
         project: string;
@@ -166,6 +169,23 @@ export interface WorkspaceAdapter {
         transport: SshTransport,
         input: WorkspaceCleanupInput,
       ) => Promise<{ ok: boolean; reason?: string | undefined }>)
+    | undefined;
+  /**
+   * Check whether this adapter still has active/unverified workspace residue for a task before
+   * allowing a compensating workspace switch.
+   */
+  checkSwitchResidue?:
+    | ((
+        transport: SshTransport,
+        input: {
+          projectPath: string;
+          projectId: string;
+          number: number;
+          shortId: string;
+          root: string;
+          previouslyFailed: boolean;
+        },
+      ) => Promise<{ hasResidue: boolean; reason?: string | undefined }>)
     | undefined;
   /** Optional branch name normalizer applied when persisting `worktree_branch` on create. */
   normalizeBranch?: ((branch: string, shortId?: string) => string) | undefined;

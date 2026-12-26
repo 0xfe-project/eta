@@ -22,7 +22,6 @@ import type {
 import { shellQuote } from "@eta/ssh";
 import { shortTaskId } from "./branch";
 import { defaultWorkspaceRegistry, gitWorktreeAdapter } from "./workspaces";
-import { hasLayerfsWorkspaceResidue } from "./workspaces/layerfs";
 
 export {
   defaultWorkspaceRegistry,
@@ -139,7 +138,7 @@ export function workspaceResolver(deps: {
  * directory is already present on disk.
  */
 export function workspaceTaskResolver(deps: {
-  tasks: Pick<TaskStore, "find">;
+  tasks: Pick<TaskStore, "find" | "failedWorkspaceAdapters">;
   projects: Pick<ProjectStore, "get">;
   machines: Pick<MachineStore, "get">;
   transport: (machine: MachineRecord) => SshTransport;
@@ -193,17 +192,43 @@ export function workspaceTaskResolver(deps: {
         `cannot switch workspace of task #${task.number}: a workspace directory already exists or was partially created on disk for this task; remove or resolve it before retrying`,
       );
     }
-    if (task.workspaceAdapter === "layerfs" || resolved.adapter === "layerfs") {
-      const residue = await hasLayerfsWorkspaceResidue(transport, {
+    const previouslyFailed = deps.tasks.failedWorkspaceAdapters(task.id);
+    const adaptersToCheck = new Set<string>();
+    for (const candidate of [
+      task.workspaceAdapter,
+      resolved.adapter,
+      ...previouslyFailed,
+    ]) {
+      if (candidate !== null && candidate !== "" && candidate !== "local") {
+        adaptersToCheck.add(candidate);
+      }
+    }
+    const shortId = shortTaskId(task.id);
+    for (const adapterId of adaptersToCheck) {
+      const adapter = registry.get(adapterId);
+      const isPreviouslyFailed =
+        adapterId === task.workspaceAdapter ||
+        previouslyFailed.includes(adapterId);
+      if (adapter === undefined) {
+        if (isPreviouslyFailed) {
+          throw new Error(
+            `cannot switch workspace of task #${task.number}: previously failed adapter "${adapterId}" is not registered to verify workspace residue`,
+          );
+        }
+        continue;
+      }
+      if (adapter.checkSwitchResidue === undefined) continue;
+      const residue = await adapter.checkSwitchResidue(transport, {
+        projectPath: project.path,
         projectId: project.id,
         number: task.number,
-        shortId: shortTaskId(task.id),
+        shortId,
         root,
-        requireCliCheck: task.workspaceAdapter === "layerfs",
+        previouslyFailed: isPreviouslyFailed,
       });
       if (residue.hasResidue) {
         throw new Error(
-          `cannot switch workspace of task #${task.number}: ${residue.reason ?? "a LayerFS mount still exists for this task"}`,
+          `cannot switch workspace of task #${task.number}: ${residue.reason ?? `adapter "${adapterId}" still has workspace residue for this task`}`,
         );
       }
     }
