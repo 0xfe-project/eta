@@ -6,8 +6,8 @@ description: Use inside Eta's mounted LayerFS task branch to reuse saved depende
 # Work in the task mount
 
 Use the task's `export` line in each shell. `LAYERFS_CALLER` supplies the caller
-for every CLI call. Edit in the given working directory. Eta owns `$ws`.
-Do not import, fork, remount, discard or unmount it.
+for every CLI call. Edit in the given working directory. Eta owns `$ws`, which
+already includes `host:`. Never import, fork, remount, discard or unmount it.
 
 1. Read the mounted project's `AGENTS.md` or `CLAUDE.md`, especially `## LayerFS`.
    Follow its tooling, dependency, build output and Sandbox rules. Reuse committed
@@ -25,16 +25,18 @@ Do not import, fork, remount, discard or unmount it.
    layerfs commit diff "$project" "$branch" --with patch
    ```
 
-4. Test that saved commit. If the project uses a Sandbox, set `box` to its
-   recorded name and `check` to the project command. Use the new test mount
-   only if mounting succeeds. Close it even if the check fails.
+4. Test the saved commit. If the project uses a Sandbox, set `box` to its
+   recorded name and `check` to the test command. Run this block in one shell
+   only when all writes are disposable build or test output such as `dist/` or
+   `coverage/`. Discard only the temporary mount you just created. If unsure,
+   keep it and report its handle.
 
    ```sh
    layerfs workspace mount "$project" "$branch" --sandbox "$box" --name "$branch" || exit
-   rc=0
-   layerfs workspace exec "$box:$branch" "$check" || rc=$?
-   layerfs workspace unmount "$box:$branch" || exit
-   exit "$rc"
+   test_error=
+   layerfs workspace exec "$box:$branch" "$check" || test_error=$?
+   layerfs workspace unmount "$box:$branch" --discard || exit "${test_error:-$?}"
+   exit "${test_error:-0}"
    ```
 
    For host checks, run them in a fresh export. Repeat after fixes.
