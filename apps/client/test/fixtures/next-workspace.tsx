@@ -1,8 +1,10 @@
 import type {
   AgentView,
+  BoardTaskDetail,
   CaptainIdentitySection,
   ConversationSummary,
   InteractionView,
+  MessageView,
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
 import type { PaletteId } from "../../src/shared/palettes";
@@ -42,11 +44,70 @@ const conv = (
   updatedAt: at,
 });
 
+const sourceTask: BoardTaskDetail = {
+  id: "source-task",
+  number: 42,
+  title: "Relinked task",
+  status: "in_review",
+  createdBy: { kind: "agent", agentId: "neon" },
+  assigneeAgentId: null,
+  conversationId: "design",
+  originConversationId: "eta",
+  projectId: "proj-1",
+  description: "This task was moved to Swiss Redesign after creation.",
+  workspace: { mode: "local", base: null, path: null, branch: null },
+  artifacts: [],
+  runs: [],
+  runStatus: null,
+  comments: 0,
+  createdAt: at,
+  updatedAt: at,
+};
+
+function oldCard(
+  id: string,
+  seq: number,
+  taskId: string,
+  title: string,
+): MessageView {
+  return {
+    id,
+    conversationId: "eta",
+    seq,
+    kind: "task_card",
+    author: "agent",
+    agentId: "neon",
+    revision: 1,
+    text: "",
+    thinking: "",
+    status: "done",
+    mentions: [],
+    replyToId: null,
+    rootMessageId: null,
+    data: { taskId, title, status: "done", turnMessageId: "earlier-reply" },
+    createdAt: at,
+    updatedAt: at,
+  };
+}
+
+const neighbor = oldCard("neighbor-card", 41, "neighbor-task", "Neighbor task");
+const sourceCard = oldCard("source-card", 42, sourceTask.id, sourceTask.title);
+const latest: MessageView = {
+  ...sourceCard,
+  id: "latest-reply",
+  seq: 3_000,
+  kind: "message",
+  text: "Latest chat message",
+  data: {},
+};
+
 function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const host = createHost();
   const savedHosts = createSavedHosts({ syncLegacy: false });
   const theme = signal<Theme>("light");
   const uiVersion = signal<UiVersion>("colorful");
+  const taskSourceScenario =
+    props.mode === "task-source" || props.mode === "task-source-conversation";
   const list = <T,>(items: T[]) => ({
     sections: { list: items },
     revisions: {},
@@ -73,6 +134,7 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   host.state.update((s) => ({
     ...s,
     status: "open",
+    ops: taskSourceScenario ? ["tasks.source", "conversations.history"] : s.ops,
     targets: {
       ...s.targets,
       conversations: list([
@@ -104,12 +166,90 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
               { id: "i2", status: "pending" } as InteractionView,
             ],
       ),
-      tasks: list([]),
+      tasks: list(taskSourceScenario ? [sourceTask] : []),
+      ...(taskSourceScenario
+        ? {
+            "tasks.source-task": {
+              version: 1,
+              revisions: {},
+              sections: { task: sourceTask, activity: [] },
+            },
+            "conversations.eta": {
+              version: 1,
+              revisions: {},
+              sections: {
+                timeline: { messages: [latest], hasMore: true, held: [] },
+                info: {
+                  ...conv("eta", "eta", "Latest chat message", 0, ["neon"]),
+                  lastSeq: 3_000,
+                },
+              },
+            },
+            "conversations.design": {
+              version: 1,
+              revisions: {},
+              sections: {
+                timeline: {
+                  messages: [
+                    {
+                      ...latest,
+                      id: "design-message",
+                      conversationId: "design",
+                      seq: 5,
+                      text: "Current linked conversation",
+                    },
+                  ],
+                  hasMore: false,
+                  held: [],
+                },
+                info: conv("design", "Swiss Redesign", "Tokens synced", 0, [
+                  "neon",
+                ]),
+              },
+            },
+          }
+        : {}),
       captain: { ...captainIdentity, revisions: {}, version: 0 },
     },
   }));
   host.address.set({ origin: "http://example.invalid" });
-  host.call = async <T,>() => undefined as T;
+  host.call = async <T,>(domain: string, op: string, args?: unknown) => {
+    const input = args as Record<string, unknown> | undefined;
+    if (
+      taskSourceScenario &&
+      domain === "tasks" &&
+      op === "source" &&
+      input?.taskId === sourceTask.id
+    ) {
+      if (props.mode === "task-source-conversation") {
+        return { source: { kind: "conversation", conversationId: "eta" } } as T;
+      }
+      return {
+        source: {
+          kind: "card",
+          conversationId: "eta",
+          messageId: sourceCard.id,
+          seq: sourceCard.seq,
+        },
+      } as T;
+    }
+    if (
+      taskSourceScenario &&
+      domain === "conversations" &&
+      op === "history" &&
+      input?.conversationId === "eta" &&
+      input.aroundSeq === sourceCard.seq
+    ) {
+      return {
+        conversationId: "eta",
+        messages: [neighbor, sourceCard],
+        hasMore: false,
+        hasNewer: true,
+        held: [],
+      } as T;
+    }
+    return undefined as T;
+  };
 
   const c = () =>
     palette(theme() === "dark" ? "dark" : "light", props.paletteId);

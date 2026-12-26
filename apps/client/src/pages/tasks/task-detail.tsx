@@ -38,6 +38,7 @@ import { TaskDetailMissing } from "./task-detail-missing";
 import { createTaskDetailState } from "./task-detail-state";
 import { TaskCommentBox, TaskReviewActions } from "./task-fields";
 import { TaskOverview } from "./task-overview";
+import { TaskSourceButton } from "./task-source-button";
 import { TaskTopBar } from "./top-bar";
 
 /** The task's ⋯ menu and its rows. */
@@ -261,6 +262,7 @@ export function TaskDetail(props: {
             >
               <View style={{ flex: 1 }} />
               <If when={task()}>
+                <TaskSourceButton taskId={props.id} />
                 <If when={task()?.children?.length && (!paned() || plan())}>
                   <Segmented
                     options={[
@@ -313,6 +315,7 @@ export function TaskDetail(props: {
             onBack={props.onClose}
           >
             <If when={task()}>
+              <TaskSourceButton taskId={props.id} />
               <MoreTrigger onPress={() => more.set(true)} />
             </If>
           </TaskTopBar>

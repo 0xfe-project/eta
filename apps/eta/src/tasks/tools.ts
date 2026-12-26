@@ -227,6 +227,10 @@ export interface TaskToolDeps {
   };
   /** Describe a linked group only when this agent is still a member. */
   groupInfo: (conversationId: string, agentId: string) => string;
+  activeReplyId?: (
+    conversationId: string,
+    agentId: string,
+  ) => string | undefined;
   captain?: {
     isCaptain: (agentId: string) => boolean;
   };
@@ -929,6 +933,10 @@ function conversationTools(
     }),
     async execute(args) {
       try {
+        const sourceMessageId = deps.activeReplyId?.(
+          who.conversationId,
+          who.agentId,
+        );
         const resolvedWorkspace =
           deps.workspaceResolve !== undefined
             ? await deps.workspaceResolve(who.conversationId, args.workspace)
@@ -952,6 +960,7 @@ function conversationTools(
             branch,
             assignee,
             conversationId: who.conversationId,
+            sourceMessageId,
           },
           actor,
         );

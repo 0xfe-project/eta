@@ -59,6 +59,10 @@ export const queryKeys = {
     skills: (conversationId: string) =>
       ["conversations", "skills", conversationId] as const,
   },
+  tasks: {
+    source: (taskId: string | undefined) =>
+      ["tasks", "source", taskId] as const,
+  },
   routines: {
     all: ["routines"] as const,
     webhookInfo: (routineId: string) =>
