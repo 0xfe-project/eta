@@ -151,6 +151,13 @@ interface TaskPath {
   number: number;
 }
 
+// Git's sh may report the Windows temp directory as /tmp, losing its drive.
+function mountPwd(transport: SshTransport) {
+  return !transport.overSsh && process.platform === "win32"
+    ? "pwd -W"
+    : "pwd -P";
+}
+
 async function mountPath(
   transport: SshTransport,
   { root, projectId, number }: TaskPath,
@@ -158,7 +165,7 @@ async function mountPath(
   const result = await transport.run(
     `dir=${root}/worktrees/${shellQuote(projectId)}/task-${number}
     if [ -L "$dir" ]; then echo "Unexpected symlink at $dir" >&2; exit 1; fi
-    if [ -d "$dir" ]; then cd "$dir" && pwd -P; else printf '%s' "$dir"; fi`,
+    if [ -d "$dir" ]; then cd -P "$dir" && ${mountPwd(transport)}; else printf '%s' "$dir"; fi`,
     probeOptions,
   );
   const path = checked(result, "LayerFS mount path lookup").trim();
@@ -168,7 +175,7 @@ async function mountPath(
 
 function nativePath(transport: SshTransport, path: string): string {
   return !transport.overSsh && process.platform === "win32"
-    ? path.replace(/^\/([a-z])\//i, "$1:/").replaceAll("/", "\\")
+    ? path.replaceAll("/", "\\")
     : path;
 }
 
@@ -368,7 +375,7 @@ export const layerfsAdapter: WorkspaceAdapter = {
       const dir = shellQuote(path);
       path = checked(
         await transport.run(
-          `mkdir -p ${dir} && cd ${dir} && pwd -P`,
+          `mkdir -p ${dir} && cd -P ${dir} && ${mountPwd(transport)}`,
           probeOptions,
         ),
         "Create LayerFS mount directory",
