@@ -170,7 +170,7 @@ export function workspaceTaskResolver(deps: {
     const checkScript = [
       `wt=${root}/worktrees/${shellQuote(project.id)}/task-${task.number}`,
       `if [ ! -e "$wt" ]; then echo ABSENT; exit 0; fi`,
-      `if [ -d "$wt" ] && [ ! -e "$wt/.git" ] && [ -z "$(ls -A "$wt" 2>/dev/null)" ]; then`,
+      `if [ -d "$wt" ] && [ ! -e "$wt/.git" ] && [ ! -e "$wt/.jj" ] && [ -z "$(ls -A "$wt" 2>/dev/null)" ]; then`,
       `  rmdir "$wt" >/dev/null 2>&1 || { echo EXISTS; exit 0; }`,
       `  echo ABSENT; exit 0`,
       `fi`,

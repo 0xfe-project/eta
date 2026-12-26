@@ -13,6 +13,7 @@ import {
 } from "./git-common";
 import { gitTwigAdapter } from "./git-twig";
 import { gitWorktreeAdapter } from "./git-worktree";
+import { cleanupFailedJjPrepare, jjAdapter } from "./jj";
 import { cleanupFailedLayerfsPrepare, layerfsAdapter } from "./layerfs";
 import { localAdapter } from "./local";
 import { WorkspaceSelectionError } from "./types";
@@ -275,6 +276,14 @@ export class WorkspaceAdapterRegistry {
         root: input.root,
       });
     }
+    if (input.adapterId === "jj") {
+      return await cleanupFailedJjPrepare(transport, {
+        projectPath: input.projectPath,
+        projectId: input.projectId,
+        number: input.number,
+        root: input.root,
+      });
+    }
     return await cleanupFailedGitPrepare(transport, {
       projectPath: input.projectPath,
       projectId: input.projectId,
@@ -336,13 +345,14 @@ export class WorkspaceAdapterRegistry {
 
 /**
  * Create a registry with all built-in adapters in default recommendation order:
- * `git-twig` -> `git-worktree` -> `layerfs` -> `local`.
+ * `git-twig` -> `git-worktree` -> `layerfs` -> `jj` -> `local`.
  */
 export function createDefaultWorkspaceRegistry(): WorkspaceAdapterRegistry {
   return new WorkspaceAdapterRegistry()
     .register(gitTwigAdapter)
     .register(gitWorktreeAdapter)
     .register(layerfsAdapter)
+    .register(jjAdapter)
     .register(localAdapter);
 }
 

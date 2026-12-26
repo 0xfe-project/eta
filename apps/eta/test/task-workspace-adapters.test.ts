@@ -1,6 +1,6 @@
 import type { SshTransport } from "@eta/ssh";
 import type { Request } from "./support/models";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -30,6 +30,8 @@ import {
   GIT_TWIG_PROMPT,
   GIT_WORKTREE_PROMPT,
   gitTwigAdapter,
+  JJ_PROMPT,
+  jjAdapter,
   LAYERFS_PROMPT,
   layerfsAdapter,
   layerfsMountName,
@@ -375,25 +377,25 @@ function seedStores(projectPath: string) {
 }
 
 describe("workspaceAdapter registry and extensibility", () => {
-  it("registers a custom jj-style adapter without changing core code", async () => {
-    const repoDir = join(dir, "jj-repo");
-    await mkdir(join(repoDir, ".jj"), { recursive: true });
+  it("registers a custom VCS adapter without changing core code", async () => {
+    const repoDir = join(dir, "custom-vcs-repo");
+    await mkdir(join(repoDir, ".custom-vcs"), { recursive: true });
 
     const registry = createDefaultWorkspaceRegistry();
     registry.register({
-      id: "jj",
+      id: "custom-vcs",
       kind: "isolated",
-      summary: "Jujutsu isolated workspace",
-      prompt: "Use jj commands.",
+      summary: "Custom VCS isolated workspace",
+      prompt: "Use custom-vcs commands.",
       async detect(_transport, path) {
-        return existsSync(join(path, ".jj"))
+        return existsSync(join(path, ".custom-vcs"))
           ? { available: true, defaultBranch: "main", explicitBinding: true }
-          : { available: false, reason: "not a jj repo" };
+          : { available: false, reason: "not a custom-vcs repo" };
       },
       async prepare(_transport, input) {
         return {
-          path: join(dir, "jj-wt", `task-${input.number}`),
-          cwd: join(dir, "jj-wt", `task-${input.number}`),
+          path: join(dir, "custom-wt", `task-${input.number}`),
+          cwd: join(dir, "custom-wt", `task-${input.number}`),
           branch: input.branch,
         };
       },
@@ -406,24 +408,25 @@ describe("workspaceAdapter registry and extensibility", () => {
     });
 
     const inspected = await registry.inspect(baseTransport, repoDir);
-    expect(inspected.recommended).toBe("jj");
+    expect(inspected.recommended).toBe("custom-vcs");
     expect(inspected.adapters.map((a) => a.id)).toEqual([
       "git-twig",
       "git-worktree",
       "layerfs",
-      "local",
       "jj",
+      "local",
+      "custom-vcs",
     ]);
 
     await expect(
       registry.resolveSelection(baseTransport, repoDir, "auto"),
-    ).resolves.toEqual({ mode: "worktree", adapter: "jj" });
+    ).resolves.toEqual({ mode: "worktree", adapter: "custom-vcs" });
     await expect(
       registry.resolveSelection(baseTransport, repoDir, "worktree"),
-    ).resolves.toEqual({ mode: "worktree", adapter: "jj" });
+    ).resolves.toEqual({ mode: "worktree", adapter: "custom-vcs" });
     await expect(
-      registry.resolveSelection(baseTransport, repoDir, "jj"),
-    ).resolves.toEqual({ mode: "worktree", adapter: "jj" });
+      registry.resolveSelection(baseTransport, repoDir, "custom-vcs"),
+    ).resolves.toEqual({ mode: "worktree", adapter: "custom-vcs" });
     await expect(
       registry.resolveSelection(baseTransport, repoDir, "local"),
     ).resolves.toEqual({ mode: "local", adapter: "local" });
@@ -1253,4 +1256,701 @@ describe.runIf(hasRealLayerfs)("layerfs real binary smoke", () => {
     const detection = await layerfsAdapter.detect(baseTransport, plainDir);
     expect(typeof detection.available).toBe("boolean");
   });
+});
+
+/**
+ * Stateful executable shim implementing the Jujutsu (`jj`) CLI commands used by `jjAdapter`
+ * so 3-platform CI verifies `jjAdapter` even when `jj` is not installed on the runner.
+ */
+async function writeJjShim(binDir: string, stateDir: string): Promise<void> {
+  await mkdir(binDir, { recursive: true });
+  await mkdir(stateDir, { recursive: true });
+  const scriptPath = join(binDir, "jj");
+  const script = `#!/usr/bin/env bun
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
+
+const STATE_FILE = ${JSON.stringify(join(stateDir, "jj-state.json"))};
+const rawArgs = process.argv.slice(2);
+
+function load() {
+  if (!existsSync(STATE_FILE)) return { repos: {} };
+  return JSON.parse(readFileSync(STATE_FILE, "utf8"));
+}
+function save(state) {
+  writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
+}
+function normPath(p) {
+  const r = resolve(p);
+  if (existsSync(r)) return realpathSync(r);
+  const parent = dirname(r);
+  return existsSync(parent) ? join(realpathSync(parent), basename(r)) : r;
+}
+function findRoot(startDir) {
+  let cur = normPath(startDir);
+  while (true) {
+    if (existsSync(join(cur, ".jj"))) return cur;
+    const parent = dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
+let repoFlag = "";
+const args = [];
+for (let i = 0; i < rawArgs.length; i += 1) {
+  const a = rawArgs[i];
+  if (a === "--no-pager" || a.startsWith("--color=")) continue;
+  if (a === "--color") { i += 1; continue; }
+  if (a === "-R" || a === "--repository") { repoFlag = rawArgs[++i] ?? ""; continue; }
+  args.push(a);
+}
+
+const cmd = args[0];
+const baseDir = repoFlag ? normPath(repoFlag) : normPath(process.cwd());
+const state = load();
+const root = findRoot(baseDir);
+
+function repoKey(p) {
+  const repoPath = join(p, ".jj", "repo");
+  if (existsSync(repoPath) && statSync(repoPath).isFile()) {
+    const ptr = readFileSync(repoPath, "utf8").trim();
+    if (ptr) return normPath(join(p, ".jj", ptr, "..", ".."));
+  }
+  return p;
+}
+function ensureRepo(key) {
+  state.repos[key] ??= { root: key, bookmarks: ["main"], workspaces: { default: { path: key, bookmark: "main" } }, dirty: {}, remotes: [] };
+  return state.repos[key];
+}
+
+if (cmd === "root") {
+  if (!root) { console.error("Error: There is no jj repo in ."); process.exit(1); }
+  console.log(root);
+  process.exit(0);
+}
+if (!root) { console.error("Error: There is no jj repo in ."); process.exit(1); }
+const key = repoKey(root);
+const repo = ensureRepo(key);
+
+if (cmd === "bookmark" && args[1] === "list") {
+  for (const bm of repo.bookmarks) console.log(bm);
+  process.exit(0);
+}
+if (cmd === "bookmark" && args[1] === "create") {
+  const name = args[2];
+  if (!repo.bookmarks.includes(name)) repo.bookmarks.push(name);
+  const ws = Object.values(repo.workspaces).find((w) => normPath(w.path) === root);
+  if (ws) ws.bookmark = name;
+  save(state);
+  process.exit(0);
+}
+if (cmd === "workspace" && args[1] === "list") {
+  if (repo.failWorkspaceList) {
+    console.error("Error: simulated workspace list failure");
+    process.exit(1);
+  }
+  if (repo.emptyWorkspaceList) {
+    process.exit(0);
+  }
+  const tmpl = args.includes("-T") ? args[args.indexOf("-T") + 1] : "";
+  for (const [name, info] of Object.entries(repo.workspaces)) {
+    if (tmpl.includes("current_working_copy")) {
+      if (normPath(info.path) === root) console.log(name);
+    } else if (tmpl.includes('name ++')) {
+      console.log(name);
+    } else {
+      console.log(name + ": " + info.path);
+    }
+  }
+  process.exit(0);
+}
+if (cmd === "workspace" && args[1] === "root") {
+  const nameIdx = args.indexOf("--name");
+  if (nameIdx >= 0) {
+    const targetName = args[nameIdx + 1];
+    const info = repo.workspaces[targetName];
+    if (!info) {
+      console.error("Error: No such workspace: " + targetName);
+      process.exit(1);
+    }
+    console.log(info.path);
+    process.exit(0);
+  }
+  console.log(root);
+  process.exit(0);
+}
+if (cmd === "workspace" && args[1] === "forget") {
+  delete repo.workspaces[args[2]];
+  save(state);
+  process.exit(0);
+}
+if (cmd === "workspace" && args[1] === "add") {
+  const dest = resolve(args[2]);
+  const nameIdx = args.indexOf("--name");
+  const wsName = nameIdx >= 0 ? args[nameIdx + 1] : dest;
+  const revIdx = args.indexOf("-r");
+  const rev = revIdx >= 0 ? args[revIdx + 1] : "main";
+  mkdirSync(join(dest, ".jj"), { recursive: true });
+  const realDest = realpathSync(dest);
+  const relStore = relative(join(realDest, ".jj"), join(key, ".jj", "repo")).replaceAll("\\\\", "/");
+  writeFileSync(join(realDest, ".jj", "repo"), relStore);
+  repo.workspaces[wsName] = { path: realDest, bookmark: rev };
+  save(state);
+  process.exit(0);
+}
+if (cmd === "log") {
+  const rIdx = args.indexOf("-r");
+  const rev = rIdx >= 0 ? args[rIdx + 1] : "@";
+  const tIdx = args.indexOf("-T");
+  const tmpl = tIdx >= 0 ? args[tIdx + 1] : "";
+  if (tmpl.includes("local_bookmarks")) {
+    const ws = Object.values(repo.workspaces).find((w) => normPath(w.path) === root);
+    if (rev === "@-" && ws?.bookmark) console.log(ws.bookmark);
+    process.exit(0);
+  }
+  if (rev === "no-such-jj-rev") { process.exit(1); }
+  if (rev.includes("mutable()")) {
+    const files = repo.dirty[root] ?? [];
+    if (files.length > 0) console.log("deadbeef");
+    process.exit(0);
+  }
+  console.log("deadbeef");
+  process.exit(0);
+}
+if (cmd === "git" && args[1] === "remote" && args[2] === "list") {
+  for (const r of repo.remotes) console.log(r);
+  process.exit(0);
+}
+if (cmd === "diff" && args.includes("--name-only")) {
+  if (repo.failDiff) {
+    console.error("Error: simulated diff failure");
+    process.exit(1);
+  }
+  const files = repo.dirty[root] ?? [];
+  for (const f of files) console.log(f);
+  process.exit(0);
+}
+console.error("Unsupported jj shim call: " + rawArgs.join(" "));
+process.exit(2);
+`;
+  await writeFile(scriptPath, script, "utf8");
+  await chmod(scriptPath, 0o755);
+}
+
+describe("jj adapter (cross-platform shim & session prompt isolation)", () => {
+  it(
+    "detects colocated precedence over git-twig, respects .layerfs precedence, runs prepare/dedup/undelivered/remove/reattach, and injects JJ_PROMPT only into jj task sessions",
+    async () => {
+      const binDir = join(dir, "jj-shim-bin");
+      const stateDir = join(dir, "jj-shim-state");
+      const twigLog = join(dir, "jj-shim-twig.log");
+      const lfsLog = join(dir, "jj-shim-lfs.log");
+      const repoDir = join(dir, "jj-shim-repo");
+      const subDir = join(repoDir, "packages", "web");
+      const lfsJjDir = join(dir, "jj-lfs-both");
+      const dataDir = join(dir, "jj-shim-data");
+
+      await initGitRepo(repoDir);
+      await mkdir(join(repoDir, ".jj", "repo"), { recursive: true });
+      await mkdir(subDir, { recursive: true });
+      await initGitRepo(lfsJjDir);
+      await mkdir(join(lfsJjDir, ".jj", "repo"), { recursive: true });
+      await writeFile(join(lfsJjDir, ".layerfs"), "lab/web\n");
+
+      await writeGitTwigShim(binDir, twigLog);
+      await writeLayerfsShim(binDir, stateDir, lfsLog);
+      await writeJjShim(binDir, stateDir);
+      await writeFile(
+        join(stateDir, "state.json"),
+        JSON.stringify({
+          projects: { "lab/web": { state: "ready", commit: "11111111" } },
+          branches: { "lab/web": { main: "11111111" } },
+          commits: {},
+          mounts: {},
+          statuses: {},
+          diffs: {},
+        }),
+      );
+
+      const transport = withBinPath(binDir);
+      // Colocated jj repo without .layerfs prefers jj over git-twig/git-worktree.
+      const inspected = await defaultWorkspaceRegistry.inspect(
+        transport,
+        subDir,
+      );
+      expect(inspected.recommended).toBe("jj");
+      expect(inspected.defaultBranch).toBe("main");
+
+      // Explicit .layerfs binding still takes precedence over jj.
+      const bothInspected = await defaultWorkspaceRegistry.inspect(
+        transport,
+        lfsJjDir,
+      );
+      expect(bothInspected.recommended).toBe("layerfs");
+
+      // Prepare from subdirectory, dedup second bookmark, and reject invalid base.
+      const first = await jjAdapter.prepare(transport, {
+        projectPath: subDir,
+        projectId: "proj-jj",
+        number: 1,
+        branch: "feat/jj-shim",
+        base: "main",
+        root: shellQuote(dataDir),
+      });
+      expect(first.branch).toBe("feat/jj-shim");
+      expect(first.cwd.replaceAll("\\", "/")).toMatch(/\/packages\/web$/);
+
+      const second = await jjAdapter.prepare(transport, {
+        projectPath: repoDir,
+        projectId: "proj-jj",
+        number: 2,
+        branch: "feat/jj-shim",
+        base: "main",
+        root: shellQuote(dataDir),
+      });
+      expect(second.branch).toBe("feat/jj-shim-2");
+
+      await expect(
+        jjAdapter.prepare(transport, {
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 3,
+          branch: "feat/bad",
+          base: "no-such-jj-rev",
+          root: shellQuote(dataDir),
+        }),
+      ).rejects.toThrow(/invalid reference/i);
+
+      // Undelivered ignores root .eta/MEMORY.md and .eta/memory/** (adjusting @ snapshot count)
+      // while preserving non-memory .eta/ files (.eta/layerfs.json, sub/.eta/notes.md).
+      const realRepo = realpathSync(repoDir);
+      const realFirst = realpathSync(first.path);
+      const jjStatePath = join(stateDir, "jj-state.json");
+      const jjState = JSON.parse(readFileSync(jjStatePath, "utf8"));
+      jjState.repos[realRepo].dirty[realFirst] = [
+        ".eta/MEMORY.md",
+        ".eta/memory/daily.md",
+      ];
+      await writeFile(jjStatePath, JSON.stringify(jjState));
+      expect(
+        await jjAdapter.undelivered(transport, {
+          projectPath: repoDir,
+          path: first.path,
+        }),
+      ).toMatchObject({ branch: "feat/jj-shim", changes: 0, unpushed: 0 });
+      expect(
+        await jjAdapter.remove(transport, {
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 1,
+          path: first.path,
+        }),
+      ).toBe("removed");
+
+      // Reattach brings the workspace back on the persisted bookmark, and dirty keeps it.
+      const reattached = await jjAdapter.prepare(transport, {
+        projectPath: repoDir,
+        projectId: "proj-jj",
+        number: 1,
+        branch: "feat/jj-shim",
+        reattach: true,
+        root: shellQuote(dataDir),
+      });
+      expect(reattached.branch).toBe("feat/jj-shim");
+      const realReattached = realpathSync(reattached.path);
+      const jjState2 = JSON.parse(readFileSync(jjStatePath, "utf8"));
+      jjState2.repos[realRepo].dirty[realReattached] = ["feature.ts"];
+      await writeFile(jjStatePath, JSON.stringify(jjState2));
+      expect(
+        await jjAdapter.undelivered(transport, {
+          projectPath: repoDir,
+          path: reattached.path,
+        }),
+      ).toMatchObject({
+        branch: "feat/jj-shim",
+        changes: 1,
+        changed: ["feature.ts"],
+        unpushed: 1,
+      });
+      expect(
+        await jjAdapter.remove(transport, {
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 1,
+          path: reattached.path,
+        }),
+      ).toBe("kept");
+
+      // Non-memory .eta paths (.eta/layerfs.json, sub/.eta/notes.md, sub/.eta/MEMORY.md) are preserved.
+      for (const rel of [
+        ".eta/layerfs.json",
+        "sub/.eta/notes.md",
+        "sub/.eta/MEMORY.md",
+      ]) {
+        const s = JSON.parse(readFileSync(jjStatePath, "utf8"));
+        s.repos[realRepo].dirty[realReattached] = [rel];
+        await writeFile(jjStatePath, JSON.stringify(s));
+        expect(
+          await jjAdapter.undelivered(transport, {
+            projectPath: repoDir,
+            path: reattached.path,
+          }),
+        ).toMatchObject({ changes: 1, changed: [rel], unpushed: 1 });
+        expect(
+          await jjAdapter.remove(transport, {
+            projectPath: repoDir,
+            projectId: "proj-jj",
+            number: 1,
+            path: reattached.path,
+          }),
+        ).toBe("kept");
+        expect(
+          await defaultWorkspaceRegistry.cleanupFailedPrepare(transport, {
+            adapterId: "jj",
+            projectPath: repoDir,
+            projectId: "proj-jj",
+            number: 1,
+            shortId: "aaaa1111",
+            root: shellQuote(dataDir),
+          }),
+        ).toMatchObject({ ok: false });
+        expect(existsSync(reattached.path)).toBe(true);
+      }
+
+      // Workspace list failure, empty workspace name, and wrong workspace name preserve directory & registration.
+      const sClean = JSON.parse(readFileSync(jjStatePath, "utf8"));
+      sClean.repos[realRepo].dirty[realReattached] = [];
+      sClean.repos[realRepo].failWorkspaceList = true;
+      await writeFile(jjStatePath, JSON.stringify(sClean));
+      expect(
+        await jjAdapter.remove(transport, {
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 1,
+          path: reattached.path,
+        }),
+      ).toBe("kept");
+      expect(
+        await defaultWorkspaceRegistry.cleanupFailedPrepare(transport, {
+          adapterId: "jj",
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 1,
+          shortId: "aaaa1111",
+          root: shellQuote(dataDir),
+        }),
+      ).toMatchObject({ ok: false });
+      expect(existsSync(reattached.path)).toBe(true);
+
+      sClean.repos[realRepo].failWorkspaceList = false;
+      sClean.repos[realRepo].emptyWorkspaceList = true;
+      await writeFile(jjStatePath, JSON.stringify(sClean));
+      expect(
+        await jjAdapter.remove(transport, {
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 1,
+          path: reattached.path,
+        }),
+      ).toBe("kept");
+      expect(
+        await defaultWorkspaceRegistry.cleanupFailedPrepare(transport, {
+          adapterId: "jj",
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 1,
+          shortId: "aaaa1111",
+          root: shellQuote(dataDir),
+        }),
+      ).toMatchObject({ ok: false });
+      expect(existsSync(reattached.path)).toBe(true);
+
+      sClean.repos[realRepo].emptyWorkspaceList = false;
+      const savedEntry =
+        sClean.repos[realRepo].workspaces["eta-proj-jj-task-1"];
+      delete sClean.repos[realRepo].workspaces["eta-proj-jj-task-1"];
+      sClean.repos[realRepo].workspaces["other-user-ws"] = savedEntry;
+      await writeFile(jjStatePath, JSON.stringify(sClean));
+      expect(
+        await jjAdapter.remove(transport, {
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 1,
+          path: reattached.path,
+        }),
+      ).toBe("kept");
+      expect(
+        await defaultWorkspaceRegistry.cleanupFailedPrepare(transport, {
+          adapterId: "jj",
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 1,
+          shortId: "aaaa1111",
+          root: shellQuote(dataDir),
+        }),
+      ).toMatchObject({ ok: false });
+      expect(existsSync(reattached.path)).toBe(true);
+      expect(
+        JSON.parse(readFileSync(jjStatePath, "utf8")).repos[realRepo]
+          .workspaces,
+      ).toHaveProperty("other-user-ws");
+
+      // Restore registration and mark dirty again for cleanupFailedJjPrepare dirty check.
+      const sRestore = JSON.parse(readFileSync(jjStatePath, "utf8"));
+      delete sRestore.repos[realRepo].workspaces["other-user-ws"];
+      sRestore.repos[realRepo].workspaces["eta-proj-jj-task-1"] = savedEntry;
+      sRestore.repos[realRepo].dirty[realReattached] = ["feature.ts"];
+      await writeFile(jjStatePath, JSON.stringify(sRestore));
+
+      // Standalone primary .jj/repo directory and foreign repo workspace are preserved.
+      const standaloneWt = join(dataDir, "worktrees", "proj-jj", "task-8");
+      await mkdir(join(standaloneWt, ".jj", "repo"), { recursive: true });
+      await writeFile(join(standaloneWt, "keep.txt"), "keep\n");
+      expect(
+        await jjAdapter.remove(transport, {
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 8,
+          path: standaloneWt,
+        }),
+      ).toBe("kept");
+      expect(
+        await defaultWorkspaceRegistry.cleanupFailedPrepare(transport, {
+          adapterId: "jj",
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 8,
+          shortId: "cccc3333",
+          root: shellQuote(dataDir),
+        }),
+      ).toMatchObject({ ok: false });
+      expect(existsSync(join(standaloneWt, "keep.txt"))).toBe(true);
+
+      const foreignRepo = join(dir, "jj-shim-foreign");
+      await mkdir(join(foreignRepo, ".jj", "repo"), { recursive: true });
+      const foreignWt = await jjAdapter.prepare(transport, {
+        projectPath: foreignRepo,
+        projectId: "proj-jj",
+        number: 9,
+        branch: "feat/foreign",
+        root: shellQuote(dataDir),
+      });
+      expect(
+        await jjAdapter.remove(transport, {
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 9,
+          path: foreignWt.path,
+        }),
+      ).toBe("kept");
+      expect(
+        await defaultWorkspaceRegistry.cleanupFailedPrepare(transport, {
+          adapterId: "jj",
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 9,
+          shortId: "dddd4444",
+          root: shellQuote(dataDir),
+        }),
+      ).toMatchObject({ ok: false });
+      expect(existsSync(foreignWt.path)).toBe(true);
+
+      // cleanupFailedJjPrepare preserves dirty workspaces and cleans clean ones.
+      const dirtyCleanup = await defaultWorkspaceRegistry.cleanupFailedPrepare(
+        transport,
+        {
+          adapterId: "jj",
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 1,
+          shortId: "aaaa1111",
+          root: shellQuote(dataDir),
+        },
+      );
+      expect(dirtyCleanup.ok).toBe(false);
+      const cleanCleanup = await defaultWorkspaceRegistry.cleanupFailedPrepare(
+        transport,
+        {
+          adapterId: "jj",
+          projectPath: repoDir,
+          projectId: "proj-jj",
+          number: 2,
+          shortId: "bbbb2222",
+          root: shellQuote(dataDir),
+        },
+      );
+      expect(cleanCleanup.ok).toBe(true);
+
+      // Verify JJ_PROMPT is injected only into jj task sessions (never chat/Captain/other adapters).
+      const oldPath = process.env.PATH ?? "";
+      process.env.PATH = `${binDir}${delimiter}${oldPath}`;
+      try {
+        const requests: Request[] = [];
+        const { models } = scriptedModels((request) => {
+          requests.push(request);
+          if (request.system.includes("In this task you are")) {
+            return request.lastRole === "toolResult"
+              ? say("finished")
+              : call("finish_task", { summary: "jj done" });
+          }
+          return say("chat ok");
+        });
+        const w = await world({ models, captain: true });
+        const ada = await w.agent("Ada");
+        const project = await w.project({ path: repoDir, name: "JjShimRepo" });
+        const group = await w.group(project.id, [ada.id]);
+        await w.watch(group.id);
+        const sent = await w.send(group.id, "hello");
+        await w.settled(group.id, sent.replies[0]!.id);
+        expect(requests.at(-1)!.system).not.toContain(JJ_PROMPT);
+
+        const capConv = (await w.host.product.captain.conversation())
+          .conversationId;
+        await w.watch(capConv);
+        const capSent = await w.send(capConv, "hi captain");
+        await w.settled(capConv, capSent.replies[0]!.id);
+        expect(requests.at(-1)!.system).not.toContain(JJ_PROMPT);
+
+        const beforeJj = requests.length;
+        const jjTask = w.host.product.board.create(
+          {
+            title: "JJ task",
+            conversationId: group.id,
+            workspace: "worktree",
+            workspaceAdapter: "jj",
+          },
+          { kind: "agent", agentId: ada.id },
+        );
+        await until(() => {
+          const d = w.host.product.board.detail(jjTask.id);
+          return d?.status === "in_review" && d.runStatus === "completed";
+        }, 15_000);
+        const jjReq = requests
+          .slice(beforeJj)
+          .find((r) => r.system.includes("In this task you are"))!;
+        expect(jjReq.system).toContain(JJ_PROMPT);
+        expect(jjReq.system).not.toContain(LAYERFS_PROMPT);
+        expect(jjReq.system).not.toContain(GIT_TWIG_PROMPT);
+        expect(jjReq.system).not.toContain("develop-in-layerfs");
+        expect(jjReq.last).toContain("isolated Jujutsu (jj) workspace");
+        expect(jjReq.last).toContain("jj git push --bookmark");
+
+        const beforeLocal = requests.length;
+        const localTask = w.host.product.board.create(
+          {
+            title: "Plain local task",
+            conversationId: group.id,
+            workspace: "local",
+          },
+          { kind: "agent", agentId: ada.id },
+        );
+        await until(() => {
+          const d = w.host.product.board.detail(localTask.id);
+          return d?.status === "in_review" && d.runStatus === "completed";
+        }, 15_000);
+        const localReq = requests
+          .slice(beforeLocal)
+          .find((r) => r.system.includes("In this task you are"))!;
+        expect(localReq.system).not.toContain(JJ_PROMPT);
+      } finally {
+        process.env.PATH = oldPath;
+      }
+    },
+    timeout,
+  );
+
+  it(
+    "keeps all generated jj shell scripts under 4.5 KiB for Windows sh.exe -c and valid POSIX sh syntax",
+    async () => {
+      const longProject =
+        "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\eta-workspace-adapters-abcdef123456\\some-deep-project\\packages\\web";
+      const longDataDir =
+        "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\eta-workspace-adapters-abcdef123456\\eta-data-root";
+      const longBin =
+        "/c/Users/runneradmin/AppData/Local/Temp/eta-workspace-adapters-abcdef123456/jj-shim-bin";
+      const wtPath = `${longDataDir}\\worktrees\\proj-jj-long-id\\task-42`;
+      const captured: { label: string; script: string }[] = [];
+      let currentLabel = "";
+      const winRewrite = (script: string): string =>
+        script.replace(
+          /'([a-z]:[^']*)'/gi,
+          (_m, v: string) => `'${v.replaceAll("\\", "/")}'`,
+        );
+      const recordingTransport: SshTransport = {
+        overSsh: false,
+        home: "C:\\Users\\runneradmin",
+        async run(command) {
+          captured.push({
+            label: currentLabel,
+            script: winRewrite(
+              `export PATH=${shellQuote(longBin)}:"$PATH"\n${command}`,
+            ),
+          });
+          return { code: 1, stdout: "", stderr: "recorded" };
+        },
+        async close() {},
+      };
+
+      currentLabel = "detect";
+      await jjAdapter.detect(recordingTransport, longProject);
+      currentLabel = "prepare:create";
+      await jjAdapter
+        .prepare(recordingTransport, {
+          projectPath: longProject,
+          projectId: "proj-jj-long-id",
+          number: 42,
+          branch: "feat/long-windows-jj-branch",
+          base: "main",
+          root: shellQuote(longDataDir),
+        })
+        .catch(() => {});
+      currentLabel = "prepare:reattach";
+      await jjAdapter
+        .prepare(recordingTransport, {
+          projectPath: longProject,
+          projectId: "proj-jj-long-id",
+          number: 42,
+          branch: "feat/long-windows-jj-branch",
+          base: "main",
+          reattach: true,
+          root: shellQuote(longDataDir),
+        })
+        .catch(() => {});
+      currentLabel = "undelivered";
+      await jjAdapter.undelivered(recordingTransport, {
+        projectPath: longProject,
+        path: wtPath,
+      });
+      currentLabel = "remove";
+      await jjAdapter.remove(recordingTransport, {
+        projectPath: longProject,
+        projectId: "proj-jj-long-id",
+        number: 42,
+        path: wtPath,
+      });
+      currentLabel = "cleanupFailedPrepare";
+      await defaultWorkspaceRegistry.cleanupFailedPrepare(recordingTransport, {
+        adapterId: "jj",
+        projectPath: longProject,
+        projectId: "proj-jj-long-id",
+        number: 42,
+        shortId: "abcdef12",
+        root: shellQuote(longDataDir),
+      });
+
+      expect(captured.length).toBeGreaterThanOrEqual(6);
+      for (const entry of captured) {
+        expect(entry.script.length, `${entry.label} byte length`).toBeLessThan(
+          4500,
+        );
+        const syntax = await baseTransport.run("sh -n", {
+          input: entry.script,
+          timeoutMs: 10_000,
+        });
+        expect(syntax.code, `${entry.label} sh -n: ${syntax.stderr}`).toBe(0);
+      }
+    },
+    timeout,
+  );
 });

@@ -72,6 +72,7 @@ interface WorkspacePrepareInput {
 
 export interface WorkspaceRemoveInput {
   projectPath: string;
+  projectId?: string | undefined;
   path: string;
   number?: number | undefined;
   shortId?: string | undefined;
