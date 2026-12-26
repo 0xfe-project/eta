@@ -185,8 +185,8 @@ const attachmentTileHeight = 102;
 const attachmentTileWidth = 248;
 // design-value: match 10px caption text inside 18px mini draft action button
 const draftActionSpinnerSize = 10;
-// design-value: concept v73 .wf-av is 20px
-const messageAvatarSize = 20;
+// The sender's face acts out what its reply is doing, which does not read below 28px.
+const messageAvatarSize = control.md;
 // design-value: concept v73 user bubble max-width is 80%
 const userBubbleShare = 0.8;
 const userBubbleMaxWidth = "80%";
