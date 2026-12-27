@@ -16,10 +16,13 @@ Exercised through chat wakes, non-blocking conversation external watches, task e
 ## How to verify
 
 ```sh
-bun run --cwd apps/eta test test/task-run-attribution.test.ts
+bun run --cwd packages/eta-harness test test/platform-prompt.test.ts
+bun run --cwd apps/eta test test/task-run-attribution.test.ts test/task-tools.test.ts test/task-delivery.test.ts test/task-runs.test.ts test/pinned-agents.test.ts
 bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-workspace.test.ts test/task-workspace-adapters.test.ts test/task-workspace-recovery.test.ts test/task-workspace-safety.test.ts test/task-worktree-release.test.ts test/task-watch.test.ts test/conversation-watch.test.ts test/task-comment-cross-scope.test.ts test/task-group-cross-scope.test.ts
 ```
 
+- Replay a group request in a disposable writable project with a recording board substitute. Check diffs and test exits for ordinary edits, no writes for advice or read-only requests, one draft and no edits for independent milestone tracking, and one direct creation for an explicit task without a title (use `backlog` if asked to wait). Compare built-in and external prompts. Task executors and Captain should receive no group creation rules.
+- Inspect initial and resumed executor prompts and `finish_task`. Verify the linked result is accessible under the user's permissions. Check the same PR on follow-up, a scoped patch artifact when allowed without a remote, and relative paths for shared in-place edits. A local Git warning must leave review status intact.
 - Run a conversation wake, non-blocking conversation watch, or task run; inspect `eta.sqlite` (`message`, `task`, `task_run`, `task_activity`, `task_watch`), `sessions/<id>/{meta.json,journal.jsonl}`, and worktree `worktree_branch` (semantic or legacy `eta/task-<n>`).
 - Restart the host mid-run to confirm `failInterrupted` marks active rows `failed` while keeping completed history.
 - Inspect `task_activity` after a failed run: `run_queued` / `run_started` / `run_failed` / `run_nudged` / `run_interrupted` and the `blocked` status entry the failure writes carry the executing agent as their actor (the system only when the task has no agent executor), and the task detail's run rows expose `workingAgentId`.

@@ -57,7 +57,7 @@ describe("what a worktree has not delivered", () => {
       hasRemote: true,
     });
     const note = undeliveredNote(found!, repo)!;
-    expect(note).toContain("Not delivered yet");
+    expect(note).toContain("Check delivery");
     expect(note).toContain(`${repo} has 2 uncommitted changes (a.txt, b.txt)`);
     expect(note).not.toContain("no remote has");
   });
@@ -78,9 +78,7 @@ describe("what a worktree has not delivered", () => {
     const found = await undelivered(transport, repo);
     expect(found).toMatchObject({ changes: 0, unpushed: 2, hasRemote: true });
     const note = undeliveredNote(found!, repo)!;
-    expect(note).toContain(
-      "eta/task-7 has 2 commits that no remote has: push it",
-    );
+    expect(note).toContain("eta/task-7 has 2 commits that no remote has");
     expect(note).not.toContain("uncommitted");
   });
 
@@ -102,9 +100,10 @@ describe("what a worktree has not delivered", () => {
     );
     const found = await undelivered(transport, join(dir, "repo"));
     expect(found).toMatchObject({ unpushed: 1, hasRemote: false });
-    expect(undeliveredNote(found!, join(dir, "repo"))).toContain(
-      "The repository has no remote, so the commit on eta/task-7 is only on this machine",
-    );
+    const note = undeliveredNote(found!, join(dir, "repo"));
+    expect(note).toContain("The repository has no remote");
+    expect(note).toContain("attach a reviewed patch or usable files");
+    expect(note).toContain("already accessible");
   });
 
   it("gives nothing for a directory that is not a git work tree, or is not there", async () => {
@@ -187,7 +186,7 @@ describe("finish_task on a worktree", () => {
     const r = await room({ workspace: "worktree", git: true, leave: "dirty" });
     expect(r.w.host.product.board.detail(r.task.id)?.status).toBe("in_review");
     expect(r.results[0]).toContain("is now [in_review]");
-    expect(r.results[0]).toContain("Not delivered yet");
+    expect(r.results[0]).toContain("Check delivery");
     expect(r.results[0]).toContain("1 uncommitted change (wip.txt)");
   });
 
@@ -197,7 +196,7 @@ describe("finish_task on a worktree", () => {
       git: true,
       leave: "unpushed",
     });
-    expect(r.results[0]).toContain("Not delivered yet");
+    expect(r.results[0]).toContain("Check delivery");
     expect(r.results[0]).toContain(
       "feat/do-it has 1 commit that no remote has",
     );
@@ -206,7 +205,7 @@ describe("finish_task on a worktree", () => {
   it("adds nothing when the branch is committed and pushed", async () => {
     const r = await room({ workspace: "worktree", git: true, leave: "pushed" });
     expect(r.results[0]).toContain("is now [in_review]");
-    expect(r.results[0]).not.toContain("Not delivered");
+    expect(r.results[0]).not.toContain("Check delivery");
   });
 
   it("does not check a blocked report", async () => {
@@ -217,16 +216,15 @@ describe("finish_task on a worktree", () => {
       status: "blocked",
     });
     expect(r.results[0]).toContain("is now [blocked]");
-    expect(r.results[0]).not.toContain("Not delivered");
+    expect(r.results[0]).not.toContain("Check delivery");
   });
 
   it("briefs the executor to push the branch and open a pull request", async () => {
     const r = await room({ workspace: "worktree", git: true, leave: "pushed" });
-    expect(r.briefs[0]).toContain("## Delivering the result");
-    expect(r.briefs[0]).toContain(
-      "commit it on feat/do-it, push the branch and open a pull request",
-    );
-    expect(r.briefs[0]).toContain("publish it as an artifact on the task");
+    expect(r.briefs[0]).toContain("commit on feat/do-it");
+    expect(r.briefs[0]).toContain("open or update the same pull request");
+    expect(r.briefs[0]).toContain("Never merge without explicit permission");
+    expect(r.briefs[0]).toContain("attach a reviewed, applicable patch");
   });
 });
 
@@ -234,14 +232,17 @@ describe("finish_task in the project's own directory", () => {
   it("does not check a task in local mode, even in a dirty repository", async () => {
     const r = await room({ workspace: "local", git: true, leave: "dirty" });
     expect(r.results[0]).toContain("is now [in_review]");
-    expect(r.results[0]).not.toContain("Not delivered");
-    expect(r.briefs[0]).toContain("this is the user's own checkout");
-    expect(r.briefs[0]).not.toContain("open a pull request,");
+    expect(r.results[0]).not.toContain("Check delivery");
+    expect(r.briefs[0]).toContain("For in-place work, list relative paths");
+    expect(r.briefs[0]).toContain(
+      "Do not push or open a pull request unless asked",
+    );
+    expect(r.briefs[0]).not.toContain("In an authorized PR workflow");
   });
 
   it("does not check a project that is not a git repository", async () => {
     const r = await room({ workspace: "local", git: false });
     expect(r.results[0]).toContain("is now [in_review]");
-    expect(r.results[0]).not.toContain("Not delivered");
+    expect(r.results[0]).not.toContain("Check delivery");
   });
 });

@@ -79,11 +79,7 @@ export function renderAgentsReference(agentsFile: string): string {
 }
 
 const BOARD_TASK =
-  "A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own.";
-
-/** The rule that sends work to the board. `steps` is whether this session has a step list too. */
-const draftRule = (steps: boolean): string =>
-  `Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work${steps ? ", and it is not a step either" : ""}. Propose it with \`draft_task\` and let the user confirm it. \`create_task\` is not a shortcut around that${steps ? ", and neither is a step list" : ""}: draft first, then create.`;
+  "A task lives on the board beyond this conversation and runs in its own session.";
 
 const STEP_LINE =
   "A step is one line of the plan this session keeps for itself: what you are doing now and in what order. `create_step`, `list_steps`, `get_step`, `update_step` and `delete_step` work on it. Nobody else sees it, nothing runs it, and it ends with the session.";
@@ -98,7 +94,7 @@ function formatToolList(names: readonly string[]): string {
 }
 
 /**
- * Board-tool guidance for `renderPlatformBlock`. When `tools` is omitted, every board line is
+ * Board guidance shared by built-in and external conversations. When `tools` is omitted, every board line is
  * included for backward compatibility; when `tools` is supplied, each line is gated on the board
  * tools actually present in the session so sessions like Captain are not told to call tools they
  * do not have.
@@ -126,21 +122,21 @@ function platformBoardLines(tools?: readonly string[]): string[] {
       `- ${BOARD_TASK} ${formatToolList(actTools)} ${actTools.length === 1 ? "acts" : "act"} on it.`,
     );
   else lines.push(`- ${BOARD_TASK}`);
-  lines.push(
-    "- When the user explicitly asks for the work to be done here in the conversation, do it here instead of on the board: edit files, run builds and tests without a task.",
-  );
-  if (hasDraft)
-    lines.push(
-      hasCreate
-        ? `- ${draftRule(true)}`
-        : "- Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work, and it is not a step either. Propose it with `draft_task` and let the user confirm it.",
-    );
   if (hasDraft || hasCreate) {
     lines.push(
-      "- A task runs in a fresh session that cannot see this conversation. Write its goal and acceptance for a reader who knows nothing else, put what is already settled in `decided`, and always give `base`: the branch, commit or `#N` its worktree starts from. Give `assignee` when the work is for another member of this group (never Captain); then that agent runs it, not you.",
+      "- By default, work directly in this conversation and workspace, including edits, builds, tests and multiple tool calls. Honor requests to stay read-only, just discuss, or do the work here. Answer questions without drafting or creating tasks. Never duplicate an existing draft or task.",
     );
+    if (hasCreate)
+      lines.push(
+        "- When the user explicitly asks to create or open a task, use `create_task` directly without a draft or further confirmation. Infer a missing title. Ask if the goal is missing. Create only the number requested. Use `status: backlog` to queue without starting.",
+      );
+    if (hasDraft)
+      lines.push(
+        "- Use `draft_task` when asked for a draft or when you propose tracking complex work separately, isolating it, running it asynchronously or delegating it. Requests for milestones or progress alone warrant one draft covering all phases. Stop there until confirmed. Do not edit files or create tasks in that turn.",
+      );
     lines.push(
-      "- In a group, you may draft or create tasks for yourself or assign them to another member of the same group (never Captain). Captain dispatches tracked board tasks through its own tool; when Captain speaks in a group chat, respond or coordinate as asked.",
+      "- Give the executor a self-contained goal, decisions and acceptance criteria. For a worktree, always give `base` (branch, tag or commit).",
+      "- Take the task yourself or assign another group member with `assignee` (never Captain). Captain dispatches tracked tasks through its own tool. When Captain speaks in a group, coordinate as asked.",
     );
   }
   if (hasDraft || hasCreate || hasCreateSubtask) {
@@ -279,11 +275,7 @@ function etaPlatformLines(
  * provider cache keeps, and it is written in terms of this session's real paths, because
  * "create .eta/MEMORY.md" is only useful next to a directory the agent is standing in.
  *
- * One paragraph names `draft_task` and `create_task`: those are the eta deployment's board
- * tools, and the sentence is written for a deployment that has them. A session without a
- * board simply never sees those tools, and the base prompt already tells a model to use the
- * tools it has. A session on an external runtime is told something else:
- * `renderRuntimePlatformBlock`.
+ * Board guidance follows the available tools. External sessions use `renderRuntimePlatformBlock`.
  */
 export function renderPlatformBlock(info: PlatformPromptInfo): string {
   const home = info.home;
@@ -372,10 +364,7 @@ export function renderRuntimePlatformBlock(
   ];
   const board = info.tools.includes("draft_task")
     ? [
-        `- ${BOARD_TASK} \`create_task\` puts one there; \`update_task\` and \`comment_task\` act on it.`,
-        `- ${draftRule(false)} The file and shell tools your runtime gives you do not change that: being able to make the edit yourself is no reason to make it in chat. Reading, looking things up, explaining and checking a command or two stay in chat. When the user explicitly asks for the work to be done here in the conversation, do it here instead of on the board: edit files, run builds and tests without a task.`,
-        `- ${TASK_ASSIGNEE_RULE}`,
-        "- Group vs. task boundary: discussions, decisions, and acceptance reviews stay in the group; execution logs and work output stay on the task. When commenting on a task via `comment_task`, pass `wake: false` (or say it in the group) for approvals or acknowledgements — leave `wake` unset only when asking the executor for rework.",
+        ...platformBoardLines(info.tools),
         "- These tools are eta's, served to your runtime over MCP. It may list them under a prefix (`mcp__eta__draft_task`) or load them on demand, so look them up before you decide you do not have them.",
       ]
     : info.tools.includes("comment_task")
@@ -572,7 +561,7 @@ function realmLines(mcpServers: readonly string[]): string[] {
     "Yourself, from code:",
     "- `eta.ask(prompt)` is a nested turn of this same model instance, you, with your tools and the session history so far. Concurrent calls (`Promise.all`) run in parallel, 5 at a time, and do not see each other; merge their answers in code.",
     "- `eta.platform.llm({ prompt, system? })` is the same model instance called bare: no tools, no history. Use it for a cheap transform (summarize, classify, extract) inside a loop.",
-    "- `eta.platform.<tool>` is every tool you have as a function, so a workflow can call `draft_task`, `mention` or `publish_artifact` from code.",
+    "- `eta.platform.<tool>` is every tool you have as a function, so a workflow can call `mention` or `publish_artifact` from code.",
     "",
     "Making tools:",
     '- When you write the same code a second time, make it a capability with `esmrunandkeep`: it saves the module, runs it once, and keeps it only if that run succeeds. Afterwards it is `import f from "eta:<name>"`. `list_capabilities` shows what exists in this session, the project and globally; look there before building.',
