@@ -23,6 +23,7 @@ import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
+import { createAgentFilters } from "../../../shared/agent-filters";
 import {
   externalModelPickerState,
   externalRuntimeInfo,
@@ -102,6 +103,7 @@ export function AgentsSection(props: {
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
   const agents = () => host.people();
+  const filters = createAgentFilters(agents);
   const agentsLoad = useLoadState({ targets: () => ["agents"] });
   const machines = () => acpMachines(host.list<MachineView>("machines"));
   const installedPlugins = () => host.list<PluginView>("plugins");
@@ -588,7 +590,57 @@ export function AgentsSection(props: {
             />
           }
         >
-          <Each of={agents()} key={(ag) => ag.id}>
+          <View style={{ gap: space[8], padding: space[12] }}>
+            <View style={{ ...row, gap: space[8] }}>
+              <SetInput
+                testID="next-agent-filter-search"
+                label={uiText("agentSearchName")}
+                placeholder={uiText("agentSearchName")}
+                value={filters.search()}
+                onChange={filters.search.set}
+                style={{ ...controlLine, flex: 1, minWidth: 0 }}
+              />
+              <SetButton
+                testID="next-agent-filter-clear"
+                label={uiText("clearFilters")}
+                tone="quiet"
+                disabled={!filters.active()}
+                onPress={filters.clear}
+              />
+            </View>
+            <View style={{ ...row, gap: space[8] }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <SetSelect
+                  testID="next-agent-filter-runtime"
+                  label={uiText("agentFilterRuntime")}
+                  value={filters.runtime()}
+                  options={filters.runtimeOptions()}
+                  onChange={filters.runtime.set}
+                  fullWidth
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <SetSelect
+                  testID="next-agent-filter-model"
+                  label={uiText("agentFilterModel")}
+                  value={filters.model()}
+                  options={filters.modelOptions()}
+                  onChange={filters.model.set}
+                  fullWidth
+                />
+              </View>
+            </View>
+          </View>
+          <If when={filters.matches().length === 0}>
+            <NextEmptyState
+              testID="next-agent-filter-empty"
+              size="row"
+              loading={null}
+              empty={{ title: uiText("agentFilterNoMatches") }}
+              announce
+            />
+          </If>
+          <Each of={filters.matches()} key={(ag) => ag.id}>
             {(ag, idx) => {
               const isSystem = () => ag().systemRole === "captain";
               return (

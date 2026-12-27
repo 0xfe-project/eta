@@ -146,6 +146,13 @@ export const settingsMessages = {
     "Lookup fee not published",
     "服务商未公布查询费用",
   ],
+  agentSearchName: ["Search agent names", "搜索智能体名称"],
+  agentFilterRuntime: ["Filter by runtime", "按运行时筛选"],
+  agentFilterModel: ["Filter by model", "按模型筛选"],
+  agentFilterAllRuntimes: ["All runtimes", "所有运行时"],
+  agentFilterAllModels: ["All models", "所有模型"],
+  agentFilterNoModel: ["No model configured", "未指定模型"],
+  agentFilterNoMatches: ["No matching agents", "没有匹配的智能体"],
   settingsNoAgents: ["No agents yet", "还没有智能体"],
   settingsNoAgentsHint: [
     "Agents do the work for you. Make one, then add it to a group.",
