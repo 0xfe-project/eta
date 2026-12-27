@@ -14,7 +14,15 @@ import type {
   RoutineDeepLink,
 } from "../../../shared/inbox-items";
 import { draftStatus } from "@eta/client-contracts";
-import { Clipboard, effect, keymap, openUrl, signal, View } from "nsh";
+import {
+  Clipboard,
+  effect,
+  keymap,
+  openUrl,
+  signal,
+  View,
+  windowSize,
+} from "nsh";
 import { Input } from "nsh/base";
 import { routinesApi } from "../../../api/domains/routines";
 import { tasksApi } from "../../../api/domains/tasks";
@@ -51,6 +59,10 @@ import {
   recentAttentionRuns,
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
+import {
+  NEXT_DESKTOP_WIDTH,
+  NEXT_PHONE_WIDTH,
+} from "../../../shared/next-responsive";
 import { routineModeBadgeLabel } from "../../../shared/routines/automations";
 import { routineTime } from "../../../shared/routines/schedule";
 import { buildRoutineDraftDryRunSpine } from "../../../shared/routines/spine";
@@ -1594,16 +1606,16 @@ export function NextInboxPreview(props: {
     return true;
   };
 
-  return (
-    <View
-      testID="next-inbox-preview"
-      style={{
-        ...grow,
-        backgroundColor: c().canvas,
-        overflow: "hidden",
-      }}
-    >
-      {/* Flush 44px Preview Header: right-aligned quick-open actions with bottom divider */}
+  const isTablet = () => {
+    const width = windowSize().width;
+    return width >= NEXT_PHONE_WIDTH && width < NEXT_DESKTOP_WIDTH;
+  };
+  // Task-origin questions rely on Open alone, even when they have a task ID.
+  const taskPageId = () =>
+    props.item.variant === "question" ? null : props.item.taskId;
+
+  function renderPreviewBar() {
+    return (
       <View
         testID="next-inbox-preview-bar"
         style={{
@@ -1618,7 +1630,7 @@ export function NextInboxPreview(props: {
           flexShrink: 0,
         }}
       >
-        <If when={props.item.variant !== "question" ? props.item.taskId : null}>
+        <If when={taskPageId()}>
           {(tid) => (
             <View
               testID="next-inbox-open-tasks-btn"
@@ -1672,6 +1684,19 @@ export function NextInboxPreview(props: {
           <KubaiIcon name="external" sm tone="mutedInk" />
         </View>
       </View>
+    );
+  }
+
+  return (
+    <View
+      testID="next-inbox-preview"
+      style={{
+        ...grow,
+        backgroundColor: c().canvas,
+        overflow: "hidden",
+      }}
+    >
+      <If when={!taskPageId() || !isTablet()}>{renderPreviewBar()}</If>
 
       {/* Scrollable Preview Body */}
       <NextScroll
