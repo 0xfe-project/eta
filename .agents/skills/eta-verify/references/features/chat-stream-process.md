@@ -43,6 +43,7 @@ bun run --cwd apps/client test test/markdown-blocks.test.tsx
 
 ## Gotchas
 
+- A task source link supplies both the card ID and its sequence to the history jump. A card grouped under an agent reply is highlighted by its own ID in either the open tray or the collapsed rows.
 - The host serves videos as downloads. Only an open viewer gives local media to the platform player. Codec support varies by platform.
 - On-screen decision cards stay hidden from `NextPendingJumpBar`; only off-screen pending cards appear.
 - `task_draft`, `task_card`, and consecutive agent `send_file` image grouping bind within the same agent turn (`turnMessageId` / `rootMessageId`); Captain chats omit the project path chip.
