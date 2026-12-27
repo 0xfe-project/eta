@@ -125,6 +125,27 @@ describe("jsonlStorage — the journal on disk", () => {
     expect(lines.every((line) => typeof line.t === "number")).toBe(true);
   });
 
+  it("starts a new line when a complete final commit has no newline", async () => {
+    const path = nextPath("unterminated");
+    const first = JSON.stringify({
+      w: [{ kind: "entry", entry: messageEntry("a", "one") }],
+      t: 1,
+    });
+    await writeFile(path, first);
+    const handle = await openStorage(path);
+    expect(await readText(path)).toBe(first);
+    await handle.storage.commit([
+      { kind: "entry", entry: messageEntry("b", "two", "a") },
+    ]);
+    await handle.dispose();
+
+    const again = await handle.reopen();
+    expect(
+      (await again.storage.scanEntries({})).map((entry) => entry.id),
+    ).toEqual(["a", "b"]);
+    await again.dispose();
+  });
+
   it("commits survive a reopen in the exact order they were made", async () => {
     const path = nextPath("order");
     const first = await openStorage(path);
@@ -194,6 +215,31 @@ describe("jsonlStorage — torn tail repair", () => {
     await third.dispose();
   });
 
+  it("keeps a commit appended before a torn tail is repaired", async () => {
+    const path = nextPath("append-before-repair");
+    await writeFile(path, `{"w":[`);
+    const handle = await openStorage(path);
+    await handle.storage.commit([
+      { kind: "entry", entry: messageEntry("a", "after crash") },
+    ]);
+    const beforeRepair = await handle.reopen();
+    expect(
+      (await beforeRepair.storage.scanEntries({})).map((entry) => entry.id),
+    ).toEqual(["a"]);
+    await beforeRepair.dispose();
+    expect(await handle.storage.repairTornTail()).toMatchObject({
+      droppedRecords: 1,
+      trailingOnly: false,
+    });
+    await handle.dispose();
+
+    const again = await handle.reopen();
+    expect(
+      (await again.storage.scanEntries({})).map((entry) => entry.id),
+    ).toEqual(["a"]);
+    await again.dispose();
+  });
+
   it("steps over a hole in the middle instead of deleting the history behind it", async () => {
     const path = nextPath("hole");
     const lines = [
@@ -257,6 +303,25 @@ describe("jsonlStorage — torn tail repair", () => {
       trailingOnly: true,
     });
     expect(await readText(path)).toBe(`${good}garbage${good}`);
+    await handle.dispose();
+  });
+
+  it("leaves later commits by another writer alone after a local append", async () => {
+    const path = nextPath("two-writers");
+    await writeFile(path, `{"w":[`);
+    const handle = await openStorage(path);
+    await handle.storage.commit([
+      { kind: "entry", entry: messageEntry("a", "local") },
+    ]);
+    const other = await handle.reopen();
+    await other.storage.commit([
+      { kind: "entry", entry: messageEntry("b", "other") },
+    ]);
+    await other.dispose();
+
+    const before = await readText(path);
+    expect((await handle.storage.repairTornTail()).droppedRecords).toBe(0);
+    expect(await readText(path)).toBe(before);
     await handle.dispose();
   });
 
