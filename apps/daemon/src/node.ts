@@ -47,6 +47,7 @@ import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { LINK_LIMITS, LINK_PROTOCOL } from "@eta/client-contracts";
+import { etaCompaction } from "@eta/compaction";
 import { kernelOn } from "@eta/core";
 import { createRefreshDedupingFetch } from "@eta/mcp";
 import { Places } from "@eta/places";
@@ -229,6 +230,10 @@ export class DaemonNode {
     this.#manager = new SessionManager({
       store: this.#store,
       machineScope: "remote",
+      // Bound remote native sessions the same way the primary host does (#1827):
+      // summarization runs over `remoteModels`, so threshold & overflow compaction
+      // work identically on remote daemon workers.
+      compaction: etaCompaction(),
       // Built-in and community OAR runtimes (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok
       // Build, Qwen Code, Qoder, CodeBuddy Code, Devin, DeepSeek Harness, Factory Droid, Kimi Code,
       // Muse Code, Bottega, MiniMax Code, Bub, Cybion, Dim, fx, Mister Morph, oi, Mistral Vibe): an
