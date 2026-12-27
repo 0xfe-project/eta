@@ -68,6 +68,8 @@ const maxProbeFailures: Schema = {
 const initial: Schema = { type: "string" };
 
 const probe: Schema = {
+  description:
+    "github_pr data: state, mergeable, summary.{pass,fail,pending,total}, checks[]; http data: status, body",
   oneOf: [
     {
       type: "object",
@@ -103,6 +105,8 @@ const transition: Schema = {
     when: {
       type: "object",
       additionalProperties: true,
+      description:
+        'One op: {eq|ne|in|contains:[op,op]}, {gt|lt:[cmp,cmp]}, {some|every:[list,cond]}, {and|or:[cond...]}, {not:cond}; op=literal|{path:"data..."}|{item:"..."}|{count:[list,cond?]}',
     },
     to: { type: "string" },
     label,
@@ -204,7 +208,12 @@ const esmVariant = (options: WatchSchemaOptions): Schema => ({
   ],
   properties: {
     mode: { const: "esm" },
-    script: { type: "string", pattern: "\\S" },
+    script: {
+      type: "string",
+      pattern: "\\S",
+      description:
+        'ESM: export default async function check({state,vars,now}) -> {to,label?,vars?}; import "eta:watch" (github.pr, http.get, board)',
+    },
     initial,
     states: states(esmState),
     vars: { type: "object", additionalProperties: true },
