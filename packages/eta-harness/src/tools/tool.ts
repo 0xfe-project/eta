@@ -65,6 +65,176 @@ export interface HarnessTool<
   ): Promise<ToolResult<TDetails>> | ToolResult<TDetails>;
 }
 
+const SCHEMA_MAP_KEYWORDS = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+  "$defs",
+  "definitions",
+]);
+
+const SCHEMA_VALUE_KEYWORDS = new Set(["const", "enum", "default", "examples"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function encodePointerToken(name: string): string {
+  return name.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
+function decodePointerToken(token: string): string {
+  return token.replaceAll("~1", "/").replaceAll("~0", "~");
+}
+
+function hasNestedDefs(node: unknown, isRoot: boolean): boolean {
+  if (Array.isArray(node))
+    return node.some((item) => hasNestedDefs(item, false));
+  if (!isPlainRecord(node)) return false;
+  if (
+    !isRoot &&
+    (isPlainRecord(node.$defs) || isPlainRecord(node.definitions))
+  ) {
+    return true;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (SCHEMA_VALUE_KEYWORDS.has(key)) continue;
+    if (SCHEMA_MAP_KEYWORDS.has(key)) {
+      if (isPlainRecord(value)) {
+        for (const entry of Object.values(value)) {
+          if (hasNestedDefs(entry, false)) return true;
+        }
+      }
+      continue;
+    }
+    if (hasNestedDefs(value, false)) return true;
+  }
+  return false;
+}
+
+/**
+ * Lift nested `$defs` / `definitions` blocks to the root `$defs` of a tool's
+ * parameter schema so local `#/$defs/...` references always resolve from the
+ * serialized JSON Schema document root (JSON Schema Draft 2020-12 / Gemini).
+ *
+ * Schemas without nested definitions are returned untouched (same reference).
+ */
+export function hoistLocalDefs<T extends TSchema>(schema: T): T {
+  if (!isPlainRecord(schema) || !hasNestedDefs(schema, true)) return schema;
+
+  const rootDefs: Record<string, unknown> = isPlainRecord(schema.$defs)
+    ? { ...schema.$defs }
+    : {};
+
+  const allocate = (name: string): string => {
+    if (!Object.hasOwn(rootDefs, name)) {
+      rootDefs[name] = undefined;
+      return name;
+    }
+    let suffix = 2;
+    while (Object.hasOwn(rootDefs, `${name}_${suffix}`)) suffix += 1;
+    const unique = `${name}_${suffix}`;
+    rootDefs[unique] = undefined;
+    return unique;
+  };
+
+  const rewriteRef = (
+    ref: string,
+    renames: ReadonlyMap<string, string>,
+  ): string => {
+    let encoded: string | undefined;
+    let fromDefinitions = false;
+    if (ref.startsWith("#/$defs/")) {
+      encoded = ref.slice("#/$defs/".length);
+    } else if (ref.startsWith("#/definitions/")) {
+      encoded = ref.slice("#/definitions/".length);
+      fromDefinitions = true;
+    }
+    if (encoded === undefined || encoded.includes("/")) return ref;
+    const name = decodePointerToken(encoded);
+    const target = renames.get(name);
+    if (target === undefined) return ref;
+    if (!fromDefinitions && target === name) return ref;
+    return `#/$defs/${encodePointerToken(target)}`;
+  };
+
+  const visit = (
+    node: unknown,
+    isRoot: boolean,
+    renames: ReadonlyMap<string, string>,
+  ): unknown => {
+    if (Array.isArray(node)) {
+      return node.map((item) => visit(item, false, renames));
+    }
+    if (!isPlainRecord(node)) return node;
+
+    let activeRenames = renames;
+    const hoistedEntries: [string, unknown][] = [];
+
+    if (!isRoot) {
+      for (const keyword of ["$defs", "definitions"] as const) {
+        const block = node[keyword];
+        if (!isPlainRecord(block)) continue;
+        if (activeRenames === renames) activeRenames = new Map(renames);
+        for (const [name, defSchema] of Object.entries(block)) {
+          const target = allocate(name);
+          (activeRenames as Map<string, string>).set(name, target);
+          hoistedEntries.push([target, defSchema]);
+        }
+      }
+    }
+
+    for (const [target, defSchema] of hoistedEntries) {
+      rootDefs[target] = visit(defSchema, false, activeRenames);
+    }
+
+    // Preserve TypeBox symbol metadata (e.g. `[Kind]`) via object spread.
+    const out: Record<string, unknown> = { ...node };
+    if (!isRoot) {
+      if (isPlainRecord(node.$defs)) delete out.$defs;
+      if (isPlainRecord(node.definitions)) delete out.definitions;
+    }
+    if (typeof out.$ref === "string") {
+      out.$ref = rewriteRef(out.$ref, activeRenames);
+    }
+
+    for (const [key, value] of Object.entries(node)) {
+      if (
+        !isRoot &&
+        (key === "$defs" || key === "definitions") &&
+        isPlainRecord(value)
+      ) {
+        continue;
+      }
+      if (isRoot && key === "$defs") continue;
+      if (SCHEMA_VALUE_KEYWORDS.has(key) || key === "$ref") continue;
+      if (SCHEMA_MAP_KEYWORDS.has(key)) {
+        if (isPlainRecord(value)) {
+          const mapped: Record<string, unknown> = {};
+          for (const [entryKey, entryVal] of Object.entries(value)) {
+            mapped[entryKey] = visit(entryVal, false, activeRenames);
+          }
+          out[key] = mapped;
+        }
+        continue;
+      }
+      out[key] = visit(value, false, activeRenames);
+    }
+
+    return out;
+  };
+
+  if (isPlainRecord(schema.$defs)) {
+    for (const [name, defSchema] of Object.entries(schema.$defs)) {
+      rootDefs[name] = visit(defSchema, false, new Map());
+    }
+  }
+
+  const normalized = visit(schema, true, new Map()) as Record<string, unknown>;
+  normalized.$defs = rootDefs;
+  return normalized as T;
+}
+
 /** Build a harness tool. */
 export function defineTool<
   TContext,
@@ -73,7 +243,8 @@ export function defineTool<
 >(
   tool: HarnessTool<TContext, TParameters, TDetails>,
 ): HarnessTool<TContext, TParameters, TDetails> {
-  return tool;
+  const parameters = hoistLocalDefs(tool.parameters);
+  return parameters === tool.parameters ? tool : { ...tool, parameters };
 }
 
 /** Text-only result. */
@@ -107,11 +278,12 @@ export function toKernelTool<TContext, TParameters extends TSchema, TDetails>(
 } {
   // Compiled once per tool: the validator is what makes a checked call cheap
   // enough to do on every one of them.
-  const validator = Compile(tool.parameters);
+  const parameters = hoistLocalDefs(tool.parameters);
+  const validator = Compile(parameters);
   return {
     name: tool.name,
     description: tool.description,
-    parameters: tool.parameters,
+    parameters,
     async execute(
       rawArgs: unknown,
       call: ToolCallInfo,

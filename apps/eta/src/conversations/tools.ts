@@ -21,10 +21,7 @@ import {
   routineScheduleSchema,
   routineTriggerSchema,
 } from "../routines/cards";
-import {
-  conversationWatchSchema,
-  watchToolParameters,
-} from "../watches/schema";
+import { conversationWatchSchema } from "../watches/schema";
 
 export function conversationTools(
   engine: Engine,
@@ -413,33 +410,31 @@ function conversationWatchTools(
     name: "wait_for",
     label: "wait_for",
     description: conversationWaitForDescription(),
-    parameters: watchToolParameters(
-      {
-        summary: Type.String({
+    parameters: Type.Object({
+      summary: Type.String({
+        description:
+          'In a line, what you wait for ("in 20 minutes, check staging", "CI of PR #1536", "task #42 done")',
+      }),
+      watch: conversationWatchSchema,
+      url: Type.Optional(
+        Type.String({
           description:
-            'In a line, what you wait for ("in 20 minutes, check staging", "CI of PR #1536", "task #42 done")',
+            "Optional http(s) URL to link from the wait card (auto-derived for GitHub PR CI watches)",
         }),
-        url: Type.Optional(
-          Type.String({
-            description:
-              "Optional http(s) URL to link from the wait card (auto-derived for GitHub PR CI watches)",
-          }),
-        ),
-        dedupeKey: Type.Optional(
-          Type.String({
-            description:
-              'Optional key (e.g. "pr:1536"). Creating a watch with the same key atomically replaces your previous active watch with that key in this conversation.',
-          }),
-        ),
-        notifyOnTimeout: Type.Optional(
-          Type.Boolean({
-            description:
-              "Whether to wake you if the watch times out. Defaults to false (silent timeout).",
-          }),
-        ),
-      },
-      conversationWatchSchema,
-    ),
+      ),
+      dedupeKey: Type.Optional(
+        Type.String({
+          description:
+            'Optional key (e.g. "pr:1536"). Creating a watch with the same key atomically replaces your previous active watch with that key in this conversation.',
+        }),
+      ),
+      notifyOnTimeout: Type.Optional(
+        Type.Boolean({
+          description:
+            "Whether to wake you if the watch times out. Defaults to false (silent timeout).",
+        }),
+      ),
+    }),
     prepareArguments: (args) => normalizeConversationWaitArgs(args),
     async execute(args, { call }) {
       try {
