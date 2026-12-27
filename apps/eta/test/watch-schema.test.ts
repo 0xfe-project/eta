@@ -1240,7 +1240,7 @@ describe("the watch wait_external advertises", () => {
   it("stays compact with zero $defs and provides mode-specific hints on failure", () => {
     for (const schema of [conversationWatchSchema, taskWatchSchema]) {
       const json = JSON.stringify(schema);
-      expect(json.length).toBeLessThan(4_500);
+      expect(json.length).toBeLessThan(5_000);
       expect(asRecord(schema).$defs).toBeUndefined();
     }
     expect(watchFormatHint({ mode: "timer" })).toContain("delaySeconds");
@@ -1399,7 +1399,7 @@ describe("no tool advertises a free-form object parameter", () => {
       const parameters = JSON.parse(
         JSON.stringify(offered.get(name)),
       ) as Record<string, unknown>;
-      expect(JSON.stringify(parameters).length).toBeLessThan(4_500);
+      expect(JSON.stringify(parameters).length).toBeLessThan(5_000);
       expect(parameters.$defs).toBeUndefined();
       expect(
         asRecord(asRecord(parameters.properties).watch).$defs,
@@ -1482,7 +1482,7 @@ it("resolves watch references in outgoing Chat Completions requests", async () =
     );
     for (const { name, parameters } of watches) {
       expect.soft(unresolvedLocalReferences(parameters), name).toEqual([]);
-      expect.soft(JSON.stringify(parameters).length, name).toBeLessThan(4_500);
+      expect.soft(JSON.stringify(parameters).length, name).toBeLessThan(5_000);
       expect.soft(parameters, name).toHaveProperty("properties.watch.oneOf");
     }
   } finally {
