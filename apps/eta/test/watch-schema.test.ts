@@ -12,6 +12,7 @@
  * 3. No tool may advertise a free-form object parameter again: an object-typed parameter with no
  *    `properties` (and no union of them) fails the suite.
  */
+import type { ProvidersView } from "@eta/client-contracts";
 import type { Server } from "node:http";
 import type { TSchema } from "typebox";
 import { createServer } from "node:http";
@@ -60,6 +61,38 @@ const variantOf = (schema: TSchema, mode: string): Record<string, unknown> => {
 
 const propertiesOf = (schema: unknown): string[] =>
   Object.keys(asRecord(asRecord(schema).properties)).sort();
+
+/** Local JSON Schema references are resolved from the complete serialized parameters document. */
+function unresolvedLocalReferences(schema: unknown): string[] {
+  const root = JSON.parse(JSON.stringify(schema)) as unknown;
+  const unresolved: string[] = [];
+  const resolves = (reference: string): boolean => {
+    let value = root;
+    for (const encoded of reference.slice(2).split("/")) {
+      const key = encoded.replaceAll("~1", "/").replaceAll("~0", "~");
+      if (typeof value !== "object" || value === null || !(key in value))
+        return false;
+      value = asRecord(value)[key];
+    }
+    return true;
+  };
+  const walk = (node: unknown, at: string): void => {
+    if (Array.isArray(node))
+      return node.forEach((item, index) => walk(item, `${at}[${index}]`));
+    if (typeof node !== "object" || node === null) return;
+    const record = asRecord(node);
+    if (
+      typeof record.$ref === "string" &&
+      record.$ref.startsWith("#/") &&
+      !resolves(record.$ref)
+    )
+      unresolved.push(`${at}: ${record.$ref}`);
+    for (const [key, value] of Object.entries(record))
+      walk(value, `${at}.${key}`);
+  };
+  walk(root, "$parameters");
+  return unresolved;
+}
 
 // ---- What the validators say -----------------------------------------------------------------
 
@@ -1369,8 +1402,103 @@ describe("no tool advertises a free-form object parameter", () => {
         problems.push(...freeFormObjects(property, `${name}.${field}`));
     }
     expect(problems).toEqual([]);
+    for (const name of ["wait_for", "wait_external"]) {
+      const parameters = JSON.parse(
+        JSON.stringify(offered.get(name)),
+      ) as Record<string, unknown>;
+      expect(asRecord(parameters.$defs).operand).toBeDefined();
+      expect(JSON.stringify(parameters)).toContain('"$ref":"#/$defs/operand"');
+      expect(
+        asRecord(asRecord(parameters.properties).watch).$defs,
+      ).toBeUndefined();
+      expect(unresolvedLocalReferences(parameters)).toEqual([]);
+    }
   }, 60_000);
 });
+
+it("resolves watch references in outgoing Chat Completions requests", async () => {
+  // Capture what the provider receives after the adapter serializes each tool (#1831).
+  interface ChatTool {
+    name: string;
+    parameters: unknown;
+  }
+  const watches: ChatTool[] = [];
+  const endpoint = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (new URL(request.url).pathname !== "/v1/chat/completions")
+        return new Response(null, { status: 404 });
+      const { tools = [] } = (await request.json()) as {
+        tools?: { function: ChatTool }[];
+      };
+      for (const { function: fn } of tools) {
+        if (fn.name === "wait_for" || fn.name === "wait_external")
+          watches.push(fn);
+      }
+      const task = tools.some((tool) => tool.function.name === "finish_task");
+      const finish = {
+        index: 0,
+        id: "call_finish",
+        type: "function",
+        function: { name: "finish_task", arguments: '{"summary":"Done"}' },
+      };
+      const delta = task ? { tool_calls: [finish] } : { content: "OK" };
+      const choices = [
+        { index: 0, delta, finish_reason: task ? "tool_calls" : "stop" },
+      ];
+      return new Response(
+        `data: ${JSON.stringify({ choices })}\n\ndata: [DONE]\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+  try {
+    const w = await world({ models: undefined, captain: false });
+    await w.client.call("providers", "save", {
+      revision: w.client.section<ProvidersView>("providers", "config")!
+        .revision,
+      provider: {
+        id: "relay",
+        kind: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${endpoint.port}/v1`,
+        models: [{ id: "alias" }],
+      },
+    });
+    const ada = await w.agent("Ada", { model: "relay:alias" });
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+    await w.watch(group.id);
+    const sent = await w.send(group.id, "Hello");
+    await w.settled(group.id, sent.replies[0]!.id);
+    const task = w.host.product.board.create(
+      {
+        title: "Check the deploy",
+        description: "Wait for it",
+        status: "todo",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      { kind: "agent", agentId: ada.id },
+    );
+    await until(
+      () => w.host.product.board.detail(task.id)?.status === "in_review",
+    );
+    expect(new Set(watches.map((tool) => tool.name))).toEqual(
+      new Set(["wait_for", "wait_external"]),
+    );
+    for (const { name, parameters } of watches) {
+      expect.soft(unresolvedLocalReferences(parameters), name).toEqual([]);
+      expect.soft(parameters, name).toHaveProperty("$defs.operand");
+      expect.soft(parameters, name).toHaveProperty("properties.watch.oneOf");
+      expect
+        .soft(JSON.stringify(parameters), name)
+        .toContain('"$ref":"#/$defs/operand"');
+    }
+  } finally {
+    await endpoint.stop(true);
+  }
+}, 60_000);
 
 describe("what an MCP client is shown", () => {
   it("lists wait_for with the union, over the host's own MCP server", async () => {
@@ -1439,6 +1567,7 @@ describe("what an MCP client is shown", () => {
     expect(modes).toEqual(["timer", "declarative", "esm", "event"]);
     for (const variant of watch.oneOf)
       expect(asRecord(variant).additionalProperties).toBe(false);
+    expect(unresolvedLocalReferences(wait!.inputSchema)).toEqual([]);
   }, 60_000);
 });
 
