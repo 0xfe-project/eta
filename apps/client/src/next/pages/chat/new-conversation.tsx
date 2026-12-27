@@ -21,6 +21,7 @@ import {
   onlyOnMachineNote,
 } from "../../../services/agent-machine";
 import { useHost } from "../../../services/host";
+import { createAgentFilters } from "../../../shared/agent-filters";
 import {
   failureText,
   placeFailure,
@@ -50,11 +51,13 @@ import {
   KubaiIcon,
   Modal,
   NextBottomSheet,
+  NextEmptyState,
   NextScroll,
   NextStatusBanner,
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextAgentFilterBar } from "../agent-filter-bar";
 
 const modalWidth = 560;
 const dialogBodyMaxHeight = 460;
@@ -119,8 +122,9 @@ export function NextNewConversation(props: {
   });
   const saving = () => creation.pending();
 
-  const visibleAgents = () =>
+  const memberCandidates = () =>
     host.agents().filter((agent) => !agent.systemRole);
+  const memberFilters = createAgentFilters(memberCandidates);
 
   const hasMachines = () => picker.machines().length > 0;
   const activeChoice = () => picker.directory() ?? fallbackChoice();
@@ -137,7 +141,7 @@ export function NextNewConversation(props: {
   const chosenAgents = () => {
     const chosen = pickedAgents();
     if (chosen !== undefined) return chosen.filter(agentAllowed);
-    return visibleAgents()
+    return memberCandidates()
       .filter((agent) => agentAllowedOnMachine(agent, targetMachineId()))
       .slice(0, 1)
       .map((agent) => agent.id);
@@ -213,6 +217,7 @@ export function NextNewConversation(props: {
       return true;
     }
     if (inStepTwo()) {
+      memberFilters.clear();
       picker.directory.set(undefined);
       fallbackChoice.set(undefined);
       return true;
@@ -1155,15 +1160,24 @@ export function NextNewConversation(props: {
                 </NextText>
               </View>
               <If
-                when={visibleAgents().length > 0}
+                when={memberCandidates().length > 0}
                 else={
                   <NextText variant="small" tone="muted">
                     {uiText("createAnAgentFirstInSettings")}
                   </NextText>
                 }
               >
+                <NextAgentFilterBar filters={memberFilters} />
+                <If when={memberFilters.matches().length === 0}>
+                  <NextEmptyState
+                    size="row"
+                    loading={null}
+                    empty={{ title: uiText("agentFilterNoMatches") }}
+                    announce
+                  />
+                </If>
                 <View style={{ gap: isPhone() ? space[8] : space[4] }}>
-                  <Each of={visibleAgents()} key={(a) => a.id}>
+                  <Each of={memberFilters.matches()} key={(a) => a.id}>
                     {(agent) => {
                       const machinesList = () =>
                         host.list<MachineView>("machines");
@@ -1394,7 +1408,7 @@ export function NextNewConversation(props: {
             <View
               style={{ ...row, justifyContent: "space-between", gap: space[8] }}
             >
-              <View>
+              <View style={{ ...row, gap: space[8] }}>
                 <If when={canStepBack()}>
                   <View
                     testID="next-newconv-step-back"
@@ -1426,6 +1440,13 @@ export function NextNewConversation(props: {
                       {text("back")}
                     </NextText>
                   </View>
+                </If>
+                <If when={inStepTwo()}>
+                  <NextText variant="caption" tone="muted">
+                    {uiText("selectedMemberCount", {
+                      length: chosenAgents().length,
+                    })}
+                  </NextText>
                 </If>
               </View>
               <View style={{ ...row, gap: space[8] }}>
@@ -1510,10 +1531,16 @@ export function NextNewConversation(props: {
                 paddingHorizontal: space[16],
                 paddingTop: space[12],
                 paddingBottom: space[12],
+                gap: space[4],
                 borderTopWidth: border.hair,
                 borderColor: c().border,
               }}
             >
+              <NextText variant="caption" tone="muted">
+                {uiText("selectedMemberCount", {
+                  length: chosenAgents().length,
+                })}
+              </NextText>
               <View
                 testID="next-new-conversation-create"
                 role="button"

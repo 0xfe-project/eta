@@ -454,6 +454,75 @@ const legacyNew = () => ["label:Fresh", "label:Start"] as const;
 const nextNew = () =>
   ["id:next-place-/work/fresh", "id:next-new-conversation-create"] as const;
 
+for (const [view, [choose, create], bo, cy, steward] of [
+  ["l-new", legacyNew(), "label:Bo", "label:Cy", "label:Make steward"],
+  [
+    "n-new",
+    nextNew(),
+    "id:next-agent-bo",
+    "id:next-agent-cy",
+    "id:next-steward-cy",
+  ],
+] as const) {
+  test(`${view}: member filters preserve the default, selection and steward in create`, async () => {
+    const app = await start(view);
+    await app.press(choose);
+    await app.waitFor("text:Selected: 1");
+    await app.type("label:Search agent names", "  cY  ");
+    await app.waitUntil(() => !app.shows(bo));
+    await app.press(cy);
+    await app.press(steward);
+    await app.waitFor("text:Selected: 2");
+    await app.press("label:Clear filters");
+    await app.waitFor(bo);
+    await app.press("label:Filter by model");
+    await app.press("label:north:shared");
+    await app.waitUntil(() => !app.shows(cy));
+    expect(app.shows("text:Selected: 2")).toBe(true);
+    await app.press(create);
+    await sent(app, "projects.create", 1);
+    expect(await created(app)).toEqual({
+      projectId: "p-new",
+      agentIds: ["bo", "cy"],
+      stewardId: "cy",
+    });
+  });
+}
+
+for (const [view, dee, cy, confirm] of [
+  ["l-invite", "label:Dee", "label:Cy", "label:Invite 2"],
+  [
+    "n-members",
+    "id:next-invite-candidate-dee",
+    "id:next-invite-candidate-cy",
+    "id:next-invite-confirm-btn",
+  ],
+] as const) {
+  test(`${view}: invite filters preserve hidden selections in the submitted IDs`, async () => {
+    const app = await start(view);
+    if (view === "n-members") await app.press("id:next-invite-member-btn");
+    await app.press(dee);
+    await app.type("label:Search agent names", "  cY  ");
+    await app.waitUntil(() => !app.shows(dee));
+    await app.press("label:Filter by model");
+    await app.press("label:north:shared");
+    await app.waitFor("text:No matching agents");
+    await app.press("label:Filter by model");
+    await app.press("label:south:shared");
+    await app.press(cy);
+    await app.waitFor("label:Invite 2");
+    await app.press("label:Clear filters");
+    await app.waitFor(dee);
+    await app.type("label:Search agent names", "Ada");
+    await app.waitFor("text:No matching agents");
+    await app.press(confirm);
+    await sent(app, "conversations.invite", 1);
+    expect(argsOf(app, "conversations.invite")).toEqual([
+      { conversationId: "group", agentIds: ["dee", "cy"] },
+    ]);
+  });
+}
+
 test("l-new: a member ticked while the project is made is in the conversation", async () => {
   const app = await start("l-new");
   await inFlight(app, ...legacyNew());

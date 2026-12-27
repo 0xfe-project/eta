@@ -62,6 +62,7 @@ import {
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextAgentFilterBar } from "../agent-filter-bar";
 import { NextAgentPluginSetup } from "./agent-plugin-setup";
 import { AvatarLookPicker } from "./avatar-look-picker";
 import {
@@ -590,47 +591,8 @@ export function AgentsSection(props: {
             />
           }
         >
-          <View style={{ gap: space[8], padding: space[12] }}>
-            <View style={{ ...row, gap: space[8] }}>
-              <SetInput
-                testID="next-agent-filter-search"
-                label={uiText("agentSearchName")}
-                placeholder={uiText("agentSearchName")}
-                value={filters.search()}
-                onChange={filters.search.set}
-                style={{ ...controlLine, flex: 1, minWidth: 0 }}
-              />
-              <SetButton
-                testID="next-agent-filter-clear"
-                label={uiText("clearFilters")}
-                tone="quiet"
-                disabled={!filters.active()}
-                onPress={filters.clear}
-              />
-            </View>
-            <View style={{ ...row, gap: space[8] }}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <SetSelect
-                  testID="next-agent-filter-runtime"
-                  label={uiText("agentFilterRuntime")}
-                  value={filters.runtime()}
-                  options={filters.runtimeOptions()}
-                  onChange={filters.runtime.set}
-                  fullWidth
-                />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <SetSelect
-                  testID="next-agent-filter-model"
-                  label={uiText("agentFilterModel")}
-                  value={filters.model()}
-                  options={filters.modelOptions()}
-                  onChange={filters.model.set}
-                  fullWidth
-                  wrapOptions
-                />
-              </View>
-            </View>
+          <View style={{ padding: space[12] }}>
+            <NextAgentFilterBar filters={filters} />
           </View>
           <If when={filters.matches().length === 0}>
             <NextEmptyState

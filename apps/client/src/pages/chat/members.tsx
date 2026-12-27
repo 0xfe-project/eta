@@ -48,7 +48,9 @@ import {
 } from "../../services/agent-machine";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { createAgentFilters } from "../../shared/agent-filters";
 import { filterRegularMembers } from "../../shared/member-status";
+import { AgentFilterBar } from "../../ui/agent-filter-bar";
 
 /** The steward menu's rows: a sheet's on phones, a list row elsewhere (a touch screen's are
  * `touchRow`). */
@@ -240,6 +242,7 @@ export function InviteAgents(props: {
       .filter(
         (agent) => !props.members.some((member) => member.agentId === agent.id),
       );
+  const filters = createAgentFilters(candidates);
   const inviteIds = () => {
     const machineId = projectMachineId();
     return selected().filter((id) => {
@@ -257,6 +260,8 @@ export function InviteAgents(props: {
   }
   const popoverWidth = () =>
     Math.min(dialogWidth.md, Math.max(0, windowSize().width - space[32]));
+  const filterBarHeight = () =>
+    candidates().length ? 2 * control.md + space[8] + space[12] : 0;
   const placement = () => ({
     left: Math.max(
       space[16],
@@ -268,7 +273,10 @@ export function InviteAgents(props: {
     top: Math.max(
       space[16],
       insets().top + space[8],
-      Math.min(windowSize().height / 2 - 32, windowSize().height - 264),
+      Math.min(
+        windowSize().height / 2 - 32,
+        windowSize().height - 264 - filterBarHeight(),
+      ),
     ),
   });
   const content = () => (
@@ -303,6 +311,9 @@ export function InviteAgents(props: {
         <Label tone="muted" variant="caption">
           {uiText("membersCanReadTheGroupChat")}
         </Label>
+        <If when={candidates().length > 0}>
+          <AgentFilterBar filters={filters} phone={phone()} />
+        </If>
         <SmoothScroll
           style={
             phone()
@@ -310,13 +321,29 @@ export function InviteAgents(props: {
               : {
                   maxHeight: Math.max(
                     64,
-                    Math.min(225, windowSize().height - placement().top - 148),
+                    Math.min(
+                      225,
+                      windowSize().height -
+                        placement().top -
+                        148 -
+                        filterBarHeight(),
+                    ),
                   ),
                 }
           }
           scrollbar={false}
         >
-          <Each of={candidates()} key={(agent) => agent.id}>
+          <If when={candidates().length > 0 && filters.matches().length === 0}>
+            <EmptyState
+              size="row"
+              status="empty"
+              loading={null}
+              error={null}
+              empty={{ title: uiText("agentFilterNoMatches") }}
+              announce
+            />
+          </If>
+          <Each of={filters.matches()} key={(agent) => agent.id}>
             {(agent, index) => {
               const note = () =>
                 onlyOnMachineNote(agent(), projectMachineId(), machines());

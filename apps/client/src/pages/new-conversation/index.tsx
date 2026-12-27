@@ -294,6 +294,11 @@ export function NewConversation(props: {
             borderColor: c().border,
           }}
         >
+          <If when={directory()}>
+            <Label tone="muted" variant="caption" style={grow}>
+              {uiText("selectedMemberCount", { length: agents().length })}
+            </Label>
+          </If>
           <Button
             label={uiText("back")}
             tone="ghost"

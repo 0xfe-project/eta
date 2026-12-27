@@ -7,7 +7,7 @@ Two-step wizard to pick a machine and folder (or clone a repo), select agents an
 - `machine-switch`: pick target primary or online daemon machine in Step 1.
 - `place-search-browse`: search recent places and local repositories (`places.search`), browse directories (`places.list`), and create folders (`places.mkdir`).
 - `repo-clone`: list GitHub repos (`places.repos`) and clone (`places.clone`) with mid-clone cancel (`places.cancelClone`).
-- `member-steward-pick`: Step 2 filters compatible agents (`agentAllowedOnMachine`), sets/clears steward, and names the group.
+- `member-steward-pick`: Step 2 in Colorful and Minimalist searches names and filters candidates by runtime and full model ID. Compatible members can be selected and made steward.
 - `project-create`: auto-creates any missing `project` (`projects.create`) before opening the new `conversation`.
 
 ## How to get to it (user POV)
@@ -21,7 +21,8 @@ bun run --cwd apps/eta test test/places.test.ts
 ```
 
 - Create a folder via `places.mkdir`, complete Step 2, and verify the new directory exists on disk.
-- Check `project`, `conversation`, and `participant` rows in `eta.sqlite`, then reload to confirm the group shows in the sidebar and recent places.
+- In each style, keep the default member A, search for B with mixed case and surrounding spaces, then select B and make B steward. Combine runtime and model filters to hide B, verify the footer still counts both members, and create. Use **Clear filters** in a separate run to confirm all candidates return and keep their checked state. Compare no matches with the original empty inventory.
+- Check `project`, `conversation`, and `participant` rows in `eta.sqlite` for both member IDs and the steward ID, then reload to confirm the group and members are visible.
 - Cancel mid-wizard and confirm zero stray `project` or `conversation` rows were written; verify directory search completes from known parent paths.
 
 ## Gotchas
