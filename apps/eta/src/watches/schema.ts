@@ -1,55 +1,25 @@
 /**
- * The `watch` `wait_for` (conversations) and `wait_external` (tasks) advertise to whatever runtime calls it: MCP `tools/list` shows it
- * verbatim, and the harness compiles it to check a call before the tool body runs.
+ * Compact advertised JSON Schema for `wait_for` (conversations) and `wait_external` (tasks).
  *
- * The shape lives here, once, built from the very constants the validators check against
- * ({@link ./tree.ts}, {@link ./realm.ts}, {@link ./event.ts}, {@link ./timer.ts}): the limits, the
- * state-name and path patterns, the statuses. The field names are asserted against the validators'
- * own key lists by `test/watch-schema.test.ts`, which also drives a table of watches through both
- * this schema and the validators.
- *
- * Some rules are deliberately left to the validators, because JSON Schema cannot state them; they
- * are written into the descriptions, so a caller reads them before it is refused:
- *
- * - `initial` must name one of the states, and must not itself be a state with `wake: true`.
- * - A state with `wake: true` must be reachable from `initial` through `on`, and every `to` must
- *   name a state; an `esm` watch must have at least one state with `wake: true`.
- * - The sizes: a script's bytes of UTF-8, a handoff's and a label's characters, `vars` as stored
- *   JSON. A JSON Schema `maxLength` counts code points, the validators count UTF-16 units or bytes,
- *   so a cap written here would let through what the validator refuses (a script of CJK comments, a
- *   handoff of emoji). The caps are in the descriptions instead, and `test/watch-schema.test.ts`
- *   holds a row for each.
- * - That a probe `url` is one a URL parser accepts, that a script parses, that the conditions nest
- *   no deeper and have no more parts than the validator allows, and that an event's `task` and
- *   `from` name something that exists.
+ * The advertised schema intentionally stays small (~2–3 KB) with zero `$defs` / recursive ASTs:
+ * it gives models the 4-mode top-level shape and required keys while delegating deep condition
+ * expressions, graph reachability, UTF-8/UTF-16 size caps, URL/script parsing, and board lookups
+ * to the runtime validators ({@link ./tree.ts}, {@link ./realm.ts}, {@link ./event.ts},
+ * {@link ./timer.ts}). When a call fails validation, {@link watchFormatHint} returns concise
+ * mode-specific syntax guidance on demand.
  */
 import type { TSchema } from "typebox";
 import { Type } from "typebox";
-import {
-  EVENT_MAX_HANDOFF,
-  EVENT_REPLY_CONDITION_KEYS,
-  EVENT_SUBTASKS_DONE_CONDITION_KEYS,
-  EVENT_TASK_STATUS_CONDITION_KEYS,
-  EVENT_TASK_STATUSES,
-  EVENT_WATCH_KEYS,
-} from "./event";
-import { ESM_MAX_SCRIPT_BYTES, ESM_STATE_KEYS, ESM_WATCH_KEYS } from "./realm";
-import { WATCH_CHECKPOINT_CAP } from "./store";
-import { TIMER_MAX_HANDOFF, TIMER_WATCH_KEYS } from "./timer";
+import { EVENT_TASK_STATUSES, EVENT_WATCH_KEYS } from "./event";
+import { ESM_STATE_KEYS, ESM_WATCH_KEYS } from "./realm";
+import { TIMER_WATCH_KEYS } from "./timer";
 import {
   WATCH_MACHINE_KEYS,
-  WATCH_MAX_CONDITION_DEPTH,
-  WATCH_MAX_CONDITION_NODES,
-  WATCH_MAX_HANDOFF,
-  WATCH_MAX_LABEL,
   WATCH_MAX_PERSISTED_TIMEOUT_MS,
   WATCH_MAX_PROBE_FAILURES,
   WATCH_MAX_STATES,
-  WATCH_MAX_TIMEOUT_MS,
   WATCH_MAX_TRANSITIONS,
   WATCH_MIN_INTERVAL_MS,
-  WATCH_OPERATORS,
-  WATCH_PATH,
   WATCH_REPO,
   WATCH_STATE_KEYS,
   WATCH_STATE_NAME,
@@ -71,189 +41,31 @@ interface WatchSchemaOptions {
   timerOnTimeout: boolean;
 }
 
-const ref = (name: string): Schema => ({ $ref: `#/$defs/${name}` });
-
-const label: Schema = {
-  type: "string",
-  description: `What this is called in the watch's history and on the wait card; at most ${WATCH_MAX_LABEL} characters (an emoji counts as two), which the validator checks`,
-};
+const label: Schema = { type: "string" };
 
 const intervalMs: Schema = {
   type: "integer",
   minimum: WATCH_MIN_INTERVAL_MS,
   maximum: WATCH_MAX_PERSISTED_TIMEOUT_MS,
-  description: `The wait before the next check while the watch is in this state: at least ${WATCH_MIN_INTERVAL_MS} ms, 60000 by default, and no longer than the watch itself may last. It belongs to the state, never to the watch itself.`,
 };
 
-const handoff = (max: number): Schema => ({
-  type: "string",
-  description: `What the woken run is told to do next; at most ${max} characters (an emoji counts as two), which the validator checks`,
-});
+const handoff: Schema = { type: "string" };
 
-const timeoutMs = (required: boolean): Schema => ({
+const timeoutMs = (_required: boolean): Schema => ({
   type: "integer",
   minimum: 1,
   maximum: WATCH_MAX_PERSISTED_TIMEOUT_MS,
-  description: required
-    ? `How long the watch may wait in all, in ms: required here, at most ${WATCH_MAX_TIMEOUT_MS} (24 h).`
-    : `How long the watch may wait in all, in ms: at most ${WATCH_MAX_TIMEOUT_MS} (24 h; ${WATCH_MAX_PERSISTED_TIMEOUT_MS} for Captain); the owner's default applies when it is left out.`,
 });
 
-const onTimeout: Schema = {
-  enum: ["wake", "block"],
-  description:
-    'What a timeout does: "wake" wakes the owner and says the watch ran out (the default), "block" parks the task for the user instead.',
-};
+const onTimeout: Schema = { enum: ["wake", "block"] };
 
 const maxProbeFailures: Schema = {
   type: "integer",
   minimum: 1,
   maximum: WATCH_MAX_PROBE_FAILURES,
-  description: `Failed probes in a row before the watch fails (default 3, at most ${WATCH_MAX_PROBE_FAILURES}).`,
 };
 
-const initial: Schema = {
-  type: "string",
-  description:
-    "The name of the state the watch starts in. It must be one of the names in `states`, and that state must not have `wake: true` (a watch may not start awake).",
-};
-
-const states = (stateRef: string, what: string): Schema => ({
-  type: "object",
-  propertyNames: { pattern: WATCH_STATE_NAME.source },
-  additionalProperties: ref(stateRef),
-  minProperties: 1,
-  maxProperties: WATCH_MAX_STATES,
-  description: `The states, by name: ${what} At least one state must have \`wake: true\`, and it must be reachable from \`initial\`.`,
-});
-
-// ---- Conditions and their operands ----------------------------------------------------------
-
-/** A list written out: it holds only literals (and lists of them), never `{ path }`-style values. */
-const literalList: Schema = {
-  type: "array",
-  items: {
-    anyOf: [
-      { type: "null" },
-      { type: "boolean" },
-      { type: "string" },
-      { type: "number" },
-      ref("literalList"),
-    ],
-  },
-};
-
-const pathValue: Schema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["path"],
-  properties: {
-    path: {
-      type: "string",
-      pattern: WATCH_PATH.source,
-      description:
-        'A place in the probe\'s result, as a dotted path: "data.summary.fail", "data.checks.0.name"',
-    },
-  },
-};
-
-const itemValue: Schema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["item"],
-  properties: {
-    item: {
-      type: "string",
-      pattern: WATCH_PATH.source,
-      description:
-        "A place in the element some, every or count is looking at; only meaningful inside their condition",
-    },
-  },
-};
-
-const countValue = (operandRef: string): Schema => ({
-  type: "object",
-  additionalProperties: false,
-  required: ["count"],
-  properties: {
-    count: {
-      type: "array",
-      minItems: 1,
-      maxItems: 2,
-      prefixItems: [ref(operandRef), ref("conditionInItem")],
-      items: false,
-      description:
-        "[list] is how many elements there are; [list, condition] is how many elements match it",
-    },
-  },
-});
-
-const operand = (inItem: boolean): Schema => ({
-  anyOf: [
-    { type: "null" },
-    { type: "boolean" },
-    { type: "string" },
-    { type: "number" },
-    ref("literalList"),
-    pathValue,
-    ...(inItem ? [itemValue] : []),
-    countValue(inItem ? "operandInItem" : "operand"),
-  ],
-});
-
-/** What `gt` and `lt` may compare: numbers or strings, never null, true/false or lists. */
-const comparable = (inItem: boolean): Schema => ({
-  anyOf: [
-    { type: "number" },
-    { type: "string" },
-    pathValue,
-    ...(inItem ? [itemValue] : []),
-    countValue(inItem ? "operandInItem" : "operand"),
-  ],
-});
-
-const oneOperator = (name: string, value: Schema): Schema => ({
-  type: "object",
-  additionalProperties: false,
-  required: [name],
-  properties: { [name]: value },
-});
-
-const condition = (inItem: boolean): Schema => {
-  const value = ref(inItem ? "operandInItem" : "operand");
-  const order = ref(inItem ? "comparableInItem" : "comparable");
-  const where = ref(inItem ? "conditionInItem" : "condition");
-  const two = (items: Schema): Schema => ({
-    type: "array",
-    minItems: 2,
-    maxItems: 2,
-    items,
-  });
-  return {
-    oneOf: [
-      ...["eq", "ne", "in", "contains"].map((name) =>
-        oneOperator(name, two(value)),
-      ),
-      ...["gt", "lt"].map((name) => oneOperator(name, two(order))),
-      ...["some", "every"].map((name) =>
-        oneOperator(name, {
-          type: "array",
-          minItems: 2,
-          maxItems: 2,
-          prefixItems: [value, ref("conditionInItem")],
-          items: false,
-          description:
-            '[list, condition]; the condition reads each element with { "item": path }',
-        }),
-      ),
-      ...["and", "or"].map((name) =>
-        oneOperator(name, { type: "array", minItems: 1, items: where }),
-      ),
-      oneOperator("not", where),
-    ],
-    description: `A condition is exactly one operator: { "<op>": arguments }, op one of ${WATCH_OPERATORS.filter((name) => name !== "count").join(" ")}. An operand is a literal, { "path": "data.summary.fail" }, { "item": path } (inside some, every or count) or { "count": [list, condition?] }. It nests no deeper than ${WATCH_MAX_CONDITION_DEPTH}, and a machine's conditions have at most ${WATCH_MAX_CONDITION_NODES} parts in all (the validator checks).`,
-  };
-};
+const initial: Schema = { type: "string" };
 
 const probe: Schema = {
   oneOf: [
@@ -263,16 +75,11 @@ const probe: Schema = {
       required: ["adapter", "repo", "number"],
       properties: {
         adapter: { const: "github_pr" },
-        repo: {
-          type: "string",
-          pattern: WATCH_REPO.source,
-          description: '"owner/name"',
-        },
+        repo: { type: "string", pattern: WATCH_REPO.source },
         number: {
           type: "integer",
           minimum: 1,
           maximum: Number.MAX_SAFE_INTEGER,
-          description: "The pull request number: a whole number",
         },
       },
     },
@@ -282,17 +89,10 @@ const probe: Schema = {
       required: ["adapter", "url"],
       properties: {
         adapter: { const: "http" },
-        url: {
-          type: "string",
-          minLength: 1,
-          description:
-            "The http(s) address one GET reads; it must be one a URL parser accepts (http: or https:), which the validator checks",
-        },
+        url: { type: "string", minLength: 1 },
       },
     },
   ],
-  description:
-    'The one read-only check the watch makes: { "adapter": "github_pr", "repo": "owner/name", "number": 12 } or { "adapter": "http", "url": "https://…" }',
 };
 
 const transition: Schema = {
@@ -301,17 +101,12 @@ const transition: Schema = {
   required: ["to"],
   properties: {
     when: {
-      ...ref("condition"),
-      description: "When this move is taken; absent means always",
+      type: "object",
+      additionalProperties: true,
     },
-    to: {
-      type: "string",
-      description:
-        "The state this moves to; it must be one of the names in `states`",
-    },
+    to: { type: "string" },
     label,
   },
-  description: "Tried in order; the first whose `when` holds is taken",
 };
 
 const declarativeState: Schema = {
@@ -320,18 +115,13 @@ const declarativeState: Schema = {
   properties: {
     label,
     intervalMs,
-    wake: {
-      type: "boolean",
-      description:
-        "Reaching this state ends the watch and wakes the owner. A wake state has no transitions.",
-    },
+    wake: { type: "boolean" },
     on: {
       type: "array",
       maxItems: WATCH_MAX_TRANSITIONS,
-      items: ref("transition"),
+      items: transition,
     },
   },
-  // A wake state ends the watch, so it has no transitions.
   oneOf: [
     {
       required: ["wake"],
@@ -347,12 +137,17 @@ const esmState: Schema = {
   properties: {
     label,
     intervalMs,
-    wake: {
-      type: "boolean",
-      description: "Reaching this state ends the watch and wakes the owner.",
-    },
+    wake: { type: "boolean" },
   },
 };
+
+const states = (stateSchema: Schema): Schema => ({
+  type: "object",
+  propertyNames: { pattern: WATCH_STATE_NAME.source },
+  additionalProperties: stateSchema,
+  minProperties: 1,
+  maxProperties: WATCH_MAX_STATES,
+});
 
 // ---- The four modes -------------------------------------------------------------------------
 
@@ -361,22 +156,14 @@ const timerVariant = (options: WatchSchemaOptions): Schema => ({
   additionalProperties: false,
   properties: {
     mode: { const: "timer" },
-    kind: {
-      const: "timer",
-      description: 'The same as `mode: "timer"`; either one is enough',
-    },
+    kind: { const: "timer" },
     delaySeconds: {
       type: "number",
       exclusiveMinimum: 0,
       maximum: WATCH_MAX_PERSISTED_TIMEOUT_MS / 1000,
-      description: `How many seconds from now to wake (at most ${WATCH_MAX_TIMEOUT_MS / 1000}, the owner's cap); exactly one of delaySeconds or wakeAt`,
     },
-    wakeAt: {
-      type: ["number", "string"],
-      description:
-        "When to wake, as epoch ms or an ISO-8601 timestamp in the future; exactly one of delaySeconds or wakeAt",
-    },
-    handoff: handoff(TIMER_MAX_HANDOFF),
+    wakeAt: { type: ["number", "string"] },
+    handoff,
     ...(options.timerOnTimeout ? { onTimeout } : {}),
   },
   anyOf: [{ required: ["mode"] }, { required: ["kind"] }],
@@ -397,11 +184,8 @@ const declarativeVariant = (options: WatchSchemaOptions): Schema => ({
     mode: { const: "declarative" },
     probe,
     initial,
-    states: states(
-      "state",
-      "each has `label`, `intervalMs`, `wake` and `on` (its transitions).",
-    ),
-    handoff: handoff(WATCH_MAX_HANDOFF),
+    states: states(declarativeState),
+    handoff,
     timeoutMs: timeoutMs(options.timeoutRequired),
     onTimeout,
     maxProbeFailures,
@@ -420,22 +204,11 @@ const esmVariant = (options: WatchSchemaOptions): Schema => ({
   ],
   properties: {
     mode: { const: "esm" },
-    script: {
-      type: "string",
-      pattern: "\\S",
-      description: `ESM source exporting \`default async function check({ state, vars, now })\`; it may import only "eta:watch" (github.pr, http.get, board). It must parse, and take at most ${ESM_MAX_SCRIPT_BYTES} bytes of UTF-8 (fewer characters when they are not ASCII): the validator checks both.`,
-    },
+    script: { type: "string", pattern: "\\S" },
     initial,
-    states: states(
-      "esmState",
-      "each has `label`, `intervalMs` and `wake` (the script moves the watch itself).",
-    ),
-    vars: {
-      type: "object",
-      additionalProperties: true,
-      description: `The vars the first check starts with: any plain JSON object, kept across ticks; at most ${WATCH_CHECKPOINT_CAP} bytes as JSON, which the validator checks`,
-    },
-    handoff: handoff(WATCH_MAX_HANDOFF),
+    states: states(esmState),
+    vars: { type: "object", additionalProperties: true },
+    handoff,
     timeoutMs: timeoutMs(options.timeoutRequired),
     onTimeout,
     maxProbeFailures,
@@ -460,19 +233,9 @@ const eventVariant = (options: WatchSchemaOptions): Schema => ({
           required: ["kind"],
           properties: {
             kind: { const: "reply" },
-            from: {
-              type: ["string", "null"],
-              pattern: "\\S",
-              description:
-                '"user" or the name of an agent; left out, anyone but you',
-            },
-            since: {
-              type: ["number", "string", "null"],
-              description:
-                "Only replies at or after this time (epoch ms or ISO-8601)",
-            },
+            from: { type: ["string", "null"], pattern: "\\S" },
+            since: { type: ["number", "string", "null"] },
           },
-          description: `Keys: ${EVENT_REPLY_CONDITION_KEYS.join(", ")}`,
         },
         {
           type: "object",
@@ -484,45 +247,27 @@ const eventVariant = (options: WatchSchemaOptions): Schema => ({
               type: ["string", "integer"],
               pattern: "\\S",
               maximum: Number.MAX_SAFE_INTEGER,
-              description:
-                'The task\'s number (12 or "#12") or id; it must name a task on the board, and a task cannot wait on its own status (the validator checks)',
             },
             status: { enum: [...EVENT_TASK_STATUSES] },
           },
-          description: `Keys: ${EVENT_TASK_STATUS_CONDITION_KEYS.join(", ")}`,
         },
         {
           type: "object",
           additionalProperties: false,
           required: ["kind"],
           properties: { kind: { const: "subtasks_done" } },
-          description: `Keys: ${EVENT_SUBTASKS_DONE_CONDITION_KEYS.join(", ")}; only inside a task session`,
         },
       ],
-      description:
-        'What on eta\'s own board ends the wait: { "kind": "reply", "from"? }, { "kind": "task_status", "task", "status" } or { "kind": "subtasks_done" }',
     },
-    handoff: handoff(EVENT_MAX_HANDOFF),
+    handoff,
     timeoutMs: timeoutMs(options.timeoutRequired),
     onTimeout,
   },
 });
 
-/** The advertised `watch`: a union on `mode`, built from the validators' own limits. */
+/** The advertised `watch`: a compact union on `mode`, keeping tool schemas small. */
 function watchSchemaFor(options: WatchSchemaOptions): TSchema {
   const schema: Schema = {
-    $defs: {
-      literalList,
-      operand: operand(false),
-      operandInItem: operand(true),
-      comparable: comparable(false),
-      comparableInItem: comparable(true),
-      condition: condition(false),
-      conditionInItem: condition(true),
-      transition,
-      state: declarativeState,
-      esmState,
-    },
     oneOf: [
       timerVariant(options),
       declarativeVariant(options),
@@ -530,20 +275,62 @@ function watchSchemaFor(options: WatchSchemaOptions): TSchema {
       eventVariant(options),
     ],
     description:
-      "The watch: exactly one of " +
-      '{ mode: "timer", kind?: "timer", delaySeconds | wakeAt, handoff? }, ' +
-      '{ mode: "declarative", probe, initial, states, handoff?, timeoutMs?, onTimeout?, maxProbeFailures? }, ' +
-      '{ mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, onTimeout?, maxProbeFailures? } or ' +
-      '{ mode: "event", condition, handoff?, timeoutMs?, onTimeout? }. ' +
-      "The rules this schema cannot check: `initial` must name one of the states and must not be a state with " +
-      "`wake: true`; and a state with `wake: true` must be reachable from `initial` through `on` (every `to` " +
-      "must name a state; an esm watch must have at least one `wake: true` state). " +
-      `What else only the validator can check: the sizes (a script of at most ${ESM_MAX_SCRIPT_BYTES} bytes of UTF-8, a handoff of ${WATCH_MAX_HANDOFF} characters, a label of ${WATCH_MAX_LABEL}, vars of ${WATCH_CHECKPOINT_CAP} bytes as JSON), ` +
-      `that a probe \`url\` parses as http(s) and a script parses, that the conditions nest no deeper than ${WATCH_MAX_CONDITION_DEPTH} or have more than ${WATCH_MAX_CONDITION_NODES} parts, ` +
-      "and that an event's `task` and `from` name something that exists. " +
-      `\`intervalMs\` (at least ${WATCH_MIN_INTERVAL_MS}) belongs to a state, not to the watch.`,
+      'Watch object: mode "timer" | "declarative" | "esm" | "event".',
   };
   return Type.Unsafe<WatchInput>(schema as never);
+}
+
+/**
+ * Concise mode-specific syntax guidance appended only when a watch call fails validation,
+ * so models do not pay thousands of tokens of grammar prose on every turn.
+ */
+export function watchFormatHint(watch: unknown): string {
+  const raw =
+    typeof watch === "object" && watch !== null && !Array.isArray(watch)
+      ? (watch as Record<string, unknown>)
+      : undefined;
+  const mode =
+    typeof raw?.mode === "string"
+      ? raw.mode
+      : raw?.kind === "timer"
+        ? "timer"
+        : undefined;
+
+  switch (mode) {
+    case "timer":
+      return (
+        "Expected timer shape: " +
+        '{ mode: "timer", delaySeconds: 600, handoff?: "..." } or { mode: "timer", wakeAt: "2026-01-01T00:00:00Z", handoff?: "..." } ' +
+        "(pass exactly one of positive delaySeconds or future wakeAt)."
+      );
+    case "declarative":
+      return (
+        "Expected declarative shape: " +
+        '{ mode: "declarative", probe: { adapter: "github_pr", repo: "o/r", number: 12 } | { adapter: "http", url: "https://..." }, ' +
+        'initial: "running", states: { running: { label?: "...", intervalMs?: 60000, on: [{ when?: <cond>, to: "done" }] }, done: { wake: true } }, handoff?: "..." }.\n' +
+        "Condition ops: eq/ne/in/contains ([op, op]), gt/lt ([num|str|path, ...]), some/every ([list, condOnItem]), and/or ([cond...]), not (cond). " +
+        'Operands: literal | { path: "data.summary.fail" } | { item: "bucket" } (inside some/every/count) | { count: [list, cond?] }.'
+      );
+    case "esm":
+      return (
+        "Expected esm shape: " +
+        '{ mode: "esm", script: "import { http } from \\"eta:watch\\"; export default async function check({ state, vars, now }) { return { to: \\"done\\" }; }", ' +
+        'initial: "running", states: { running: { intervalMs?: 60000 }, done: { wake: true } }, vars?: {}, handoff?: "..." } ' +
+        '(only "eta:watch" imports allowed: github.pr, http.get, board; <=65536 UTF-8 bytes; at least one wake:true state).'
+      );
+    case "event":
+      return (
+        "Expected event shape: " +
+        '{ mode: "event", condition: { kind: "reply", from?: "user" | "<agent>" } | { kind: "task_status", task: 12, status: "done"|"in_review"|"blocked"|"ended" } | { kind: "subtasks_done" }, handoff?: "..." }.'
+      );
+    default:
+      return (
+        'Watch modes: "timer" ({ delaySeconds | wakeAt }), ' +
+        '"declarative" ({ probe, initial, states }), ' +
+        '"esm" ({ script, initial, states, vars? }), or ' +
+        '"event" ({ condition }).'
+      );
+  }
 }
 
 /** What a conversation's `wait_for` takes: timeouts and probe failures have defaults there. */

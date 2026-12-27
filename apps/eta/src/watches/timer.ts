@@ -11,7 +11,7 @@ import type { WatchTransition } from "./store";
 export const TIMER_WAITING = "waiting";
 const TIMER_FIRED = "fired";
 /** The most a timer watch's handoff may take. */
-export const TIMER_MAX_HANDOFF = 4000;
+const TIMER_MAX_HANDOFF = 4000;
 const MAX_HANDOFF = TIMER_MAX_HANDOFF;
 
 /** The fields a timer watch may have; a task's timer may also say what a timeout does. */

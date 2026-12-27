@@ -27,6 +27,7 @@ import {
   conversationWatchSchema,
   taskWatchSchema,
   WATCH_SCHEMA_KEYS,
+  watchFormatHint,
 } from "../src/watches/schema";
 import { validateTimerWatch } from "../src/watches/timer";
 import { validateWatchMachine } from "../src/watches/tree";
@@ -1181,13 +1182,24 @@ describe("the watch wait_external advertises", () => {
       expect(propertiesOf(variantOf(schema, "timer"))).toEqual(
         [...timerKeys].sort(),
       );
-      expect(propertiesOf(rootOf(schema).$defs.state)).toEqual(
+      const declarativeStateSchema = asRecord(
+        asRecord(asRecord(variantOf(schema, "declarative").properties).states)
+          .additionalProperties,
+      );
+      const esmStateSchema = asRecord(
+        asRecord(asRecord(variantOf(schema, "esm").properties).states)
+          .additionalProperties,
+      );
+      const transitionSchema = asRecord(
+        asRecord(asRecord(declarativeStateSchema.properties).on).items,
+      );
+      expect(propertiesOf(declarativeStateSchema)).toEqual(
         [...WATCH_SCHEMA_KEYS.declarativeState].sort(),
       );
-      expect(propertiesOf(rootOf(schema).$defs.esmState)).toEqual(
+      expect(propertiesOf(esmStateSchema)).toEqual(
         [...WATCH_SCHEMA_KEYS.esmState].sort(),
       );
-      expect(propertiesOf(rootOf(schema).$defs.transition)).toEqual(
+      expect(propertiesOf(transitionSchema)).toEqual(
         [...WATCH_SCHEMA_KEYS.transition].sort(),
       );
     }
@@ -1225,31 +1237,17 @@ describe("the watch wait_external advertises", () => {
     }
   });
 
-  it("says what it cannot check, and where intervalMs belongs", () => {
-    const description = String(asRecord(conversationWatchSchema).description);
-    expect(description).toContain("`initial` must name one of the states");
-    expect(description).toContain(
-      "`wake: true` must be reachable from `initial`",
-    );
-    expect(description).toContain("belongs to a state, not to the watch");
-    expect(description).toContain("What else only the validator can check");
-    const properties = asRecord(
-      asRecord(variantOf(conversationWatchSchema, "declarative")).properties,
-    );
-    const states = String(asRecord(properties.states).description);
-    expect(states).toContain("reachable from `initial`");
-    const initial = String(asRecord(properties.initial).description);
-    expect(initial).toContain("must be one of the names in `states`");
-    expect(String(asRecord(properties.handoff).description)).toContain(
-      "which the validator checks",
-    );
-    const esm = asRecord(
-      asRecord(variantOf(conversationWatchSchema, "esm")).properties,
-    );
-    expect(String(asRecord(esm.script).description)).toContain(
-      "bytes of UTF-8",
-    );
-    expect(String(asRecord(esm.vars).description)).toContain("bytes as JSON");
+  it("stays compact with zero $defs and provides mode-specific hints on failure", () => {
+    for (const schema of [conversationWatchSchema, taskWatchSchema]) {
+      const json = JSON.stringify(schema);
+      expect(json.length).toBeLessThan(4_500);
+      expect(asRecord(schema).$defs).toBeUndefined();
+    }
+    expect(watchFormatHint({ mode: "timer" })).toContain("delaySeconds");
+    expect(watchFormatHint({ mode: "declarative" })).toContain("Condition ops");
+    expect(watchFormatHint({ mode: "esm" })).toContain("eta:watch");
+    expect(watchFormatHint({ mode: "event" })).toContain("task_status");
+    expect(watchFormatHint({})).toContain("Watch modes");
   });
 
   it("advertises no size cap, because only the validator can measure one", () => {
@@ -1271,7 +1269,7 @@ describe("the watch wait_external advertises", () => {
     }
   });
 
-  it("agrees with the validators on every watch in the table", () => {
+  it("never rejects a valid watch and delegates deep condition checks to the validators", () => {
     const problems: string[] = [];
     for (const row of ROWS) {
       for (const owner of ["conversation", "task"] as const) {
@@ -1282,15 +1280,10 @@ describe("the watch wait_external advertises", () => {
         const validatorOk = validatorAccepts(row.watch, owner, row.subtasks);
         const where = `${row.name} (${owner})`;
         const said = `the schema ${schemaOk ? "accepts" : "refuses"} it and the validator ${validatorOk ? "accepts" : "refuses"} it`;
-        if (schemaOk && !validatorOk && row.semantic === undefined)
-          problems.push(
-            `${where}: the schema accepts what the validator refuses`,
-          );
         if (!schemaOk && validatorOk && row.stricter === undefined)
           problems.push(
             `${where}: the schema refuses what the validator accepts`,
           );
-        // A label must be true of the row it is on, or the table says nothing.
         if (row.semantic !== undefined && !(schemaOk && !validatorOk))
           problems.push(`${where}: named a validator-only rule, but ${said}`);
         if (row.stricter !== undefined && !(!schemaOk && validatorOk))
@@ -1406,8 +1399,8 @@ describe("no tool advertises a free-form object parameter", () => {
       const parameters = JSON.parse(
         JSON.stringify(offered.get(name)),
       ) as Record<string, unknown>;
-      expect(asRecord(parameters.$defs).operand).toBeDefined();
-      expect(JSON.stringify(parameters)).toContain('"$ref":"#/$defs/operand"');
+      expect(JSON.stringify(parameters).length).toBeLessThan(4_500);
+      expect(parameters.$defs).toBeUndefined();
       expect(
         asRecord(asRecord(parameters.properties).watch).$defs,
       ).toBeUndefined();
@@ -1489,11 +1482,8 @@ it("resolves watch references in outgoing Chat Completions requests", async () =
     );
     for (const { name, parameters } of watches) {
       expect.soft(unresolvedLocalReferences(parameters), name).toEqual([]);
-      expect.soft(parameters, name).toHaveProperty("$defs.operand");
+      expect.soft(JSON.stringify(parameters).length, name).toBeLessThan(4_500);
       expect.soft(parameters, name).toHaveProperty("properties.watch.oneOf");
-      expect
-        .soft(JSON.stringify(parameters), name)
-        .toContain('"$ref":"#/$defs/operand"');
     }
   } finally {
     await endpoint.stop(true);
