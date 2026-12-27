@@ -8,7 +8,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
 import type { PaletteId } from "../../src/shared/palettes";
-import { mount, signal, Storage } from "nsh";
+import { mount, signal, Storage, Text, View } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
@@ -108,6 +108,8 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const uiVersion = signal<UiVersion>("colorful");
   const taskSourceScenario =
     props.mode === "task-source" || props.mode === "task-source-conversation";
+  /** Scrollable Tiling on, with an archived group (Old site) to pick from the quick switcher. */
+  const tilingArchivedScenario = props.mode === "tiling-archived";
   const list = <T,>(items: T[]) => ({
     sections: { list: items },
     revisions: {},
@@ -144,6 +146,14 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
           "hydrogen",
         ]),
         conv("design", "Swiss Redesign", "Tokens synced", 0, ["neon"]),
+        ...(tilingArchivedScenario
+          ? [
+              {
+                ...conv("attic", "Old site", "Moved", 0, ["neon"]),
+                archived: true,
+              },
+            ]
+          : []),
       ]),
       agents: list([
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
@@ -254,6 +264,27 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const c = () =>
     palette(theme() === "dark" ? "dark" : "light", props.paletteId);
 
+  /** Archives "Swiss Redesign" the way a host update does (another client, or the chat page). */
+  const archiveDesign = () =>
+    host.state.update((s) => {
+      const conversations = s.targets.conversations!;
+      const rows = conversations.sections.list as ConversationSummary[];
+      return {
+        ...s,
+        targets: {
+          ...s.targets,
+          conversations: {
+            ...conversations,
+            sections: {
+              list: rows.map((row) =>
+                row.id === "design" ? { ...row, archived: true } : row,
+              ),
+            },
+          },
+        },
+      };
+    });
+
   return (
     <Host.Provider value={host}>
       <SavedHosts.Provider value={savedHosts}>
@@ -271,10 +302,21 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
             chatRail={false}
             onChatRail={() => {}}
             onFonts={() => {}}
+            scrollableTiling={tilingArchivedScenario}
             uiVersion={uiVersion()}
             onUiVersion={uiVersion.set}
             onConnect={() => {}}
           />
+          <If when={tilingArchivedScenario}>
+            <View
+              testID="test-archive-design"
+              role="button"
+              onPress={archiveDesign}
+              style={{ position: "absolute", left: 0, bottom: 0 }}
+            >
+              <Text>archive-design</Text>
+            </View>
+          </If>
         </Palette.Provider>
       </SavedHosts.Provider>
     </Host.Provider>

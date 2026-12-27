@@ -29,6 +29,8 @@ bun run --cwd apps/eta test conversation-reset-context
 bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/macos-overlay-insets.test.tsx
 bun run --cwd apps/client test test/next-shell-parity.test.tsx
+bun run --cwd apps/client test test/next-tiling-archived.test.tsx
+bun run --cwd apps/client test test/tiling-archived.test.ts
 bun run --cwd apps/client test test/next-drag-customization.test.tsx
 bun run --cwd apps/client test test/back-handler.test.ts
 bun run --cwd apps/client test test/push-transition.test.tsx
@@ -51,5 +53,6 @@ bun run --cwd apps/client test test/android-back-navigation.test.tsx
 - Check for a single top-left control cluster when collapsing, reconnecting, opening Settings and resizing. Hover to check the marks. Native window buttons use system hit-testing, so verify minimize, restore, maximize and close on a disposable platform window.
 - On macOS desktop, overlays, modals, lightboxes, and `NextPhonePage` keep their backdrops full-bleed while reserving reactive hidden `titleBar().height` (`44px`, `0` in native full screen or default title-bar mode) via `overlaySafeInsets()` without padding the root `<SafeArea>` workspace.
 - A conversation's preview is the last thing said as plain words: Markdown marks and the data of drawn blocks are left out (a block's title stays), and a failed reply is skipped (`apps/eta/src/conversations/preview.ts`).
+- With Scrollable Tiling on, an archived group picked from `Cmd/Ctrl+K` (or reached by a link) gets a column and a top-bar tab like a live group; the column shows the chat page's Archived bar with Unarchive. Closing its tab removes both; a live group archived while its column is open still loses the column.
 - Empty conversations show a localized fallback string in `NextSidebar` and must never render blank.
 - Active chat card borders clip if horizontal list padding shrinks; native desktop context menus differ from web and need manual checks.

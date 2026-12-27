@@ -16,6 +16,7 @@ import {
   nextElevation,
   row,
 } from "../../../shared/theme";
+import { archivedTiles } from "../../../shared/tiling-archived";
 import {
   isConversationWorking,
   orderOpenTilingIds,
@@ -209,10 +210,38 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   let initializedTiling = false;
   let stripRef: ScrollRef | undefined;
 
+  /** Archived groups picked while tiling: they join the strip and the top bar like live ones. */
+  const archivedOpen = signal<string[]>([]);
   const rawGroups = () =>
     host
       .conversations()
-      .filter((item) => item.kind === "group" && !item.archived);
+      .filter(
+        (item) =>
+          item.kind === "group" &&
+          (!item.archived || archivedOpen().includes(item.id)),
+      );
+
+  // An archived group picked while tiling (from the quick switcher, a notification or a link) gets
+  // a column, which shows the chat page's Archived bar with Unarchive. It leaves when its column
+  // closes; unarchived, it is a live group like any other.
+  let lastSelected = "";
+  effect(() => {
+    const selected = props.selectedConversation;
+    const archived = host
+      .conversations()
+      .filter((item) => item.kind === "group" && item.archived)
+      .map((item) => item.id);
+    const picked = selected !== lastSelected ? selected : undefined;
+    lastSelected = selected;
+    const before = untracked(archivedOpen);
+    const next = archivedTiles({ allowed: before, archived, picked });
+    if (
+      next.length !== before.length ||
+      next.some((id, index) => id !== before[index])
+    ) {
+      archivedOpen.set(next);
+    }
+  });
 
   // Reconcile user-sent / agent-completion activity timestamps whenever host conversations update.
   effect(() => {
@@ -307,6 +336,9 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     if (current.length <= 1) return;
     const next = current.filter((item) => item !== id);
     openIds.set(next);
+    if (archivedOpen().includes(id)) {
+      archivedOpen.set(archivedOpen().filter((item) => item !== id));
+    }
     if (props.selectedConversation === id && next[0]) {
       props.onSelectConversation(next[0]);
     }
