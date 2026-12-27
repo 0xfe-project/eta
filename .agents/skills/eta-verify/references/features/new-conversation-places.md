@@ -27,6 +27,7 @@ bun run --cwd apps/eta test test/places.test.ts
 
 ## Gotchas
 
+- At 390×844 in Minimalist, verify the member step retains the wizard’s tall sheet and that its filters and Start button are reachable without overlap.
 - Agents pinned to another machine stay disabled in Step 2; switching machines in Step 1 recalculates compatible members.
 - GitHub repo listing only enables when `capabilities().gh === "ready"`.
 - Directory search completes from known parent folders (`apps/eta/src/places/`); selecting zero members keeps Create disabled.
