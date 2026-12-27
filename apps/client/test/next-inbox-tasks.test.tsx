@@ -368,6 +368,35 @@ test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task
   expect(app.texts()).toContain("Rebase and merge #1322");
 });
 
+test("tablet task previews drop the quick-open bar but keep Back, the dock and question links", async () => {
+  const app = await open(fixture, {
+    reducedMotion: true,
+    width: 768,
+    height: 900,
+    locale: "en-US",
+    storage: { mode: "task-question" },
+    modules: { "nsh-extra": { "Share.available": () => true } },
+  });
+  await app.press("id:next-nav-pending");
+  await app.press("id:next-inbox-row-t:task-810");
+  await app.waitFor("id:next-inbox-pr-1398");
+  expect(app.shows("id:next-inbox-preview-bar")).toBe(false);
+  expect(app.shows("id:next-inbox-phone-back-bar")).toBe(true);
+  expect(app.shows("id:next-inbox-mark-done")).toBe(true);
+  expect(app.shows("id:next-inbox-review-open-task")).toBe(true);
+  expect(app.shows("id:next-inbox-share-task")).toBe(true);
+
+  await app.press("label:Back");
+  await app.press("id:next-inbox-row-q:q-task");
+  await app.waitFor("id:next-inbox-open-btn");
+  expect(app.shows("id:next-inbox-open-tasks-btn")).toBe(false);
+
+  await app.setViewport(390, 844);
+  await app.press("id:next-inbox-row-t:task-810");
+  await app.waitFor("id:next-inbox-open-tasks-btn");
+  expect(app.shows("id:next-inbox-open-btn")).toBe(true);
+});
+
 test("in a narrow window the buttons under a blocked task stay on the screen", async () => {
   const app = await open(fixture, {
     reducedMotion: true,
@@ -379,6 +408,8 @@ test("in a narrow window the buttons under a blocked task stay on the screen", a
   await app.waitFor("text:Windows signing verification failed");
   await app.press("text:Windows signing verification failed");
   await app.waitFor("id:next-inbox-rerun");
+  expect(app.shows("id:next-inbox-preview-bar")).toBe(false);
+  expect(app.shows("id:next-inbox-blocked-open-task")).toBe(true);
   const rerun = app.layout("id:next-inbox-rerun")!;
   expect(rerun.x + rerun.width).toBeLessThan(769);
 });
