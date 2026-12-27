@@ -34,7 +34,10 @@ function agent(
 }
 
 function Fixture() {
-  const mode = new URL(UrlScheme.url() ?? "eta://fixture/colorful").pathname;
+  const url = new URL(UrlScheme.url() ?? "eta://fixture/colorful");
+  const mode = url.pathname;
+  const longModels = url.searchParams.has("longModels");
+  const layout = longModels ? "desktop" : "phone";
   const host = createHost();
   host.state.update((prev) => ({
     ...prev,
@@ -47,13 +50,26 @@ function Fixture() {
           list:
             mode === "/empty"
               ? []
-              : [
-                  agent("Atlas Editor", "eta", "north:shared"),
-                  agent("Atlas Planner", "eta", "south:shared"),
-                  agent("Atlas Runner", "codex", "codex:shared"),
-                  agent("Birch Editor", "eta", "north:shared"),
-                  agent("Cedar Runner", "codex", null),
-                ],
+              : longModels
+                ? [
+                    agent(
+                      "Cedar Editor",
+                      "eta",
+                      "openrouter:anthropic/claude-sonnet-2026-12-27-enterprise-preview-4.5",
+                    ),
+                    agent(
+                      "Cedar Planner",
+                      "eta",
+                      "openrouter:anthropic/claude-sonnet-2026-12-27-enterprise-preview-4.6",
+                    ),
+                  ]
+                : [
+                    agent("Atlas Editor", "eta", "north:shared"),
+                    agent("Atlas Planner", "eta", "south:shared"),
+                    agent("Atlas Runner", "codex", "codex:shared"),
+                    agent("Birch Editor", "eta", "north:shared"),
+                    agent("Cedar Runner", "codex", null),
+                  ],
         },
       },
     },
@@ -61,10 +77,10 @@ function Fixture() {
   return (
     <Palette.Provider value={() => palette("light")}>
       <Host.Provider value={host}>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, maxWidth: longModels ? 768 : undefined }}>
           {mode === "/minimalist" ? (
-            <Screen.Provider value={() => "phone"}>
-              <AgentSettingsList layout="phone" onEdit={() => {}} />
+            <Screen.Provider value={() => layout}>
+              <AgentSettingsList layout={layout} onEdit={() => {}} />
             </Screen.Provider>
           ) : (
             <AgentsSection />

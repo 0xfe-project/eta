@@ -23,6 +23,7 @@ function FilterSelect<T extends string>(props: {
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
   phone: boolean;
+  wrapOptions?: boolean;
 }) {
   const c = colors();
   return (
@@ -35,6 +36,7 @@ function FilterSelect<T extends string>(props: {
           title: label,
         }))}
         cover={false}
+        wrapOptions={props.wrapOptions}
         offset={space[2]}
         popupStyle={{
           backgroundColor: c().canvas,
@@ -112,6 +114,7 @@ export function AgentSettingsList(props: {
             options={filters.modelOptions()}
             onChange={filters.model.set}
             phone={phone()}
+            wrapOptions
           />
         </View>
       </View>

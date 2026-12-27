@@ -820,6 +820,7 @@ export function SetSelect<T extends string>(props: {
   disabled?: boolean;
   busy?: boolean;
   fullWidth?: boolean;
+  wrapOptions?: boolean;
   freezeOrderWhileOpen?: boolean;
   testID?: string;
 }) {

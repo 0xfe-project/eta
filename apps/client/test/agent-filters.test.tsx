@@ -65,6 +65,47 @@ for (const mode of ["colorful", "minimalist"]) {
   });
 }
 
+for (const [mode, width] of [
+  ["colorful", 390],
+  ["minimalist", 1280],
+] as const) {
+  test(`${mode}: the model filter distinguishes long IDs with the same prefix`, async () => {
+    const app = await open(fixture, {
+      platform: "linux",
+      width,
+      height: 844,
+      locale: "en-US",
+      urlScheme: `eta://fixture/${mode}?longModels`,
+    });
+    const model =
+      mode === "colorful"
+        ? "id:next-agent-filter-model"
+        : "label:Filter by model";
+    const prefix =
+      "openrouter:anthropic/claude-sonnet-2026-12-27-enterprise-preview-4.";
+    const editor = "text:Cedar Editor";
+    const planner = "text:Cedar Planner";
+
+    await app.waitFor(editor);
+    await app.press(model);
+    await app.waitFor(`label:${prefix}5`);
+    await app.waitFor(`label:${prefix}6`);
+    if (mode === "colorful") {
+      expect(app.layout(`label:${prefix}6`)!.width).toBeGreaterThan(
+        app.layout(model)!.width,
+      );
+    }
+    await app.press(`label:${prefix}5`);
+    await app.waitUntil(() => !app.shows(planner));
+    expect(app.shows(editor)).toBe(true);
+
+    await app.press(model);
+    await app.press(`label:${prefix}6`);
+    await app.waitFor(planner);
+    expect(app.shows(editor)).toBe(false);
+  });
+}
+
 test("an empty agent inventory keeps its original empty state", async () => {
   const app = await open(fixture, {
     locale: "zh-CN",

@@ -627,6 +627,7 @@ export function AgentsSection(props: {
                   options={filters.modelOptions()}
                   onChange={filters.model.set}
                   fullWidth
+                  wrapOptions
                 />
               </View>
             </View>
