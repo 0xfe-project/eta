@@ -35,7 +35,7 @@ export interface EtavatarFaceProps {
  * says otherwise. `pointerEvents: "none"` keeps non-interactive avatars from swallowing presses
  * on parent buttons/rows.
  *
- * A face at work reaches past its box, so `clip` holds only at rest.
+ * A face acting out a state reaches past its box, moving or held still, so `clip` holds only at rest.
  */
 export function EtavatarFace(props: EtavatarFaceProps) {
   const decoded = () => decodeAvatarSeed(props.seed);
@@ -88,7 +88,7 @@ export function EtavatarFace(props: EtavatarFaceProps) {
         ...(props.borderRadius !== undefined
           ? { borderRadius: props.borderRadius }
           : {}),
-        ...(props.clip && isFrozen() ? { overflow: "hidden" } : {}),
+        ...(props.clip && atRest() && isFrozen() ? { overflow: "hidden" } : {}),
       }}
     >
       <View

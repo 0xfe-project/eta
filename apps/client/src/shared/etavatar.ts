@@ -9,6 +9,7 @@ export type LifecycleStateId =
   | "working"
   | "waiting"
   | "queued"
+  | "blocked"
   | "stopping"
   | "finished"
   | "failed";

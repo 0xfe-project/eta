@@ -36,6 +36,7 @@ import {
 } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
+import { taskFaceState } from "../../shared/avatar-state";
 import { useCommentRoute } from "./comment-route";
 import { ActorName } from "./creator";
 import { activeExternalWait, externalWaitText, taskMoment } from "./facts";
@@ -437,6 +438,7 @@ export function TaskRail(detail: {
             <ActorName
               actor={{ kind: "agent", agentId: executorId() }}
               size={avatar.sm}
+              state={taskFaceState(item())}
             />
           )}
         </If>

@@ -12,6 +12,7 @@ import { tasksApi } from "../../../api/domains/tasks";
 import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import { taskFaceState } from "../../../shared/avatar-state";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import {
@@ -770,6 +771,7 @@ export function NextTaskDetailModal(props: {
                               id={aid()}
                               size={avatar.sm}
                               shape="circle"
+                              state={taskFaceState(item())}
                             />
                           )}
                         </If>
