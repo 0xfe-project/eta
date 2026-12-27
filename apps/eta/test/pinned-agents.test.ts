@@ -147,6 +147,10 @@ describe("a task of a pinned agent", () => {
       "## Where you work\n\nYou start in ",
     );
     expect(executor.transcript[0]).not.toContain("the project's directory");
+    expect(executor.transcript[0]).toContain("commit on a dedicated branch");
+    expect(executor.transcript[0]).toContain(
+      "attach a reviewed, applicable patch",
+    );
   });
 });
 

@@ -30,6 +30,7 @@ function PictureImage(props: {
   maxWidth: number;
   maxHeight: number;
   actual?: boolean;
+  onZoom?: () => void;
 }) {
   const size = signal(getKnownPictureSize(props.picture.key));
   const box = () => {
@@ -69,7 +70,18 @@ function PictureImage(props: {
           src={src()}
           fadeDuration={0}
           accessibilityLabel={props.picture.caption}
-          style={{ ...box(), objectFit: "contain" }}
+          testID={props.onZoom ? "picture-image" : undefined}
+          onPress={props.onZoom}
+          style={{
+            ...box(),
+            objectFit: "contain",
+            flexShrink: 0,
+            cursor: props.onZoom
+              ? props.actual
+                ? "zoom-out"
+                : "zoom-in"
+              : undefined,
+          }}
           onLoad={(event) => {
             if (event.size.width <= 0 || event.size.height <= 0) return;
             setKnownPictureSize(props.picture.key, event.size);
@@ -188,6 +200,7 @@ function LightboxDialog(props: {
     stageHeight: () => stage().height,
     onStep: step,
     onDismiss: () => props.onIndex(undefined),
+    onZoom: () => actual.update((was) => !was),
   });
   keymap.bind(
     { left: () => step(-1), right: () => step(1) },
@@ -208,6 +221,8 @@ function LightboxDialog(props: {
     >
       <View
         testID="picture-viewer-surface"
+        {...gesture.backdropHandlers}
+        focusable={false}
         style={{
           flex: 1,
           minHeight: 0,
@@ -230,16 +245,14 @@ function LightboxDialog(props: {
               height: event.bounds.size.height,
             })
           }
-          onPress={() => {
-            if (!gesture.suppressesPress()) actual.update((was) => !was);
-          }}
+          onPress={gesture.onStagePress}
           style={{
             flex: 1,
             minHeight: 0,
             alignItems: "center",
             justifyContent: "center",
             overflow: "hidden",
-            cursor: actual() ? "zoom-out" : "zoom-in",
+            cursor: "default",
             ...gesture.stageStyle,
           }}
         >
@@ -250,6 +263,7 @@ function LightboxDialog(props: {
                 else={
                   <PictureImage
                     picture={picture()}
+                    onZoom={gesture.onZoom}
                     maxWidth={stage().width}
                     maxHeight={stage().height}
                   />
@@ -261,6 +275,7 @@ function LightboxDialog(props: {
                   <Scroll horizontal contentStyle={{ flexGrow: 1 }}>
                     <PictureImage
                       picture={picture()}
+                      onZoom={gesture.onZoom}
                       maxWidth={stage().width}
                       maxHeight={stage().height}
                       actual

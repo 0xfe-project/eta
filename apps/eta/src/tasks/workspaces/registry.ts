@@ -10,6 +10,7 @@ import type {
 import { noCommitsMessage, notGitRepoMessage } from "./git-common";
 import { gitTwigAdapter } from "./git-twig";
 import { gitWorktreeAdapter } from "./git-worktree";
+import { jjAdapter } from "./jj";
 import { layerfsAdapter } from "./layerfs";
 import { localAdapter } from "./local";
 import { WorkspaceSelectionError } from "./types";
@@ -392,13 +393,14 @@ export class WorkspaceAdapterRegistry {
 
 /**
  * Create a registry with all built-in adapters in default recommendation order:
- * `git-twig` -> `git-worktree` -> `layerfs` -> `local`.
+ * `git-twig` -> `git-worktree` -> `layerfs` -> `jj` -> `local`.
  */
 export function createDefaultWorkspaceRegistry(): WorkspaceAdapterRegistry {
   return new WorkspaceAdapterRegistry()
     .register(gitTwigAdapter)
     .register(gitWorktreeAdapter)
     .register(layerfsAdapter)
+    .register(jjAdapter)
     .register(localAdapter);
 }
 

@@ -779,14 +779,12 @@ const workingIn = (
       ? describe({ cwd, branch })
       : branch === null
         ? `You work in the project's directory, ${cwd}, itself: your changes are made in place.`
-        : `You work in ${cwd}, a git worktree of the project on the branch ${branch}. Commit your work there; the worktree stays after you finish, for the user to review.`;
+        : `You work in ${cwd}, a git worktree of the project on the branch ${branch}. Commit there. Later runs reuse this worktree.`;
 
-/**
- * Where the executor puts its result before it reports the task done, by the kind of work and,
- * for code, by where it works: a worktree's branch goes up as a pull request, the user's own
- * checkout keeps its changes. The platform block's artifact paragraph says how an artifact and
- * its reply share the report; this says that the result has to be out of the session at all.
- */
+const gitDelivery = (branch: string): string =>
+  `- For Git changes, commit on ${branch}. In an authorized PR workflow, push and open or update the same pull request. Never merge without explicit permission. If there is no remote or you cannot or should not push, attach a reviewed, applicable patch as a task artifact when permitted and no other delivery was specified.`;
+
+/** The same handoff applies to initial and continued runs, including subtasks. */
 const delivering = (
   cwd: string,
   branch: string | null,
@@ -799,27 +797,26 @@ const delivering = (
   }) => string,
 ): string => {
   const code = elsewhere
-    ? "- Code: in a git repository with a GitHub remote, commit on a branch of its own, push it and open a pull request, and put its URL in the summary. Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are."
+    ? gitDelivery("a dedicated branch")
     : describe !== undefined
       ? describe({ cwd, branch, again })
       : branch !== null
-        ? `- Code: commit it on ${branch}, push the branch and open a pull request, and put its URL in the summary.${again ? " A pull request already open for it follows the branch: push again, and say so in the summary." : ""} Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are.`
-        : "- Code: this is the user's own checkout. Commit, or leave the changes uncommitted, as the task says, and list the changed files and any commits in the summary. Do not push or open a pull request unless the task asks.";
+        ? gitDelivery(branch)
+        : "- This is the user's own checkout. For in-place work, list relative paths and any requested commits. Do not push or open a pull request unless asked.";
   return [
     "## Delivering the result",
     "",
-    "Before finish_task with in_review, put the work where the user can see it without opening this session or its files. Uncommitted changes, a branch only on this machine and files only in your workspace are not delivered.",
+    "The user may not know or have access to this workspace. Before finish_task with in_review, verify they can open or use the result from the task or agreed destination. A private path or local commit alone is insufficient. Follow the user's instructions, project rules and permissions, including any local-only limits.",
     code,
-    "- Anything else (research, an investigation, a design, a document, a review): publish it as an artifact on the task with publish_artifact. Files the user needs go into the artifact, or to the user with send_file when you have it. What you wrote only to build the artifact is not part of the work: do not commit it, and remove it once it is published.",
-    "- A short answer or a decision: the summary itself is the delivery.",
-    "- The summary links the delivery (the pull request or the artifact), says what to check, and states inline any decision the user has to make.",
-    "- finish_task with blocked needs none of this: say what you need from the user.",
+    "- Deliver usable files (including documents and media) to the agreed destination or via publish_artifact on the task. Include only the requested output, never the whole workspace, secrets or unrelated files. Clean up temporary build files you created.",
+    "- Reuse existing deliveries. Link the result in your summary, say what to check and list any decisions. A short answer can go directly in the summary.",
+    "- If required delivery is blocked, use finish_task with blocked and explain what is missing and what you need.",
   ].join("\n");
 };
 
 /**
- * What `finish_task` adds to its result when the worktree still holds work the user cannot see.
- * The task is already in review by then; this says what to fix before the turn ends.
+ * A soft reminder after submission. Local changes alone cannot tell us whether the
+ * user already has the result through a patch, artifact or other agreed destination.
  */
 export function undeliveredNote(
   found: Undelivered,
@@ -829,19 +826,17 @@ export function undeliveredNote(
   const lines: string[] = [];
   if (found.changes > 0)
     lines.push(
-      `- ${path} has ${found.changes === 1 ? "1 uncommitted change" : `${found.changes} uncommitted changes`} (${found.changed.join(", ")}${found.changes > found.changed.length ? ", …" : ""}): commit what belongs to the result, and remove what only went into a published artifact.`,
+      `- ${path} has ${found.changes === 1 ? "1 uncommitted change" : `${found.changes} uncommitted changes`} (${found.changed.join(", ")}${found.changes > found.changed.length ? ", …" : ""}).`,
     );
   if (found.unpushed > 0)
     lines.push(
-      found.hasRemote
-        ? `- ${branch} has ${found.unpushed === 1 ? "1 commit" : `${found.unpushed} commits`} that no remote has: push it, and open the pull request if there is none.`
-        : `- The repository has no remote, so ${found.unpushed === 1 ? "the commit" : `the ${found.unpushed} commits`} on ${branch} ${found.unpushed === 1 ? "is" : "are"} only on this machine: say exactly where they are.`,
+      `- ${branch} has ${found.unpushed === 1 ? "1 commit" : `${found.unpushed} commits`} that no remote has.${found.hasRemote ? "" : " The repository has no remote."}`,
     );
   if (lines.length === 0) return undefined;
   return [
-    "Not delivered yet: the user cannot see this without opening your worktree.",
+    "Check delivery before ending this turn. If the agreed result is already accessible, no further action is needed.",
     ...lines,
-    "Do it before you end this turn, then post the link (or where the work is) with comment_task.",
+    "Otherwise follow the task's delivery instructions and permissions. Update or open the authorized PR, or attach a reviewed patch or usable files as a task artifact if allowed. Share the link or explain the blocker with comment_task.",
   ].join("\n");
 }
 
@@ -1292,6 +1287,7 @@ export class TaskRunner implements TaskRuns {
       .then((adapter) =>
         adapter.remove(transport, {
           projectPath: project.path,
+          projectId: project.id,
           path: task.worktreePath!,
           number: task.number,
           shortId: shortTaskId(task.id),

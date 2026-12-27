@@ -6,7 +6,7 @@
 
 - `rich-editor`: `EtaEditor` Markdown lists, code fences, paste blocks, and quote selection from stream text.
 - `recipients-mentions`: sticky recipient bar plus `@` regular group member (Captain is a singleton global brain and is never offered in group `@` autocomplete, recipient pills, or group create/invite/steward pickers; group agents coordinate across groups or with Captain via `coordinate_group`), skill (always including built-in `eta-platform` skills with silent non-disableable `project > user > installed plugin > builtin` override), and project file mentions; `#` board task suggestions; and `/` start-of-line or inline session skill completion (`Skills` / `技能` header, inserting `/<skill-name> ` while excluding URLs like `https://...` and paths like `./foo`, `../bar`, `a/b`, or `/home/user`).
-- `attachments`: `+` file/image picker and clipboard image paste (`MAX_ATTACHMENTS`).
+- `attachments`: `+` file picker, drop and paste. Pictures, videos and files share the 20 MiB per file and 10 attachments per message limits.
 - `held-outbox`: `NextHeldMessages` live queued-messages card and failed-outbox retry/discard controls.
 - `blocked-and-drafts`: archived/empty blocked banner (`next-composer-blocked`) and per-conversation `Storage` drafts (`eta.composer.v2.*`).
 - `ios-keyboard-toolbar`: iOS/iPadOS-only `InputAccessoryView` (`NextComposerAccessory`) wired via per-instance `inputAccessoryViewID` with smart-spaced `@`, `#`, `/`, attach, and dismiss-keyboard actions (`44px` touch targets, `reduceMotion()`-aware).
@@ -30,7 +30,7 @@ bun run --cwd apps/eta test test/next-line.test.ts
 ```
 
 - Type a draft, switch conversations, and reload; confirm restore from `eta.composer.v2.<origin>:<convId>` in `Storage`.
-- Attach a file, send, and verify both the `attachment` row in `eta.sqlite` and the file under `$HOME/.eta/attachments/<convId>/`.
+- Pick an MP4 alone, then mix a video with text and a picture. Check the play icon, retry/removal and oversized file feedback. Send, then verify both the `attachment` row in `eta.sqlite` and the file under `$HOME/.eta/attachments/<convId>/`. Verify the agent gets a video path and only the picture counts as image input.
 - Send a follow-up while streaming to observe `NextHeldMessages` queuing/coalescing, and test failed-outbox retry/discard plus archived restore.
 
 ## Gotchas

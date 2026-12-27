@@ -52,6 +52,7 @@ export const queryKeys = {
   },
   attachments: {
     all: ["attachments"] as const,
+    video: (id: string) => ["attachments", "video", id] as const,
     picture: (id: string) => ["attachments", "picture", id] as const,
   },
   conversations: {

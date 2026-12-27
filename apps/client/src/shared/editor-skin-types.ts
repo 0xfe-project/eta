@@ -5,7 +5,7 @@ import { context, platform } from "nsh";
 import { space } from "./tokens";
 
 export type EditorStyle = "legacy" | "next";
-type EditorChipIcon = "file" | "lines";
+type EditorChipIcon = "file" | "lines" | "play";
 
 export const editorChipMaxWidth = 280;
 

@@ -1,3 +1,4 @@
+import type { GestureResponderEvent, PressEvent } from "nsh";
 import { cleanup, createMotion, PanResponder, reduceMotion } from "nsh";
 import { motion } from "./motion";
 
@@ -70,6 +71,7 @@ export function createLightboxGesture(options: {
   stageHeight: () => number;
   onStep: (by: -1 | 1) => void;
   onDismiss: () => void;
+  onZoom: () => void;
 }) {
   const stage = createMotion();
   const backdrop = createMotion();
@@ -80,6 +82,11 @@ export function createLightboxGesture(options: {
 
   let axis: "x" | "y" | null = null;
   let lastMoveAt = 0;
+  // A press can arrive after the pan release (or after a scroll in actual-size
+  // mode). Keep the decision for the entire pointer sequence, including drags
+  // which never claim the pan responder. The next touch starts a fresh tap.
+  let startX = 0;
+  let startY = 0;
   let suppressPress = false;
   let dismissing = false;
 
@@ -178,23 +185,43 @@ export function createLightboxGesture(options: {
           springReset();
         }
       }
-      setTimeout(() => {
-        suppressPress = false;
-      }, 0);
     },
     onPanResponderTerminate: () => {
       axis = null;
       springReset();
-      setTimeout(() => {
-        suppressPress = false;
-      }, 0);
     },
   });
 
+  const onZoom = () => {
+    if (!suppressPress && !dismissing) options.onZoom();
+  };
+  const dismiss = () => {
+    if (!suppressPress && !dismissing) options.onDismiss();
+  };
   return {
+    backdropHandlers: {
+      onTouchStartCapture(e: GestureResponderEvent) {
+        startX = e.pageX;
+        startY = e.pageY;
+        suppressPress = e.touches.length > 1;
+      },
+      onTouchMoveCapture(e: GestureResponderEvent) {
+        if (
+          Math.hypot(e.pageX - startX, e.pageY - startY) >= lightboxDragDeadzone
+        )
+          suppressPress = true;
+      },
+      onPress: dismiss,
+    },
+    // The fitted image (or the scrolled image itself) wins hit testing over
+    // the stage. Keep keyboard / assistive activation of the stage as zoom.
+    onStagePress: (event: PressEvent) => {
+      if (event.clickCount === 0) options.onZoom();
+      else dismiss();
+    },
+    onZoom,
     panHandlers: responder.panHandlers,
     stageStyle: stage.style,
     backdropStyle: backdrop.style,
-    suppressesPress: () => suppressPress,
   };
 }

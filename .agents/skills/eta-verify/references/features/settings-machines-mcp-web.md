@@ -23,6 +23,7 @@ bun run --cwd apps/client test test/mcp-servers.test.tsx
 - Open Captain before configuring any MCP server. Save the first server, finish OAuth if required, and load its tools in the same local session without reconnecting. Project entries must stay scoped to that project.
 - Switch `web_search` modes and edit private-network allowlist entries; verify `config.json` writes plus invalid-entry error banners.
 - Rename a machine or update `maxActiveRuns`, then verify the `machine` row in `eta.sqlite`.
+- In Colorful → Machines with Tailscale HTTPS on, check English and Chinese at desktop and narrow widths. The token hint should wrap inside the card through the final sentence about paired devices reconnecting, with space on the right and no overlap with the switch or Access token section.
 
 ## Gotchas
 

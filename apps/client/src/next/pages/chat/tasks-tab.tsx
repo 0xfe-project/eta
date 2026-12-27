@@ -16,6 +16,7 @@ import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { taskFaceState } from "../../../shared/avatar-state";
 import {
   taskExecutorId,
   taskRunBadge,
@@ -772,6 +773,7 @@ function DockedTaskDetail(props: {
                     }
                     size={rowAvatarSize}
                     shape="circle"
+                    state={taskFaceState(item())}
                   />
                   <NextText variant="caption" tone="ink" weight={weight.medium}>
                     {assigneeName()}
@@ -1352,7 +1354,13 @@ function TaskTreeRow(props: {
         </NextText>
         <If when={execId()}>
           {(aid) => (
-            <WinkfoldAvatar id={aid()} size={rowAvatarSize} shape="circle" />
+            <WinkfoldAvatar
+              id={aid()}
+              size={rowAvatarSize}
+              shape="circle"
+              state={taskFaceState(t())}
+              frozen
+            />
           )}
         </If>
         <If when={props.timeFirst}>

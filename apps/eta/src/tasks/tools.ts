@@ -23,10 +23,8 @@ import type { SshTransport } from "@eta/ssh";
  * session opened: a session outlives its runs, since a comment that arrives later wakes another one
  * in the same session.
  * The tools are thin: the rules are the board's (`board.ts`), these only read what a model sends
- * and say, in words, what happened. What a model reads is the description and nothing else, so the
- * descriptions carry the discipline, and `draft_task` leads with the conditions that oblige a
- * model to use it rather than with what it is: work that leaves the conversation goes to the
- * board, where the user confirms it, and `create_task` is for when the user asked for a task.
+ * and say, in words, what happened.
+ * The descriptions distinguish a proposal awaiting confirmation from an explicit creation request.
  */
 import type { AgentStore } from "../agents/store";
 import type { ConversationStore } from "../conversations/store";
@@ -622,28 +620,16 @@ function conversationTools(
   const { taskOf, nameOf, list, get, note } = reading(deps);
   const archivedNotice = note();
 
-  // The debt this comment used to record is paid on the prompt side. The session's own list is
-  // now "steps" (`create_step` / `update_step` / `delete_step` / `list_steps` / `get_step`), the
-  // base prompt says a step stays in this session, and the platform block tells a model that work
-  // which changes files, runs a build or tests, or needs the user to accept a result is proposed
-  // here instead of being kept as a step. The kernel type is still `Task`: those names are what the
-  // journal writes to disk, so they are not ours to rename.
   const draft = defineTool({
     name: "draft_task",
     label: "draft_task",
     description:
-      "Work that leaves this conversation. Do not do it in chat if it will change files in the " +
-      "repo, run a build or tests, need the user to accept a result, or take more than a couple of " +
-      "tool rounds — draft it; the user decides. What stays in chat: reading, looking things up, " +
-      "explaining, asking, taking a position, checking a command or two. `mention` is handing work " +
-      "to a person; this tool hands it to the board. A draft is not your step list: it is the " +
-      "board's proposal. The user edits and confirms it, then the executor (you, or `assignee` if " +
-      "specified) runs it in a fresh session that cannot see this conversation — so write the goal " +
-      "and acceptance for a reader " +
-      "who knows nothing else, and put what you have established in `decided`. This is how work " +
-      "leaves a conversation: `create_task` is for when the user named a task themselves. " +
-      "By default a confirmed draft starts at once; give `status: backlog` for work to plan now " +
-      "and leave for the user to start, which puts it on the board without running it.",
+      "Propose one task for review when the user asks for a draft or you recommend separate " +
+      "tracking, isolation, asynchronous work or delegation. Keep milestones in one draft and " +
+      "wait for confirmation. For an explicit request to create a task, use `create_task` directly. " +
+      "The executor starts in a fresh session without this conversation. Give a self-contained " +
+      "goal and acceptance criteria, with settled decisions in `decided`. Confirmation starts work " +
+      "by default. Use `status: backlog` to leave it for the user to start.",
     parameters: Type.Object({
       title: Type.String({
         description: "A short title for this piece of work",
@@ -891,10 +877,10 @@ function conversationTools(
     name: "create_task",
     label: "create_task",
     description:
-      "Create a task on the board at once, linked to this conversation, and start on it: the " +
-      "executor (you, or `assignee` if specified) runs it in a fresh session that does not see " +
-      "this conversation. Drafting first is the rule, not a suggestion: unless the user named the " +
-      "task themselves, propose it with `draft_task` and let the user decide.",
+      "Create a board task linked to this conversation when the user explicitly asks to open one. " +
+      "Infer a missing title and create it once without a draft or extra confirmation. " +
+      "Requests for advice, milestones or progress alone do not authorize creation. " +
+      "You or `assignee` start in a fresh session by default. Use `status: backlog` to queue without starting.",
     parameters: Type.Object({
       title: Type.String({ description: "A short title" }),
       description: Type.Optional(
@@ -1506,14 +1492,11 @@ function runTools(
     name: "finish_task",
     label: "finish_task",
     description:
-      "Say that you are done with this task, or that you cannot go on without the user. The " +
-      "summary becomes a comment on the task and is posted in the conversation the task came " +
-      "from, in your name, and the task moves to review for the user to accept. Deliver first: " +
-      "code as a pushed branch with a pull request (in the user's own checkout, commits or " +
-      "changes listed in the summary), anything else as an artifact on the task, a short answer " +
-      "in the summary itself; uncommitted or unpushed work is not delivered. The summary links " +
-      "the delivery, says what the user should check, and states any decision they have to make. " +
-      "With blocked, say what you need instead. Call it when you are done: a run that stops " +
+      "Submit for review or report a blocker. Your summary appears on the task and in its conversation. " +
+      "For in_review, verify the user can access the result as agreed and link it (PR, patch, artifact " +
+      "or other destination). List relative paths for in-place changes in the user's shared checkout. " +
+      "A short answer can be the summary. Include what to check and any decisions needed. " +
+      "For blocked, explain what is missing and what you need. A run that stops " +
       "without it is reminded once, then fails. When the task is linked to a group, the result " +
       "is posted there; notify @-mentions members of that group in it (including your group " +
       "session when named), who wake in the group with its whole history to look at the result " +

@@ -201,7 +201,7 @@ describe("what an external runtime is told about the app", () => {
     const prompt = turns[0]!.options.appendSystemPrompt ?? "";
     expect(prompt.startsWith("In this conversation you are Probe.")).toBe(true);
     expect(prompt).toContain("<platform>");
-    expect(prompt).toContain("Propose it with `draft_task`");
+    expect(prompt).toContain("Use `draft_task` when asked for a draft");
     expect(prompt).toContain("/home/lemon/.eta/config.json");
     expect(prompt).toContain(`/home/lemon/.eta/sessions/${managed.meta.id}`);
     expectNoneOf(prompt);
@@ -219,7 +219,9 @@ describe("what an external runtime is told about the app", () => {
     await run(managed, "change a line");
     await run(managed, "and another");
     expect(turns[0]!.options.appendSystemPrompt).toBeUndefined();
-    expect(turns[0]!.input).toContain("Propose it with `draft_task`");
+    expect(turns[0]!.input).toContain(
+      "Use `draft_task` when asked for a draft",
+    );
     expect(turns[0]!.input).toContain("/home/lemon/.eta/config.json");
     expect(turns[0]!.input.endsWith("change a line")).toBe(true);
     expectNoneOf(turns[0]!.input);
@@ -251,7 +253,7 @@ describe("what an external runtime is told about the app", () => {
     const managed = await manager.create({ cwd: "/work", runtime: "claude" });
     await run(managed, "change a line");
     const prompt = turns[0]!.options.appendSystemPrompt ?? "";
-    expect(prompt).toContain("Propose it with `draft_task`");
+    expect(prompt).toContain("Use `draft_task` when asked for a draft");
     expect(prompt).not.toContain("readable");
     await manager.closeAll();
   });

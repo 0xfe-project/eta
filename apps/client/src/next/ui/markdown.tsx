@@ -13,7 +13,7 @@ import type {
 import type { TextSelection } from "../../app/quote-selection";
 import type { ShownText } from "../../shared/markdown-view";
 import type { NextShownPicture } from "./markdown-pictures";
-import { isPictureType } from "@eta/client-contracts";
+import { attachmentVideoType, isPictureType } from "@eta/client-contracts";
 import { DOC_NODES, lineCount } from "@eta/client-contracts/composer-doc";
 import { fileSize } from "@eta/client-contracts/composer-draft";
 import {
@@ -33,7 +33,10 @@ import {
   takeShownCopies,
 } from "../../app/quote-selection";
 import { uiText } from "../../i18n";
-import { AttachmentFiles } from "../../services/attachment-files";
+import {
+  AttachmentFiles,
+  attachmentLabel,
+} from "../../services/attachment-files";
 import { Host } from "../../services/host";
 import { MarkdownPicture, useShownLocal } from "../../services/local-files";
 import { PictureModes } from "../../services/picture-mode";
@@ -871,6 +874,7 @@ export function NextMarkdown(props: {
         contentType: node.attributes?.contentType ?? "",
         size: Number(node.attributes?.size ?? 0),
       };
+      const video = attachmentVideoType(file.name, file.contentType);
       const clickable = Boolean(attachmentFiles && file.id);
       const saving = () =>
         Boolean(file.id && attachmentFiles?.busy() === file.id);
@@ -884,19 +888,12 @@ export function NextMarkdown(props: {
           testID="next-file-chip"
           role={clickable ? "button" : undefined}
           tooltip={file.name ? <NextFileTooltip name={file.name} /> : undefined}
-          accessibilityLabel={
-            file.size > 0
-              ? uiText("saveFile", {
-                  name: file.name,
-                  size: fileSize(file.size),
-                })
-              : file.name
-          }
+          accessibilityLabel={file.size > 0 ? attachmentLabel(file) : file.name}
           accessibilityState={clickable ? { busy: saving() } : undefined}
           onLayout={({ bounds }) => reportWidth(bounds.size.width)}
           onPress={
             clickable
-              ? () => void attachmentFiles!.save(file, fileChipRef)
+              ? () => attachmentFiles!.open(file, fileChipRef)
               : undefined
           }
           hoverStyle={
@@ -918,7 +915,7 @@ export function NextMarkdown(props: {
             cursor: clickable ? "pointer" : "default",
           }}
         >
-          <KubaiIcon name="file" sm />
+          <KubaiIcon name={video ? "play" : "file"} sm />
           <NextText
             variant="caption"
             tone="ink"

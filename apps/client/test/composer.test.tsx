@@ -527,3 +527,21 @@ test("Markdown pasted is formatted, and code from an editor is a code block", as
     ]),
   );
 });
+
+test("the existing file picker sends a video-only draft without a picture request", async () => {
+  const app = await fixture();
+  app.onPick(() => [
+    {
+      name: "cut.MP4",
+      type: "application/octet-stream",
+      data: Uint8Array.of(1, 2, 3),
+    },
+  ]);
+  await app.press("label:Attach files");
+  await app.waitFor("label:Open video cut.MP4 · 1 B");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:attachments cut.MP4");
+  expect(app.requests().some((r) => r.url.includes("/attachments/"))).toBe(
+    false,
+  );
+});
