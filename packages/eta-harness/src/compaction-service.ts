@@ -47,8 +47,11 @@ import type {
 import type { Entry } from "@eta/core/session";
 import { kernelEmit, kernelOn } from "@eta/core";
 import {
+  DEFAULT_MAX_CONTEXT_TOKENS,
+  DEFAULT_MIN_COMPACT_GAIN_TOKENS,
   estimateContextTokens,
   fitCompactionSettings,
+  isHardWindowPressure,
   shouldCompact,
 } from "./estimation";
 
@@ -97,6 +100,11 @@ export class CompactionService implements CompactionDriver {
   private host: CompactionHost | undefined;
   /** One overflow recovery per run: a second overflow is a real failure. */
   private overflowRecoveryUsed = false;
+  /**
+   * Minimum total-token watermark before another soft ceiling compaction may
+   * run, preventing back-to-back low-yield compactions that keep busting cache (#1826).
+   */
+  private nextSoftThresholdTokens: number | undefined;
 
   constructor(ctx: Kernel["ctx"], options: CompactionServiceOptions) {
     this.config = options.config;
@@ -172,11 +180,44 @@ export class CompactionService implements CompactionDriver {
       model,
     );
     const estimate = estimateContextTokens(host.readContext());
-    if (
-      !options.force &&
-      !shouldCompact(estimate.tokens, model.contextWindow, settings)
-    )
-      return false;
+    const ceiling = settings.maxContextTokens ?? DEFAULT_MAX_CONTEXT_TOKENS;
+    const minGain = Math.min(
+      DEFAULT_MIN_COMPACT_GAIN_TOKENS,
+      Math.floor(ceiling / 2),
+    );
+    const hardPressure = isHardWindowPressure(
+      estimate.tokens,
+      model.contextWindow,
+      settings,
+    );
+    if (!options.force) {
+      if (
+        !shouldCompact(
+          estimate.tokens,
+          model.contextWindow,
+          settings,
+          estimate.overheadTokens,
+        )
+      )
+        return false;
+
+      if (!hardPressure) {
+        if (
+          this.nextSoftThresholdTokens !== undefined &&
+          estimate.tokens < this.nextSoftThresholdTokens
+        )
+          return false;
+
+        // Do not bust a warm prompt cache when too little history sits ahead of
+        // the retained tail to make summarization worthwhile.
+        const effectiveKeepRecent = Math.min(
+          settings.keepRecentTokens,
+          Math.floor(ceiling / 2),
+        );
+        if (estimate.historyTokens - effectiveKeepRecent < minGain)
+          return false;
+      }
+    }
 
     const runId = request.runId;
     this.emit("compaction:start", { runId, reason, startedAt: Date.now() });
@@ -225,6 +266,25 @@ export class CompactionService implements CompactionDriver {
       retainedTail: outcome.retainedTail,
       tokensBefore: outcome.tokensBefore,
     });
+    if (options.force || hardPressure) {
+      this.nextSoftThresholdTokens = undefined;
+    } else {
+      const postHistoryTokens = estimateContextTokens(
+        host.readContext(),
+      ).historyTokens;
+      const estimatedAfter = estimate.overheadTokens + postHistoryTokens;
+      const savedTokens = estimate.tokens - estimatedAfter;
+      this.nextSoftThresholdTokens =
+        savedTokens < minGain ||
+        shouldCompact(
+          estimatedAfter,
+          model.contextWindow,
+          settings,
+          estimate.overheadTokens,
+        )
+          ? Math.max(estimate.tokens, estimatedAfter) + minGain
+          : undefined;
+    }
     // The journaling subscriber writes the entry from this payload, which is
     // why the event carries the summary rather than an id it cannot know.
     this.emit("compaction:end", {

@@ -400,4 +400,71 @@ describe("compactionService signals", () => {
     ).toBe(true);
     s.dispose();
   });
+
+  it("accounts for fixed prompt/tool overhead and avoids low-yield compaction loops (#1826)", async () => {
+    const { summarizer, requests } = fakeSummarizer((req) => ({
+      summary: "short summary",
+      // Simulate a compaction that retains almost all messages (low yield).
+      retainedTail: [...req.messages],
+    }));
+
+    // 55K fixed prompt/tool overhead + 20K history = 75K total (> 64K default ceiling).
+    // With overhead awareness, effective ceiling is 55K + 64K = 119K, so no compaction fires.
+    const captainLike = session(
+      [
+        assistantMessage({
+          content: [{ type: "text", text: "ok" }],
+          usage: {
+            input: 75_000,
+            output: 200,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 75_200,
+            cost: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              total: 0,
+            },
+          },
+        }),
+        assistantMessage({ content: [{ type: "text", text: "turn 2" }] }),
+      ],
+      {
+        summarizer,
+        initialTranscript: [userMsg("a".repeat(80_000))], // ~20K estimated history
+      },
+    );
+    captainLike.kernel.inject(userMsg("follow up"));
+    await captainLike.runner.run();
+    captainLike.kernel.inject(userMsg("another follow up"));
+    await captainLike.runner.run();
+    expect(requests).toEqual([]);
+    captainLike.dispose();
+
+    // When history genuinely crosses overhead + 64K, compaction runs once, and if it yields
+    // minimal reduction, backoff prevents a back-to-back loop on the very next turn.
+    const looping = session(
+      [
+        assistantMessage({ content: [{ type: "text", text: "after 1" }] }),
+        assistantMessage({ content: [{ type: "text", text: "after 2" }] }),
+      ],
+      {
+        summarizer,
+        initialTranscript: [
+          userMsg("b".repeat(280_000)), // ~70K history (> 64K ceiling, > 20K keepRecent + 16K minGain)
+        ],
+      },
+    );
+    looping.kernel.inject(userMsg("turn 1"));
+    await looping.runner.run();
+    expect(requests).toHaveLength(1);
+
+    // Next turn immediately after low-yield compaction is skipped by backoff.
+    looping.kernel.inject(userMsg("turn 2"));
+    await looping.runner.run();
+    expect(requests).toHaveLength(1);
+    looping.dispose();
+  });
 });

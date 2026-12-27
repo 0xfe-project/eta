@@ -641,12 +641,16 @@ describe("what the summary carries", () => {
     expect(calls[0]!.reasoning).toBeUndefined(); // thinking level is off
   });
 
-  it("passes the thinking level through when it is on", async () => {
-    const { ask, calls } = asker(["notes"]);
+  it("caps summarization reasoning at low so high-effort sessions do not stall (#1826)", async () => {
+    const { ask, calls } = asker(["notes", "notes"]);
     await etaCompaction().summarize(
       request(longHistory(), ask, { thinkingLevel: "high" }),
     );
-    expect(calls[0]!.reasoning).toBe("high");
+    await etaCompaction().summarize(
+      request(longHistory(), ask, { thinkingLevel: "minimal" }),
+    );
+    expect(calls[0]!.reasoning).toBe("low");
+    expect(calls[1]!.reasoning).toBe("minimal");
   });
 
   it("carries a manual compaction's extra focus into the prompt", async () => {

@@ -266,6 +266,15 @@ function stripToolResults(
   );
 }
 
+/** Cap compaction summarization reasoning at `low` so high-effort sessions do not stall (#1826). */
+function summaryReasoning(
+  level: CompactionRequest["thinkingLevel"],
+): "minimal" | "low" | undefined {
+  if (level === "off") return undefined;
+  if (level === "minimal") return "minimal";
+  return "low";
+}
+
 /** One folded summary: the notes, and what writing them cost. */
 async function foldSummary(
   request: CompactionRequest,
@@ -347,9 +356,9 @@ async function foldSummary(
         },
         {
           maxTokens,
-          ...(request.thinkingLevel === "off"
+          ...(summaryReasoning(request.thinkingLevel) === undefined
             ? {}
-            : { reasoning: request.thinkingLevel }),
+            : { reasoning: summaryReasoning(request.thinkingLevel) }),
         },
       );
 
@@ -440,9 +449,9 @@ async function foldTurnPrefix(
     },
     {
       maxTokens,
-      ...(request.thinkingLevel === "off"
+      ...(summaryReasoning(request.thinkingLevel) === undefined
         ? {}
-        : { reasoning: request.thinkingLevel }),
+        : { reasoning: summaryReasoning(request.thinkingLevel) }),
     },
   );
   if (aborted(response)) return undefined;

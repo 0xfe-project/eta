@@ -62,7 +62,7 @@ describe("daemon native session compaction (#1827)", () => {
     const models = fakeModels([
       // Turn 1: report usage past the 64K default ceiling so Turn 2 triggers compaction.
       assistantMessage({
-        content: [{ type: "text", text: "turn-1 reply ".repeat(4_000) }],
+        content: [{ type: "text", text: "turn-1 reply ".repeat(6_000) }],
         usage: {
           input: 70_000,
           output: 500,
@@ -74,7 +74,7 @@ describe("daemon native session compaction (#1827)", () => {
       }),
       // Turn 2: report usage again so there is a prior turn to summarize before Turn 3.
       assistantMessage({
-        content: [{ type: "text", text: "turn-2 reply ".repeat(4_000) }],
+        content: [{ type: "text", text: "turn-2 reply ".repeat(6_000) }],
         usage: {
           input: 75_000,
           output: 500,
@@ -156,11 +156,11 @@ describe("daemon native session compaction (#1827)", () => {
 
       await primaryPeer.call("run", {
         session: opened.session,
-        text: "first long turn ".repeat(3_000),
+        text: "first long turn ".repeat(5_000),
       });
       await primaryPeer.call("run", {
         session: opened.session,
-        text: "second long turn ".repeat(3_000),
+        text: "second long turn ".repeat(5_000),
       });
       const third = (await primaryPeer.call("run", {
         session: opened.session,
