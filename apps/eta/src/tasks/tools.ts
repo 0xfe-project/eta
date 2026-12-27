@@ -1426,12 +1426,10 @@ function runTools(
             assignee,
             dependsOn: args.dependsOn,
             parent: parent.id,
+            origin: { createdInTaskId: parent.id },
             ...(parent.captainAssignmentId === null
               ? {}
-              : {
-                  captainAssignmentId: parent.captainAssignmentId,
-                  captainMessageId: parent.captainMessageId,
-                }),
+              : { captainAssignmentId: parent.captainAssignmentId }),
           },
           actor,
         );

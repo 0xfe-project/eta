@@ -4,16 +4,13 @@ import type {
   WorkspaceAdapter,
   WorkspaceAdapterStatus,
   WorkspaceDetection,
+  WorkspacePrepareEffects,
   WorkspaceProbeContext,
 } from "./types";
-import {
-  cleanupFailedGitPrepare,
-  noCommitsMessage,
-  notGitRepoMessage,
-} from "./git-common";
+import { noCommitsMessage, notGitRepoMessage } from "./git-common";
 import { gitTwigAdapter } from "./git-twig";
 import { gitWorktreeAdapter } from "./git-worktree";
-import { cleanupFailedLayerfsPrepare, layerfsAdapter } from "./layerfs";
+import { layerfsAdapter } from "./layerfs";
 import { localAdapter } from "./local";
 import { WorkspaceSelectionError } from "./types";
 
@@ -131,10 +128,24 @@ export class WorkspaceAdapterRegistry {
     options?: {
       phase?: "create" | "update" | undefined;
       taskNumber?: number | undefined;
+      disallowImplicitLocal?: boolean | undefined;
     },
   ): Promise<ResolvedWorkspaceSelection> {
     const normalized = requested?.trim();
     const selector = normalized || "auto";
+    if (
+      options?.phase === "update" &&
+      (normalized === undefined || normalized === "")
+    ) {
+      const reason = `workspace cannot be empty when switching a task; pass an explicit adapter id (${this.ids().join(", ")})`;
+      throw new WorkspaceSelectionError({
+        message: reason,
+        requested: selector,
+        reason,
+        phase: "update",
+        taskNumber: options.taskNumber,
+      });
+    }
     if (normalized === "local") {
       return { mode: "local", adapter: "local" };
     }
@@ -162,8 +173,19 @@ export class WorkspaceAdapterRegistry {
           projectPath,
           createProbeContext(),
         );
-      } catch {
-        // Machine unreachable: keep the requested choice so creation succeeds and the run reports it.
+      } catch (error) {
+        if (options?.phase === "update") {
+          const reason = `could not verify workspace adapter "${adapter.id}" on the target machine: ${error instanceof Error ? error.message : String(error)}`;
+          throw new WorkspaceSelectionError({
+            message: reason,
+            requested: selector,
+            reason,
+            adapterId: adapter.id,
+            phase: "update",
+            taskNumber: options.taskNumber,
+          });
+        }
+        // Machine unreachable on create: keep the requested choice so creation succeeds and the run reports it.
         return {
           mode: adapter.kind === "isolated" ? "worktree" : "local",
           adapter: adapter.id,
@@ -206,19 +228,31 @@ export class WorkspaceAdapterRegistry {
       detection: WorkspaceDetection;
     }[] = [];
     let offline = false;
+    let offlineError: unknown;
     for (const adapter of isolated) {
       try {
         detections.push({
           adapter,
           detection: await adapter.detect(transport, projectPath, context),
         });
-      } catch {
+      } catch (error) {
         offline = true;
+        offlineError = error;
         break;
       }
     }
     if (offline) {
-      // Machine unreachable: keep worktree default so task creation succeeds.
+      if (options?.phase === "update") {
+        const reason = `could not verify available workspace adapters on the target machine: ${offlineError instanceof Error ? offlineError.message : String(offlineError)}`;
+        throw new WorkspaceSelectionError({
+          message: reason,
+          requested: selector,
+          reason,
+          phase: "update",
+          taskNumber: options.taskNumber,
+        });
+      }
+      // Machine unreachable on create: keep worktree default so task creation succeeds.
       return { mode: "worktree", adapter: null };
     }
     const chosen =
@@ -228,7 +262,11 @@ export class WorkspaceAdapterRegistry {
     if (chosen !== undefined) {
       return { mode: "worktree", adapter: chosen.adapter.id };
     }
-    if (normalized === "worktree") {
+    if (
+      normalized === "worktree" ||
+      options?.phase === "update" ||
+      options?.disallowImplicitLocal === true
+    ) {
       if (detections.some((entry) => entry.detection.emptyGitRepo)) {
         const msg = noCommitsMessage(projectPath);
         throw new WorkspaceSelectionError({
@@ -239,7 +277,10 @@ export class WorkspaceAdapterRegistry {
           taskNumber: options?.taskNumber,
         });
       }
-      const msg = notGitRepoMessage(projectPath);
+      const msg =
+        normalized === "auto" || options?.disallowImplicitLocal === true
+          ? `no isolated workspace adapter is available for ${projectPath}; pass workspace: "local" explicitly to switch to the shared project directory`
+          : notGitRepoMessage(projectPath);
       throw new WorkspaceSelectionError({
         message: msg,
         requested: selector,
@@ -253,7 +294,8 @@ export class WorkspaceAdapterRegistry {
 
   /**
    * Clean up strictly provably owned, clean artifacts left by a failed initial `prepare` call.
-   * Non-empty unowned directories and dirty mounts are preserved and return `{ ok: false, reason }`.
+   * Dispatches only to the registered adapter's own cleanup hook; never falls back to Git cleanup
+   * for unknown adapters.
    */
   async cleanupFailedPrepare(
     transport: SshTransport,
@@ -264,30 +306,40 @@ export class WorkspaceAdapterRegistry {
       number: number;
       shortId: string;
       root: string;
+      effects?: WorkspacePrepareEffects | undefined;
     },
   ): Promise<{ ok: boolean; reason?: string | undefined }> {
-    if (input.adapterId === "local") return { ok: true };
-    if (input.adapterId === "layerfs") {
-      return await cleanupFailedLayerfsPrepare(transport, {
-        projectId: input.projectId,
-        number: input.number,
-        shortId: input.shortId,
-        root: input.root,
-      });
+    const adapter =
+      input.adapterId === null || input.adapterId === ""
+        ? undefined
+        : this.#adapters.get(input.adapterId);
+    if (adapter === undefined) {
+      return {
+        ok: false,
+        reason: `unknown workspace adapter "${input.adapterId ?? "<unset>"}"; refusing to guess cleanup`,
+      };
     }
-    return await cleanupFailedGitPrepare(transport, {
+    if (adapter.cleanupFailedPrepare === undefined) {
+      return {
+        ok: false,
+        reason: `workspace adapter "${adapter.id}" does not define safe failed-prepare cleanup`,
+      };
+    }
+    return await adapter.cleanupFailedPrepare(transport, {
       projectPath: input.projectPath,
       projectId: input.projectId,
       number: input.number,
+      shortId: input.shortId,
       root: input.root,
-      useTwig: input.adapterId === "git-twig",
+      effects: input.effects,
     });
   }
 
   /**
    * Resolve the concrete adapter to execute, inspect, or clean up an existing task.
-   * Honors a persisted `workspaceAdapter` first; legacy rows with `workspace_adapter = NULL`
-   * pick the best available isolated adapter (or `local` for `local` mode).
+   * Honors a persisted `workspaceAdapter` first; legacy `workspace_adapter = NULL` rows that
+   * already established a `worktreePath` stay on `git-worktree` (never silently re-routed to
+   * LayerFS or another adapter added later), while unestablished NULL rows auto-select normally.
    */
   async resolveForRun(
     transport: SshTransport,
@@ -295,6 +347,7 @@ export class WorkspaceAdapterRegistry {
     task: {
       workspaceMode: "worktree" | "local";
       workspaceAdapter?: string | null | undefined;
+      worktreePath?: string | null | undefined;
     },
   ): Promise<WorkspaceAdapter> {
     if (task.workspaceMode === "local") {
@@ -306,6 +359,9 @@ export class WorkspaceAdapterRegistry {
       throw new Error(
         `workspace adapter "${task.workspaceAdapter}" is not registered`,
       );
+    }
+    if (task.worktreePath != null && task.worktreePath !== "") {
+      return this.#adapters.get("git-worktree") ?? gitWorktreeAdapter;
     }
     const context = createProbeContext();
     const isolated = this.list().filter(

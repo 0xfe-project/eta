@@ -20,6 +20,7 @@ import type {
   Worktree,
 } from "./workspaces";
 import { shellQuote } from "@eta/ssh";
+import { shortTaskId } from "./branch";
 import { defaultWorkspaceRegistry, gitWorktreeAdapter } from "./workspaces";
 
 export {
@@ -137,7 +138,7 @@ export function workspaceResolver(deps: {
  * directory is already present on disk.
  */
 export function workspaceTaskResolver(deps: {
-  tasks: Pick<TaskStore, "find">;
+  tasks: Pick<TaskStore, "find" | "failedWorkspaceAdapters">;
   projects: Pick<ProjectStore, "get">;
   machines: Pick<MachineStore, "get">;
   transport: (machine: MachineRecord) => SshTransport;
@@ -163,7 +164,11 @@ export function workspaceTaskResolver(deps: {
       transport,
       project.path,
       requested,
-      { phase: "update", taskNumber: task.number },
+      {
+        phase: "update",
+        taskNumber: task.number,
+        disallowImplicitLocal: task.workspaceMode === "worktree",
+      },
     );
     const root =
       machine.kind === "primary" ? shellQuote(deps.dataDir) : '"$HOME/.eta"';
@@ -176,25 +181,56 @@ export function workspaceTaskResolver(deps: {
       `fi`,
       `echo EXISTS`,
     ].join("\n");
-    try {
-      const check = await transport.run(checkScript, { timeoutMs: 15_000 });
-      if (
-        check.code === 0 &&
-        check.timedOut !== true &&
-        check.stdout.trim() === "EXISTS"
-      ) {
+    const check = await transport.run(checkScript, { timeoutMs: 15_000 });
+    if (check.code !== 0 || check.timedOut === true) {
+      throw new Error(
+        `cannot switch workspace of task #${task.number}: could not verify whether a workspace directory exists on disk (${check.stderr.trim() || `exit ${check.code}${check.timedOut ? ", timeout" : ""}`})`,
+      );
+    }
+    if (check.stdout.trim() !== "ABSENT") {
+      throw new Error(
+        `cannot switch workspace of task #${task.number}: a workspace directory already exists or was partially created on disk for this task; remove or resolve it before retrying`,
+      );
+    }
+    const previouslyFailed = deps.tasks.failedWorkspaceAdapters(task.id);
+    const adaptersToCheck = new Set<string>();
+    for (const candidate of [
+      task.workspaceAdapter,
+      resolved.adapter,
+      ...previouslyFailed,
+    ]) {
+      if (candidate !== null && candidate !== "" && candidate !== "local") {
+        adaptersToCheck.add(candidate);
+      }
+    }
+    const shortId = shortTaskId(task.id);
+    for (const adapterId of adaptersToCheck) {
+      const adapter = registry.get(adapterId);
+      const isPreviouslyFailed =
+        adapterId === task.workspaceAdapter ||
+        previouslyFailed.includes(adapterId);
+      if (adapter === undefined) {
+        if (isPreviouslyFailed) {
+          throw new Error(
+            `cannot switch workspace of task #${task.number}: previously failed adapter "${adapterId}" is not registered to verify workspace residue`,
+          );
+        }
+        continue;
+      }
+      if (adapter.checkSwitchResidue === undefined) continue;
+      const residue = await adapter.checkSwitchResidue(transport, {
+        projectPath: project.path,
+        projectId: project.id,
+        number: task.number,
+        shortId,
+        root,
+        previouslyFailed: isPreviouslyFailed,
+      });
+      if (residue.hasResidue) {
         throw new Error(
-          `cannot switch workspace of task #${task.number}: a workspace directory already exists or was partially created on disk for this task; remove or resolve it before retrying`,
+          `cannot switch workspace of task #${task.number}: ${residue.reason ?? `adapter "${adapterId}" still has workspace residue for this task`}`,
         );
       }
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message.startsWith("cannot switch workspace of task #")
-      ) {
-        throw error;
-      }
-      // Machine unreachable: match resolveSelection offline tolerance so later start reports it.
     }
     return resolved;
   };
