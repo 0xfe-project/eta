@@ -55,7 +55,7 @@ import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
 import { resolveNamed } from "../conversations/routing";
 import { heldIn, taskOf } from "../session-owner";
-import { taskWatchSchema } from "../watches/schema";
+import { taskWatchSchema, watchFormatHint } from "../watches/schema";
 import { ARCHIVED_RULE, archivedNote, archivedSaid } from "./archived";
 import { resolveTaskBranch } from "./branch";
 import { GROUP_WAKE_BUDGET } from "./group-wake";
@@ -1545,14 +1545,12 @@ function runTools(
     description: waitExternalDescription(),
     parameters: Type.Object({
       summary: Type.String({
-        description:
-          'In a line, what you wait for ("CI of PR #12", "the staging deploy")',
+        description: 'One-line label (e.g. "CI of PR #12", "staging deploy")',
       }),
       watch: taskWatchSchema,
       url: Type.Optional(
         Type.String({
-          description:
-            "Optional http(s) URL to link from the wait card (auto-derived for GitHub PR CI watches)",
+          description: "Optional http(s) URL for the wait card",
         }),
       ),
     }),
@@ -1581,7 +1579,7 @@ function runTools(
           { watch: args.watch, summary: args.summary, url: args.url },
           call.signal,
         );
-        return waitResult(outcome);
+        return waitResult(outcome, args.watch);
       } catch (error) {
         return failure(error);
       }
@@ -1643,58 +1641,21 @@ function runTools(
 /** What a model reads of `wait_external`: when to use it, and how a watch is written. */
 function waitExternalDescription(): string {
   return (
-    "Wait for something outside the task (a pull request's CI, a deploy, another system's state) " +
-    "without holding a slot: the host checks it for you and wakes you in this same session and " +
-    "workspace when it gets somewhere. Do not sleep, poll or `gh run watch` in a shell for that.\n\n" +
-    "Not for work you started yourself in the background (a build, a test run): end your turn and " +
-    "the runtime wakes you when it ends.\n\n" +
-    "The watch is a small state machine. `probe` is one read-only check, " +
-    '`{ "adapter": "github_pr", "repo": "owner/name", "number": 12 }` (data: state, draft, mergeable, mergeableState, headSha, ' +
-    "summary {pass, fail, pending, skipping, cancel, total}, checks [{name, bucket, state}]) or " +
-    '`{ "adapter": "http", "url": "https://…" }` (data: status, contentType, body). Each state has ' +
-    "`label`, `intervalMs` (at least 15000; default 60000), `wake` (true ends the wait) and `on`, " +
-    'transitions tried in order: `{ "when": condition, "to": "state", "label"? }`. A condition uses only ' +
-    "eq ne gt lt in contains (two operands), some every (a list and a condition on `{ item: path }`), " +
-    'and or (lists) and not; an operand is a literal, `{ "path": "data.summary.fail" }` or ' +
-    '`{ "count": [list, condition?] }`. Also: `initial`, `handoff` (what you tell yourself to do when ' +
-    "woken), `timeoutMs` (required here, at most 24 h), `onTimeout` (`wake` or `block`), `maxProbeFailures`. " +
-    "What the schema cannot check, and the validator refuses: `initial` must name one of the states and must not be a state with " +
-    "`wake: true`; a state with `wake: true` must be reachable from `initial` through `on`, every `to` naming a state; " +
-    "a script must parse and take at most 65536 bytes of UTF-8, a handoff at most 4000 characters and a label 200; " +
-    "a probe `url` must be one a URL parser accepts; and an event's `task` and `from` must name something that exists.\n\n" +
-    "Example, a PR's CI:\n" +
-    '{ "mode": "declarative", "probe": { "adapter": "github_pr", "repo": "o/r", "number": 12 }, ' +
-    '"initial": "ci", "states": { "ci": { "label": "CI running", "intervalMs": 60000, "on": [ ' +
-    '{ "when": { "ne": [{ "path": "data.state" }, "open"] }, "to": "closed" }, ' +
-    '{ "when": { "or": [{ "eq": [{ "path": "data.mergeable" }, false] }, { "eq": [{ "path": "data.mergeableState" }, "dirty"] }] }, "to": "conflict" }, ' +
-    '{ "when": { "gt": [{ "path": "data.summary.fail" }, 0] }, "to": "red" }, ' +
-    '{ "when": { "and": [{ "gt": [{ "path": "data.summary.total" }, 0] }, { "eq": [{ "path": "data.summary.pending" }, 0] }] }, "to": "green" } ] }, ' +
-    '"conflict": { "label": "Merge conflict", "wake": true }, "closed": { "label": "PR closed or merged", "wake": true }, ' +
-    '"red": { "label": "CI failed", "wake": true }, "green": { "label": "CI passed", "wake": true } }, ' +
-    '"handoff": "Resolve conflicts, fix what failed, or report for review.", "timeoutMs": 7200000, "onTimeout": "wake" }\n\n' +
-    'For a one-shot reminder, `mode: "timer"` with exactly one of `delaySeconds` or `wakeAt` ' +
-    "(epoch ms or an ISO-8601 timestamp in the future) and an optional `handoff`.\n\n" +
-    "To wait on eta itself, nothing to probe, use an event watch: " +
-    '{ "mode": "event", "condition": …, "handoff", "timeoutMs", "onTimeout" } with condition one of ' +
-    '`{ "kind": "reply", "from"?: "user" | "<agent name>" }` (a new comment on this task — or, right after ask_group, a reply in the linked group or a comment on this task; from anyone ' +
-    'but you when `from` is left out), `{ "kind": "task_status", "task": 12, "status": "done" | ' +
-    '"in_review" | "blocked" | "ended" }` (another task gets there; a cancelled one always wakes you) ' +
-    'or `{ "kind": "subtasks_done" }` (every subtask of this task is done or cancelled). These wake ' +
-    "the moment it happens.\n\n" +
-    'For multi-step or custom logic, use `mode: "esm"` with `script` (ESM source exporting ' +
-    "`default async function check({ state, vars, now })` returning `{ to, label?, vars?, extract? }`) " +
-    "and `states` (`label`, `intervalMs`, `wake`; at least one `wake: true`). Only `eta:watch` " +
-    "(`github.pr(repo, number)`, `http.get(url)`) is mounted; at most 5 adapter calls per tick; " +
-    "`vars` up to 16 KiB persist in SQLite across ticks and restarts.\n\n" +
-    "The watch is checked and probed once now: a mistake comes back for you to fix, and a first " +
-    "answer that already wakes comes back as the result. Otherwise the wait is kept: end your turn " +
-    "right after (no finish_task). The task stays in progress. A comment on the task ends the wait " +
-    "and wakes you with what it had seen."
+    "Wait for external state (PR CI, deploy, another task, reply, or timer) without holding a slot: " +
+    "the host polls and wakes you in this same session/workspace. Do not sleep, poll, or `gh run watch` " +
+    "in a shell. Not for background commands you started yourself (just end your turn for those).\n" +
+    "Modes (`watch` object, `timeoutMs` required on non-timer modes, <=24h): " +
+    '"timer" (`delaySeconds` or `wakeAt`), ' +
+    '"declarative" (`probe`: github_pr|http, `initial`, `states` with per-state `intervalMs`>=15000 and `on` transitions), ' +
+    '"esm" (`script` importing `eta:watch`, `initial`, `states`, `vars?`), ' +
+    '"event" (`condition`: `reply`, `task_status`, or `subtasks_done`).\n' +
+    "Probed once now: invalid watches return exact errors + syntax hint; already-awake watches return " +
+    "immediately; otherwise end your turn right after (no finish_task)."
   );
 }
 
 /** What `wait_external` tells the model. */
-function waitResult(outcome: ParkOutcome): ToolResult {
+function waitResult(outcome: ParkOutcome, watch?: unknown): ToolResult {
   switch (outcome.kind) {
     case "background":
       return text(
@@ -1708,6 +1669,8 @@ function waitResult(outcome: ParkOutcome): ToolResult {
           ...outcome.dryRun.errors.map(
             (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
           ),
+          "",
+          watchFormatHint(watch),
         ].join("\n"),
       );
     case "ready": {
@@ -1742,6 +1705,8 @@ function waitResult(outcome: ParkOutcome): ToolResult {
           ...outcome.errors.map(
             (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
           ),
+          "",
+          watchFormatHint(watch),
         ].join("\n"),
       );
     case "event_ready":
