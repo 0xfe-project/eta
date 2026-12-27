@@ -155,6 +155,8 @@ export function NextChatPage(props: {
   tilingTile?: boolean;
   /** Fixed chat column width in Scrollable Tiling so right-panel transitions glide smoothly. */
   tilingChatWidth?: number;
+  /** Scrollable Tiling: a close button in the header that closes this column. */
+  onCloseTile?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1065,6 +1067,7 @@ export function NextChatPage(props: {
               onBack={props.onBack}
               rightSidebarOpen={responsive().rightSidebarVisible}
               onToggleRightSidebar={toggleRightSidebar}
+              onCloseTile={props.onCloseTile}
             />
 
             <NextPendingJumpBar
