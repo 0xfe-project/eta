@@ -167,7 +167,7 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
 
   const tileChatBaseWidth = () => tilingWidthByChatWidth[props.chatWidth];
 
-  /** Each tile's laid-out width: a tile with none has not been laid out yet. */
+  /** Each tile's laid-out width (its border and an open panel included); none: not laid out yet. */
   const tileWidths: Record<string, number> = {};
 
   function scrollToTile(id: string) {
@@ -179,7 +179,11 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     const baseW = tileChatBaseWidth();
     for (let i = 0; i < index; i++) {
       const tileId = ids[i]!;
-      offset += baseW + (isTilePanelOpen(tileId) ? panelW : 0) + space[8];
+      // The laid-out width, so the scroll lands on the tile's edge; the estimate (which leaves
+      // out the borders) only before a tile has been laid out.
+      const width =
+        tileWidths[tileId] ?? baseW + (isTilePanelOpen(tileId) ? panelW : 0);
+      offset += width + space[8];
     }
     stripRef.scrollTo({ x: Math.max(0, offset), animated: true });
   }

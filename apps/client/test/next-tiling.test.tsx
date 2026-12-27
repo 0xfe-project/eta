@@ -132,3 +132,21 @@ test("the open columns come back in their order after a reload", async () => {
   expect(columns(again, all)).toEqual(["eta", "design", "ops", "captain-chat"]);
   again.dispose();
 });
+
+test("scrolling to a column in the middle leaves none of the column before it in view", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  await app.press("id:next-conv-row-notes");
+  await app.waitFor("id:next-tiling-tile-notes");
+  await app.wait(300);
+  // eta's panel closes once it loses the selection, so its width changes under the scroll.
+  await app.press("id:next-conv-row-design");
+  await app.wait(500);
+  expect(columns(app, all)).toEqual(["eta", "design", "notes"]);
+  const strip = app.layout("id:next-tiling-strip")!;
+  const before = app.layout("id:next-tiling-tile-eta")!;
+  const target = app.layout("id:next-tiling-tile-design")!;
+  expect(before.x + before.width).toBeLessThanOrEqual(strip.x);
+  expect(target.x).toBe(strip.x + 8);
+  app.dispose();
+});
