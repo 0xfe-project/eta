@@ -899,8 +899,11 @@ describe("a comment that wakes the task", () => {
     // What it costs: the second run reads the whole exchange, not just the comment.
     expect(told.length).toBeGreaterThan(2);
 
-    // Both initial (#promptOf) and carry-on (#carryOnOf) prompts include the 3 verification & reporting invariants.
+    // The same delivery and verification rules apply when the user requests changes.
     for (const prompt of [told[0]!, again[0]!.last]) {
+      expect(prompt).toContain("verify they can open or use the result");
+      expect(prompt).toContain("Reuse existing deliveries");
+      expect(prompt).toContain("including any local-only limits");
       expect(prompt).toContain("PASS, ISSUES, or BLOCKED");
       expect(prompt).toContain("a GAP never counts as PASS");
       expect(prompt).toContain("every provable issue in one pass");
