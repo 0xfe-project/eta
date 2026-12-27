@@ -108,6 +108,32 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const uiVersion = signal<UiVersion>("colorful");
   const taskSourceScenario =
     props.mode === "task-source" || props.mode === "task-source-conversation";
+  /** Scrollable Tiling on, with a second column (Release notes, 1 unread) the strip cuts off. */
+  const tilingReadScenario = props.mode === "tiling-read";
+  /** The read marks the tiling scenario's columns send, kept where a test can read them. */
+  const reads: string[] = [];
+  const tilingTimeline = (id: string, name: string, unread: number) => ({
+    [`conversations.${id}`]: {
+      version: 1,
+      revisions: {},
+      sections: {
+        timeline: {
+          messages: [
+            {
+              ...latest,
+              id: `${id}-latest`,
+              conversationId: id,
+              seq: 5,
+              text: `Latest in ${name}`,
+            },
+          ],
+          hasMore: false,
+          held: [],
+        },
+        info: conv(id, name, `Latest in ${name}`, unread, ["neon"]),
+      },
+    },
+  });
   const list = <T,>(items: T[]) => ({
     sections: { list: items },
     revisions: {},
@@ -144,6 +170,15 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
           "hydrogen",
         ]),
         conv("design", "Swiss Redesign", "Tokens synced", 0, ["neon"]),
+        ...(tilingReadScenario
+          ? [
+              {
+                ...conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
+                lastMessageAt: at + 60_000,
+                updatedAt: at + 60_000,
+              },
+            ]
+          : []),
       ]),
       agents: list([
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
@@ -167,6 +202,12 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
             ],
       ),
       tasks: list(taskSourceScenario ? [sourceTask] : []),
+      ...(tilingReadScenario
+        ? {
+            ...tilingTimeline("eta", "eta", 2),
+            ...tilingTimeline("notes", "Release notes", 1),
+          }
+        : {}),
       ...(taskSourceScenario
         ? {
             "tasks.source-task": {
@@ -215,6 +256,11 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   host.address.set({ origin: "http://example.invalid" });
   host.call = async <T,>(domain: string, op: string, args?: unknown) => {
     const input = args as Record<string, unknown> | undefined;
+    if (tilingReadScenario && domain === "conversations" && op === "read") {
+      reads.push(String(input?.conversationId));
+      await Storage.setItem("fixtureReads", JSON.stringify(reads));
+      return undefined as T;
+    }
     if (
       taskSourceScenario &&
       domain === "tasks" &&
@@ -271,6 +317,7 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
             chatRail={false}
             onChatRail={() => {}}
             onFonts={() => {}}
+            scrollableTiling={tilingReadScenario}
             uiVersion={uiVersion()}
             onUiVersion={uiVersion.set}
             onConnect={() => {}}

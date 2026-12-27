@@ -155,6 +155,8 @@ export function NextChatPage(props: {
   tilingTile?: boolean;
   /** Fixed chat column width in Scrollable Tiling so right-panel transitions glide smoothly. */
   tilingChatWidth?: number;
+  /** False holds the read mark: a Scrollable Tiling column that is not on screen. */
+  readActive?: boolean;
 }) {
   const host = useHost();
   const c = colors();
@@ -418,6 +420,7 @@ export function NextChatPage(props: {
   effect(() => {
     const visible = timeline()?.messages.at(-1)?.seq;
     if (
+      props.readActive === false ||
       !visible ||
       visible <= previousRead ||
       !conversation()?.unread ||
