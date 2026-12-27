@@ -1,4 +1,5 @@
 import type { MessageView } from "@eta/client-contracts";
+import { homedir } from "os";
 import { mount, View, windowSize, UrlScheme } from "nsh";
 import { AttachmentVideo } from "../../src/app/attachment-video";
 import { NextMessageStream } from "../../src/next/pages/chat/message-stream";
@@ -75,11 +76,11 @@ function Fixture() {
       },
     },
   }));
-  // Headless NSH has no app storage path. Match the private directory of
-  // the Android filesystem mock when testing native media cleanup.
+  // Headless NSH has no dataDir. Video still checks the runner's file
+  // grants before playback, even when the file writes are in memory.
   if (UrlScheme.url()?.includes("native")) {
     Object.defineProperty(globalThis, "process", {
-      value: { ...globalThis.process, dataDir: "/data/test" },
+      value: { ...globalThis.process, dataDir: homedir() },
     });
   }
   const files = createAttachmentFiles(host);
