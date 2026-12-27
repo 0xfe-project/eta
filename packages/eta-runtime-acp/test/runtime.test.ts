@@ -348,6 +348,53 @@ describe("the host's tools", () => {
     });
   });
 
+  it("restores only matching host widget results, once and within one prompt", async () => {
+    const widget = {
+      name: "show_html",
+      description: "Draw a card",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          widget_code: { type: "string" },
+        },
+      },
+      execute: (args: { title: string; widget_code: string }) => ({
+        content: [{ type: "text", text: "Drew Review" }],
+        details: args,
+      }),
+    } as unknown as KernelTool;
+    const { manager } = setup({}, { sessionTools: () => [widget] });
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    for (const prompt of [
+      "foreign",
+      "unbacked",
+      "malformed",
+      "failed",
+      "valid",
+      "encoded",
+      "direct",
+    ]) {
+      await run(managed, `${prompt} widget gateway`);
+      const results = managed.session.journaling
+        .transcript()
+        .filter((message) => message.role === "toolResult")
+        .slice(-2);
+      expect(results).toHaveLength(2);
+      const winner = prompt === "failed" ? 1 : 0;
+      if (["valid", "encoded", "direct", "failed"].includes(prompt)) {
+        expect(results[winner]).toMatchObject({
+          details: {
+            title: "Review",
+            widget_code: `<p>${"a".repeat(600)}</p>`,
+            acp: { rawOutput: "Drew Review" },
+          },
+        });
+      } else expect(results[0]).not.toHaveProperty("details.widget_code");
+      expect(results[1 - winner]).not.toHaveProperty("details.widget_code");
+    }
+  });
+
   it("are refused where the host's policy refuses them", async () => {
     const { manager } = setup(
       {},
@@ -1132,6 +1179,9 @@ describe("the catalog", () => {
   });
 
   it("restores the initial model in finally on error and timeout, and skips restore if peer disconnects", async () => {
+    // The catalog also uses this deadline to launch and initialize the peer.
+    // Only the delayed model switch should time out, not the Windows cold start.
+    const timeoutMs = process.platform === "win32" ? 3_000 : 600;
     const failing = fakeAgent("failing", {
       env: {
         FAKE_ACP_MODEL_EFFORTS: JSON.stringify({
@@ -1155,7 +1205,7 @@ describe("the catalog", () => {
             values: ["low", "high"],
           },
         }),
-        FAKE_ACP_SET_MODEL_DELAY_MS: "model-slow:1200",
+        FAKE_ACP_SET_MODEL_DELAY_MS: `model-slow:${timeoutMs * 2}`,
       },
     });
     const crashing = fakeAgent("crashing", {
@@ -1178,7 +1228,7 @@ describe("the catalog", () => {
         await mkdtemp(join(tmpdir(), "eta-acp-err-cache-")),
         "err-cache.json",
       ),
-      timeoutMs: 600,
+      timeoutMs,
     });
 
     // Error during switch still restores initial model in finally and keeps effortsUnknown.
@@ -1220,7 +1270,7 @@ describe("the catalog", () => {
         )
         .map((entry) => `${String(entry.method)}:${String(entry.value)}`),
     ).toEqual(["session/set_config_option_exit:model-crash"]);
-  });
+  }, 20_000);
 });
 
 describe("dynamic per-model thought_level at runtime", () => {

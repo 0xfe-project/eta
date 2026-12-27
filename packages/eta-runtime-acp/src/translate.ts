@@ -206,6 +206,49 @@ export class Translator {
   readonly #pending = new Map<string, PendingCall>();
   /** The calls whose result is written: an update that comes after has nowhere to land. */
   readonly #done = new Set<string>();
+  // MCP drops structured results and does not share call IDs with ACP. Keep
+  // only host-produced widgets for this prompt, including identical calls.
+  readonly #widgets: { title: string; widget_code: string }[] = [];
+
+  widgetAnswered(details: unknown): void {
+    const widget = details as { title?: unknown; widget_code?: unknown } | null;
+    if (
+      typeof widget?.title === "string" &&
+      typeof widget.widget_code === "string"
+    )
+      this.#widgets.push({
+        title: widget.title,
+        widget_code: widget.widget_code,
+      });
+  }
+
+  #takeWidget(call: PendingCall) {
+    if (!this.#widgets.length) return;
+    let args = call.args;
+    if (
+      call.name === "call_mcp_tool" &&
+      args.ServerName === "eta" &&
+      args.ToolName === "show_html"
+    ) {
+      const nested = args.Arguments;
+      if (typeof nested === "string") {
+        try {
+          args = argumentsOf(JSON.parse(nested));
+        } catch {
+          return;
+        }
+      } else args = argumentsOf(nested);
+    } else if (
+      call.name !== "mcp__eta__show_html" &&
+      call.name !== "mcp_eta_show_html" &&
+      call.name !== "show_html"
+    )
+      return;
+    const index = this.#widgets.findIndex(
+      (w) => w.title === args.title && w.widget_code === args.widget_code,
+    );
+    if (index >= 0) return this.#widgets.splice(index, 1)[0];
+  }
   /** The agent's running cost, and how much of it the messages so far were charged. */
   #cost: number;
   #charged: number;
@@ -588,7 +631,12 @@ export class Translator {
         ...(call.rawOutput === undefined ? {} : { rawOutput: call.rawOutput }),
       },
     };
-    const detailed = Object.keys(details.acp).length === 0 ? {} : { details };
+    const widget = isError ? undefined : this.#takeWidget(call);
+    const detailed = widget
+      ? { details: { ...widget, ...details } }
+      : Object.keys(details.acp).length === 0
+        ? {}
+        : { details };
     const { runId, emit, push } = this.#target;
     emit("tool:end", {
       runId,
