@@ -301,8 +301,7 @@ describe("taking a queued message back", () => {
     await p.press(KEYS.up);
     await typed(p, `/attach ${notes}`);
     await p.press(KEYS.enter);
-    await realDelay(30);
-    await p.settle();
+    await p.shows("notes.txt (0 KB)");
     await p.press(KEYS.paste(pasted));
     answer({ recalled: true });
     await p.settle();

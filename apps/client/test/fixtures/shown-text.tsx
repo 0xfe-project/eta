@@ -83,7 +83,7 @@ function Fixture() {
   const saved = signal("");
   // Saving is the app's (a download, the share sheet): here it says what it was asked for.
   const files = {
-    save: async (file: { id: string }) => saved.set(file.id),
+    open: (file: { id: string }) => saved.set(file.id),
     busy: () => undefined,
     writer: () => null,
   } as never;

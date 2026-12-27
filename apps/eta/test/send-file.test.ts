@@ -101,6 +101,26 @@ describe("send_file in a conversation", () => {
     ]);
   });
 
+  it("identifies agent videos and keeps them out of the picture reader", async () => {
+    const t = await sending({ "cut.MP4": "0000ftypisom" }, () => ({
+      path: "cut.MP4",
+      caption: "Review",
+    }));
+    await t.send();
+    const [row] = t.files();
+    expect(row).toMatchObject({
+      text: "Review",
+      data: { attachments: [{ name: "cut.MP4", contentType: "video/mp4" }] },
+    });
+    const [file] = row!.data.attachments as { id: string }[];
+    await expect(
+      t.w.client.call("conversations", "attachment", {
+        conversationId: t.group.id,
+        attachmentId: file!.id,
+      }),
+    ).rejects.toThrow(/not an image/);
+  });
+
   it("takes an absolute path inside the project", async () => {
     const t = await sending({ "a.txt": "a" }, ({ project }) => ({
       path: join(project, "a.txt"),

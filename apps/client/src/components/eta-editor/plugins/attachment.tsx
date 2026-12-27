@@ -3,13 +3,20 @@ import type { Signal } from "nsh";
 import type { RichNodeViewProps } from "nsh/base";
 import type { EtaEditorHandle } from "../editor";
 import type { TextPlugin } from "../plugin";
-import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from "@eta/client-contracts";
+import {
+  attachmentVideoType,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+} from "@eta/client-contracts";
 import { DOC_NODES, docToDraft } from "@eta/client-contracts/composer-doc";
 import { fileSize } from "@eta/client-contracts/composer-draft";
 import { computed, effect, Picker, signal } from "nsh";
 import { defineExtension, insertContent } from "nsh/base";
 import { uiText } from "../../../i18n";
-import { AttachmentFiles } from "../../../services/attachment-files";
+import {
+  AttachmentFiles,
+  attachmentLabel,
+} from "../../../services/attachment-files";
 import { Host } from "../../../services/host";
 import {
   isPicture,
@@ -61,6 +68,9 @@ function FileView(input: {
   const id = () => String(props.node.attrs.id);
   const name = () => String(props.node.attrs.name);
   const image = () => isImage(String(props.node.attrs.contentType));
+  const video = () =>
+    attachmentVideoType(name(), String(props.node.attrs.contentType));
+  const files = AttachmentFiles();
   const state = () => uploads.state(id());
   const failure = () => {
     const current = state();
@@ -90,7 +100,7 @@ function FileView(input: {
   return (
     <skin.Chip
       label={name()}
-      icon={image() ? undefined : "file"}
+      icon={image() ? undefined : video() ? "play" : "file"}
       thumbnail={image() ? uploads.thumbnail(id()) : undefined}
       detail={image() ? undefined : size() || undefined}
       status={status()}
@@ -118,6 +128,8 @@ function FileView(input: {
             name: name(),
             reason: failure()!.error,
           });
+        if (video() && current?.state === "done")
+          return uiText("openVideo", { name: name(), size: size() });
         if (picture() && current?.state === "done")
           return uiText("openPicture", {
             name: name(),
@@ -138,6 +150,10 @@ function FileView(input: {
             tone: "red",
           });
         else if (picture()) input.onOpen(id());
+        else if (video()) {
+          const current = state();
+          if (current?.state === "done") files?.open(current.attachment);
+        }
       }}
       removeLabel={uiText("removeAttachment", { name: name() })}
       onRemove={() => props.deleteNode()}
@@ -198,24 +214,22 @@ function ShownFileChip(props: {
   );
 }
 
-/** A file (not a picture) sent with a text, where the text is shown: its name and size; a press
- * saves the host's copy (the share sheet, the app's storage, or a browser's download). */
+/** A sent video opens the player. Other files save the host's copy. */
 function SavedFileChip(props: {
   file: { id: string; name: string; contentType: string; size: number };
 }) {
   const files = AttachmentFiles();
+  const video = () =>
+    attachmentVideoType(props.file.name, props.file.contentType);
   const skin = EtaEditorSkinContext();
   return (
     <skin.Chip
       label={props.file.name}
-      icon="file"
+      icon={video() ? "play" : "file"}
       detail={fileSize(props.file.size)}
       status={files?.busy() === props.file.id ? uiText("saving") : undefined}
-      accessibilityLabel={uiText("saveFile", {
-        name: props.file.name,
-        size: fileSize(props.file.size),
-      })}
-      onPress={files ? () => void files.save(props.file) : undefined}
+      accessibilityLabel={attachmentLabel(props.file)}
+      onPress={files ? () => files.open(props.file) : undefined}
     />
   );
 }

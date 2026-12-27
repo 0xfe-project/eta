@@ -1,4 +1,5 @@
 import { readFile, stat } from "fs/promises";
+import { attachmentVideoType } from "@eta/client-contracts";
 
 // A local file a file manager copied or dragged in reaches the editor as a `file:` URL, without
 // its bytes. NSH's `fetch` answers only `http(s):`, `data:`, `blob:` and `asset:` URLs (a `file:`
@@ -17,10 +18,6 @@ const TYPES: Record<string, string> = {
   tif: "image/tiff",
   tiff: "image/tiff",
   svg: "image/svg+xml",
-  mp4: "video/mp4",
-  m4v: "video/x-m4v",
-  mov: "video/quicktime",
-  webm: "video/webm",
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
   wav: "audio/wav",
@@ -35,7 +32,11 @@ const TYPES: Record<string, string> = {
 
 function typeByName(name: string): string {
   const dot = name.lastIndexOf(".");
-  return dot < 0 ? "" : (TYPES[name.slice(dot + 1).toLowerCase()] ?? "");
+  return dot < 0
+    ? ""
+    : (TYPES[name.slice(dot + 1).toLowerCase()] ??
+        attachmentVideoType(name) ??
+        "");
 }
 
 /**
