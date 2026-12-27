@@ -109,32 +109,62 @@ describe("the platform briefing", () => {
       tools: ["esmrun", "draft_task", "mention", "publish_artifact"],
     });
     expect(text).toContain(
-      "so a workflow can call `draft_task`, `mention` or `publish_artifact` from code",
+      "so a workflow can call `mention` or `publish_artifact` from code",
     );
     expect(text).not.toContain("web_search");
   });
 });
 
 describe("the board rules an eta session reads", () => {
-  it("keeps its words: the runtime briefing shares them, and must not move them", () => {
-    const text = renderPlatformBlock({ ...base, memoryExists: true });
-    expect(text).toContain(
-      "- A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own. `create_task` puts one there; `update_task`, `comment_task` and `finish_task` act on it.\n",
-    );
-    expect(text).toContain(
-      "- Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work, and it is not a step either. Propose it with `draft_task` and let the user confirm it. `create_task` is not a shortcut around that, and neither is a step list: draft first, then create.\n",
-    );
+  it("shares the direct work, proposal and creation rules across conversation runtimes", () => {
+    const tools = ["draft_task", "create_task"];
+    for (const text of [
+      renderPlatformBlock({ ...base, memoryExists: true, tools }),
+      renderRuntimePlatformBlock({ tools }),
+    ]) {
+      expect(text).toContain(
+        "work directly in this conversation and workspace",
+      );
+      expect(text).toContain("edits, builds, tests and multiple tool calls");
+      expect(text).toContain("one draft covering all phases");
+      expect(text).toContain("Do not edit files or create tasks in that turn");
+      expect(text).toContain(
+        "use `create_task` directly without a draft or further confirmation",
+      );
+      expect(text).toContain("Infer a missing title");
+      expect(text).toContain("status: backlog");
+      expect(text).not.toContain("draft first");
+    }
+  });
+
+  it("does not advertise creation to a member who can only propose tasks", () => {
+    const tools = ["draft_task"];
+    for (const text of [
+      renderPlatformBlock({ ...base, memoryExists: true, tools }),
+      renderRuntimePlatformBlock({ tools }),
+    ]) {
+      expect(text).toContain("Use `draft_task`");
+      expect(text).not.toMatch(/create_task|update_task|comment_task/);
+    }
   });
 
   it("omits board-tool guidance when tools omit board tools (e.g. Captain)", () => {
     const text = renderPlatformBlock({
       ...base,
       memoryExists: true,
-      tools: ["esmrun", "control_task", "mention", "web_search"],
+      realm: true,
+      tools: [
+        "esmrun",
+        "control_task",
+        "dispatch_task",
+        "mention",
+        "web_search",
+      ],
     });
     expect(text).toContain("`create_step`");
     expect(text).not.toContain("A step and a task are two different things");
     for (const token of [
+      "work directly in this conversation",
       "draft_task",
       "create_task",
       "update_task",
@@ -154,7 +184,7 @@ describe("the board rules an eta session reads", () => {
       tools: ["draft_task", "create_task", "update_task", "comment_task"],
     });
     expect(text).toContain(
-      "- A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own. `create_task` puts one there; `update_task` and `comment_task` act on it.\n",
+      "- A task lives on the board beyond this conversation and runs in its own session. `create_task` puts one there; `update_task` and `comment_task` act on it.\n",
     );
     expect(text).toContain("`draft_task`");
     expect(text).toContain("`wake: false`");
@@ -174,12 +204,14 @@ describe("the board rules an eta session reads", () => {
     const text = renderPlatformBlock({
       ...base,
       memoryExists: true,
-      tools: ["update_task", "comment_task", "finish_task"],
+      realm: true,
+      tools: ["esmrun", "update_task", "comment_task", "finish_task"],
     });
     expect(text).toContain(
-      "- A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own. `update_task`, `comment_task` and `finish_task` act on it.\n",
+      "- A task lives on the board beyond this conversation and runs in its own session. `update_task`, `comment_task` and `finish_task` act on it.\n",
     );
     expect(text).toContain("`wake: false`");
+    expect(text).not.toContain("work directly in this conversation");
     expect(text).not.toContain("draft_task");
     expect(text).not.toContain("create_task");
     expect(text).not.toContain("round-robining");
@@ -241,7 +273,7 @@ describe("the runtime briefing", () => {
     sessionDir: "/home/lemon/.eta/sessions/eta-1",
   };
 
-  it("gives a member of a conversation the draft rule, in the words eta's own sessions read", () => {
+  it("explains how a conversation member can find the board tools and choose an assignee", () => {
     const text = renderRuntimePlatformBlock({
       ...paths,
       tools: ["draft_task", "comment_task"],
@@ -250,9 +282,6 @@ describe("the runtime briefing", () => {
     expect(text.endsWith("</platform>")).toBe(true);
     expect(text).toContain(base.configPath);
     expect(text).toContain(paths.sessionDir);
-    expect(text).toContain(
-      "takes more than a couple of tool rounds is not chat work. Propose it with `draft_task` and let the user confirm it. `create_task` is not a shortcut around that: draft first, then create.",
-    );
     expect(text).toContain("isolated session and worktree");
     expect(text).toContain(
       "a single agent can run multiple tasks concurrently in parallel",

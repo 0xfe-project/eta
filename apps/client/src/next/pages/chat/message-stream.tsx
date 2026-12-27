@@ -26,6 +26,7 @@ import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import type { ShownPicture } from "../../../shared/picture-viewer-state";
 import type { light } from "../../../shared/theme";
 import {
+  attachmentVideoType,
   captainRequestResolutionOf,
   groupCoordinationInboundOf,
   groupCoordinationOutboundOf,
@@ -57,7 +58,10 @@ import {
 import { onWindows } from "../../../app/platform";
 import { createQuoteSelection } from "../../../app/quote-selection";
 import { uiText, useText } from "../../../i18n";
-import { AttachmentFiles } from "../../../services/attachment-files";
+import {
+  AttachmentFiles,
+  attachmentLabel,
+} from "../../../services/attachment-files";
 import { follow, useHost } from "../../../services/host";
 import { PictureModes } from "../../../services/picture-mode";
 import {
@@ -421,18 +425,18 @@ function AttachmentTile(props: {
       const openId = item.taskId ?? item.task?.id;
       if (openId) props.onOpenTask(openId);
     } else if (item.kind === "file" && item.file) {
-      void attachmentFiles?.save(item.file, mountedNode);
+      attachmentFiles?.open(item.file, mountedNode);
     }
   }
 
   const clickable = () =>
     props.item.kind !== "draft" && props.item.kind !== "gone";
+  const video = () =>
+    props.item.file &&
+    attachmentVideoType(props.item.file.name, props.item.file.contentType);
   const tileAccessibilityLabel = () =>
     props.item.kind === "file" && props.item.file
-      ? uiText("saveFile", {
-          name: props.item.file.name,
-          size: fileSize(props.item.file.size),
-        })
+      ? attachmentLabel(props.item.file)
       : props.item.title;
   const pill = () => pillColors(props.item.pillTone, c());
   const tileStyles = () =>
@@ -477,20 +481,18 @@ function AttachmentTile(props: {
       focusVisibleStyle={clickable() ? focusRing(c()) : undefined}
       style={tileStyles().style}
     >
-      <If when={props.highlighted ? props.item.draftMessage : undefined}>
-        {(dm) => (
-          <View
-            testID={`next-jump-highlight-d:${dm().id}`}
-            style={{
-              position: "absolute",
-              top: 0,
-              right: 0,
-              bottom: 0,
-              left: 0,
-              pointerEvents: "none",
-            }}
-          />
-        )}
+      <If when={props.highlighted}>
+        <View
+          testID={`next-jump-highlight-${props.item.draftMessage ? `d:${props.item.draftMessage.id}` : props.item.key}`}
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            pointerEvents: "none",
+          }}
+        />
       </If>
 
       <View
@@ -608,7 +610,9 @@ function AttachmentTile(props: {
                       props.item.kind === "artifact"
                         ? "external"
                         : props.item.kind === "file"
-                          ? "download"
+                          ? video()
+                            ? "play"
+                            : "download"
                           : "right"
                     }
                     sm
@@ -1158,6 +1162,7 @@ function AgentMessageRow(props: {
   const processDetail = ProcessDetails();
   const pictureModes = PictureModes();
   const ofFile = useAttachmentPictures();
+  const files = AttachmentFiles();
   const processOpen = signal(false);
   const processCollapsed = signal(false);
   const stopReply = useStopReply();
@@ -1987,13 +1992,14 @@ function AgentMessageRow(props: {
                 <AttachmentTile
                   item={att()}
                   highlighted={
-                    att().kind === "draft" &&
-                    att().draftMessage !== undefined &&
-                    Boolean(
-                      props.isCardHighlighted?.(
-                        `d:${att().draftMessage!.id}`,
-                      ) || props.highlightedMessage,
-                    )
+                    props.isCardHighlighted?.(att().key) ||
+                    (att().kind === "draft" &&
+                      att().draftMessage !== undefined &&
+                      Boolean(
+                        props.isCardHighlighted?.(
+                          `d:${att().draftMessage!.id}`,
+                        ) || props.highlightedMessage,
+                      ))
                   }
                   onOpenArtifact={props.onOpenArtifact}
                   onOpenTask={props.onOpenTask}
@@ -2013,6 +2019,7 @@ function AgentMessageRow(props: {
         >
           <Each of={props.attachments} key={(att) => att.key}>
             {(att) => {
+              const highlighted = () => props.isCardHighlighted?.(att().key);
               const open = (event?: {
                 modifiers?: {
                   platform?: boolean;
@@ -2040,6 +2047,8 @@ function AgentMessageRow(props: {
                 } else if (item.kind === "task") {
                   const openId = item.taskId ?? item.task?.id;
                   if (openId) props.onOpenTask(openId);
+                } else if (item.kind === "file" && item.file) {
+                  files?.open(item.file);
                 } else if (item.kind === "draft" && item.draftMessage) {
                   props.onEditDraft?.(item.draftMessage, "preview");
                 }
@@ -2048,7 +2057,9 @@ function AgentMessageRow(props: {
                 <View
                   testID={`next-card-folded-row-${att().key}`}
                   role={att().kind === "gone" ? undefined : "button"}
-                  accessibilityLabel={att().title}
+                  accessibilityLabel={
+                    att().file ? attachmentLabel(att().file!) : att().title
+                  }
                   onPress={att().kind === "gone" ? undefined : open}
                   hoverStyle={
                     att().kind === "gone"
@@ -2067,14 +2078,41 @@ function AgentMessageRow(props: {
                     ...(att().kind === "gone"
                       ? nextElevation(c()).surfaceStyle
                       : nextElevation(c()).cardGhostStyle),
+                    ...(highlighted()
+                      ? { backgroundColor: c().selected, borderColor: c().ink }
+                      : {}),
                     cursor: att().kind === "gone" ? "default" : "pointer",
                   }}
                 >
+                  <If when={highlighted()}>
+                    <View
+                      testID={`next-jump-highlight-${att().key}`}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                        left: 0,
+                        pointerEvents: "none",
+                      }}
+                    />
+                  </If>
                   <If
                     when={att().kind === "gone"}
                     else={
                       <KubaiIcon
-                        name={att().kind === "task" ? "tasks" : "artifact"}
+                        name={
+                          att().file
+                            ? attachmentVideoType(
+                                att().file!.name,
+                                att().file!.contentType,
+                              )
+                              ? "play"
+                              : "file"
+                            : att().kind === "task"
+                              ? "tasks"
+                              : "artifact"
+                        }
                         sm
                       />
                     }
@@ -3003,7 +3041,9 @@ export function NextMessageStream(props: {
         out.push({
           key: `file:${message.id}:${file.id}`,
           kind: "file",
-          typeLabel: text("nextFiles"),
+          typeLabel: attachmentVideoType(file.name, file.contentType)
+            ? uiText("videoKind")
+            : text("nextFiles"),
           pillText: fileTypeBadge(file),
           pillTone: "muted",
           title: file.name,
@@ -3262,6 +3302,10 @@ export function NextMessageStream(props: {
                 width: "100%",
                 maxWidth: chatMaxWidth(props.chatWidth ?? "standard"),
                 alignSelf: "center",
+                backgroundColor:
+                  isMessageHighlighted(msg().id) && !highlighted()?.cardKey
+                    ? c().selectedSoft
+                    : undefined,
               }}
             >
               <If

@@ -102,6 +102,7 @@ function NextLightboxImage(props: {
   maxWidth: number;
   maxHeight: number;
   actual?: boolean;
+  onZoom?: () => void;
 }) {
   const c = colors();
   const size = signal(getKnownPictureSize(props.picture.key));
@@ -157,7 +158,18 @@ function NextLightboxImage(props: {
           src={src()}
           fadeDuration={0}
           accessibilityLabel={props.picture.caption}
-          style={{ ...box(), objectFit: "contain" }}
+          testID={props.onZoom ? "picture-image" : undefined}
+          onPress={props.onZoom}
+          style={{
+            ...box(),
+            objectFit: "contain",
+            flexShrink: 0,
+            cursor: props.onZoom
+              ? props.actual
+                ? "zoom-out"
+                : "zoom-in"
+              : undefined,
+          }}
           onLoad={(event) => {
             if (event.size.width <= 0 || event.size.height <= 0) return;
             setKnownPictureSize(props.picture.key, event.size);
@@ -214,6 +226,7 @@ function NextLightboxOverlay(props: {
     stageHeight: () => stage().height,
     onStep: step,
     onDismiss: () => props.onIndex(undefined),
+    onZoom: () => actual.update((was) => !was),
   });
 
   const enterBackdrop = passing();
@@ -241,6 +254,8 @@ function NextLightboxOverlay(props: {
     >
       <View
         testID={props.testID ?? "next-lightbox"}
+        {...gesture.backdropHandlers}
+        focusable={false}
         role="dialog"
         accessibilityLabel={uiText("pictureTitle", {
           index: props.index() + 1,
@@ -272,16 +287,14 @@ function NextLightboxOverlay(props: {
               height: event.bounds.size.height,
             })
           }
-          onPress={() => {
-            if (!gesture.suppressesPress()) actual.update((was) => !was);
-          }}
+          onPress={gesture.onStagePress}
           style={{
             flex: 1,
             minHeight: 0,
             alignItems: "center",
             justifyContent: "center",
             overflow: "hidden",
-            cursor: actual() ? "zoom-out" : "zoom-in",
+            cursor: "default",
             ...gesture.stageStyle,
           }}
         >
@@ -292,6 +305,7 @@ function NextLightboxOverlay(props: {
                 else={
                   <NextLightboxImage
                     picture={picture()}
+                    onZoom={gesture.onZoom}
                     maxWidth={stage().width}
                     maxHeight={stage().height}
                   />
@@ -301,6 +315,7 @@ function NextLightboxOverlay(props: {
                   <Scroll horizontal contentStyle={{ flexGrow: 1 }}>
                     <NextLightboxImage
                       picture={picture()}
+                      onZoom={gesture.onZoom}
                       maxWidth={stage().width}
                       maxHeight={stage().height}
                       actual
@@ -312,7 +327,10 @@ function NextLightboxOverlay(props: {
           </Each>
         </View>
 
+        {/* The toolbar takes its own presses, including the space between buttons. */}
         <View
+          focusable={false}
+          onPress={() => {}}
           style={{
             ...row,
             alignSelf: "center",

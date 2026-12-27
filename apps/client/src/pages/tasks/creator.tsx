@@ -1,4 +1,5 @@
 import type { TaskActor } from "@eta/client-contracts";
+import type { LifecycleStateId } from "../../shared/etavatar";
 import { View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { AgentFace, UserFace } from "../../components/agent-face";
@@ -31,12 +32,20 @@ export function ownerLine(
 }
 
 /** An actor as a face and a name: its own face for an agent, the user's for anyone else. */
-export function ActorName(props: { actor: TaskActor; size: number }) {
+export function ActorName(props: {
+  actor: TaskActor;
+  size: number;
+  state?: LifecycleStateId;
+}) {
   const host = useHost();
   return (
     <View style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}>
       {props.actor.kind === "agent" ? (
-        <AgentFace id={props.actor.agentId} size={props.size} />
+        <AgentFace
+          id={props.actor.agentId}
+          size={props.size}
+          state={props.state}
+        />
       ) : (
         <UserFace size={props.size} />
       )}

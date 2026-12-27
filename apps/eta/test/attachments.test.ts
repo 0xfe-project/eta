@@ -241,6 +241,36 @@ describe("sending with files", () => {
     expect(await readFile(path!)).toEqual(bytes);
   });
 
+  it("delivers a chunked MP4 as a file, and never as an image or inline page", async () => {
+    const { models, requests } = scriptedModels(() => say("received"), {
+      vision: true,
+    });
+    const w = await world({ models });
+    const { group } = await ada(w);
+    const bytes = Buffer.from("0000ftypisom".repeat(32));
+    const file = await upload(w, group.id, bytes, "clip.mp4", "video/mp4");
+    const sent = await w.send(group.id, "", { attachments: [file.id] });
+    await w.settled(group.id, sent.replies[0]!.id);
+    expect(sent.message.data.attachments).toEqual([file]);
+    expect(requests[0]!.images).toBe(0);
+    const path = join(
+      w.host.dataDir,
+      "attachments",
+      group.id,
+      `${file.id}-clip.mp4`,
+    );
+    expect(requests[0]!.last).toContain(path);
+    expect(await readFile(path)).toEqual(bytes);
+    const res = await fetch(
+      `http://127.0.0.1:${w.host.port}/attachments/${file.id}`,
+    );
+    expect(res.headers.get("content-type")).toBe("application/octet-stream");
+    expect(res.headers.get("content-disposition")).toContain("attachment;");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("content-security-policy")).toBe("sandbox");
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
+  });
+
   it("lets a message be only a file", async () => {
     const { models, requests } = scriptedModels(() => say("got it"));
     const w = await world({ models });

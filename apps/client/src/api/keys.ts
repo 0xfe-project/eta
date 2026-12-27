@@ -52,12 +52,17 @@ export const queryKeys = {
   },
   attachments: {
     all: ["attachments"] as const,
+    video: (id: string) => ["attachments", "video", id] as const,
     picture: (id: string) => ["attachments", "picture", id] as const,
   },
   conversations: {
     all: ["conversations"] as const,
     skills: (conversationId: string) =>
       ["conversations", "skills", conversationId] as const,
+  },
+  tasks: {
+    source: (taskId: string | undefined) =>
+      ["tasks", "source", taskId] as const,
   },
   routines: {
     all: ["routines"] as const,

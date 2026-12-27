@@ -8,11 +8,15 @@ import type {
   TaskActivityView,
   TaskCardData,
 } from "@eta/client-contracts";
+import type { EtaAppRouter } from "@eta/client-contracts/trpc";
 import type { World } from "./support/world";
+import { TRPC_PATH } from "@eta/client-contracts";
+import { createTRPCClient, httpLink } from "@trpc/client";
 import { describe, expect, it } from "vitest";
 import { SettingStore } from "../src/settings/store";
 import { TaskDraftExpirer } from "../src/tasks/draft-timeout";
-import { until } from "./support/client";
+import { connect, until } from "./support/client";
+import { testHost } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -543,6 +547,95 @@ describe("a task card", () => {
     await until(() => card(w, group.id, draft.id).conversationId === other.id);
     expect(w.row(group.id, draft.id)?.conversationId).toBe(group.id);
     expect(revisionOf(w, draft.id)).toBeGreaterThan(revision);
+
+    const source = {
+      kind: "card",
+      conversationId: group.id,
+      messageId: draft.id,
+      seq: draft.seq,
+    };
+    expect(await w.client.call("tasks", "source", { taskId: task.id })).toEqual(
+      { source },
+    );
+    const trpc = createTRPCClient<EtaAppRouter>({
+      links: [httpLink({ url: `http://127.0.0.1:${w.host.port}${TRPC_PATH}` })],
+    });
+    expect(await trpc.tasks.source.query({ taskId: task.id })).toEqual({
+      source,
+    });
+
+    // The indexed card can still identify an old task with only its mutable group link.
+    w.host.db.run(
+      "UPDATE task SET origin_conversation_id = NULL WHERE id = ?",
+      [task.id],
+    );
+    w.host.db.run(
+      "UPDATE task_activity SET data = json_remove(data, '$.draftId') WHERE task_id = ? AND kind = 'created'",
+      [task.id],
+    );
+    expect(await w.client.call("tasks", "source", { taskId: task.id })).toEqual(
+      { source },
+    );
+
+    w.client.close();
+    await w.host.close();
+    const restarted = await testHost({ dataDir: w.host.dataDir });
+    const reader = await connect(`ws://127.0.0.1:${restarted.port}/ws`);
+    try {
+      expect(await reader.call("tasks", "source", { taskId: task.id })).toEqual(
+        { source },
+      );
+    } finally {
+      reader.close();
+    }
+  });
+
+  it("finds the reply that created a task, including from a saved tool result on an older task", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say("Created the task.")
+        : call("create_task", { title: "Check login", status: "backlog" }),
+    );
+    const w = await world({ models, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "login");
+    await w.watch(group.id);
+    const sent = await w.send(group.id, "Create a task to check login");
+    const reply = sent.replies[0]!;
+    await w.settled(group.id, reply.id);
+    const { id: taskId } = w.host.db
+      .query<{ id: string }, []>("SELECT id FROM task")
+      .get()!;
+    const source = {
+      kind: "reply",
+      conversationId: group.id,
+      messageId: reply.id,
+      seq: reply.seq,
+    };
+    expect(
+      w.host.db
+        .query(
+          "SELECT json_extract(data, '$.sourceMessageId') AS source FROM task_activity WHERE task_id = ? AND kind = 'created'",
+        )
+        .get(taskId),
+    ).toEqual({ source: reply.id });
+    expect(await w.client.call("tasks", "source", { taskId })).toEqual({
+      source,
+    });
+
+    w.host.db.run(
+      "UPDATE task_activity SET data = json_remove(data, '$.sourceMessageId') WHERE task_id = ? AND kind = 'created'",
+      [taskId],
+    );
+    expect(await w.client.call("tasks", "source", { taskId })).toEqual({
+      source,
+    });
+
+    w.host.db.run("DELETE FROM message WHERE id = ?", [reply.id]);
+    expect(await w.client.call("tasks", "source", { taskId })).toEqual({
+      source: { kind: "conversation", conversationId: group.id },
+    });
   });
 
   it("stays behind when its task is deleted, and says so", async () => {

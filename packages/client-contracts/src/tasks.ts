@@ -456,6 +456,16 @@ export interface TaskRunView {
   finishedAt: number | null;
 }
 
+/** The original conversation, with an exact message when its history still has one. */
+export type TaskSourceView =
+  | {
+      kind: "card" | "reply";
+      conversationId: string;
+      messageId: string;
+      seq: number;
+    }
+  | { kind: "conversation"; conversationId: string };
+
 /** A task with what only its own page needs. */
 export interface BoardTaskDetail extends BoardTaskView {
   description: string;
@@ -1005,6 +1015,7 @@ export const TASK_ACTIONS = [
   "unarchive",
   "setSettings",
   "workspaceFor",
+  "source",
   "usage",
   "attach",
   "unattach",
@@ -1261,6 +1272,7 @@ export interface TaskArgs {
    * section is pushed when it moves.
    */
   usage: { taskId: string; includeSubtasks?: boolean };
+  source: { taskId: string };
   /**
    * One chunk of a file on its way to a comment of the task, as `conversations.attach` is for a
    * message: in order from `index` 0, `data` in base64 (at most `ATTACH_CHUNK_BYTES`), `uploadId`
@@ -1308,6 +1320,7 @@ export interface TaskResults {
   unarchive: { tasks: BoardTaskDetail[] };
   setSettings: { settings: TaskBoardSettings };
   workspaceFor: { mode: TaskWorkspaceMode };
+  source: { source: TaskSourceView | null };
   usage: { usage: TaskUsageView };
   attach: { attachment: AttachmentView | null };
   unattach: { removed: boolean };

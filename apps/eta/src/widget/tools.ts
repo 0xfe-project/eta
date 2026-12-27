@@ -45,8 +45,8 @@ const showHtml = defineTool({
     "(custom diagrams, interactive canvases, or mockups). Prefer native Markdown blocks first " +
     "for charts (```plot), diffs (```diff), KPI cards (```metrics/```cards), and tabs (:::tabs). " +
     "It is drawn while you write it and its scripts run when it is complete. For a page the user " +
-    "keeps, shares or downloads, use publish_artifact instead. Only the web chat draws it; " +
-    "elsewhere the user sees its title. Call visualize_read_me first. " +
+    "keeps, shares or downloads, use publish_artifact instead. Desktop and web chat draw it; " +
+    "clients without widget support show its title. Call visualize_read_me first. " +
     `At most ${MAX_CODE / 1000}KB.`,
   parameters: Type.Object({
     i_have_seen_read_me: Type.Boolean({

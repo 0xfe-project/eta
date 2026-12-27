@@ -297,10 +297,14 @@ export class AcpDelegate implements RunDelegate {
       call: async (name, input) => {
         const run = this.#run;
         if (run === undefined) return NO_RUN;
+        const translator = this.#translator;
         const raw = await run.executeTool(name, input, {
           toolCallId: `mcp-${crypto.randomUUID()}`,
         });
-        return hostResultOf(name, raw).result;
+        const { result, details } = hostResultOf(name, raw);
+        if (name === "show_html" && !result.isError)
+          translator?.widgetAnswered(details);
+        return result;
       },
     });
   }

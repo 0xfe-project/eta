@@ -9,6 +9,7 @@ import { useSubmit } from "../../../api/use-submit";
 import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { taskFaceState } from "../../../shared/avatar-state";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import {
@@ -69,6 +70,7 @@ import {
   NextTaskBackgroundList,
   NextTaskLiveRunStrip,
 } from "./task-run-process";
+import { NextTaskSourceButton } from "./task-source-button";
 import { NextTaskStatusPicker } from "./task-status-picker";
 import { NextTaskTimeline } from "./task-thread";
 import { NextTaskUsageSection } from "./task-usage-section";
@@ -576,7 +578,7 @@ export function NextTaskDetailPane(props: {
               </View>
             </View>
 
-            {/* Quiet 1-line summary */}
+            {/* Status, executor and source */}
             <View
               style={{
                 ...row,
@@ -610,6 +612,7 @@ export function NextTaskDetailPane(props: {
                       id={aid()}
                       size={avatar.sm}
                       shape="circle"
+                      state={taskFaceState(item())}
                     />
                   )}
                 </If>
@@ -674,6 +677,7 @@ export function NextTaskDetailPane(props: {
                   </NextText>
                 </View>
               </If>
+              <NextTaskSourceButton taskId={item().id} />
             </View>
 
             {/* Chat-like Activity Thread (zero horizontal dividers) */}

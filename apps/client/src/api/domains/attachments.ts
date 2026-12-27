@@ -7,6 +7,22 @@ const pictureTimeoutMs = 60_000;
 
 export const attachmentsApi = {
   queries: {
+    video: (transport: ApiTransport, id: string) =>
+      queryOptions({
+        queryKey: queryKeys.attachments.video(id),
+        queryFn: async ({ signal }) => {
+          const response = await transport.http(attachmentPicturePath(id), {
+            signal,
+            timeoutMs: 120_000,
+          });
+          return new Uint8Array(await response.arrayBuffer());
+        },
+        staleTime: Number.POSITIVE_INFINITY,
+        gcTime: 0,
+        retry: false,
+        networkMode: "always" as const,
+        meta: { errorPolicy: "inline" as const },
+      }),
     picture: (
       transport: ApiTransport,
       id: string,

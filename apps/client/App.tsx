@@ -23,6 +23,7 @@ import {
 } from "nsh";
 import { EtaQueryProvider } from "./src/api/eta-query";
 import { createAppearancePreferences } from "./src/app/appearance-preferences";
+import { AttachmentVideo } from "./src/app/attachment-video";
 import { ClientUpdateNotice } from "./src/app/client-update-notice";
 import { ClientUpdateScreen } from "./src/app/client-update-screen";
 import { findSavedHostAgain } from "./src/app/find-host-again";
@@ -792,6 +793,7 @@ function App() {
                             </If>
                             <ElementPickerOverlay />
                             {attachmentFiles.writer()}
+                            <AttachmentVideo next={colorfulUi()} />
                             <If
                               when={colorfulUi()}
                               else={<LocalFileViewer layout={layout()} />}

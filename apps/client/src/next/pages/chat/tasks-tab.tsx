@@ -16,6 +16,7 @@ import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { taskFaceState } from "../../../shared/avatar-state";
 import {
   taskExecutorId,
   taskRunBadge,
@@ -101,6 +102,7 @@ import {
   NextTaskBackgroundList,
   NextTaskLiveRunStrip,
 } from "../tasks/task-run-process";
+import { NextTaskSourceButton } from "../tasks/task-source-button";
 import { NextTaskStatusPicker } from "../tasks/task-status-picker";
 import { NextTaskTimeline } from "../tasks/task-thread";
 import { NextProcessModal } from "./process-modal";
@@ -172,6 +174,7 @@ function DockedTaskDetail(props: {
   onBack: () => void;
   onSelectTask: (taskId: string) => void;
   onOpenArtifact?: (artifact: ArtifactPreviewTarget, version?: number) => void;
+  onCloseDrawer?: () => void;
 }) {
   const host = useHost();
   const transport = useTransport();
@@ -770,6 +773,7 @@ function DockedTaskDetail(props: {
                     }
                     size={rowAvatarSize}
                     shape="circle"
+                    state={taskFaceState(item())}
                   />
                   <NextText variant="caption" tone="ink" weight={weight.medium}>
                     {assigneeName()}
@@ -781,6 +785,10 @@ function DockedTaskDetail(props: {
                     {`${creatorName()} · ${relativeTime(item().createdAt)}`}
                   </NextText>
                 </View>
+                <NextTaskSourceButton
+                  taskId={item().id}
+                  beforeOpen={props.onCloseDrawer}
+                />
               </View>
 
               {/* The ONE focal elevated surface in Region B: Goal card */}
@@ -1181,6 +1189,7 @@ function DockedTaskDetail(props: {
                 taskId={props.taskId}
                 onClose={() => detailModalOpen.set(false)}
                 onOpenInChat={() => detailModalOpen.set(false)}
+                onOpenSource={props.onCloseDrawer}
                 onSelectTask={(id) => {
                   detailModalOpen.set(false);
                   props.onSelectTask(id);
@@ -1345,7 +1354,13 @@ function TaskTreeRow(props: {
         </NextText>
         <If when={execId()}>
           {(aid) => (
-            <WinkfoldAvatar id={aid()} size={rowAvatarSize} shape="circle" />
+            <WinkfoldAvatar
+              id={aid()}
+              size={rowAvatarSize}
+              shape="circle"
+              state={taskFaceState(t())}
+              frozen
+            />
           )}
         </If>
         <If when={props.timeFirst}>
@@ -1466,6 +1481,7 @@ export function NextTasksTab(props: {
   onSelectTask: (taskId: string) => void;
   onCreateTask: () => void;
   onOpenArtifact?: (artifact: ArtifactPreviewTarget, version?: number) => void;
+  onCloseDrawer?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1844,6 +1860,7 @@ export function NextTasksTab(props: {
             onBack={() => props.onSelectTask("")}
             onSelectTask={props.onSelectTask}
             onOpenArtifact={props.onOpenArtifact}
+            onCloseDrawer={props.onCloseDrawer}
           />
         )}
       </If>

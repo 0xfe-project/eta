@@ -153,9 +153,7 @@ export function Widget(props: {
       typeof message.height === "number" &&
       Number.isFinite(message.height)
     ) {
-      height.set(
-        Math.min(WIDGET_MAX_HEIGHT, Math.max(0, Math.ceil(message.height))),
-      );
+      height.set(Math.max(0, Math.ceil(message.height)));
     } else if (
       message.kind === "draft" &&
       typeof message.text === "string" &&
@@ -212,9 +210,10 @@ export function Widget(props: {
               accessibilityLabel={props.value.title}
               html={html}
               incognito
+              scrollable={height() > WIDGET_MAX_HEIGHT}
               style={{
                 alignSelf: "stretch",
-                height: Math.max(1, height()),
+                height: Math.min(WIDGET_MAX_HEIGHT, Math.max(1, height())),
               }}
               ref={(node) => {
                 frame = node;

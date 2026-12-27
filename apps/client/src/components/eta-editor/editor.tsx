@@ -2,7 +2,7 @@ import type {
   ClipboardInput,
   DocNode,
 } from "@eta/client-contracts/composer-doc";
-import type { ViewStyle } from "nsh";
+import type { ViewProps, ViewStyle } from "nsh";
 import type { RichEditorFile, RichEditorSession, RichNodeJSON } from "nsh/base";
 import type { NodeViewRenderer } from "./node-view";
 import type { TextPlugin } from "./plugin";
@@ -136,7 +136,7 @@ export interface EtaEditorHandle {
     width: (value: number) => void;
     laidOut: () => void;
     pasteFiles: (files: RichEditorFile[], uris: string[]) => void;
-    dropFiles: (uris: string[]) => void;
+    dropFiles: NonNullable<ViewProps["onFileDrop"]>;
   };
   plugins: TextPlugin[];
 }
@@ -332,8 +332,16 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
           else route({ text });
         })();
       },
-      dropFiles(uris) {
-        if (takesFiles) void filesFromUris(uris).then(addFiles);
+      dropFiles({ uris, files }) {
+        if (!takesFiles) return;
+        // A web drop supplies File objects, a native drop supplies local URLs.
+        if (files.length) {
+          addFiles(
+            files.map(
+              ({ file, name }) => file ?? refusedFile(name, tooLarge(name)),
+            ),
+          );
+        } else if (uris.length) void filesFromUris(uris).then(addFiles);
       },
     },
   };
@@ -427,7 +435,7 @@ export function EtaEditor(props: {
             onPasteFiles={({ paste }) =>
               editor.view.pasteFiles(paste.files, paste.uris)
             }
-            onFileDrop={({ uris }) => editor.view.dropFiles(uris)}
+            onFileDrop={editor.view.dropFiles}
             onContentSizeChange={() => editor.view.laidOut()}
             contentLayer={
               layers.length ? (

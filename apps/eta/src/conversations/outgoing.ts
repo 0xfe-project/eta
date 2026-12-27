@@ -7,7 +7,10 @@
  */
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, resolve } from "node:path";
-import { MAX_ATTACHMENT_BYTES } from "@eta/client-contracts";
+import {
+  attachmentVideoType,
+  MAX_ATTACHMENT_BYTES,
+} from "@eta/client-contracts";
 
 const TYPES: Readonly<Record<string, string>> = {
   ".png": "image/png",
@@ -57,7 +60,9 @@ export async function readOutgoing(input: {
   return {
     name,
     contentType:
-      TYPES[extname(name).toLowerCase()] ?? "application/octet-stream",
+      TYPES[extname(name).toLowerCase()] ??
+      attachmentVideoType(name) ??
+      "application/octet-stream",
     bytes: await readFile(real),
   };
 }

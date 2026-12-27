@@ -1,4 +1,8 @@
-import type { MemberView, RunBlock } from "@eta/client-contracts";
+import type {
+  BoardTaskView,
+  MemberView,
+  RunBlock,
+} from "@eta/client-contracts";
 import type { LifecycleStateId } from "./etavatar";
 import { cleanup, effect, signal, untracked } from "nsh";
 import { activeReply } from "./member-status";
@@ -20,6 +24,13 @@ export function memberFaceState(
   if (compacting) return "thinking";
   if (status === "working") return "working";
   return held[status] ?? "idle";
+}
+
+/** What the face of a task's executor acts out: stuck while the task is, at rest otherwise. */
+export function taskFaceState(
+  task: Pick<BoardTaskView, "status" | "archivedAt">,
+): LifecycleStateId {
+  return task.status === "blocked" && !task.archivedAt ? "blocked" : "idle";
 }
 
 /** What the face of a reply acts out: what the newest of its steps is doing. */

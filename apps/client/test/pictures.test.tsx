@@ -103,9 +103,9 @@ test("a picture opens over the window, fitted; the arrows and the bar walk throu
   await app.press("label:Next");
   await app.waitFor(bar("2 / 2 · photo.jpg · 3.0 KB"));
   // A press shows it at its own size, another fits it again.
-  await app.press("id:picture-stage");
-  expect(app.shows("id:picture-stage")).toBe(true);
-  await app.press("id:picture-stage");
+  await app.press("id:picture-image");
+  expect(app.accessibility("id:picture-stage")?.selected).toBe(true);
+  await app.press("id:picture-image");
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows(bar("2 / 2 · photo.jpg · 3.0 KB")));
   // Opened from the second card, it starts at the second picture; Close closes it.

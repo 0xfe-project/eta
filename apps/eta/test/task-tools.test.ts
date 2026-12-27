@@ -811,7 +811,7 @@ describe("the task tools", () => {
     });
   });
 
-  it("documents parallel per-agent execution and fit-based assignment on draft_task, create_task, and create_subtask assignee schemas", async () => {
+  it("documents proposals, explicit creation, delivery and fit-based assignment on the registered tools", async () => {
     const { models } = scriptedModels(() => say("ok"));
     const w = await world({ models, tasks: { runs: false } });
     const ada = await w.agent("Ada");
@@ -861,6 +861,18 @@ describe("the task tools", () => {
         })
         .map((tool) => [tool.name, tool] as const),
     );
+
+    const draft = convTools.get("draft_task")?.description;
+    const create = convTools.get("create_task")?.description;
+    const finish = runTools.get("finish_task")?.description;
+    expect(draft).toContain("Keep milestones in one draft");
+    expect(draft).toContain("use `create_task` directly");
+    expect(create).toContain("Infer a missing title");
+    expect(create).toContain("without a draft or extra confirmation");
+    expect(create).toContain("status: backlog");
+    expect(finish).toContain("verify the user can access the result");
+    expect(finish).toContain("PR, patch, artifact");
+    expect(finish).toContain("relative paths for in-place changes");
 
     const assigneeDescription = (
       map: Map<string, KernelTool>,

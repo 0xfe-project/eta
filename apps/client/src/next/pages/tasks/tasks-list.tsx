@@ -4,6 +4,7 @@ import type { TaskDisplayProps, TaskGroup } from "../../../shared/task-facts";
 import { View, windowSize } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { taskFaceState } from "../../../shared/avatar-state";
 import { taskExecutorId } from "../../../shared/chat-helpers";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
@@ -449,6 +450,8 @@ export function NextTasksList(props: {
                                         id={aid()}
                                         size={avatar.sm}
                                         shape="circle"
+                                        state={taskFaceState(t())}
+                                        frozen
                                       />
                                     )}
                                   </If>

@@ -637,8 +637,8 @@ export const chatMessages = {
     "第 {{index}} 张图片，共 {{count}} 张",
   ],
   pictureHint: [
-    "Press the image to toggle its actual size, use the arrow keys or swipe to move between images, Esc to close.",
-    "点按图片切换原尺寸，方向键或左右滑动切换图片，Esc 关闭。",
+    "Press the image to zoom. Use the arrow keys or swipe to switch images. Press outside the image or press Esc to close.",
+    "点按图片切换原尺寸，方向键或左右滑动切换图片，点按图片外的空白处或按 Esc 关闭。",
   ],
   pictureFailed: ["Couldn't load the image", "图片加载失败"],
   removeAttachment: ["Remove {{name}}", "移除 {{name}}"],
@@ -646,6 +646,12 @@ export const chatMessages = {
   yourMessage: ["Your message", "你的消息"],
   insertedMessage: ["Inserted message", "插话"],
   replyOf: ["{{name}}'s reply", "{{name}} 的回复"],
+  openVideo: ["Open video {{name}} · {{size}}", "打开视频 {{name}} · {{size}}"],
+  videoKind: ["Video", "视频"],
+  videoFailed: [
+    "Can’t play this video here. Download it to open it in another player.",
+    "此处无法播放该视频。请下载原文件后用其他播放器打开。",
+  ],
   saveFile: ["Save {{name}} · {{size}}", "保存 {{name}} · {{size}}"],
   fileSaved: ["Saved {{name}}", "已保存 {{name}}"],
   saving: ["saving…", "保存中…"],

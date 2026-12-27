@@ -276,6 +276,11 @@ describe("the tasks target", () => {
       w.client.section<BoardTaskDetail>(`tasks.${made.id}`, "task")
         ?.originConversationId,
     ).toBe(conversationId);
+    expect(await w.client.call("tasks", "source", { taskId: made.id })).toEqual(
+      {
+        source: { kind: "conversation", conversationId },
+      },
+    );
     await expect(
       w.client.call("tasks", "link", { taskId: made.id }),
     ).rejects.toThrow(/needs conversationId/);
