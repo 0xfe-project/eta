@@ -10,6 +10,7 @@ Unified pending-items queue (`NextInboxPage` + `NextInboxPreview`) for resolving
 - `pinned-triage-dock`: flush `44px` preview header with bottom hairline divider and right-aligned quick-open actions (no left breadcrumb, no `< 1/N >` queue stepper, no duplicate PR chip), scrollable middle `<NextScroll>`, and a pinned bottom Triage Dock (`next-inbox-triage-dock`, `flexShrink: 0`, top hairline divider, shown once item detail is ready) holding one primary CTA per variant. For `question` items, `next-inbox-reply-input` sits directly under the option list above the dock. For `review` and `blocked` tasks, the dock offers safe actions (`Mark Done`, `Open task`, `Rerun` with confirmation, and native `Share` when `Share.available()` is true, with native `Share` also on deliverable PR rows) with no inline send-back/rework input box.
 - `inline-resolution`: `inbox.answer`, approve/reject Captain proposal, confirm/discard task draft, confirm/edit/discard `routine_draft` (`routines.confirmDraft` / `discardDraft`, also surfaced in Legacy `Pending` / `PendingBoard`), mark task done, and mark routine seen (plus batch mark-routines-read button). ACP `elicitation.form` (`elicitation/create`) prompts route here as `question` items via `session.ask` (`SessionRuntimeInput.ask`).
 - `per-item-isolation`: independent preview loading and error/retry states per item.
+- `blocked-face`: the executor's face of a `blocked` task runs into a wall in the preview and holds that pose in its row (`taskFaceState`).
 
 ## How to get to it (user POV)
 

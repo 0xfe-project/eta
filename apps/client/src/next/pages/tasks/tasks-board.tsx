@@ -9,6 +9,7 @@ import { tasksApi } from "../../../api/domains/tasks";
 import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { taskFaceState } from "../../../shared/avatar-state";
 import { taskExecutorId } from "../../../shared/chat-helpers";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
@@ -191,7 +192,13 @@ function BoardCard(props: {
         </NextText>
         <If when={execId()}>
           {(aid) => (
-            <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
+            <WinkfoldAvatar
+              id={aid()}
+              size={avatar.sm}
+              shape="circle"
+              state={taskFaceState(props.task)}
+              frozen
+            />
           )}
         </If>
       </View>

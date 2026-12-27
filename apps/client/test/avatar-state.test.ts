@@ -1,6 +1,10 @@
 import type { RunBlock } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
-import { memberFaceState, replyFaceState } from "../src/shared/avatar-state";
+import {
+  memberFaceState,
+  replyFaceState,
+  taskFaceState,
+} from "../src/shared/avatar-state";
 
 const text: RunBlock = { type: "text", id: "t", text: "Reading the limiter." };
 const thinking: RunBlock = { type: "thinking", id: "k", text: "Which file?" };
@@ -35,4 +39,11 @@ test("a reply held up shows why, whatever its steps", () => {
   expect(replyFaceState("waiting_for_input", [tool])).toBe("waiting");
   expect(replyFaceState("stopping", [text])).toBe("stopping");
   expect(replyFaceState("done", [text])).toBe("idle");
+});
+
+test("a task's executor is stuck while the task is, and rests once it moves on or is archived", () => {
+  expect(taskFaceState({ status: "blocked" })).toBe("blocked");
+  expect(taskFaceState({ status: "in_progress" })).toBe("idle");
+  expect(taskFaceState({ status: "in_review" })).toBe("idle");
+  expect(taskFaceState({ status: "blocked", archivedAt: 1 })).toBe("idle");
 });

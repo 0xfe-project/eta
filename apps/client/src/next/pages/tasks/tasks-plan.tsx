@@ -13,6 +13,7 @@ import { Image, PanResponder, signal, View } from "nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
+import { taskFaceState } from "../../../shared/avatar-state";
 import { taskExecutorId } from "../../../shared/chat-helpers";
 import {
   createDropZoneRegistry,
@@ -284,7 +285,13 @@ function PlanNodeCard(props: {
           </View>
           <If when={execId()}>
             {(aid) => (
-              <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
+              <WinkfoldAvatar
+                id={aid()}
+                size={avatar.sm}
+                shape="circle"
+                state={taskFaceState(props.node.task)}
+                frozen
+              />
             )}
           </If>
         </View>

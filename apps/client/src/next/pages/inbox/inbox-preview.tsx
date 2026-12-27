@@ -22,6 +22,7 @@ import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
+import { taskFaceState } from "../../../shared/avatar-state";
 import {
   draftData,
   draftTitle,
@@ -291,6 +292,11 @@ function InboxAvatar(props: { item: NextInboxItem; size: number }) {
       id={props.item.agentId}
       size={props.size}
       shape={props.size <= avatar.sm ? "circle" : "rounded"}
+      state={
+        props.item.variant === "blocked"
+          ? taskFaceState(props.item.task)
+          : "idle"
+      }
     />
   );
 }

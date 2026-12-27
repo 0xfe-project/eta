@@ -9,6 +9,7 @@ import { PaneHandle } from "../../../app/split-pane";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { taskFaceState } from "../../../shared/avatar-state";
 import {
   countInboxGroups,
   filterInboxItems,
@@ -163,7 +164,17 @@ function InboxListRow(props: {
             }
           >
             {(aid) => (
-              <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
+              <WinkfoldAvatar
+                id={aid()}
+                size={avatar.sm}
+                shape="circle"
+                state={
+                  props.item.variant === "blocked"
+                    ? taskFaceState(props.item.task)
+                    : "idle"
+                }
+                frozen
+              />
             )}
           </If>
 

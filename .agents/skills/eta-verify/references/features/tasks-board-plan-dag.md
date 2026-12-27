@@ -8,6 +8,7 @@ Workspace task management (`NextTasksPage`): List, Kanban Board drag-and-drop, P
 - `header-filters`: status tabs, agent avatar filter, text search, and Display Options (grouping, Show Done, Show Archived, card props).
 - `plan-dependencies`: drag-connect handles and `NextAddDependencyModal` (`tasks.addDependency` / `removeDependency`).
 - `detail-and-create`: side `NextTaskDetailPane`, `NextTaskDetailModal`, and `CreateTaskModal`. External waits in both Next UI (`NextExternalWaitCard`) and Legacy UI (`TaskWatchPanel`) collapse by default to one row with status indicator, 1-line phase/summary, optional direct CI link (`TaskWatchSummaryView.link`), expand toggle, and Cancel wait while active.
+- `executor-face`: the executor's face acts out a blocked task (`taskFaceState`): it moves beside the task that is open and holds one pose in the list, on the board and in the plan. Minimalist shows it in the task's properties.
 
 ## How to get to it (user POV)
 
@@ -23,6 +24,7 @@ bun run --cwd apps/eta test test/task-graph.test.ts
 - Create a parent task, subtask, and dependency edge; confirm `task` rows in `eta.sqlite` and SVG edge rendering in Plan view.
 - Drag a card across Board columns (confirming `NextTaskRunConfirm` if prompted), reload, and verify updated `status` in `eta.sqlite`.
 - Attempt a cyclic dependency and verify host `graph.ts` rejects cleanly with no corrupt edge persisted.
+- Move a task to Blocked. The executor's face runs into a wall in the open detail and holds that pose in List, Board and Plan; move the task on, or archive it, and the face is at rest.
 
 ## Gotchas
 
