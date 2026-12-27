@@ -621,7 +621,7 @@ export const jjAdapter: WorkspaceAdapter = {
  * Preserves dirty workspaces, non-memory `.eta/` files, mismatched workspace names, foreign repos,
  * and directories whose ownership or `jj` queries fail.
  */
-export async function cleanupFailedJjPrepare(
+async function cleanupFailedJjPrepare(
   transport: SshTransport,
   input: {
     projectPath: string;
