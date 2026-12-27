@@ -142,7 +142,7 @@ function NextEditorChip(props: EditorChipProps) {
         </If>
         <If when={!props.thumbnail && props.icon}>
           <KubaiIcon
-            name="file"
+            name={props.icon === "play" ? "play" : "file"}
             sm
             tone={
               props.tone === "red"

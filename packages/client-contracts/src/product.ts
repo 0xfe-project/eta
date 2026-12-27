@@ -1409,6 +1409,33 @@ const PICTURE_TYPES: ReadonlySet<string> = new Set([
 export const isPictureType = (contentType: string | undefined) =>
   PICTURE_TYPES.has(contentType ?? "");
 
+// Only these media types are handed to the player. A picker, or a historical
+// send_file message, may have only a filename and a generic binary type.
+const VIDEO_TYPES = new Map([
+  ["mp4", "video/mp4"],
+  ["m4v", "video/mp4"],
+  ["mov", "video/quicktime"],
+  ["webm", "video/webm"],
+  ["ogv", "video/ogg"],
+  ["mkv", "video/x-matroska"],
+]);
+
+export function attachmentVideoType(
+  name: string,
+  contentType = "",
+): string | undefined {
+  const type = contentType.split(";", 1)[0]!.trim().toLowerCase();
+  if (!type || type === "application/octet-stream") {
+    const dot = name.lastIndexOf(".");
+    return dot < 0
+      ? undefined
+      : VIDEO_TYPES.get(name.slice(dot + 1).toLowerCase());
+  }
+  if (type === "video/x-m4v") return "video/mp4";
+  for (const mime of VIDEO_TYPES.values()) if (mime === type) return mime;
+  return undefined;
+}
+
 /** Where the host serves an attached file's bytes (`GET`, behind the normal access): a picture
  * as itself, any other file as bytes to save. */
 export const attachmentPicturePath = (id: string) =>

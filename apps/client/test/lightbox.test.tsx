@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 for (const skin of ["legacy", "next"]) {
-  for (const platform of ["linux", "ios"] as const) {
+  for (const platform of ["linux", "ios", "android"] as const) {
     test(`${skin} on ${platform}: zoom the image, dismiss in fitted and scrolled margins, ignore drags`, async () => {
       const app = await open("./fixtures/lightbox.tsx", {
         urlScheme: `eta://${skin}`,
@@ -29,6 +29,12 @@ for (const skin of ["legacy", "next"]) {
       expect(app.layout(image)!.height).toBe(box.height);
       await app.press(stage, { position: { x: 4, y: box.height / 2 } });
       await gone();
+      if (platform === "android") {
+        await app.press("id:underneath");
+        await app.waitFor(image);
+        await app.back();
+        await gone();
+      }
       if (skin === "next") {
         await app.press("id:underneath");
         await app.press("id:next-lightbox", { position: { x: 4, y: 4 } });

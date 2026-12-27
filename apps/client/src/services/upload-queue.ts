@@ -2,7 +2,7 @@ import type { AttachmentView } from "@eta/client-contracts";
 import type { UploadState } from "@eta/client-contracts/composer-doc";
 import type { Uploads } from "../components/eta-editor";
 import type { useHost } from "./host";
-import { ATTACH_CHUNK_BYTES } from "@eta/client-contracts";
+import { ATTACH_CHUNK_BYTES, attachmentVideoType } from "@eta/client-contracts";
 import { signal } from "nsh";
 import { uiText } from "../i18n";
 import { isConnectionWireError } from "./host";
@@ -93,6 +93,8 @@ export function createUploadQueue(
     const job = async () => {
       try {
         const data = new Uint8Array(await file.arrayBuffer());
+        const contentType =
+          attachmentVideoType(file.name, file.type) ?? (file.type || undefined);
         for (
           let offset = 0, index = 0;
           offset < data.length || index === 0;
@@ -104,7 +106,7 @@ export function createUploadQueue(
           const result = await target.attach({
             uploadId: id,
             name: file.name,
-            contentType: file.type || undefined,
+            contentType,
             index,
             last: offset + ATTACH_CHUNK_BYTES >= data.length,
             data: Buffer.from(chunk).toString("base64"),

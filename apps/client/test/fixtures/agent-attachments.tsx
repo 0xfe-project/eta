@@ -1,5 +1,11 @@
 import type { MessageView } from "@eta/client-contracts";
-import { mount, View, windowSize } from "nsh";
+import { mount, View, windowSize, UrlScheme } from "nsh";
+import { AttachmentVideo } from "../../src/app/attachment-video";
+import { NextMessageStream } from "../../src/next/pages/chat/message-stream";
+import {
+  AttachmentFiles,
+  createAttachmentFiles,
+} from "../../src/services/attachment-files";
 import { ConversationTimeline } from "../../src/pages/chat/conversation-timeline";
 import { createHost, Host } from "../../src/services/host";
 
@@ -69,34 +75,90 @@ function Fixture() {
       },
     },
   }));
+  // Headless NSH has no app storage path. Match the private directory of
+  // the Android filesystem mock when testing native media cleanup.
+  if (UrlScheme.url()?.includes("native")) {
+    Object.defineProperty(globalThis, "process", {
+      value: { ...globalThis.process, dataDir: "/data/test" },
+    });
+  }
+  const files = createAttachmentFiles(host);
+  const next = UrlScheme.url()?.includes("next");
+  const messages = UrlScheme.url()?.includes("videos")
+    ? [
+        row({
+          author: "user",
+          agentId: null,
+          data: {
+            attachments: [
+              {
+                id: "user",
+                name: "recording.MP4",
+                contentType: "application/octet-stream",
+                size: 2048,
+              },
+            ],
+          },
+        }),
+        row({
+          text: "Review",
+          data: {
+            attachments: [
+              {
+                id: "reply",
+                name: "cut.webm",
+                contentType: "video/webm",
+                size: 1024,
+              },
+            ],
+          },
+        }),
+      ]
+    : rows;
   const noop = () => {};
   return (
     <Host.Provider value={host}>
-      <View style={{ flex: 1 }}>
-        <ConversationTimeline
-          title="Group"
-          accessible
-          rows={rows}
-          additions={new Map()}
-          recipients={new Map()}
-          members={[]}
-          target="conversations.fixture"
-          loaded
-          noCachedMessages={false}
-          hasMessages
-          paging={false}
-          phone={windowSize().width < 600}
-          onAccessLost={noop}
-          onPageOlder={noop}
-          onInsert={noop}
-          onInsertClose={noop}
-          insertPanel={() => <View />}
-          onTask={noop}
-          onArtifact={noop}
-          onWidgetDraft={noop}
-          onQuote={noop}
-        />
-      </View>
+      <AttachmentFiles.Provider value={files}>
+        <View style={{ flex: 1 }}>
+          <If
+            when={!next}
+            else={
+              <NextMessageStream
+                conversationId="group"
+                messages={messages}
+                members={[]}
+                onOpenArtifact={noop}
+                onOpenTask={noop}
+              />
+            }
+          >
+            <ConversationTimeline
+              title="Group"
+              accessible
+              rows={messages}
+              additions={new Map()}
+              recipients={new Map()}
+              members={[]}
+              target="conversations.fixture"
+              loaded
+              noCachedMessages={false}
+              hasMessages
+              paging={false}
+              phone={windowSize().width < 600}
+              onAccessLost={noop}
+              onPageOlder={noop}
+              onInsert={noop}
+              onInsertClose={noop}
+              insertPanel={() => <View />}
+              onTask={noop}
+              onArtifact={noop}
+              onWidgetDraft={noop}
+              onQuote={noop}
+            />
+          </If>
+          <AttachmentVideo next={!!next} />
+        </View>
+      </AttachmentFiles.Provider>
     </Host.Provider>
   );
 }

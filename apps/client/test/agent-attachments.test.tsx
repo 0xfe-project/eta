@@ -40,3 +40,76 @@ test("an agent's file with no caption is a file chip that saves, not a picture",
   expect(app.shows("label:Save notes.txt · 1.0 KB")).toBe(true);
   expect(app.shows("label:View picture notes.txt · 1.0 KB")).toBe(false);
 });
+
+for (const skin of ["legacy", "next"]) {
+  test(`${skin} video-only message and agent video load on press with auth and keep download on error`, async () => {
+    const app = await open("./fixtures/agent-attachments.tsx", {
+      platform: "linux",
+      locale: "en-US",
+      width: 1280,
+      height: 800,
+      urlScheme: `eta://videos/${skin}`,
+      network: {
+        "GET http://example.invalid/attachments/user": {
+          status: 404,
+          body: "not found",
+        },
+        "GET http://example.invalid/attachments/reply": {
+          status: 404,
+          body: "not found",
+        },
+      },
+    });
+    await app.waitFor("label:Open video recording.MP4 · 2.0 KB");
+    expect(attachmentRequests(app).length).toBe(0);
+    for (const [id, label] of [
+      ["user", "recording.MP4 · 2.0 KB"],
+      ["reply", "cut.webm · 1.0 KB"],
+    ]) {
+      await app.press(`label:Open video ${label}`);
+      await app.waitFor(
+        "text:Can’t play this video here. Download it to open it in another player.",
+      );
+      expect(app.shows("label:Download")).toBe(true);
+      const last = attachmentRequests(app).at(-1)!;
+      expect(last.url).toBe(`http://example.invalid/attachments/${id}`);
+      expect(last.headers.authorization).toBe("Bearer secret");
+      await app.keyboard.press("escape");
+      await app.waitFor("id:attachment-video", { state: "gone" });
+    }
+    expect(attachmentRequests(app).length).toBe(2);
+  });
+}
+
+test("the native viewer removes its private copy on Android Back", async () => {
+  const local = new Map<string, number[]>();
+  const app = await open("./fixtures/agent-attachments.tsx", {
+    platform: "android",
+    locale: "en-US",
+    width: 390,
+    height: 844,
+    urlScheme: "eta://videos/next/native",
+    network: { "GET http://example.invalid/attachments/user": { body: "mp4" } },
+    modules: {
+      "fs/promises": {
+        mkdir: () => undefined,
+        writeFile: (path: string, data: Record<number, number>) => {
+          local.set(path, Object.values(data));
+        },
+        readdir: (path: string) =>
+          path.includes("/preview-") ? ["video.mp4"] : [],
+        unlink: (path: string) => {
+          local.delete(path);
+        },
+        rmdir: () => undefined,
+      },
+    },
+  });
+  await app.press("label:Open video recording.MP4 · 2.0 KB");
+  await app.waitFor("id:attachment-video-player");
+  expect([...local.keys()][0]).toContain("artifact-exports/preview-");
+  expect([...local.values()]).toEqual([[109, 112, 52]]);
+  await app.back();
+  await app.waitFor("id:attachment-video", { state: "gone" });
+  await app.waitUntil(() => local.size === 0);
+});

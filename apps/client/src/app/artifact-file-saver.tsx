@@ -50,13 +50,14 @@ async function removeExport(directory: string) {
   await rmdir(directory);
 }
 
-async function expireShares() {
+async function expireTemporaryExports() {
   // Android returns as soon as a receiving app is selected. Keep its URI valid
-  // while that app reads the file, then retire old shares at the next export.
+  // while that app reads the file. Also retire previews left behind on a crash.
   for (const entry of await readdir(exportsDirectory, {
     withFileTypes: true,
   })) {
-    if (!entry.isDirectory() || !entry.name.startsWith("share-")) continue;
+    if (!entry.isDirectory() || !/^(?:share|preview)-/.test(entry.name))
+      continue;
     const directory = `${exportsDirectory}/${entry.name}`;
     if ((await stat(directory)).mtimeMs < Date.now() - 86400000)
       await removeExport(directory);
@@ -232,13 +233,16 @@ function FileTransfer(props: { job: Transfer }) {
  * where the file went (`savedPath` holds its path too); files over NSH's direct write limit go
  * through a WebView download (`writer` mounts it). One file at a time.
  */
-export function createFileSaver() {
+export function createFileSaver(options: { temporary?: boolean } = {}) {
   const transfer = signal<Transfer | undefined>(undefined);
   const savedPath = signal("");
+  let temporaryDirectory: string | undefined;
   let active = false;
   let closed = false;
   cleanup(() => {
     closed = true;
+    if (temporaryDirectory)
+      void removeExport(temporaryDirectory).catch(() => {});
     const job = transfer();
     if (job) {
       job.closed = true;
@@ -290,6 +294,25 @@ export function createFileSaver() {
     };
     try {
       if (stopped()) return;
+      // A native media player needs a local path. Keep the copy private to
+      // this viewer and reuse the large-file writer above the direct limit.
+      if (options.temporary) {
+        // eslint-disable-next-line node/prefer-global/process
+        const dataDir = globalThis.process?.dataDir;
+        if (!dataDir)
+          throw new Error("No local file destination is available.");
+        directory = `${exportsDirectory}/preview-${id}`;
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        await expireTemporaryExports().catch(() => {});
+        if (stopped()) return;
+        await write(`${directory}/${name}`);
+        if (stopped()) return;
+        const path = `${dataDir}/artifact-exports/preview-${id}/${name}`;
+        temporaryDirectory = directory;
+        savedPath.set(path);
+        keep = true;
+        return { path, name, downloads: false };
+      }
       if (platform.os === "web") {
         const browser = globalThis as {
           document?: {
@@ -345,7 +368,8 @@ export function createFileSaver() {
       directory = `${exportsDirectory}/${sharing ? "share-" : ""}${id}`;
       const path = `${directory}/${name}`;
       await mkdir(directory, { recursive: true });
-      if (platform.os === "android") await expireShares().catch(() => {});
+      if (platform.os === "android")
+        await expireTemporaryExports().catch(() => {});
       if (stopped()) return;
       await write(path);
       if (stopped()) return;

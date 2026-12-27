@@ -646,6 +646,12 @@ export const chatMessages = {
   yourMessage: ["Your message", "你的消息"],
   insertedMessage: ["Inserted message", "插话"],
   replyOf: ["{{name}}'s reply", "{{name}} 的回复"],
+  openVideo: ["Open video {{name}} · {{size}}", "打开视频 {{name}} · {{size}}"],
+  videoKind: ["Video", "视频"],
+  videoFailed: [
+    "Can’t play this video here. Download it to open it in another player.",
+    "此处无法播放该视频。请下载原文件后用其他播放器打开。",
+  ],
   saveFile: ["Save {{name}} · {{size}}", "保存 {{name}} · {{size}}"],
   fileSaved: ["Saved {{name}}", "已保存 {{name}}"],
   saving: ["saving…", "保存中…"],
