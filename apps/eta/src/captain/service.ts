@@ -2143,13 +2143,19 @@ export class CaptainService {
    * tasks never wake Captain twice.
    */
   notifyWorkspaceFailure(notice: WorkspaceFailureNotice): void {
+    const parentNote =
+      notice.parentNumber === undefined
+        ? ""
+        : notice.kind === "rolled_back"
+          ? ` Preserve the parent-child relationship by passing parent: "#${notice.parentNumber}" (do NOT create a top-level task).`
+          : ` Do NOT modify parent task #${notice.parentNumber}.`;
     if (notice.kind === "rolled_back") {
       this.#deps.store.createReview({
         kind: "workspace_rollback",
         dedupeKey: `workspace-rollback:${notice.taskId}`,
         conversationId: notice.conversationId,
         assignmentId: notice.assignmentId,
-        body: `Task #${notice.taskNumber} “${notice.taskTitle}” was rolled back after workspace adapter "${notice.failedAdapter}" failed: ${notice.reason}. Do NOT call update_task_fields on #${notice.taskNumber}. Call workspace_info for this project and machine first, then decide whether to re-dispatch with dispatch_task using an explicit workspace adapter.`,
+        body: `Task #${notice.taskNumber} “${notice.taskTitle}” was rolled back after workspace adapter "${notice.failedAdapter}" failed: ${notice.reason}. Do NOT call update_task_fields on #${notice.taskNumber}. Call workspace_info for this project and machine first, then decide whether to re-dispatch with dispatch_task using an explicit workspace adapter.${parentNote}`,
         data: {
           taskId: notice.taskId,
           taskNumber: notice.taskNumber,
@@ -2158,6 +2164,9 @@ export class CaptainService {
           failedAdapter: notice.failedAdapter,
           reason: notice.reason,
           rolledBack: true,
+          ...(notice.parentNumber === undefined
+            ? {}
+            : { parentNumber: notice.parentNumber }),
         },
       });
     } else {
@@ -2173,13 +2182,17 @@ export class CaptainService {
             : notice.restored
               ? "Previous workspace configuration was restored"
               : "Task was preserved";
+        const cleanupNote =
+          notice.cleanupError === undefined
+            ? ""
+            : ` Cleanup left residue or could not complete (${notice.cleanupError}).`;
         this.#deps.store.createReview({
           kind: "task_blocked",
           dedupeKey,
           taskId: notice.taskId,
           conversationId: notice.conversationId,
           assignmentId: notice.assignmentId,
-          body: `Task #${notice.taskNumber} “${notice.taskTitle}” is blocked after workspace adapter "${notice.failedAdapter}" failed: ${notice.reason}. ${detail}. Call workspace_info for this project and machine first, then recover in place with update_task_fields({ taskId: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`,
+          body: `Task #${notice.taskNumber} “${notice.taskTitle}” is blocked after workspace adapter "${notice.failedAdapter}" failed: ${notice.reason}. ${detail}.${cleanupNote}${parentNote} Call workspace_info for this project and machine first, then recover in place with update_task_fields({ taskId: "#${notice.taskNumber}", workspace: "<adapter>", start: true }).`,
           data: {
             taskId: notice.taskId,
             taskNumber: notice.taskNumber,
@@ -2189,9 +2202,15 @@ export class CaptainService {
             ...(notice.rollbackError === undefined
               ? {}
               : { rollbackError: notice.rollbackError }),
+            ...(notice.cleanupError === undefined
+              ? {}
+              : { cleanupError: notice.cleanupError }),
             ...(notice.restored === undefined
               ? {}
               : { restored: notice.restored }),
+            ...(notice.parentNumber === undefined
+              ? {}
+              : { parentNumber: notice.parentNumber }),
           },
         });
       }
@@ -3213,7 +3232,7 @@ function reviewPrompt(
       : []),
     ...(reviews.some((r) => r.kind === "workspace_rollback")
       ? [
-          "For each workspace_rollback, the task was already rolled back and deleted; do NOT call update_task_fields on that task number. Call workspace_info for the project and machine first, then decide based on the failure reason and isolation requirements whether to re-dispatch via dispatch_task with an explicit workspace adapter.",
+          'For each workspace_rollback, the task was already rolled back and deleted; do NOT call update_task_fields on that task number. Call workspace_info for the project and machine first, then decide based on the failure reason and isolation requirements whether to re-dispatch via dispatch_task with an explicit workspace adapter (passing parent: "#<parentNumber>" if data.parentNumber is set).',
         ]
       : []),
     ...(reviews.some(
@@ -3221,7 +3240,7 @@ function reviewPrompt(
         r.kind === "task_blocked" && r.data.workspacePrepareFailed === true,
     )
       ? [
-          'For each task_blocked with workspacePrepareFailed: true, rollback did not complete (or a workspace retry failed) and the task remains [blocked]. Call workspace_info for its project and machine first, then recover in place via update_task_fields({ taskId: "#<number>", workspace: "<adapter>", start: true }).',
+          'For each task_blocked with workspacePrepareFailed: true, rollback did not complete (or a workspace retry failed) and the task remains [blocked]. Note any data.cleanupError residue and do NOT edit data.parentNumber. Call workspace_info for its project and machine first, then recover in place via update_task_fields({ taskId: "#<number>", workspace: "<adapter>", start: true }).',
         ]
       : []),
     "For assignment_inbox, call relay_inbox_to_user. Do not answer the assigned agent's question directly.",

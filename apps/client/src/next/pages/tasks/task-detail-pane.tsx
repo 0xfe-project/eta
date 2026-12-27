@@ -9,6 +9,7 @@ import { useSubmit } from "../../../api/use-submit";
 import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { taskFaceState } from "../../../shared/avatar-state";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import {
@@ -610,6 +611,7 @@ export function NextTaskDetailPane(props: {
                       id={aid()}
                       size={avatar.sm}
                       shape="circle"
+                      state={taskFaceState(item())}
                     />
                   )}
                 </If>

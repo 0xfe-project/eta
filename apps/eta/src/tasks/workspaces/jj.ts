@@ -605,6 +605,15 @@ export const jjAdapter: WorkspaceAdapter = {
     if (outcome.kind === "error") throw new Error(outcome.reason);
     return outcome.kind;
   },
+
+  async cleanupFailedPrepare(transport, input) {
+    return await cleanupFailedJjPrepare(transport, {
+      projectPath: input.projectPath,
+      projectId: input.projectId,
+      number: input.number,
+      root: input.root,
+    });
+  },
 };
 
 /**

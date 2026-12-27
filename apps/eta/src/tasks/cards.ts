@@ -619,15 +619,23 @@ export class TaskCards {
   }
 
   /**
-   * Mark a Captain `dispatch_task` group card rolled back without waking group chat members.
+   * Mark a Captain `dispatch_task` group card rolled back only when the row is a `task_card`
+   * belonging strictly to `input.taskId`, so a failed subtask can never corrupt its parent card.
    */
   rollbackDispatchCard(input: {
     messageId: string;
+    taskId: string;
     failedAdapter: string;
     reason: string;
   }): string | undefined {
     const row = this.#deps.timeline.get(input.messageId);
-    if (row === undefined) return undefined;
+    if (
+      row === undefined ||
+      row.kind !== "task_card" ||
+      row.data.taskId !== input.taskId
+    ) {
+      return undefined;
+    }
     this.#deps.timeline.setData(row.id, {
       ...row.data,
       deleted: true,
