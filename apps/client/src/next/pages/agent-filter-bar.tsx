@@ -37,7 +37,14 @@ export function NextAgentFilterBar(props: {
   return (
     <View
       testID="next-agent-filter-bar"
-      style={{ ...row, flexWrap: "wrap", gap: space[8], flexShrink: 0 }}
+      style={{
+        ...row,
+        flexWrap: "wrap",
+        gap: space[8],
+        flexShrink: 0,
+        // Keep the card shadow's hairline inside scrolling dialogs.
+        margin: space[1],
+      }}
     >
       <View
         style={{
