@@ -206,7 +206,7 @@ function CommentBox(props: {
             >
               <Icon name="plus" size={icon.md} tone="muted" />
             </View>
-            <If when={shouldShowMobilePhotoPicker(props.phone)}>
+            <If when={shouldShowMobilePhotoPicker()}>
               <View
                 testID="legacy-task-comment-photos-btn"
                 role="button"

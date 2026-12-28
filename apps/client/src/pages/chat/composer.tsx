@@ -284,7 +284,7 @@ function ComposerBody(
             >
               <Icon name="plus" size={icon.md} tone="muted" />
             </View>
-            <If when={shouldShowMobilePhotoPicker(props.phone)}>
+            <If when={shouldShowMobilePhotoPicker()}>
               <View
                 testID="legacy-composer-photos-btn"
                 role="button"

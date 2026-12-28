@@ -219,6 +219,10 @@ test("iPadOS dual-mounted NextComposer and NextTaskCommentBox instances wire dis
   await app.waitFor("id:next-task-detail-comment-input");
   await app.type("id:next-task-detail-comment-input", "");
   await app.waitFor("id:next-task-comment-accessory-bar");
+  expect(app.shows("id:next-composer-photos-btn")).toBe(true);
+  expect(app.shows("id:next-task-comment-photos-btn")).toBe(true);
+  expect(app.shows("id:next-composer-accessory-photos")).toBe(true);
+  expect(app.shows("id:next-task-comment-accessory-photos")).toBe(true);
 
   await app.press("id:next-task-comment-accessory-mention");
   await app.waitFor("role:listbox");
@@ -240,8 +244,10 @@ test("iPadOS dual-mounted NextComposer and NextTaskCommentBox instances wire dis
   await app.press("id:next-task-detail-send-btn");
   await app.waitFor("text:/SENT_COMMENT:.*#42.*\\/review-pr/");
 
-  await app.press("id:next-task-comment-accessory-attach");
+  await app.press("id:next-task-comment-accessory-photos");
   await app.waitUntil(() => app.picks().length === 1);
+  await app.press("id:next-task-comment-accessory-attach");
+  await app.waitUntil(() => app.picks().length === 2);
 
   // Hiding attach when tasks.attach capability is revoked
   await app.press("id:toggle-task-attach");

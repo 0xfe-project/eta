@@ -5,7 +5,7 @@ export function isMobilePhotoPickerPlatform(os: string): boolean {
   return os === "ios" || os === "android";
 }
 
-/** Photo-library entry points are phone-only; iPad/tablet layouts keep the compact composer. */
-export function shouldShowMobilePhotoPicker(phone: boolean): boolean {
-  return phone && isMobilePhotoPickerPlatform(platform.os);
+/** Photo-library entry points are available on every native mobile OS size. */
+export function shouldShowMobilePhotoPicker(): boolean {
+  return isMobilePhotoPickerPlatform(platform.os);
 }

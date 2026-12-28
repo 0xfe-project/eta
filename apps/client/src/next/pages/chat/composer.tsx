@@ -445,11 +445,7 @@ function NextComposerBody(
               >
                 <KubaiIcon name="plus" sm />
               </View>
-              <If
-                when={shouldShowMobilePhotoPicker(
-                  windowSize().width < NEXT_PHONE_WIDTH,
-                )}
-              >
+              <If when={shouldShowMobilePhotoPicker()}>
                 <View
                   testID="next-composer-photos-btn"
                   role="button"
@@ -552,9 +548,7 @@ function NextComposerBody(
         testIDPrefix="next-composer-accessory"
         disabled={isBlocked()}
         attachDisabled={input.attachDisabled()}
-        showPhotos={shouldShowMobilePhotoPicker(
-          windowSize().width < NEXT_PHONE_WIDTH,
-        )}
+        showPhotos={shouldShowMobilePhotoPicker()}
         photosDisabled={input.attachDisabled()}
         onMention={() => input.insertTrigger("@")}
         onTask={() => input.insertTrigger("#")}

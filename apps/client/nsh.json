@@ -99,7 +99,7 @@
     },
     "nsh-extra": {
       "version": "^0.10.0",
-      "features": ["photos", "share"]
+      "features": ["share"]
     },
     "nsh-file-dialogs": {
       "github": "AkaraChen/nsh-file-dialogs",

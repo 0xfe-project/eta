@@ -89,6 +89,12 @@ const touchCases = [
     height: 844,
   },
   {
+    name: "android tablet",
+    platform: "android" as const,
+    width: 1024,
+    height: 768,
+  },
+  {
     name: "coarse-pointer web tablet",
     platform: "web" as const,
     width: 1024,
@@ -124,8 +130,12 @@ for (const ui of ["next", "legacy"] as const) {
           "conversation-composer",
         );
         expect(composerNode).toBeDefined();
-        // Only the + attach icon should render inside the tablet composer (no return icon on Send).
-        expect(countByType(composerNode!.children, "image")).toBe(1);
+        // Native mobile tablets show both the + attach and photo-library icons.
+        const expectedImages =
+          tc.platform === "ios" || tc.platform === "android" ? 2 : 1;
+        expect(countByType(composerNode!.children, "image")).toBe(
+          expectedImages,
+        );
       }
 
       await app.type(chatInput, "Line 1");
@@ -276,11 +286,12 @@ const commentPhotoCases = [
     height: 800,
   },
   { name: "web phone", platform: "web" as const, width: 390, height: 844 },
+  { name: "web tablet", platform: "web" as const, width: 1024, height: 768 },
 ];
 
 for (const ui of ["next", "legacy"] as const) {
   for (const tc of commentPhotoCases) {
-    test(`${ui} task comment photo action is phone-only and uses attachment insertion`, async () => {
+    test(`${ui} task comment photo action is mobile-only and uses attachment insertion`, async () => {
       const app = await openFixture({
         ui,
         platform: tc.platform,
@@ -295,8 +306,7 @@ for (const ui of ["next", "legacy"] as const) {
       const input =
         ui === "next" ? "id:next-task-detail-comment-input" : "id:eta-editor";
       await app.waitFor(input);
-      const visible =
-        tc.width < 600 && (tc.platform === "ios" || tc.platform === "android");
+      const visible = tc.platform === "ios" || tc.platform === "android";
       expect(app.shows(button)).toBe(visible);
       if (visible) {
         app.onPick(() => [

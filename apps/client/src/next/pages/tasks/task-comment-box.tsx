@@ -228,13 +228,7 @@ function NextTaskCommentBody(
               >
                 <KubaiIcon name="plus" sm />
               </View>
-              <If
-                when={
-                  shouldShowMobilePhotoPicker(
-                    windowSize().width < NEXT_PHONE_WIDTH,
-                  ) && input.takesFiles()
-                }
-              >
+              <If when={shouldShowMobilePhotoPicker() && input.takesFiles()}>
                 <View
                   testID="next-task-comment-photos-btn"
                   role="button"
@@ -384,10 +378,7 @@ function NextTaskCommentBody(
         testIDPrefix={accessoryPrefix()}
         showAttach={input.takesFiles()}
         attachDisabled={!input.takesFiles()}
-        showPhotos={
-          shouldShowMobilePhotoPicker(windowSize().width < NEXT_PHONE_WIDTH) &&
-          input.takesFiles()
-        }
+        showPhotos={shouldShowMobilePhotoPicker() && input.takesFiles()}
         photosDisabled={!input.takesFiles()}
         onMention={() => input.insertTrigger("@")}
         onTask={() => input.insertTrigger("#")}
