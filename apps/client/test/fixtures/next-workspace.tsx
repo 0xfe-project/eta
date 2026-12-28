@@ -108,6 +108,7 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const uiVersion = signal<UiVersion>("colorful");
   const taskSourceScenario =
     props.mode === "task-source" || props.mode === "task-source-conversation";
+  const tilingScenario = props.mode === "tiling";
   const list = <T,>(items: T[]) => ({
     sections: { list: items },
     revisions: {},
@@ -144,6 +145,16 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
           "hydrogen",
         ]),
         conv("design", "Swiss Redesign", "Tokens synced", 0, ["neon"]),
+        ...(tilingScenario
+          ? [
+              conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
+              conv("ops", "Ops rota", "Swapped Friday", 0, ["hydrogen"]),
+              {
+                ...conv("attic", "Old site", "Moved", 0, ["neon"]),
+                archived: true,
+              },
+            ]
+          : []),
       ]),
       agents: list([
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
@@ -271,6 +282,7 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
             chatRail={false}
             onChatRail={() => {}}
             onFonts={() => {}}
+            scrollableTiling={tilingScenario}
             uiVersion={uiVersion()}
             onUiVersion={uiVersion.set}
             onConnect={() => {}}

@@ -1,0 +1,127 @@
+import type { ConversationSummary } from "@eta/client-contracts";
+
+/**
+ * The Scrollable Tiling strip's columns. The left sidebar is the strip's tab bar, so a column
+ * keeps the place it was opened at: a new one goes to the end, and activity never moves one.
+ */
+
+/** Captain's column in the list of open columns (its conversation may not be known yet). */
+export const captainTile = "@captain";
+
+const isGroupTile = (id: string) => id !== captainTile;
+
+/** Newest first, the order the sidebar lists groups in. */
+function newestFirst(
+  groups: readonly ConversationSummary[],
+): ConversationSummary[] {
+  return [...groups].sort(
+    (a, b) =>
+      Math.max(b.lastMessageAt ?? 0, b.updatedAt) -
+      Math.max(a.lastMessageAt ?? 0, a.updatedAt),
+  );
+}
+
+/** Opens `id` at the end of the strip; an open column stays where it is. */
+export function openTile(open: readonly string[], id: string): string[] {
+  return open.includes(id) ? [...open] : [...open, id];
+}
+
+/**
+ * Closes `id`, or returns `undefined` when it may not close: one group column always stays (it
+ * holds the selected group), and the strip never goes empty. `next` is the group column that takes
+ * the focus if the closed one had it: the nearest to its left, else the first to its right.
+ */
+export function closeTile(
+  open: readonly string[],
+  id: string,
+): { open: string[]; next: string | undefined } | undefined {
+  const index = open.indexOf(id);
+  if (index < 0) return undefined;
+  const rest = open.filter((item) => item !== id);
+  if (rest.length === 0) return undefined;
+  if (isGroupTile(id) && !rest.some(isGroupTile)) return undefined;
+  const left = open.slice(0, index).filter(isGroupTile).at(-1);
+  const right = open.slice(index + 1).find(isGroupTile);
+  return { open: rest, next: left ?? right };
+}
+
+/** The strip's columns in order, Captain's place showing its conversation once it is known. */
+export function tileOrder(
+  open: readonly string[],
+  captainId: string | undefined,
+): string[] {
+  return open.flatMap((id) => {
+    if (isGroupTile(id)) return [id];
+    return captainId ? [captainId] : [];
+  });
+}
+
+/**
+ * The open columns after the groups or the selection changed. Columns of groups that are gone
+ * or archived close; the selected group opens at the end when it is not open. A strip with no
+ * group column yet starts with the selected group and the newest other one (the first two groups
+ * when nothing is selected, `select` then naming the group to select).
+ */
+export function reconcileTiles(params: {
+  open: readonly string[];
+  /** The live (not archived) groups. */
+  groups: readonly ConversationSummary[];
+  selected: string;
+  /** Whether the strip has been filled once: only the first fill adds a neighbor. */
+  started: boolean;
+  /** Columns kept from the last visit: they replace the open ones when any of them still exist. */
+  restored?: readonly string[];
+}): { open: string[]; started: boolean; select?: string } {
+  const valid = new Set(params.groups.map((g) => g.id));
+  const keep = (id: string) => !isGroupTile(id) || valid.has(id);
+  let open = params.open.filter(keep);
+  let started = params.started;
+  const restored = params.restored?.filter(keep) ?? [];
+  if (restored.length > 0) {
+    open = restored;
+    started = true;
+  }
+  const selected = valid.has(params.selected) ? params.selected : "";
+  if (selected) open = openTile(open, selected);
+  const groupCount = open.filter(isGroupTile).length;
+  if (params.groups.length === 0) return { open, started };
+  const recent = newestFirst(params.groups);
+  if (groupCount === 0) {
+    const first = recent.slice(0, 2).map((g) => g.id);
+    return {
+      open: [...open, ...first],
+      started: true,
+      ...(selected || !first[0] ? {} : { select: first[0] }),
+    };
+  }
+  if (!started && groupCount === 1 && recent.length > 1) {
+    const only = open.find(isGroupTile);
+    const neighbor = recent.find((g) => g.id !== only);
+    return { open: neighbor ? [...open, neighbor.id] : open, started: true };
+  }
+  return { open, started: true };
+}
+
+/** The open columns kept for a host, or `undefined` when nothing usable is stored. */
+export function parseStoredTiles(
+  raw: string | null | undefined,
+): string[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      Array.isArray(parsed) &&
+      parsed.every((id): id is string => typeof id === "string" && id !== "")
+    ) {
+      return [...new Set(parsed)];
+    }
+  } catch {
+    // A list written by something else: start over.
+  }
+  return undefined;
+}
+
+/** Where the strip keeps its open columns for a host (conversation ids belong to one host). */
+export function storedTilesKey(origin: string | undefined): string {
+  return `eta.next.tiling.open:${origin ?? "local"}`;
+}

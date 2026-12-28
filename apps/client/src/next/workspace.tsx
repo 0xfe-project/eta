@@ -21,6 +21,7 @@ import type { ImportedBotDraft } from "../shared/templates/local-import";
 import type { Layout } from "../shared/theme";
 import type { PhoneTabId } from "./navigation/phone-tab-bar";
 import type { NextActionId } from "./navigation/search-palette";
+import type { TilingTiles } from "./pages/chat/tiling-workspace";
 import {
   cleanup,
   createMotion,
@@ -193,6 +194,19 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       narrowRightDrawerOpen: false,
     });
   const isPhone = () => responsive().phone;
+  /**
+   * Scrollable Tiling on a wide screen: the sidebar is the strip's tab bar, and Captain opens as a
+   * column of the strip instead of a page of its own.
+   */
+  const tiling = () => Boolean(props.scrollableTiling) && !isPhone();
+  /** Captain asked for while tiling: the strip opens (or scrolls back to) Captain's column. */
+  const captainWanted = signal(false);
+  /** Bumped on every group pick outside the strip, so the strip scrolls to that group's column. */
+  const selectRequest = signal(0);
+  const tiles = signal<TilingTiles>({
+    captainOpen: false,
+    captainFocused: false,
+  });
 
   let wasPhone = isPhone();
   effect(() => {
@@ -341,7 +355,35 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     }
   });
 
+  function showCaptainInTiling() {
+    openCaptain();
+    if (page() !== "chat") navigate("chat");
+    captainWanted.set(true);
+  }
+
+  // Captain reached any other way (a link, a restored location, leaving the phone layout) opens
+  // its column too.
+  effect(() => {
+    if (tiling() && page() === "captain") untracked(showCaptainInTiling);
+  });
+
+  // A Captain column kept from the last visit needs Captain's conversation.
+  effect(() => {
+    if (
+      tiling() &&
+      tiles().captainOpen &&
+      host.state().status === "open" &&
+      !resolvedCaptainId()
+    ) {
+      untracked(openCaptain);
+    }
+  });
+
   function navigate(next: Page) {
+    if (next === "captain" && tiling()) {
+      showCaptainInTiling();
+      return;
+    }
     pluginsIntent.set(undefined);
     if (next !== "routines") routineTarget.set(undefined);
     if (next === "settings" && page() !== "settings") {
@@ -425,9 +467,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     if (page() === "chat") link("chat");
   }
 
+  /** Shows a group (or Captain); `reveal` false for a pick made inside the tiling strip itself. */
   function selectConversation(
     id: string,
     focus?: { messageId?: string; seq?: number; cardKey?: string },
+    reveal = true,
   ) {
     dockedTask.set("");
     if (focus) {
@@ -438,6 +482,10 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     }
     const isCaptain =
       id === resolvedCaptainId() || host.conversation(id)?.kind === "captain";
+    if (isCaptain && tiling()) {
+      showCaptainInTiling();
+      return;
+    }
     if (isCaptain) {
       phoneChatOpen.set(true);
       page.set("captain");
@@ -452,6 +500,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     phoneChatOpen.set(true);
     page.set("chat");
     link("chat", id);
+    if (reveal) selectRequest.update((count) => count + 1);
   }
 
   function openTaskInChat(conversationId: string | null, taskId: string) {
@@ -461,6 +510,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     phoneChatOpen.set(true);
     page.set("chat");
     link("chat", conversation() || undefined);
+    selectRequest.update((count) => count + 1);
   }
 
   function openTaskSource(source: TaskSourceView) {
@@ -563,6 +613,14 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   }
 
   const workspacePage = () => (page() === "settings" ? previousPage() : page());
+  /**
+   * While Captain's column holds the strip's focus the sidebar shows Captain as the current page,
+   * so by its own rules it marks no group row.
+   */
+  const sidebarPage = (): Page =>
+    tiling() && workspacePage() === "chat" && tiles().captainFocused
+      ? "captain"
+      : workspacePage();
 
   const activeChatConversation = () =>
     workspacePage() === "captain"
@@ -927,10 +985,9 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         >
           <Palette.Provider value={() => materialPalette(c())}>
             <NextSidebar
-              page={workspacePage()}
+              page={sidebarPage()}
               selectedConversation={conversation()}
               collapsed={responsive().sidebarCollapsed}
-              hideGroups={Boolean(props.scrollableTiling) && !isPhone()}
               previewStyle={
                 sidebarPreviewActive()
                   ? { transformOrigin: "left center", ...sidebarPreview.style }
@@ -962,12 +1019,17 @@ export function NextWorkspace(props: NextWorkspaceProps) {
                 chatWidth={props.chatWidth}
                 dockedTaskId={dockedTask()}
                 focusMessage={chatFocus()}
-                onSelectConversation={selectConversation}
+                captainId={resolvedCaptainId() || undefined}
+                captainProblem={captainProblem()}
+                onRetryCaptain={() => openCaptain()}
+                captainWanted={captainWanted()}
+                onCaptainShown={() => captainWanted.set(false)}
+                selectRequest={selectRequest()}
+                onSelectConversation={(id) =>
+                  selectConversation(id, undefined, false)
+                }
+                onTilesChange={tiles.set}
                 onDockedTaskChange={dockedTask.set}
-                onNavigateCaptain={() => {
-                  phoneChatOpen.set(true);
-                  navigate("captain");
-                }}
                 onNewConversation={() => newGroup.set(true)}
                 onPending={openPending}
                 onOpenRoutines={openRoutines}
