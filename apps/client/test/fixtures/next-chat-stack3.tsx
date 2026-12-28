@@ -13,6 +13,7 @@ import type {
   TranscriptSection,
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
+import { managedGroupSlug } from "@eta/client-contracts";
 import { mount, signal, Text, View } from "nsh";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
@@ -468,6 +469,7 @@ function Fixture() {
       "conversations.send",
       "conversations.create",
       "projects.create",
+      "projects.createManaged",
       "places.capabilities",
       "places.search",
       "places.list",
@@ -644,6 +646,37 @@ function Fixture() {
         },
       }));
       return { project: proj } as T;
+    }
+    if (target === "projects" && action === "createManaged") {
+      const { machineId, name } = args as { machineId?: string; name?: string };
+      const targetMachine = machineId ?? "m-studio";
+      const slug = managedGroupSlug(name ?? "");
+      const display = `~/.eta/group/${slug}`;
+      nextProjectNum += 1;
+      const proj: ProjectView = {
+        id: `proj-managed-${nextProjectNum}`,
+        machineId: targetMachine,
+        path: display,
+        display,
+        name: name?.trim() ? name.trim() : slug,
+        kind: "project",
+        ownerAgentId: null,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      logRpc(`projects.createManaged:${slug}@${targetMachine}`);
+      host.state.update((s) => ({
+        ...s,
+        targets: {
+          ...s.targets,
+          projects: list([
+            ...(s.targets.projects?.sections.list as ProjectView[]),
+            proj,
+          ]),
+        },
+      }));
+      return { project: proj, existed: false } as T;
     }
     if (target === "conversations" && action === "create") {
       const payload = args as {

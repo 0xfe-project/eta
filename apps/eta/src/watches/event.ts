@@ -54,7 +54,7 @@ export const EVENT_WAITING = "waiting";
 const EVENT_MET = "met";
 
 /** The most an event watch's handoff may take. */
-export const EVENT_MAX_HANDOFF = 4000;
+const EVENT_MAX_HANDOFF = 4000;
 const MAX_HANDOFF = EVENT_MAX_HANDOFF;
 
 /** The fields an event watch may have (what `persisted` adds is not what a caller sends). */
@@ -66,15 +66,11 @@ export const EVENT_WATCH_KEYS = [
   "onTimeout",
 ] as const;
 /** What a `reply` condition may name; only the host itself may name a `group`. */
-export const EVENT_REPLY_CONDITION_KEYS = ["kind", "from", "since"] as const;
+const EVENT_REPLY_CONDITION_KEYS = ["kind", "from", "since"] as const;
 /** What a `task_status` condition may name. */
-export const EVENT_TASK_STATUS_CONDITION_KEYS = [
-  "kind",
-  "task",
-  "status",
-] as const;
+const EVENT_TASK_STATUS_CONDITION_KEYS = ["kind", "task", "status"] as const;
 /** What a `subtasks_done` condition may name. */
-export const EVENT_SUBTASKS_DONE_CONDITION_KEYS = ["kind"] as const;
+const EVENT_SUBTASKS_DONE_CONDITION_KEYS = ["kind"] as const;
 /** What of one reply the wake carries. */
 const REPLY_CHARS = 2000;
 /** Replies the wake carries. */

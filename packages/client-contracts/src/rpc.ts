@@ -308,6 +308,7 @@ export const RPC_METHOD_KINDS = {
   },
   projects: {
     create: "mutation",
+    createManaged: "mutation",
     update: "mutation",
     files: "query",
     directory: "query",

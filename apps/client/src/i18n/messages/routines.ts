@@ -473,6 +473,8 @@ export const routinesMessages = {
   autoRemoveTrigger: ["Remove trigger", "移除触发器"],
   autoOnASchedule: ["On a schedule", "按计划"],
   autoScheduleAt: ["at", "于"],
+  autoTimeHour: ["Hour", "小时"],
+  autoTimeMinute: ["Minute", "分钟"],
   autoScheduleIn: ["in", "时区"],
   autoScheduleEvery: ["every", "每"],
   autoWhenTrigger: ["When", "当"],

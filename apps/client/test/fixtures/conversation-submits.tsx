@@ -138,6 +138,10 @@ const answers: Record<string, unknown> = {
   "conversations.resetContext": { cleared: 1 },
   "conversations.create": { conversation: { id: "c-new" } },
   "projects.create": { project: { id: "p-new" } },
+  "projects.createManaged": {
+    project: { id: "p-managed", path: "/home/dev/.eta/group/q2-plan" },
+    existed: false,
+  },
   "places.mkdir": { path: "/work/fresh", display: "/work/fresh" },
   "sessions.compact": { session: "s-ada", compacted: true },
   "sessions.stopTask": { stopped: true },
@@ -220,6 +224,7 @@ function Fixture() {
         "places.list",
         "places.capabilities",
         "places.mkdir",
+        "projects.createManaged",
       ],
       targets: {
         ...state.targets,

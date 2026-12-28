@@ -54,6 +54,7 @@ export function NewConversation(props: {
     typed,
   } = picker;
   const picked = signal<string[] | undefined>(undefined);
+  const name = signal("");
   const targetMachineId = () => directory()?.machineId;
   const agentAllowed = (id: string) => {
     const found = host.agent(id);
@@ -117,33 +118,60 @@ export function NewConversation(props: {
     return true;
   }
 
+  function updateGroupName(value: string) {
+    name.set(value);
+    const cur = directory();
+    if (cur?.managed && cur.projectId) {
+      directory.set({ ...cur, projectId: undefined });
+    }
+  }
+
   function start() {
     const choice = directory();
     if (!choice || agents().length === 0 || saving()) return;
     error.set(undefined);
-    const existing = host
-      .projects()
-      .find(
-        (project) =>
-          project.kind === "project" &&
-          !project.archived &&
-          project.machineId === choice.machineId &&
-          (project.id === choice.projectId || project.path === choice.path),
-      );
+    const trimmedName = name().trim();
+    const existing = choice.managed
+      ? undefined
+      : host
+          .projects()
+          .find(
+            (project) =>
+              project.kind === "project" &&
+              !project.archived &&
+              project.machineId === choice.machineId &&
+              (project.id === choice.projectId || project.path === choice.path),
+          );
     void creation.run(
       {
         machineId: choice.machineId,
-        path: choice.path,
-        projectId: existing?.id,
-        onProject: (projectId) => directory.set({ ...choice, projectId }),
-        conversation: () => ({
-          agentIds: agents(),
-          stewardId: currentSteward(),
-        }),
+        ...(choice.managed
+          ? {
+              managed: true,
+              ...(trimmedName ? { name: trimmedName } : {}),
+            }
+          : { path: choice.path }),
+        projectId: choice.managed
+          ? (choice.projectId ?? undefined)
+          : existing?.id,
+        onProject: (projectId, resolvedPath) =>
+          directory.set({
+            ...choice,
+            projectId,
+            ...(resolvedPath ? { path: resolvedPath } : {}),
+          }),
+        conversation: () => {
+          const currentName = name().trim();
+          return {
+            agentIds: agents(),
+            stewardId: currentSteward(),
+            ...(currentName ? { name: currentName } : {}),
+          };
+        },
       },
       {
         onSuccess: ({ conversationId }) => {
-          if (host.can("places.remember"))
+          if (!choice.managed && host.can("places.remember"))
             void place("remember", {
               machineId: choice.machineId,
               path: choice.path,
@@ -265,6 +293,11 @@ export function NewConversation(props: {
               directory={target()}
               machineName={machineName()}
               phone={phone()}
+              flavor={picker.flavor()}
+              name={name()}
+              saving={saving()}
+              onChangeName={updateGroupName}
+              onChangeDirectory={() => void handleBack()}
               agentIds={agents()}
               stewardId={currentSteward()}
               onToggleAgent={toggleAgent}

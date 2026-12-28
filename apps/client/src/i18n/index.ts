@@ -127,10 +127,10 @@ const messages = {
   ],
   scrollableTiling: ["Scrollable tiling", "滚动式平铺布局"],
   scrollableTilingHint: [
-    "Move groups above the chat and tile conversations side by side on a horizontally scrollable strip.",
-    "将群组移至对话顶部，以横向滚动式平铺布局同时查看多个对话。",
+    "Tile conversations side by side on a horizontally scrollable strip. Pick one from the sidebar to open it as a column.",
+    "在横向滚动的平铺区并排查看多个对话；从侧栏选一个对话，它会作为一列打开。",
   ],
-  closeTile: ["Close tile", "关闭平铺栏"],
+  closeTile: ["Close tile", "关闭此列"],
   uiVersion: ["Interface style", "界面风格"],
   uiVersionHint: [
     "Switch between the Colorful and Minimalist interfaces.",

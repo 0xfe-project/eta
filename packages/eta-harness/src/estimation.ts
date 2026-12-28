@@ -31,6 +31,12 @@ import type { Entry, MessageEntry } from "@eta/core/session";
  */
 export const DEFAULT_MAX_CONTEXT_TOKENS = 64_000;
 
+/**
+ * Minimum reclaimable history (or post-compaction growth) required before a
+ * soft ceiling compaction fires, avoiding low-yield cache-busting loops (#1826).
+ */
+export const DEFAULT_MIN_COMPACT_GAIN_TOKENS = 16_000;
+
 /** Total context tokens from provider usage. */
 export function calculateContextTokens(usage: Usage): number {
   return (
@@ -58,6 +64,10 @@ export interface ContextUsageEstimate {
   usageTokens: number;
   /** Estimated tokens after the most recent assistant usage block. */
   trailingTokens: number;
+  /** Estimated conversation-history tokens (excluding fixed prompt/tool overhead). */
+  historyTokens: number;
+  /** Provider-measured fixed prompt overhead (system prompt + tool definitions). */
+  overheadTokens: number;
   /** Index of the message that provided usage, or null when none exists. */
   lastUsageIndex: number | null;
 }
@@ -137,34 +147,61 @@ export function estimateContextTokens(
       tokens: estimated,
       usageTokens: 0,
       trailingTokens: estimated,
+      historyTokens: estimated,
+      overheadTokens: 0,
       lastUsageIndex: null,
     };
   }
 
   const usageTokens = calculateContextTokens(usageInfo.usage);
+  let estimatedUpToUsage = 0;
+  for (let index = 0; index <= usageInfo.index; index += 1) {
+    estimatedUpToUsage += estimateTokens(messages[index]!);
+  }
   let trailingTokens = 0;
   for (let index = usageInfo.index + 1; index < messages.length; index += 1) {
     trailingTokens += estimateTokens(messages[index]!);
   }
+  const overheadTokens = Math.max(0, usageTokens - estimatedUpToUsage);
   return {
     tokens: usageTokens + trailingTokens,
     usageTokens,
     trailingTokens,
+    historyTokens: estimatedUpToUsage + trailingTokens,
+    overheadTokens,
     lastUsageIndex: usageInfo.index,
   };
 }
 
+/** Whether context usage has crossed the model's hard window reserve threshold. */
+export function isHardWindowPressure(
+  contextTokens: number,
+  contextWindow: number | undefined,
+  settings: CompactionSettings,
+): boolean {
+  if (
+    contextWindow === undefined ||
+    !Number.isFinite(contextWindow) ||
+    contextWindow <= 0
+  )
+    return false;
+  return contextTokens > contextWindow - settings.reserveTokens;
+}
+
 /**
  * Whether context usage has crossed the compaction threshold: the window's
- * reserve, or the absolute ceiling, whichever comes first.
+ * reserve, or the ceiling above fixed prompt/tool overhead, whichever comes first.
  */
 export function shouldCompact(
   contextTokens: number,
   contextWindow: number | undefined,
   settings: CompactionSettings,
+  overheadTokens = 0,
 ): boolean {
   if (!settings.enabled) return false;
-  const ceiling = settings.maxContextTokens ?? DEFAULT_MAX_CONTEXT_TOKENS;
+  const ceiling =
+    (settings.maxContextTokens ?? DEFAULT_MAX_CONTEXT_TOKENS) +
+    Math.max(0, overheadTokens);
   // A model that does not report a window still gets the ceiling: a missing
   // window must not silently switch compaction off.
   const windowThreshold =

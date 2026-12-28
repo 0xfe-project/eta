@@ -62,7 +62,7 @@ const WATCH_SCRIPT_ALLOWED_IMPORTS = ["eta:watch"] as const;
 const DEFAULT_INTERVAL_MS = 60_000;
 const DEFAULT_MAX_PROBE_FAILURES = 3;
 /** The most a watch script may take, as UTF-8 bytes. */
-export const ESM_MAX_SCRIPT_BYTES = 64 * 1024;
+const ESM_MAX_SCRIPT_BYTES = 64 * 1024;
 const MAX_SCRIPT_BYTES = ESM_MAX_SCRIPT_BYTES;
 
 /** The fields an esm watch may have (what `persisted` adds is not what a caller sends). */

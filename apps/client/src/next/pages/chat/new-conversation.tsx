@@ -6,6 +6,7 @@ import {
   atEntry,
   chooseMachine,
   cloneStanding,
+  managedGroupDisplayPath,
   setQuery,
   back as stepFlowBack,
   switchMachine,
@@ -28,6 +29,7 @@ import {
 } from "../../../shared/new-conversation/place-errors";
 import { usePlaceFlow } from "../../../shared/new-conversation/use-place-flow";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import { mixHex } from "../../../shared/palettes";
 import {
   colors,
   focusRing,
@@ -35,6 +37,7 @@ import {
   Fonts,
   grow,
   nextElevation,
+  nextIconHues,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -257,38 +260,66 @@ export function NextNewConversation(props: {
     );
   }
 
+  function updateGroupName(value: string) {
+    name.set(value);
+    const cur = picker.directory();
+    if (cur?.managed && cur.projectId) {
+      picker.directory.set({ ...cur, projectId: undefined });
+    }
+  }
+
   function create() {
     const choice = activeChoice();
     const agents = chosenAgents();
     if (!choice || agents.length === 0 || saving()) return;
     picker.error.set(undefined);
-    const existing = host
-      .projects()
-      .find(
-        (project) =>
-          project.kind === "project" &&
-          !project.archived &&
-          (project.id === choice.projectId ||
-            (project.machineId === choice.machineId &&
-              project.path === choice.path)),
-      );
+    const trimmedName = name().trim();
+    const existing = choice.managed
+      ? undefined
+      : host
+          .projects()
+          .find(
+            (project) =>
+              project.kind === "project" &&
+              !project.archived &&
+              (project.id === choice.projectId ||
+                (project.machineId === choice.machineId &&
+                  project.path === choice.path)),
+          );
     void creation.run(
       {
         machineId: choice.machineId,
-        path: choice.path,
-        projectId: existing?.id,
+        ...(choice.managed
+          ? {
+              managed: true,
+              ...(trimmedName ? { name: trimmedName } : {}),
+            }
+          : { path: choice.path }),
+        projectId: choice.managed
+          ? (choice.projectId ?? undefined)
+          : existing?.id,
+        onProject: (projectId, resolvedPath) => {
+          if (choice.managed) {
+            picker.directory.set({
+              ...choice,
+              projectId,
+              ...(resolvedPath ? { path: resolvedPath } : {}),
+            });
+          }
+        },
         conversation: () => {
           const stewardId = currentSteward();
+          const currentName = name().trim();
           return {
             agentIds: agents,
             ...(stewardId !== undefined ? { stewardId } : {}),
-            ...(name().trim() ? { name: name().trim() } : {}),
+            ...(currentName ? { name: currentName } : {}),
           };
         },
       },
       {
         onSuccess: ({ projectId, conversationId }) => {
-          if (host.can("places.remember")) {
+          if (!choice.managed && host.can("places.remember")) {
             void host
               .call("places", "remember", {
                 machineId: choice.machineId,
@@ -304,9 +335,18 @@ export function NextNewConversation(props: {
     );
   }
 
+  const managedPreviewPath = () =>
+    managedGroupDisplayPath(name(), picker.flavor(), {
+      placeholder: "<group>",
+    });
+
   const stepSubtitle = () => {
     const choice = activeChoice();
     if (choice) {
+      if (choice.managed) {
+        const preview = managedPreviewPath();
+        return hasMachines() ? `${preview} · ${picker.machineName()}` : preview;
+      }
       const projName =
         choice.name ??
         host.projects().find((p) => p.id === choice.projectId)?.name ??
@@ -426,6 +466,81 @@ export function NextNewConversation(props: {
               when={picker.cloneProgress()}
               else={
                 <>
+                  <If
+                    when={
+                      !isPathBrowsing() &&
+                      picker.kind() === "search" &&
+                      picker.mode()?.kind !== "machine" &&
+                      picker.canChooseManaged()
+                    }
+                  >
+                    <View
+                      testID="next-newconv-managed"
+                      role="button"
+                      focusable
+                      accessibilityLabel={uiText("newConvManagedTitle")}
+                      onPress={() => picker.chooseManaged()}
+                      hoverStyle={{ backgroundColor: el().cardHover }}
+                      activeStyle={{
+                        backgroundColor: el().cardActive,
+                        opacity: opacity.hover,
+                      }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        gap: space[12],
+                        paddingVertical: isPhone() ? space[12] : space[8],
+                        paddingHorizontal: space[12],
+                        borderRadius: isPhone() ? radius.lg : radius.md,
+                        borderCurve: "continuous",
+                        ...el().cardStyle,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: isPhone() ? control.lg : control.md,
+                          height: isPhone() ? control.lg : control.md,
+                          borderRadius: radius.md,
+                          borderCurve: "continuous",
+                          backgroundColor: mixHex(
+                            nextIconHues(el().isDark).violet,
+                            el().card,
+                            0.12,
+                          ),
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <KubaiIcon
+                          name="sparkles"
+                          sm
+                          color={nextIconHues(el().isDark).violet}
+                        />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                        <NextText
+                          variant={isPhone() ? "body" : "small"}
+                          tone="ink"
+                          weight={weight.medium}
+                          lines={1}
+                        >
+                          {uiText("newConvManagedTitle")}
+                        </NextText>
+                        <NextText variant="caption" tone="muted" mono lines={1}>
+                          {uiText("newConvManagedDesc", {
+                            machine: picker.machineName(),
+                            path: managedGroupDisplayPath("", picker.flavor(), {
+                              placeholder: "<group>",
+                            }),
+                          })}
+                        </NextText>
+                      </View>
+                      <KubaiIcon name="right" sm tone="faint" />
+                    </View>
+                  </If>
+
                   <View
                     style={{
                       ...row,
@@ -1122,6 +1237,7 @@ export function NextNewConversation(props: {
         >
           <View style={{ gap: space[16] }}>
             <View
+              testID="next-newconv-workspace-summary"
               style={{
                 ...row,
                 gap: space[12],
@@ -1132,17 +1248,126 @@ export function NextNewConversation(props: {
                 ...nextElevation(c()).surfaceStyle,
               }}
             >
-              <KubaiIcon name="folder" sm tone="ink" />
+              <If
+                when={activeChoice()?.managed}
+                else={<KubaiIcon name="folder" sm tone="ink" />}
+              >
+                <View
+                  style={{
+                    width: isPhone() ? control.lg : control.md,
+                    height: isPhone() ? control.lg : control.md,
+                    borderRadius: radius.md,
+                    borderCurve: "continuous",
+                    backgroundColor: mixHex(
+                      nextIconHues(el().isDark).violet,
+                      el().card,
+                      0.12,
+                    ),
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <KubaiIcon
+                    name="sparkles"
+                    sm
+                    color={nextIconHues(el().isDark).violet}
+                  />
+                </View>
+              </If>
               <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                 <NextText variant="small" weight={weight.strong} lines={1}>
-                  {activeChoice()?.name ?? activeChoice()?.display ?? ""}
+                  {activeChoice()?.managed
+                    ? uiText("newConvManagedActiveTitle")
+                    : (activeChoice()?.name ?? activeChoice()?.display ?? "")}
                 </NextText>
-                <NextText variant="caption" tone="faint" mono lines={1}>
-                  {hasMachines()
-                    ? `${activeChoice()?.display ?? ""} · ${picker.machineName()}`
-                    : (activeChoice()?.display ?? "")}
+                <NextText
+                  testID="next-newconv-workspace-path"
+                  variant="caption"
+                  tone="faint"
+                  mono
+                  lines={1}
+                >
+                  {(() => {
+                    const display = activeChoice()?.managed
+                      ? managedPreviewPath()
+                      : (activeChoice()?.display ?? "");
+                    return hasMachines()
+                      ? `${display} · ${picker.machineName()}`
+                      : display;
+                  })()}
                 </NextText>
               </View>
+              <View
+                testID="next-newconv-change-workspace"
+                role="button"
+                focusable
+                accessibilityLabel={uiText("newConvChangeWorkspace")}
+                accessibilityState={{ disabled: saving() }}
+                onPress={() => {
+                  if (!saving()) void handleBack();
+                }}
+                hoverStyle={
+                  saving() ? undefined : { backgroundColor: el().cardHover }
+                }
+                activeStyle={
+                  saving()
+                    ? undefined
+                    : {
+                        backgroundColor: el().cardActive,
+                        opacity: opacity.hover,
+                      }
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  height: isPhone() ? control.md : control.sm,
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.sm,
+                  ...el().cardStyle,
+                  ...row,
+                  flexShrink: 0,
+                  opacity: saving() ? opacity.disabled : 1,
+                  cursor: saving() ? "default" : "pointer",
+                }}
+              >
+                <NextText variant="caption" tone="muted" weight={weight.medium}>
+                  {uiText("newConvChangeWorkspace")}
+                </NextText>
+              </View>
+            </View>
+
+            <View style={{ gap: space[4] }}>
+              <NextText
+                variant="caption"
+                tone="faint"
+                mono
+                weight={weight.strong}
+              >
+                {uiText("groupName").toUpperCase()}
+              </NextText>
+              <Input
+                testID="next-newconv-name"
+                accessibilityLabel={uiText("groupName")}
+                value={name()}
+                onChange={({ value }) => updateGroupName(value)}
+                onSubmit={create}
+                autoFocus={Boolean(activeChoice()?.managed && !isPhone())}
+                placeholder={uiText("groupName")}
+                style={{
+                  height: isPhone() ? control.touch : control.lg,
+                  paddingHorizontal: space[12],
+                  borderRadius: isPhone() ? radius.lg : radius.md,
+                  borderCurve: "continuous",
+                  backgroundColor: nextElevation(c()).input,
+                  borderWidth: 1,
+                  borderColor: c().border,
+                  fontFamily: fontFamily(fonts().interface, nextSansFont),
+                  fontSize: inputTextSize,
+                  color: c().ink,
+                  placeholderColor: c().faint,
+                  caretColor: c().ink,
+                }}
+              />
             </View>
 
             <View style={{ gap: space[8] }}>
@@ -1342,38 +1567,6 @@ export function NextNewConversation(props: {
                   </Each>
                 </View>
               </If>
-            </View>
-
-            <View style={{ gap: space[4] }}>
-              <NextText
-                variant="caption"
-                tone="faint"
-                mono
-                weight={weight.strong}
-              >
-                {uiText("groupName").toUpperCase()}
-              </NextText>
-              <Input
-                testID="next-newconv-name"
-                accessibilityLabel={uiText("groupName")}
-                value={name()}
-                onChange={({ value }) => name.set(value)}
-                placeholder={uiText("groupName")}
-                style={{
-                  height: isPhone() ? control.touch : control.lg,
-                  paddingHorizontal: space[12],
-                  borderRadius: isPhone() ? radius.lg : radius.md,
-                  borderCurve: "continuous",
-                  backgroundColor: nextElevation(c()).input,
-                  borderWidth: 1,
-                  borderColor: c().border,
-                  fontFamily: fontFamily(fonts().interface, nextSansFont),
-                  fontSize: inputTextSize,
-                  color: c().ink,
-                  placeholderColor: c().faint,
-                  caretColor: c().ink,
-                }}
-              />
             </View>
           </View>
         </NextScroll>

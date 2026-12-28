@@ -81,9 +81,9 @@ const DEFAULT_MAX_PROBE_FAILURES = 3;
 export const WATCH_MAX_STATES = 32;
 export const WATCH_MAX_TRANSITIONS = 16;
 /** Condition nodes in the whole machine. */
-export const WATCH_MAX_CONDITION_NODES = 512;
+const WATCH_MAX_CONDITION_NODES = 512;
 /** How deep a condition may nest. */
-export const WATCH_MAX_CONDITION_DEPTH = 16;
+const WATCH_MAX_CONDITION_DEPTH = 16;
 export const WATCH_MAX_LABEL = 200;
 export const WATCH_MAX_HANDOFF = 4000;
 export const WATCH_MAX_PROBE_FAILURES = 20;
@@ -92,7 +92,7 @@ export const WATCH_MAX_PROBE_FAILURES = 20;
 // eslint-disable-next-line regexp/use-ignore-case -- a JSON Schema pattern has no flags, so the two cases are spelled out here and used by both.
 export const WATCH_STATE_NAME = /^[A-Za-z][\w.-]{0,63}$/;
 /** A dotted path into a probe's result (`data.summary.fail`, `data.checks.0.name`). */
-export const WATCH_PATH = /^(?:[\w$-]+(?:\.[\w$-]+)*)?$/;
+const WATCH_PATH = /^(?:[\w$-]+(?:\.[\w$-]+)*)?$/;
 /** `owner/name`. */
 export const WATCH_REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 

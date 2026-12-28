@@ -37,6 +37,7 @@ function nextFontWeight(
 }
 
 export function NextText(props: {
+  testID?: string;
   children?: JSX.Element | string | number;
   variant?: TextVariant;
   tone?: keyof typeof light;
@@ -73,6 +74,7 @@ export function NextText(props: {
     );
   return (
     <Text
+      testID={props.testID}
       style={{
         fontFamily: family(),
         fontSize: face().size,
