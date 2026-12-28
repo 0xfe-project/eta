@@ -1,7 +1,7 @@
 import type { MemberView, MessageView } from "@eta/client-contracts";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { Delivery } from "../../../shared/outbox";
-import { computed, keyboardFrame, View, windowSize } from "nsh";
+import { computed, keyboardFrame, signal, View, windowSize } from "nsh";
 import {
   ChatInputField,
   createChatInput,
@@ -26,6 +26,7 @@ import {
 import {
   createComposerAccessoryId,
   KubaiIcon,
+  NextAttachTrigger,
   NextComposerAccessory,
   NextText,
   WinkfoldAvatar,
@@ -132,6 +133,7 @@ function NextComposerBody(
 
   const shownSending = () => props.sending ?? input.queuing();
   const accessoryId = createComposerAccessoryId("next-chat-composer-accessory");
+  const attachMenuOpen = signal(false);
 
   return (
     <View
@@ -405,91 +407,16 @@ function NextComposerBody(
             }}
           >
             <View style={{ ...row, gap: space[4] }}>
-              <View
+              <NextAttachTrigger
                 testID="next-composer-attach-btn"
-                role="button"
-                accessibilityLabel={uiText("attachFiles")}
-                accessibilityState={{ disabled: input.attachDisabled() }}
-                onPress={input.pickFiles}
-                hitSlop={
-                  windowSize().width < NEXT_PHONE_WIDTH
-                    ? (control.touch - control.lg) / 2
-                    : undefined
-                }
-                hoverStyle={
-                  canHover && !input.attachDisabled()
-                    ? { backgroundColor: c().selected }
-                    : undefined
-                }
-                activeStyle={
-                  input.attachDisabled()
-                    ? undefined
-                    : { backgroundColor: c().selected, opacity: opacity.hover }
-                }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  width:
-                    windowSize().width < NEXT_PHONE_WIDTH
-                      ? control.lg
-                      : control.sm,
-                  height:
-                    windowSize().width < NEXT_PHONE_WIDTH
-                      ? control.lg
-                      : control.sm,
-                  borderRadius: radius.md,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: input.attachDisabled() ? opacity.disabled : 1,
-                  cursor: input.attachDisabled() ? "default" : "pointer",
-                }}
-              >
-                <KubaiIcon name="plus" sm />
-              </View>
-              <If when={shouldShowMobilePhotoPicker()}>
-                <View
-                  testID="next-composer-photos-btn"
-                  role="button"
-                  accessibilityLabel={text("nextPickPhotos")}
-                  accessibilityState={{ disabled: input.attachDisabled() }}
-                  onPress={input.pickPhotos}
-                  hitSlop={
-                    windowSize().width < NEXT_PHONE_WIDTH
-                      ? (control.touch - control.lg) / 2
-                      : undefined
-                  }
-                  hoverStyle={
-                    canHover && !input.attachDisabled()
-                      ? { backgroundColor: c().selected }
-                      : undefined
-                  }
-                  activeStyle={
-                    input.attachDisabled()
-                      ? undefined
-                      : {
-                          backgroundColor: c().selected,
-                          opacity: opacity.hover,
-                        }
-                  }
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    width:
-                      windowSize().width < NEXT_PHONE_WIDTH
-                        ? control.lg
-                        : control.sm,
-                    height:
-                      windowSize().width < NEXT_PHONE_WIDTH
-                        ? control.lg
-                        : control.sm,
-                    borderRadius: radius.md,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    opacity: input.attachDisabled() ? opacity.disabled : 1,
-                    cursor: input.attachDisabled() ? "default" : "pointer",
-                  }}
-                >
-                  <KubaiIcon name="image" sm />
-                </View>
-              </If>
+                menuTestID="next-composer-attach-menu"
+                label={uiText("attachFiles")}
+                disabled={input.attachDisabled()}
+                open={attachMenuOpen()}
+                onOpenChange={attachMenuOpen.set}
+                onPickFiles={input.pickFiles}
+                onPickPhotos={input.pickPhotos}
+              />
             </View>
 
             <View style={{ ...row, gap: space[8] }}>
@@ -548,13 +475,13 @@ function NextComposerBody(
         testIDPrefix="next-composer-accessory"
         disabled={isBlocked()}
         attachDisabled={input.attachDisabled()}
-        showPhotos={shouldShowMobilePhotoPicker()}
-        photosDisabled={input.attachDisabled()}
         onMention={() => input.insertTrigger("@")}
         onTask={() => input.insertTrigger("#")}
         onSkill={() => input.insertTrigger("/")}
-        onAttach={input.pickFiles}
-        onPhotos={input.pickPhotos}
+        onAttach={() => {
+          if (shouldShowMobilePhotoPicker()) attachMenuOpen.set(true);
+          else input.pickFiles();
+        }}
         onDismiss={input.dismissKeyboard}
       />
     </View>

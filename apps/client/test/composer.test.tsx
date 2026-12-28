@@ -561,6 +561,8 @@ test("the mobile photo picker sends selected photos through the attachment path"
       data: Uint8Array.of(1, 2, 3),
     },
   ]);
+  await app.press("label:Attach files");
+  await app.waitFor("label:Choose photos");
   await app.press("label:Choose photos");
   await app.waitFor("text:library.jpg");
   await app.press("label:Send");
@@ -577,6 +579,8 @@ test("cancelling the mobile photo picker leaves the draft unchanged", async () =
     height: 600,
   });
   app.onPick(() => []);
+  await app.press("label:Attach files");
+  await app.waitFor("label:Choose photos");
   await app.press("label:Choose photos");
   await app.waitUntil(() => app.picks().length === 1);
   expect(screen(app)).not.toContain("library.jpg");
@@ -594,6 +598,8 @@ test("a photo picker error shows a localized toast", async () => {
       },
     },
   });
+  await app.press("label:Attach files");
+  await app.waitFor("label:Choose photos");
   await app.press("label:Choose photos");
   await app.waitFor("text:Couldn't open the photo library");
 });
@@ -611,6 +617,8 @@ test("a non-image photo picker result is refused in the draft", async () => {
       data: Uint8Array.of(1, 2, 3),
     },
   ]);
+  await app.press("label:Attach files");
+  await app.waitFor("label:Choose photos");
   await app.press("label:Choose photos");
   await app.waitFor(
     "label:Can't attach document.txt: Only photos can be added here",
@@ -635,6 +643,8 @@ test("multiple photo results reuse count and size refusal limits", async () => {
       data: Uint8Array.of(1, 2, 3),
     })),
   ]);
+  await app.press("label:Attach files");
+  await app.waitFor("label:Choose photos");
   await app.press("label:Choose photos");
   await app.waitFor("text:photo-0.jpg");
   await app.waitFor(

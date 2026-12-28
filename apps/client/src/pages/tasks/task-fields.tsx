@@ -14,7 +14,6 @@ import {
 import {
   Button,
   colors,
-  focusRing,
   grow,
   Icon,
   inCompact,
@@ -37,7 +36,7 @@ import {
 import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { taskFaceState } from "../../shared/avatar-state";
-import { shouldShowMobilePhotoPicker } from "../../shared/mobile-photo-picker";
+import { AttachTrigger } from "../../ui";
 import { useCommentRoute } from "./comment-route";
 import { ActorName } from "./creator";
 import { activeExternalWait, externalWaitText, taskMoment } from "./facts";
@@ -189,43 +188,11 @@ function CommentBox(props: {
           }}
         >
           <If when={input.takesFiles()}>
-            <View
-              role="button"
-              accessibilityLabel={uiText("attachFiles")}
-              onPress={input.pick}
-              hoverStyle={{ opacity: opacity.muted }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                justifyContent: "center",
-                width: props.phone ? control.lg : icon.md,
-                height: props.phone ? control.lg : icon.md,
-                flexShrink: 0,
-                cursor: "pointer",
-              }}
-            >
-              <Icon name="plus" size={icon.md} tone="muted" />
-            </View>
-            <If when={shouldShowMobilePhotoPicker()}>
-              <View
-                testID="legacy-task-comment-photos-btn"
-                role="button"
-                accessibilityLabel={uiText("pickPhotos")}
-                onPress={input.pickPhotos}
-                hoverStyle={{ opacity: opacity.muted }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  justifyContent: "center",
-                  width: props.phone ? control.lg : icon.md,
-                  height: props.phone ? control.lg : icon.md,
-                  flexShrink: 0,
-                  cursor: "pointer",
-                }}
-              >
-                <Icon name="image" size={icon.md} tone="muted" />
-              </View>
-            </If>
+            <AttachTrigger
+              phone={Boolean(props.phone)}
+              onPickFiles={input.pick}
+              onPickPhotos={input.pickPhotos}
+            />
           </If>
           <If when={host.can("tasks.commentRoute")}>
             <CheckControl

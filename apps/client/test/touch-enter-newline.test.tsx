@@ -130,12 +130,8 @@ for (const ui of ["next", "legacy"] as const) {
           "conversation-composer",
         );
         expect(composerNode).toBeDefined();
-        // Native mobile tablets show both the + attach and photo-library icons.
-        const expectedImages =
-          tc.platform === "ios" || tc.platform === "android" ? 2 : 1;
-        expect(countByType(composerNode!.children, "image")).toBe(
-          expectedImages,
-        );
+        // Only the single + attach icon renders inside the tablet composer (mobile opens a menu on press).
+        expect(countByType(composerNode!.children, "image")).toBe(1);
       }
 
       await app.type(chatInput, "Line 1");
@@ -291,7 +287,7 @@ const commentPhotoCases = [
 
 for (const ui of ["next", "legacy"] as const) {
   for (const tc of commentPhotoCases) {
-    test(`${ui} task comment photo action is mobile-only and uses attachment insertion`, async () => {
+    test(`${ui} task comment + attach menu offers photos only on native mobile`, async () => {
       const app = await openFixture({
         ui,
         platform: tc.platform,
@@ -299,16 +295,15 @@ for (const ui of ["next", "legacy"] as const) {
         height: tc.height,
         mode: "comment",
       });
-      const button =
+      const trigger =
         ui === "next"
-          ? "id:next-task-comment-photos-btn"
-          : "id:legacy-task-comment-photos-btn";
+          ? "id:next-task-comment-attach-btn"
+          : "label:Attach files";
       const input =
         ui === "next" ? "id:next-task-detail-comment-input" : "id:eta-editor";
       await app.waitFor(input);
-      const visible = tc.platform === "ios" || tc.platform === "android";
-      expect(app.shows(button)).toBe(visible);
-      if (visible) {
+      const isNativeMobile = tc.platform === "ios" || tc.platform === "android";
+      if (isNativeMobile) {
         app.onPick(() => [
           {
             name: "task-library.jpg",
@@ -316,8 +311,15 @@ for (const ui of ["next", "legacy"] as const) {
             data: Uint8Array.of(1, 2, 3),
           },
         ]);
-        await app.press(button);
+        await app.press(trigger);
+        await app.waitFor("label:Choose photos");
+        await app.press("label:Choose photos");
         await app.waitFor("text:task-library.jpg");
+      } else {
+        app.onPick(() => []);
+        await app.press(trigger);
+        await app.waitUntil(() => app.picks().length === 1);
+        expect(app.shows("label:Choose photos")).toBe(false);
       }
     }, 120_000);
   }

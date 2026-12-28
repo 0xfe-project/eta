@@ -1,3 +1,4 @@
+export { AttachTrigger } from "./attach-trigger";
 export { Badge } from "./badge";
 export { Button } from "./button";
 export { Callout, WarningLine } from "./callout";

@@ -31,6 +31,7 @@ import {
 import {
   createComposerAccessoryId,
   KubaiIcon,
+  NextAttachTrigger,
   NextComposerAccessory,
   NextText,
 } from "../../ui";
@@ -130,6 +131,7 @@ function NextTaskCommentBody(
   const canSend = () => !input.disabled();
   const shadowSet = () => nextShadowFor(c());
   const accessoryId = createComposerAccessoryId("next-task-comment-accessory");
+  const attachMenuOpen = signal(false);
   const accessoryPrefix = () =>
     props.inputTestID
       ? `${props.inputTestID}-accessory`
@@ -192,80 +194,16 @@ function NextTaskCommentBody(
         >
           <View style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}>
             <If when={input.takesFiles()}>
-              <View
+              <NextAttachTrigger
                 testID="next-task-comment-attach-btn"
-                role="button"
-                accessibilityLabel={text("nextAttach")}
-                onPress={input.pick}
-                hitSlop={
-                  windowSize().width < NEXT_PHONE_WIDTH
-                    ? (control.touch - control.lg) / 2
-                    : undefined
-                }
-                hoverStyle={
-                  canHover ? { backgroundColor: c().selectedSoft } : undefined
-                }
-                activeStyle={{
-                  backgroundColor: c().selectedSoft,
-                  opacity: opacity.hover,
-                }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  width:
-                    windowSize().width < NEXT_PHONE_WIDTH
-                      ? control.lg
-                      : control.sm,
-                  height:
-                    windowSize().width < NEXT_PHONE_WIDTH
-                      ? control.lg
-                      : control.sm,
-                  borderRadius: radius.md,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="plus" sm />
-              </View>
-              <If when={shouldShowMobilePhotoPicker() && input.takesFiles()}>
-                <View
-                  testID="next-task-comment-photos-btn"
-                  role="button"
-                  accessibilityLabel={text("nextPickPhotos")}
-                  onPress={input.pickPhotos}
-                  hitSlop={
-                    windowSize().width < NEXT_PHONE_WIDTH
-                      ? (control.touch - control.lg) / 2
-                      : undefined
-                  }
-                  hoverStyle={
-                    canHover ? { backgroundColor: c().selectedSoft } : undefined
-                  }
-                  activeStyle={{
-                    backgroundColor: c().selectedSoft,
-                    opacity: opacity.hover,
-                  }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    width:
-                      windowSize().width < NEXT_PHONE_WIDTH
-                        ? control.lg
-                        : control.sm,
-                    height:
-                      windowSize().width < NEXT_PHONE_WIDTH
-                        ? control.lg
-                        : control.sm,
-                    borderRadius: radius.md,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="image" sm />
-                </View>
-              </If>
+                menuTestID="next-task-comment-attach-menu"
+                label={text("nextAttach")}
+                hoverBg="selectedSoft"
+                open={attachMenuOpen()}
+                onOpenChange={attachMenuOpen.set}
+                onPickFiles={input.pick}
+                onPickPhotos={input.pickPhotos}
+              />
             </If>
             <View
               testID="next-task-comment-wake-preview"
@@ -378,13 +316,13 @@ function NextTaskCommentBody(
         testIDPrefix={accessoryPrefix()}
         showAttach={input.takesFiles()}
         attachDisabled={!input.takesFiles()}
-        showPhotos={shouldShowMobilePhotoPicker() && input.takesFiles()}
-        photosDisabled={!input.takesFiles()}
         onMention={() => input.insertTrigger("@")}
         onTask={() => input.insertTrigger("#")}
         onSkill={() => input.insertTrigger("/")}
-        onAttach={input.pick}
-        onPhotos={input.pickPhotos}
+        onAttach={() => {
+          if (shouldShowMobilePhotoPicker()) attachMenuOpen.set(true);
+          else input.pick();
+        }}
         onDismiss={input.dismissKeyboard}
       />
     </View>
