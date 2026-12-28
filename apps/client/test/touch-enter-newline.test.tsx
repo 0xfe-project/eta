@@ -254,6 +254,65 @@ for (const ui of ["next", "legacy"] as const) {
   });
 }
 
+const commentPhotoCases = [
+  { name: "ios phone", platform: "ios" as const, width: 390, height: 844 },
+  {
+    name: "android phone",
+    platform: "android" as const,
+    width: 390,
+    height: 844,
+  },
+  { name: "ios tablet", platform: "ios" as const, width: 1024, height: 768 },
+  {
+    name: "android tablet",
+    platform: "android" as const,
+    width: 1024,
+    height: 768,
+  },
+  {
+    name: "desktop",
+    platform: "macos" as const,
+    width: 1280,
+    height: 800,
+  },
+  { name: "web phone", platform: "web" as const, width: 390, height: 844 },
+];
+
+for (const ui of ["next", "legacy"] as const) {
+  for (const tc of commentPhotoCases) {
+    test(`${ui} task comment photo action is phone-only and uses attachment insertion`, async () => {
+      const app = await openFixture({
+        ui,
+        platform: tc.platform,
+        width: tc.width,
+        height: tc.height,
+        mode: "comment",
+      });
+      const button =
+        ui === "next"
+          ? "id:next-task-comment-photos-btn"
+          : "id:legacy-task-comment-photos-btn";
+      const input =
+        ui === "next" ? "id:next-task-detail-comment-input" : "id:eta-editor";
+      await app.waitFor(input);
+      const visible =
+        tc.width < 600 && (tc.platform === "ios" || tc.platform === "android");
+      expect(app.shows(button)).toBe(visible);
+      if (visible) {
+        app.onPick(() => [
+          {
+            name: "task-library.jpg",
+            type: "image/jpeg",
+            data: Uint8Array.of(1, 2, 3),
+          },
+        ]);
+        await app.press(button);
+        await app.waitFor("text:task-library.jpg");
+      }
+    }, 120_000);
+  }
+}
+
 const desktopCases = [
   { name: "macos", platform: "macos" as const, width: 1280, height: 800 },
   { name: "linux", platform: "linux" as const, width: 1280, height: 800 },

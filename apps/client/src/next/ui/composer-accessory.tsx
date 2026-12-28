@@ -221,7 +221,7 @@ export function NextComposerAccessory(props: NextComposerAccessoryProps) {
                 onPress={() => props.onPhotos?.()}
               >
                 <KubaiIcon
-                  name="artifact"
+                  name="image"
                   sm
                   tone={
                     props.disabled || props.photosDisabled

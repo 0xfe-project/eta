@@ -1,7 +1,7 @@
 import type { MemberView, MessageView } from "@eta/client-contracts";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { Delivery } from "../../../shared/outbox";
-import { computed, keyboardFrame, platform, View, windowSize } from "nsh";
+import { computed, keyboardFrame, View, windowSize } from "nsh";
 import {
   ChatInputField,
   createChatInput,
@@ -12,6 +12,7 @@ import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { chatMaxWidth } from "../../../shared/appearance-types";
 import { filterRegularMembers } from "../../../shared/member-status";
+import { shouldShowMobilePhotoPicker } from "../../../shared/mobile-photo-picker";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { canHover } from "../../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
@@ -445,10 +446,9 @@ function NextComposerBody(
                 <KubaiIcon name="plus" sm />
               </View>
               <If
-                when={
-                  windowSize().width < NEXT_PHONE_WIDTH &&
-                  (platform.os === "ios" || platform.os === "android")
-                }
+                when={shouldShowMobilePhotoPicker(
+                  windowSize().width < NEXT_PHONE_WIDTH,
+                )}
               >
                 <View
                   testID="next-composer-photos-btn"
@@ -491,7 +491,7 @@ function NextComposerBody(
                     cursor: input.attachDisabled() ? "default" : "pointer",
                   }}
                 >
-                  <KubaiIcon name="artifact" sm />
+                  <KubaiIcon name="image" sm />
                 </View>
               </If>
             </View>
@@ -552,10 +552,9 @@ function NextComposerBody(
         testIDPrefix="next-composer-accessory"
         disabled={isBlocked()}
         attachDisabled={input.attachDisabled()}
-        showPhotos={
-          windowSize().width < NEXT_PHONE_WIDTH &&
-          (platform.os === "ios" || platform.os === "android")
-        }
+        showPhotos={shouldShowMobilePhotoPicker(
+          windowSize().width < NEXT_PHONE_WIDTH,
+        )}
         photosDisabled={input.attachDisabled()}
         onMention={() => input.insertTrigger("@")}
         onTask={() => input.insertTrigger("#")}

@@ -1,7 +1,7 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { JSX, TextStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
-import { keyboardFrame, platform, signal, View, windowSize } from "nsh";
+import { keyboardFrame, signal, View, windowSize } from "nsh";
 import { tasksApi } from "../../api/domains/tasks";
 import { useSubmit } from "../../api/use-submit";
 import {
@@ -26,6 +26,7 @@ import { CheckControl } from "../../components/check-control";
 import { Spinner } from "../../components/spinner";
 import { StatusDot } from "../../components/status-dot";
 import { densityDefaults } from "../../components/theme";
+import { shouldShowMobilePhotoPicker } from "../../shared/mobile-photo-picker";
 import {
   avatar,
   control,
@@ -205,12 +206,7 @@ function CommentBox(props: {
             >
               <Icon name="plus" size={icon.md} tone="muted" />
             </View>
-            <If
-              when={
-                props.phone &&
-                (platform.os === "ios" || platform.os === "android")
-              }
-            >
+            <If when={shouldShowMobilePhotoPicker(props.phone)}>
               <View
                 testID="legacy-task-comment-photos-btn"
                 role="button"
@@ -227,7 +223,7 @@ function CommentBox(props: {
                   cursor: "pointer",
                 }}
               >
-                <Icon name="artifact" size={icon.md} tone="muted" />
+                <Icon name="image" size={icon.md} tone="muted" />
               </View>
             </If>
           </If>

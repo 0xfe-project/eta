@@ -1,5 +1,5 @@
 import type { BoardTaskDetail, TaskActivityView } from "@eta/client-contracts";
-import { platform, signal, View, windowSize } from "nsh";
+import { signal, View, windowSize } from "nsh";
 import {
   commentFilesKey,
   createTaskCommentInput,
@@ -9,6 +9,7 @@ import {
 } from "../../../app/task-comment-input";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { shouldShowMobilePhotoPicker } from "../../../shared/mobile-photo-picker";
 import { useCommentRoute } from "../../../shared/comment-route";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { canHover } from "../../../shared/pointer";
@@ -229,9 +230,9 @@ function NextTaskCommentBody(
               </View>
               <If
                 when={
-                  windowSize().width < NEXT_PHONE_WIDTH &&
-                  (platform.os === "ios" || platform.os === "android") &&
-                  input.takesFiles()
+                  shouldShowMobilePhotoPicker(
+                    windowSize().width < NEXT_PHONE_WIDTH,
+                  ) && input.takesFiles()
                 }
               >
                 <View
@@ -268,7 +269,7 @@ function NextTaskCommentBody(
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="artifact" sm />
+                  <KubaiIcon name="image" sm />
                 </View>
               </If>
             </If>
@@ -384,8 +385,7 @@ function NextTaskCommentBody(
         showAttach={input.takesFiles()}
         attachDisabled={!input.takesFiles()}
         showPhotos={
-          windowSize().width < NEXT_PHONE_WIDTH &&
-          (platform.os === "ios" || platform.os === "android") &&
+          shouldShowMobilePhotoPicker(windowSize().width < NEXT_PHONE_WIDTH) &&
           input.takesFiles()
         }
         photosDisabled={!input.takesFiles()}

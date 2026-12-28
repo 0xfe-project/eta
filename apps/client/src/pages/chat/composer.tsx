@@ -1,5 +1,5 @@
 import type { MemberView, MessageView } from "@eta/client-contracts";
-import { keyboardFrame, platform, View, windowSize } from "nsh";
+import { keyboardFrame, View, windowSize } from "nsh";
 import { ChatInputField, createChatInput } from "../../app/chat-input";
 import {
   Button,
@@ -16,6 +16,7 @@ import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { filterRegularMembers } from "../../shared/member-status";
+import { shouldShowMobilePhotoPicker } from "../../shared/mobile-photo-picker";
 import { openComposerDraft, retryOutgoing } from "./composer-draft";
 import { ComposerRecipients } from "./composer-recipients";
 import { HeldMessages } from "./held-messages";
@@ -283,12 +284,7 @@ function ComposerBody(
             >
               <Icon name="plus" size={icon.md} tone="muted" />
             </View>
-            <If
-              when={
-                props.phone &&
-                (platform.os === "ios" || platform.os === "android")
-              }
-            >
+            <If when={shouldShowMobilePhotoPicker(props.phone)}>
               <View
                 testID="legacy-composer-photos-btn"
                 role="button"
@@ -319,7 +315,7 @@ function ComposerBody(
                   cursor: input.attachDisabled() ? "default" : "pointer",
                 }}
               >
-                <Icon name="artifact" size={icon.md} tone="muted" />
+                <Icon name="image" size={icon.md} tone="muted" />
               </View>
             </If>
             <View style={{ flex: props.phone ? 0 : 1 }} />

@@ -1,3 +1,4 @@
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from "@eta/client-contracts";
 import { expect, open, test } from "nsh/test";
 
 const input = "id:eta-editor";
@@ -566,5 +567,80 @@ test("the mobile photo picker sends selected photos through the attachment path"
   await app.waitFor("text:attachments library.jpg");
   expect(app.requests().some((r) => r.url.includes("/attachments/"))).toBe(
     false,
+  );
+});
+
+test("cancelling the mobile photo picker leaves the draft unchanged", async () => {
+  const app = await open("./composer-fixture.tsx", {
+    platform: "ios",
+    width: 390,
+    height: 600,
+  });
+  app.onPick(() => []);
+  await app.press("label:Choose photos");
+  await app.waitUntil(() => app.picks().length === 1);
+  expect(screen(app)).not.toContain("library.jpg");
+});
+
+test("a photo picker error shows a localized toast", async () => {
+  const app = await open("./composer-fixture.tsx", {
+    platform: "ios",
+    width: 390,
+    height: 600,
+    modules: {
+      nsh: {
+        "Picker.pickImages": () =>
+          Promise.reject(new Error("permission denied")),
+      },
+    },
+  });
+  await app.press("label:Choose photos");
+  await app.waitFor("text:Couldn't open the photo library");
+});
+
+test("a non-image photo picker result is refused in the draft", async () => {
+  const app = await open("./composer-fixture.tsx", {
+    platform: "ios",
+    width: 390,
+    height: 600,
+  });
+  app.onPick(() => [
+    {
+      name: "document.txt",
+      type: "text/plain",
+      data: Uint8Array.of(1, 2, 3),
+    },
+  ]);
+  await app.press("label:Choose photos");
+  await app.waitFor(
+    "label:Can't attach document.txt: Only photos can be added here",
+  );
+});
+
+test("multiple photo results reuse count and size refusal limits", async () => {
+  const app = await open("./composer-fixture.tsx", {
+    platform: "ios",
+    width: 390,
+    height: 600,
+  });
+  app.onPick(() => [
+    {
+      name: "large.jpg",
+      type: "image/jpeg",
+      data: new Uint8Array(MAX_ATTACHMENT_BYTES + 1),
+    },
+    ...Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, index) => ({
+      name: `photo-${index}.jpg`,
+      type: "image/jpeg",
+      data: Uint8Array.of(1, 2, 3),
+    })),
+  ]);
+  await app.press("label:Choose photos");
+  await app.waitFor("text:photo-0.jpg");
+  await app.waitFor(
+    `label:Can't attach photo-${MAX_ATTACHMENTS}.jpg: A message can carry up to ${MAX_ATTACHMENTS} attachments.`,
+  );
+  await app.waitFor(
+    `label:Can't attach large.jpg: large.jpg is larger than 20 MB, the most one attachment can be.`,
   );
 });
