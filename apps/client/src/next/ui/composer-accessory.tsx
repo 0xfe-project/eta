@@ -112,10 +112,13 @@ interface NextComposerAccessoryProps {
   disabled?: boolean;
   showAttach?: boolean;
   attachDisabled?: boolean;
+  showPhotos?: boolean;
+  photosDisabled?: boolean;
   onMention: () => void;
   onTask: () => void;
   onSkill: () => void;
   onAttach: () => void;
+  onPhotos?: () => void;
   onDismiss: () => void;
 }
 
@@ -207,6 +210,24 @@ export function NextComposerAccessory(props: NextComposerAccessoryProps) {
                   name="clip"
                   sm
                   tone={attachBlocked() ? "faint" : "mutedInk"}
+                />
+              </AccessoryButton>
+            </If>
+            <If when={props.showPhotos ?? false}>
+              <AccessoryButton
+                testID={`${props.testIDPrefix}-photos`}
+                label={text("nextPickPhotos")}
+                disabled={Boolean(props.disabled || props.photosDisabled)}
+                onPress={() => props.onPhotos?.()}
+              >
+                <KubaiIcon
+                  name="artifact"
+                  sm
+                  tone={
+                    props.disabled || props.photosDisabled
+                      ? "faint"
+                      : "mutedInk"
+                  }
                 />
               </AccessoryButton>
             </If>

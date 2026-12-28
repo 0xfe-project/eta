@@ -533,6 +533,10 @@ export function createChatInput(options: ChatInputOptions) {
     if (!attachDisabled()) void host.action(() => files$.pick(editor));
   }
 
+  function pickPhotos() {
+    if (!attachDisabled()) void host.action(() => files$.pickImages(editor));
+  }
+
   function insertTrigger(char: "@" | "#" | "/") {
     if (!options.blocked()) editor.insertTrigger(char);
   }
@@ -557,6 +561,7 @@ export function createChatInput(options: ChatInputOptions) {
     attachDisabled,
     send,
     pickFiles,
+    pickPhotos,
     insertTrigger,
     dismissKeyboard,
     pullBack,

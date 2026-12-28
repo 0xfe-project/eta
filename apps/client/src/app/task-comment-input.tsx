@@ -298,6 +298,8 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
 
   /** ＋: pick files from the device. */
   const pick = () => void host.action(() => files$.pick(editor));
+  /** Pick photos from the device's library. */
+  const pickPhotos = () => void host.action(() => files$.pickImages(editor));
   const insertTrigger = (char: "@" | "#" | "/") => editor.insertTrigger(char);
   const dismissKeyboard = () => {
     editor.blur();
@@ -315,6 +317,7 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
     posting,
     tooLong: limits.tooLong,
     pick,
+    pickPhotos,
     insertTrigger,
     dismissKeyboard,
     takesFiles,

@@ -1,7 +1,7 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { JSX, TextStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
-import { keyboardFrame, signal, View, windowSize } from "nsh";
+import { keyboardFrame, platform, signal, View, windowSize } from "nsh";
 import { tasksApi } from "../../api/domains/tasks";
 import { useSubmit } from "../../api/use-submit";
 import {
@@ -205,6 +205,31 @@ function CommentBox(props: {
             >
               <Icon name="plus" size={icon.md} tone="muted" />
             </View>
+            <If
+              when={
+                props.phone &&
+                (platform.os === "ios" || platform.os === "android")
+              }
+            >
+              <View
+                testID="legacy-task-comment-photos-btn"
+                role="button"
+                accessibilityLabel={uiText("pickPhotos")}
+                onPress={input.pickPhotos}
+                hoverStyle={{ opacity: opacity.muted }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  justifyContent: "center",
+                  width: props.phone ? control.lg : icon.md,
+                  height: props.phone ? control.lg : icon.md,
+                  flexShrink: 0,
+                  cursor: "pointer",
+                }}
+              >
+                <Icon name="artifact" size={icon.md} tone="muted" />
+              </View>
+            </If>
           </If>
           <If when={host.can("tasks.commentRoute")}>
             <CheckControl

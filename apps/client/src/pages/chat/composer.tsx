@@ -1,5 +1,5 @@
 import type { MemberView, MessageView } from "@eta/client-contracts";
-import { keyboardFrame, View, windowSize } from "nsh";
+import { keyboardFrame, platform, View, windowSize } from "nsh";
 import { ChatInputField, createChatInput } from "../../app/chat-input";
 import {
   Button,
@@ -283,6 +283,45 @@ function ComposerBody(
             >
               <Icon name="plus" size={icon.md} tone="muted" />
             </View>
+            <If
+              when={
+                props.phone &&
+                (platform.os === "ios" || platform.os === "android")
+              }
+            >
+              <View
+                testID="legacy-composer-photos-btn"
+                role="button"
+                accessibilityLabel={uiText("pickPhotos")}
+                accessibilityState={{ disabled: input.attachDisabled() }}
+                onPress={input.pickPhotos}
+                hitSlop={
+                  props.phone ? (control.touch - control.lg) / 2 : undefined
+                }
+                hoverStyle={
+                  canHover && !input.attachDisabled()
+                    ? { opacity: opacity.muted }
+                    : undefined
+                }
+                activeStyle={
+                  input.attachDisabled()
+                    ? undefined
+                    : { opacity: opacity.muted }
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  justifyContent: "center",
+                  width: props.phone ? control.lg : icon.md,
+                  height: props.phone ? control.lg : icon.md,
+                  flexShrink: 0,
+                  opacity: input.attachDisabled() ? opacity.disabled : 1,
+                  cursor: input.attachDisabled() ? "default" : "pointer",
+                }}
+              >
+                <Icon name="artifact" size={icon.md} tone="muted" />
+              </View>
+            </If>
             <View style={{ flex: props.phone ? 0 : 1 }} />
             <Button
               label={uiText("send")}

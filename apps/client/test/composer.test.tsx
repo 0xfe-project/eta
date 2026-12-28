@@ -545,3 +545,26 @@ test("the existing file picker sends a video-only draft without a picture reques
     false,
   );
 });
+
+test("the mobile photo picker sends selected photos through the attachment path", async () => {
+  const app = await open("./composer-fixture.tsx", {
+    platform: "ios",
+    width: 390,
+    height: 600,
+    clock: { time: 1000 },
+  });
+  app.onPick(() => [
+    {
+      name: "library.jpg",
+      type: "image/jpeg",
+      data: Uint8Array.of(1, 2, 3),
+    },
+  ]);
+  await app.press("label:Choose photos");
+  await app.waitFor("text:library.jpg");
+  await app.press("label:Send");
+  await app.waitFor("text:attachments library.jpg");
+  expect(app.requests().some((r) => r.url.includes("/attachments/"))).toBe(
+    false,
+  );
+});

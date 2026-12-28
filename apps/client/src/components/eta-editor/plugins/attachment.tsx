@@ -277,7 +277,10 @@ export function attachment(options: {
   uploads: Uploads;
   /** Refuses new files (an archived chat). */
   blocked?: () => boolean;
-}): TextPlugin & { pick: (editor: EtaEditorHandle) => Promise<void> } {
+}): TextPlugin & {
+  pick: (editor: EtaEditorHandle) => Promise<void>;
+  pickImages: (editor: EtaEditorHandle) => Promise<void>;
+} {
   const { uploads } = options;
   /** The lightbox's picture, by its block id. */
   const open = signal<string>();
@@ -409,6 +412,27 @@ export function attachment(options: {
         editor,
       );
       editor.focus();
+    },
+    async pickImages(editor) {
+      if (options.blocked?.()) return;
+      try {
+        const chosen = await Picker.pickImages({ multiple: true });
+        insert(
+          chosen.map(({ file }) =>
+            isImage(file.type)
+              ? file
+              : refusedFile(file.name, uiText("photoPickerNonImage")),
+          ),
+          editor,
+        );
+        editor.focus();
+      } catch (error) {
+        showToast({
+          title: uiText("photoPickerFailed"),
+          body: problemText(error),
+          tone: "red",
+        });
+      }
     },
   };
 }

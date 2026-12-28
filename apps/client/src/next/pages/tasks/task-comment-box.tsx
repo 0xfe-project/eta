@@ -1,5 +1,5 @@
 import type { BoardTaskDetail, TaskActivityView } from "@eta/client-contracts";
-import { signal, View, windowSize } from "nsh";
+import { platform, signal, View, windowSize } from "nsh";
 import {
   commentFilesKey,
   createTaskCommentInput,
@@ -227,6 +227,50 @@ function NextTaskCommentBody(
               >
                 <KubaiIcon name="plus" sm />
               </View>
+              <If
+                when={
+                  windowSize().width < NEXT_PHONE_WIDTH &&
+                  (platform.os === "ios" || platform.os === "android") &&
+                  input.takesFiles()
+                }
+              >
+                <View
+                  testID="next-task-comment-photos-btn"
+                  role="button"
+                  accessibilityLabel={text("nextPickPhotos")}
+                  onPress={input.pickPhotos}
+                  hitSlop={
+                    windowSize().width < NEXT_PHONE_WIDTH
+                      ? (control.touch - control.lg) / 2
+                      : undefined
+                  }
+                  hoverStyle={
+                    canHover ? { backgroundColor: c().selectedSoft } : undefined
+                  }
+                  activeStyle={{
+                    backgroundColor: c().selectedSoft,
+                    opacity: opacity.hover,
+                  }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    width:
+                      windowSize().width < NEXT_PHONE_WIDTH
+                        ? control.lg
+                        : control.sm,
+                    height:
+                      windowSize().width < NEXT_PHONE_WIDTH
+                        ? control.lg
+                        : control.sm,
+                    borderRadius: radius.md,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="artifact" sm />
+                </View>
+              </If>
             </If>
             <View
               testID="next-task-comment-wake-preview"
@@ -339,10 +383,17 @@ function NextTaskCommentBody(
         testIDPrefix={accessoryPrefix()}
         showAttach={input.takesFiles()}
         attachDisabled={!input.takesFiles()}
+        showPhotos={
+          windowSize().width < NEXT_PHONE_WIDTH &&
+          (platform.os === "ios" || platform.os === "android") &&
+          input.takesFiles()
+        }
+        photosDisabled={!input.takesFiles()}
         onMention={() => input.insertTrigger("@")}
         onTask={() => input.insertTrigger("#")}
         onSkill={() => input.insertTrigger("/")}
         onAttach={input.pick}
+        onPhotos={input.pickPhotos}
         onDismiss={input.dismissKeyboard}
       />
     </View>

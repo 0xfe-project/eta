@@ -65,11 +65,14 @@ test("iOS NextComposer mounts InputAccessoryView with 44px touch targets and wor
     ),
   ).toBe(true);
 
+  expect(app.shows("id:next-composer-photos-btn")).toBe(true);
+
   const buttons = [
     ["mention", "Insert @ mention"],
     ["task", "Insert # task"],
     ["skill", "Insert / skill"],
     ["attach", "Attach file"],
+    ["photos", "Choose photos"],
     ["dismiss", "Dismiss keyboard"],
   ] as const;
 
@@ -107,9 +110,11 @@ test("iOS NextComposer mounts InputAccessoryView with 44px touch targets and wor
   await app.press("id:next-composer-send-btn");
   await app.waitFor("text:/SENT_CHAT:.*\\/deploy-check/");
 
-  // Attach invokes native file picker.
-  await app.press("id:next-composer-accessory-attach");
+  // Photos and files each invoke their native picker.
+  await app.press("id:next-composer-accessory-photos");
   await app.waitUntil(() => app.picks().length === 1);
+  await app.press("id:next-composer-accessory-attach");
+  await app.waitUntil(() => app.picks().length === 2);
 
   // Dismiss button blurs editor and invokes native Keyboard.dismiss().
   await app.press("id:next-composer-accessory-dismiss");
@@ -142,6 +147,9 @@ test("iOS blocked NextComposer disables quick actions while keeping dismiss enab
   expect(app.accessibility("id:next-composer-accessory-attach")?.label).toBe(
     "添加附件",
   );
+  expect(app.accessibility("id:next-composer-accessory-photos")?.label).toBe(
+    "选择照片",
+  );
   expect(app.accessibility("id:next-composer-accessory-dismiss")?.label).toBe(
     "收起键盘",
   );
@@ -159,6 +167,9 @@ test("iOS blocked NextComposer disables quick actions while keeping dismiss enab
     true,
   );
   expect(app.accessibility("id:next-composer-accessory-attach")?.disabled).toBe(
+    true,
+  );
+  expect(app.accessibility("id:next-composer-accessory-photos")?.disabled).toBe(
     true,
   );
   expect(
@@ -307,6 +318,12 @@ for (const nonIos of [
     await app.waitFor("id:next-task-detail-comment-input");
     await app.type("id:next-task-detail-comment-input", "hi");
 
+    expect(app.shows("id:next-composer-photos-btn")).toBe(
+      nonIos.platform === "android",
+    );
+    expect(app.shows("id:next-task-comment-photos-btn")).toBe(
+      nonIos.platform === "android",
+    );
     expect(app.shows("id:next-composer-accessory-bar")).toBe(false);
     expect(app.shows("id:next-task-comment-accessory-bar")).toBe(false);
     expect(app.shows("id:next-docked-reply-input-accessory-bar")).toBe(false);
