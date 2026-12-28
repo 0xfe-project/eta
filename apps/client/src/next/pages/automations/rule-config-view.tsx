@@ -24,7 +24,7 @@ import type {
 import type { TriggerConfigField } from "../../../shared/routines/trigger-config";
 import { HOURLY_STEPS, ROUTINE_SCRIPT_WRITES } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
-import { TimeField as BaseTimeField, Input } from "nsh/base";
+import { Input } from "nsh/base";
 import { routinesApi } from "../../../api/domains/routines";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
@@ -45,7 +45,10 @@ import {
 } from "../../../shared/routines/automations";
 import { resolveStarterRecipe } from "../../../shared/routines/recipes";
 import {
+  parseTimeOfDay,
   providerLabel,
+  TIME_HOUR_OPTIONS,
+  TIME_MINUTE_OPTIONS,
   timeZones,
   upcomingTimes,
 } from "../../../shared/routines/schedule";
@@ -104,7 +107,7 @@ const triggerRowMinHeight = 44;
 const composerFooterHeight = 36;
 const dayChipSize = 24;
 const cronChipWidth = 132;
-const timeChipWidth = 104;
+const timeSegmentSelectWidth = 68;
 const tzChipWidth = 164;
 const chipMinWidth = 100;
 const budgetInputWidth = 64;
@@ -164,56 +167,44 @@ function scheduleKindFromChoice(
 function ChipTimeField(props: {
   accessibilityLabel: string;
   value: string;
-  hourCycle: "h12" | "h23";
   onChange: (value: string) => void;
 }) {
-  const c = colors();
-  const fonts = Fonts();
-  const type = textFaces();
-  const parsed = () => {
-    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(props.value.trim());
-    return match ? `${match[1]}:${match[2]}` : "09:00";
-  };
+  const parts = () => parseTimeOfDay(props.value);
   return (
     <View
       testID="next-auto-time-input"
       style={{
         ...row,
         alignItems: "center",
-        justifyContent: "space-between",
-        width: timeChipWidth,
-        height: control.md,
-        paddingHorizontal: space[8],
-        borderRadius: radius.md,
-        backgroundColor: c().canvas,
-        borderWidth: border.hair,
-        borderColor: c().border,
+        gap: space[4],
+        flexShrink: 0,
       }}
     >
-      <BaseTimeField
-        accessibilityLabel={props.accessibilityLabel}
-        value={parsed()}
-        hourCycle={props.hourCycle}
-        onChange={({ value }) => props.onChange(value)}
-        style={{ ...row }}
-        renderSegment={(entry) => (
-          <NextText
-            variant="caption"
-            tone="ink"
-            tabular
-            style={
-              entry.segment === "period" ? { marginLeft: space[4] } : undefined
-            }
-          >
-            {entry.label}
-          </NextText>
-        )}
-        separatorStyle={{
-          fontFamily: fontFamily(fonts().interface, nextSansFont),
-          ...textStyle(type("caption")),
-          color: c().ink,
-        }}
-      />
+      <View style={{ width: timeSegmentSelectWidth, flexShrink: 0 }}>
+        <NextSelect
+          testID="next-auto-time-hour-select"
+          popupTestID="next-auto-time-hour-popup"
+          label={`${props.accessibilityLabel} (${uiText("autoTimeHour")})`}
+          fullWidth
+          value={parts().hour}
+          options={TIME_HOUR_OPTIONS}
+          onChange={(hour) => props.onChange(`${hour}:${parts().minute}`)}
+        />
+      </View>
+      <NextText variant="caption" tone="muted" tabular>
+        :
+      </NextText>
+      <View style={{ width: timeSegmentSelectWidth, flexShrink: 0 }}>
+        <NextSelect
+          testID="next-auto-time-minute-select"
+          popupTestID="next-auto-time-minute-popup"
+          label={`${props.accessibilityLabel} (${uiText("autoTimeMinute")})`}
+          fullWidth
+          value={parts().minute}
+          options={TIME_MINUTE_OPTIONS}
+          onChange={(minute) => props.onChange(`${parts().hour}:${minute}`)}
+        />
+      </View>
     </View>
   );
 }
@@ -1099,7 +1090,6 @@ export function RuleConfigView(props: {
                     <ChipTimeField
                       accessibilityLabel={uiText("time")}
                       value={time()}
-                      hourCycle="h23"
                       onChange={(val) => time.set(val)}
                     />
                   </If>

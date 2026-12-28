@@ -106,14 +106,21 @@ test("In-page Configuration and + New use Capy sentence-chip Triggers and Prompt
   expect(app.texts()).toContain("TLA+/TLC: —");
   expect(app.texts()).toContain("只读预检: —");
 
-  // Switch back to Prompt and create a rule
+  // Switch back to Prompt, pick schedule time via clickable hour/minute selects, and create a rule
   await app.press("id:next-auto-mode-prompt");
   await app.waitFor("id:next-auto-brief-input");
+  await app.press("id:next-auto-time-hour-select");
+  await app.waitFor("id:next-auto-time-hour-popup");
+  await app.press("text:14");
+  await app.press("id:next-auto-time-minute-select");
+  await app.waitFor("id:next-auto-time-minute-popup");
+  await app.press("text:35");
   await app.type("id:next-auto-name-input", "发版前冒烟检查");
   await app.type("id:next-auto-brief-input", "检查 typecheck 与核心测试");
   await app.press("id:next-auto-save-btn");
   await app.waitFor("id:next-auto-rules-view");
   await app.waitFor("text:发版前冒烟检查");
+  expect(app.texts().some((t) => t.includes("14:35"))).toBe(true);
 
   // Open r1 Configuration and verify two-step delete
   await app.press("id:next-auto-settings-r1");
