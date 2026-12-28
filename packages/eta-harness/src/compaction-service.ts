@@ -6,8 +6,8 @@
  * surface:
  * - `manual()`   — someone asked for it (a `/compact` command, the host).
  * - `threshold()` — the history no longer fits the model that owns it. Decided
- *                   here, not in the runner: the runner knows when a run
- *                   starts, not what fits.
+ *                   here, not in the runner: the runner asks before every
+ *                   request and does not know what fits.
  * - `overflow()` — a request just failed because it was too large. One recovery
  *                   per run, enforced here, so the runner cannot forget it.
  *
@@ -242,6 +242,9 @@ export class CompactionService implements CompactionDriver {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.warn(`[eta-compaction] summarizer failed: ${message}`);
+      // The threshold is asked before every request: wait for growth before
+      // paying for another attempt.
+      this.nextSoftThresholdTokens = estimate.tokens + minGain;
       this.emit("compaction:end", {
         runId,
         reason,

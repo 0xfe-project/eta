@@ -519,10 +519,6 @@ export class Runner {
         opening.map((item) => item.message),
       );
     }
-    // Compaction's threshold check belongs to the first turn of every run, not
-    // to the first turn this kernel ever ran: a session can grow past the
-    // ceiling between two runs, and the second one must still notice.
-    let firstTurnOfRun = true;
     try {
       for (;;) {
         // Each step is an effect: a cancelled run does not start another one.
@@ -551,12 +547,9 @@ export class Runner {
         this.currentRunId = runId;
         this.currentTurnId = crypto.randomUUID();
         this.turnToolResults = [];
-        if (firstTurnOfRun) {
-          firstTurnOfRun = false;
-          // Compaction's threshold decision belongs to the service; the runner
-          // only knows that a run is starting.
-          await this.compaction?.threshold();
-        }
+        // Before every request, not only a run's first: one run's tool results
+        // can outgrow the ceiling. The decision belongs to the service.
+        await this.compaction?.threshold();
         const assistant = await this.takeTurn(model);
         // Every turn the loop takes counts, including one that ends the run.
         this.kernel.noteTurn();

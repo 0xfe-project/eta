@@ -252,6 +252,30 @@ describe("where the cut falls", () => {
     }
   });
 
+  it("keeps only the last call when its results alone pass the budget", () => {
+    const entries = [
+      messageEntry("old".repeat(60)),
+      assistantEntry("a1", "x".repeat(400), usageOf(1, 1), "e1"),
+      assistantEntry("a2", "y", usageOf(1, 1), "a1"),
+      {
+        ...messageEntry("", "a2"),
+        message: {
+          role: "toolResult",
+          toolCallId: "c1",
+          toolName: "bash",
+          content: [{ type: "text", text: "out".repeat(100) }],
+          isError: false,
+          timestamp: 0,
+        },
+      },
+    ] as Entry[];
+    expect(findCutPoint(entries, 0, entries.length, 50)).toEqual({
+      firstKeptEntryIndex: 2,
+      turnStartIndex: 0,
+      isSplitTurn: true,
+    });
+  });
+
   it("reports the turn start when the cut splits a turn", () => {
     const entries: Entry[] = [
       { ...messageEntry("u1".repeat(50)) },
