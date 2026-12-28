@@ -79,7 +79,7 @@ type InstructionMode = "prompt" | "script";
 const MAX_POLL_MINUTES = 7 * 24 * 60;
 
 /** The time of day beside the frequency. */
-const timeFieldWidth = { sheet: 140, tablet: 112, desktop: 116 } as const;
+const timeFieldWidth = { sheet: 168, tablet: 148, desktop: 148 } as const;
 /** The phone sheet's frequency and interval selects. */
 const frequencyWidth = { cron: 152, other: 120 } as const;
 /** The cron expression field. */
