@@ -108,6 +108,7 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const uiVersion = signal<UiVersion>("colorful");
   const taskSourceScenario =
     props.mode === "task-source" || props.mode === "task-source-conversation";
+  const tilingScenario = props.mode === "tiling";
   /** Scrollable Tiling on, with a second column (Release notes, 1 unread) the strip cuts off. */
   const tilingReadScenario = props.mode === "tiling-read";
   /** The read marks the tiling scenario's columns send, kept where a test can read them. */
@@ -178,7 +179,16 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
                 updatedAt: at + 60_000,
               },
             ]
-          : []),
+          : tilingScenario
+            ? [
+                conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
+                conv("ops", "Ops rota", "Swapped Friday", 0, ["hydrogen"]),
+                {
+                  ...conv("attic", "Old site", "Moved", 0, ["neon"]),
+                  archived: true,
+                },
+              ]
+            : []),
       ]),
       agents: list([
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
@@ -376,7 +386,7 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
             chatRail={false}
             onChatRail={() => {}}
             onFonts={() => {}}
-            scrollableTiling={tilingReadScenario}
+            scrollableTiling={tilingScenario || tilingReadScenario}
             uiVersion={uiVersion()}
             onUiVersion={uiVersion.set}
             onConnect={() => {}}

@@ -393,6 +393,7 @@ function Fixture() {
       "places.list",
       "places.mkdir",
       "places.capabilities",
+      "projects.createManaged",
     ],
     targets: {
       machines: { version: 1, revisions: {}, sections: { list: machines } },
@@ -542,6 +543,20 @@ function Fixture() {
     }
     log.push(`${target}.${action} ${JSON.stringify(args ?? {})}`);
     calls.set([...log]);
+    if (target === "projects" && action === "createManaged") {
+      const payload = args as { machineId?: string; name?: string };
+      return {
+        project: {
+          ...projects[0]!,
+          id: "p-managed",
+          machineId: payload.machineId ?? "m-primary",
+          path: "/home/ada/.eta/group/q2-plan",
+          display: "~/.eta/group/q2-plan",
+          name: payload.name || "group",
+        },
+        existed: false,
+      } as T;
+    }
     if (target === "conversations" && action === "create")
       return { conversation: primaryGroup } as T;
     if (target === "tasks" && action === "create")
@@ -682,6 +697,14 @@ function Page(props: {
             layout="desktop"
             onClose={() => conversationOpen.set(false)}
             onOpen={noop}
+          />
+        </If>
+      ) : props.page === "new-conv-phone" ? (
+        <If when={conversationOpen()}>
+          <NewConversation
+            layout="phone"
+            onClose={() => conversationOpen.set(false)}
+            onOpen={(id) => props.calls.set([...props.calls(), `opened:${id}`])}
           />
         </If>
       ) : props.page === "invite-home" ? (

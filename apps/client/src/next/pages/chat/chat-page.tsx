@@ -157,6 +157,8 @@ export function NextChatPage(props: {
   tilingChatWidth?: number;
   /** False holds the read mark: a Scrollable Tiling column that is not on screen. */
   readActive?: boolean;
+  /** Scrollable Tiling: a close button in the header that closes this column. */
+  onCloseTile?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1068,6 +1070,7 @@ export function NextChatPage(props: {
               onBack={props.onBack}
               rightSidebarOpen={responsive().rightSidebarVisible}
               onToggleRightSidebar={toggleRightSidebar}
+              onCloseTile={props.onCloseTile}
             />
 
             <NextPendingJumpBar

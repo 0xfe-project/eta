@@ -528,6 +528,66 @@ test("l-new: trying again after the conversation failed reuses the project just 
   expect(calls(app, "projects.create")).toBe(1);
 });
 
+for (const [view, card, pathId, nameInput, create] of [
+  [
+    "l-new",
+    "id:legacy-newconv-managed",
+    "id:legacy-newconv-workspace-path",
+    "id:legacy-newconv-name",
+    "label:Start",
+  ],
+  [
+    "n-new",
+    "id:next-newconv-managed",
+    "id:next-newconv-workspace-path",
+    "id:next-newconv-name",
+    "id:next-new-conversation-create",
+  ],
+] as const) {
+  test(`${view}: managed folder shows live slug preview, calls createManaged once, and reuses project on retry`, async () => {
+    const app = await start(view);
+    await app.waitFor(card);
+    await app.press(card);
+    await app.waitFor(pathId);
+    expect(app.texts()).toContain("~/.eta/group/<group> · studio");
+
+    await app.type(nameInput, "Q2 发布计划");
+    await app.waitFor("text:~/.eta/group/q2-发布计划 · studio");
+
+    await app.press("label:Change");
+    await app.waitFor(card);
+    await app.press(card);
+    await app.waitFor("text:~/.eta/group/q2-发布计划 · studio");
+
+    await app.press(create);
+    await pressAgain(app, create);
+    await sent(app, "projects.createManaged", 1);
+    expect(calls(app, "projects.create")).toBe(0);
+    expect(argsOf(app, "projects.createManaged")).toEqual([
+      { machineId: "m1", name: "Q2 发布计划" },
+    ]);
+
+    await resolve(app);
+    await sent(app, "conversations.create", 1);
+    expect(argsOf(app, "conversations.create")).toEqual([
+      {
+        projectId: "p-managed",
+        agentIds: ["bo"],
+        stewardId: "bo",
+        name: "Q2 发布计划",
+      },
+    ]);
+
+    await refuse(app);
+    await inline(app, "Error");
+    await app.press(create);
+    await sent(app, "conversations.create", 2);
+    expect(calls(app, "projects.createManaged")).toBe(1);
+    await resolve(app);
+    await happened(app, "opened:c-new");
+  });
+}
+
 for (const [view, button] of [
   ["l-chat", "label:Unarchive"],
   ["n-chat", "id:next-composer-blocked-action"],

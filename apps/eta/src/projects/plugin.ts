@@ -14,6 +14,7 @@ import type { PlaceStore } from "../places/store";
 import type { MachinePathPlace } from "./files";
 import type { ProjectRecord, ProjectStore } from "./store";
 import process from "node:process";
+import { MANAGED_GROUP_DIR, managedGroupSlug } from "@eta/client-contracts";
 import { terminalSize } from "@eta/daemon";
 import { PlaceError } from "@eta/places";
 import { transportOn } from "../machines/shell";
@@ -30,6 +31,7 @@ import {
 import { ProjectTerminals } from "./terminals";
 
 export interface ProjectsDeps {
+  dataDir: string;
   machines: MachineStore;
   hub: MachineHub;
   projects: ProjectStore;
@@ -73,6 +75,61 @@ function placeOf(
           : machine.os === "win32",
     },
   };
+}
+
+/** Maximum slug allocation attempts before giving up on a saturated group folder. */
+const MAX_MANAGED_ATTEMPTS = 24;
+
+/** Ensure `parentPath/childName` exists as a directory on `machine` via `places`. */
+async function ensureChildDirectory(
+  deps: Pick<ProjectsDeps, "onMachine">,
+  machine: MachineRecord,
+  parentPath: string,
+  childName: string,
+): Promise<string> {
+  const target = deps.onMachine.rules(machine).join(parentPath, childName);
+  let found = await deps.onMachine.ask(machine, {
+    op: "resolve",
+    path: target,
+  });
+  if (!found.exists) {
+    try {
+      await deps.onMachine.ask(machine, {
+        op: "mkdir",
+        parent: parentPath,
+        name: childName,
+      });
+    } catch (error) {
+      if (!(error instanceof PlaceError) || error.failure.code !== "exists")
+        throw error;
+    }
+    found = await deps.onMachine.ask(machine, { op: "resolve", path: target });
+  }
+  if (!found.directory) throw new PlaceError("not_directory", found.path);
+  return found.path;
+}
+
+/** Ensure `<dataDir>/group` (primary) or `~/.eta/group` (remote daemon) exists on `machine`. */
+async function ensureManagedGroupRoot(
+  deps: Pick<ProjectsDeps, "dataDir" | "onMachine">,
+  machine: MachineRecord,
+): Promise<string> {
+  if (machine.kind === "primary") {
+    const root = await deps.onMachine.ask(machine, {
+      op: "resolve",
+      path: deps.dataDir,
+    });
+    if (!root.exists) throw new PlaceError("not_found", deps.dataDir);
+    if (!root.directory) throw new PlaceError("not_directory", root.path);
+    return await ensureChildDirectory(
+      deps,
+      machine,
+      root.path,
+      MANAGED_GROUP_DIR,
+    );
+  }
+  const etaDir = await ensureChildDirectory(deps, machine, "~", ".eta");
+  return await ensureChildDirectory(deps, machine, etaDir, MANAGED_GROUP_DIR);
 }
 
 export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
@@ -165,6 +222,62 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
                 : name,
           });
           deps.places.remember(machine.id, path);
+          deps.changed();
+          return { result: { project: viewOf(project), existed: false } };
+        }),
+
+        wire.handle("projects", "createManaged", async (call) => {
+          const args = new Args(call);
+          const machine = machineOf(args);
+          const rawName = args.optionalString("name")?.trim();
+          const baseSlug = managedGroupSlug(rawName ?? "");
+          let groupRoot: string;
+          try {
+            groupRoot = await ensureManagedGroupRoot(deps, machine);
+          } catch (error) {
+            throw wireFailure(error);
+          }
+          const rules = deps.onMachine.rules(machine);
+          let created: { path: string; display: string } | undefined;
+          let usedSlug = baseSlug;
+          for (let attempt = 0; attempt < MAX_MANAGED_ATTEMPTS; attempt += 1) {
+            const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 4);
+            const candidate =
+              attempt === 0 ? baseSlug : `${baseSlug}-${suffix}`;
+            if (!rules.validName(candidate))
+              throw wireFailure(new PlaceError("invalid"), candidate);
+            const candidatePath = rules.join(groupRoot, candidate);
+            const parent = rules.parent(candidatePath);
+            if (parent === null || rules.key(parent) !== rules.key(groupRoot))
+              throw wireFailure(new PlaceError("invalid"), candidatePath);
+            // Never reuse a path belonging to any existing project (including archived ones).
+            if (projects.byPath(machine.id, candidatePath) !== undefined)
+              continue;
+            try {
+              created = await deps.onMachine.ask(machine, {
+                op: "mkdir",
+                parent: groupRoot,
+                name: candidate,
+              });
+              usedSlug = candidate;
+              break;
+            } catch (error) {
+              if (
+                error instanceof PlaceError &&
+                error.failure.code === "exists"
+              )
+                continue;
+              throw wireFailure(error, candidatePath);
+            }
+          }
+          if (created === undefined)
+            throw wireFailure(new PlaceError("exists"), groupRoot);
+          const project = projects.create({
+            machineId: machine.id,
+            path: created.path,
+            name: rawName !== undefined && rawName !== "" ? rawName : usedSlug,
+          });
+          deps.places.remember(machine.id, created.path);
           deps.changed();
           return { result: { project: viewOf(project), existed: false } };
         }),

@@ -83,6 +83,28 @@ export function clockDistance(at: number) {
 const DAY = 86_400_000;
 const pad = (n: number) => String(n).padStart(2, "0");
 
+export const TIME_HOUR_OPTIONS: readonly { value: string; label: string }[] =
+  Array.from({ length: 24 }, (_, i) => {
+    const value = pad(i);
+    return { value, label: value };
+  });
+
+export const TIME_MINUTE_OPTIONS: readonly { value: string; label: string }[] =
+  Array.from({ length: 60 }, (_, i) => {
+    const value = pad(i);
+    return { value, label: value };
+  });
+
+export function parseTimeOfDay(value: string): {
+  hour: string;
+  minute: string;
+} {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
+  return match
+    ? { hour: match[1]!, minute: match[2]! }
+    : { hour: "09", minute: "00" };
+}
+
 /**
  * The zones to choose from, the current one first when the runtime does not list it. The native
  * runtime has no `Intl.supportedValuesOf`; there the current zone is the only choice.

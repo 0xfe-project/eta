@@ -68,4 +68,11 @@ export const conversationsMessages = {
   newConvCreateFolder: ["New folder", "新建文件夹"],
   newConvFolderNamePlaceholder: ["Folder name…", "文件夹名称…"],
   newConvGitCloneAction: ["Clone from GitHub", "从 GitHub 克隆"],
+  newConvManagedTitle: ["Let Eta manage the folder", "让 Eta 自动管理目录"],
+  newConvManagedDesc: [
+    "Auto-create {{path}} on {{machine}}",
+    "在 {{machine}} 自动创建 {{path}}",
+  ],
+  newConvManagedActiveTitle: ["Managed by Eta", "由 Eta 自动管理目录"],
+  newConvChangeWorkspace: ["Change", "更换"],
 } as const;

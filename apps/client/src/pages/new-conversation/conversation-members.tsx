@@ -1,7 +1,16 @@
-import type { MachineView } from "@eta/client-contracts";
+import type { MachineView, PathFlavor } from "@eta/client-contracts";
 import type { DirectoryChoice } from "./use-place-flow";
+import { managedGroupDisplayPath } from "@eta/client-contracts";
 import { View } from "nsh";
-import { Button, colors, grow, Icon, Label, row } from "../../components";
+import {
+  Button,
+  colors,
+  Field,
+  grow,
+  Icon,
+  Label,
+  row,
+} from "../../components";
 import { AgentFace } from "../../components/agent-face";
 import { CheckControl } from "../../components/check-control";
 import { EmptyState } from "../../components/empty-state";
@@ -17,6 +26,7 @@ import { localizedText, uiText } from "../../i18n";
 import { onlyOnMachineNote } from "../../services/agent-machine";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { FormField } from "../../ui/input";
 
 /** A member row: a finger's row on phones, a list row elsewhere. */
 const memberRowHeight = { phone: 52, desktop: 36 } as const;
@@ -28,6 +38,11 @@ export function ConversationMembers(props: {
   directory: DirectoryChoice;
   machineName: string;
   phone: boolean;
+  flavor?: PathFlavor;
+  name?: string;
+  saving?: boolean;
+  onChangeName?: (value: string) => void;
+  onChangeDirectory?: () => void;
   agentIds: string[];
   stewardId: string | null | undefined;
   onToggleAgent: (id: string) => void;
@@ -37,29 +52,96 @@ export function ConversationMembers(props: {
   const load = useLoadState({ targets: () => ["agents"] });
   const c = colors();
   const machines = () => host.list<MachineView>("machines");
+  const managedPath = () =>
+    managedGroupDisplayPath(props.name ?? "", props.flavor ?? "posix", {
+      placeholder: "<group>",
+    });
   return (
     <>
       <View
+        testID="legacy-newconv-workspace-summary"
         style={{
           ...row,
-          gap: space[8],
+          gap: space[12],
           marginHorizontal: space[16],
           marginTop: space[12],
-          height: props.phone ? space[32] : undefined,
+          paddingVertical: space[8],
+          paddingHorizontal: space[12],
+          borderWidth: 1,
+          borderColor: c().border,
+          backgroundColor: c().surface,
         }}
       >
-        <Icon name="folder" size={icon.md} />
-        <Label
-          variant="small"
-          style={{ minWidth: 0, flexShrink: 1 }}
-          lines={1}
-        >{`${props.directory.name ?? host.projects().find((project) => project.id === props.directory.projectId)?.name ?? props.directory.display} · ${props.machineName}`}</Label>
+        <If
+          when={props.directory.managed}
+          else={<Icon name="folder" size={icon.md} />}
+        >
+          <View
+            style={{
+              width: control.md,
+              height: control.md,
+              borderWidth: 1,
+              borderColor: c().border,
+              backgroundColor: c().canvas,
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            <Icon name="sparkles" size={icon.md} />
+          </View>
+        </If>
+        <If
+          when={props.directory.managed}
+          else={
+            <Label
+              variant="small"
+              style={{ minWidth: 0, flexShrink: 1, ...grow }}
+              lines={1}
+            >{`${props.directory.name ?? host.projects().find((project) => project.id === props.directory.projectId)?.name ?? props.directory.display} · ${props.machineName}`}</Label>
+          }
+        >
+          <View style={{ ...grow, gap: space[2] }}>
+            <Label variant="small" weight={weight.strong} lines={1}>
+              {uiText("newConvManagedActiveTitle")}
+            </Label>
+            <Label
+              testID="legacy-newconv-workspace-path"
+              variant="small"
+              tone="muted"
+              lines={1}
+            >{`${managedPath()} · ${props.machineName}`}</Label>
+          </View>
+        </If>
+        <If when={props.onChangeDirectory}>
+          <Button
+            label={uiText("newConvChangeWorkspace")}
+            size={props.phone ? control.md : control.sm}
+            disabled={props.saving}
+            onPress={() => props.onChangeDirectory?.()}
+          />
+        </If>
       </View>
+      <If when={props.onChangeName !== undefined}>
+        <FormField
+          label={uiText("groupName")}
+          style={{ marginHorizontal: space[16], marginTop: space[12] }}
+        >
+          <Field
+            testID="legacy-newconv-name"
+            label={uiText("groupName")}
+            value={props.name ?? ""}
+            placeholder={uiText("groupName")}
+            autoFocus={Boolean(props.directory.managed && !props.phone)}
+            onChange={(value) => props.onChangeName?.(value)}
+          />
+        </FormField>
+      </If>
       <Label
         tone="muted"
         style={{
           paddingHorizontal: space[16],
-          paddingTop: space[4],
+          paddingTop: space[12],
           paddingBottom: space[8],
         }}
       >

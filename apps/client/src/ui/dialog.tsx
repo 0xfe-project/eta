@@ -344,7 +344,7 @@ export function Modal(props: {
     width: props.phone ? "100%" : (props.width ?? dialogWidth.md),
     maxWidth: "100%",
     maxHeight: "100%",
-    height: props.height,
+    height: dragPanel && props.height !== undefined ? "100%" : props.height,
     backgroundColor: color().canvas,
     borderWidth: props.phonePage || sideDrawer() ? 0 : 1,
     borderLeftWidth: props.phonePage ? 0 : 1,
@@ -522,6 +522,7 @@ export function Modal(props: {
           style={{
             width: "100%",
             maxHeight: "100%",
+            height: props.height,
             ...(dragPanel ? dragPanel.style : {}),
           }}
         >
