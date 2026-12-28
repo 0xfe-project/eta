@@ -8,7 +8,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
 import type { PaletteId } from "../../src/shared/palettes";
-import { mount, signal, Storage, Text, View } from "nsh";
+import { host as nshHost, mount, signal, Storage, Text, View } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
@@ -264,8 +264,8 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const c = () =>
     palette(theme() === "dark" ? "dark" : "light", props.paletteId);
 
-  /** Archives "Swiss Redesign" the way a host update does (another client, or the chat page). */
-  const archiveDesign = () =>
+  /** Archives or unarchives a group the way a host update does (another client, or the chat page). */
+  const setArchived = (id: string, archived: boolean) =>
     host.state.update((s) => {
       const conversations = s.targets.conversations!;
       const rows = conversations.sections.list as ConversationSummary[];
@@ -277,13 +277,21 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
             ...conversations,
             sections: {
               list: rows.map((row) =>
-                row.id === "design" ? { ...row, archived: true } : row,
+                row.id === id ? { ...row, archived } : row,
               ),
             },
           },
         },
       };
     });
+  const archiveDesign = () => setArchived("design", true);
+  // The same from a test: `app.host.send("tiling-archived", { id, archived })`.
+  if (tilingArchivedScenario) {
+    nshHost.on("tiling-archived", (data) => {
+      const { id, archived } = data as { id: string; archived: boolean };
+      setArchived(id, archived);
+    });
+  }
 
   return (
     <Host.Provider value={host}>
