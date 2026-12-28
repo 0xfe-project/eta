@@ -15,6 +15,7 @@ import { Label } from "./text";
 
 type FieldInputProps = Pick<
   Parameters<typeof Input>[0],
+  | "testID"
   | "role"
   | "autoFocus"
   | "accessibilityState"
@@ -60,6 +61,7 @@ export function Field(
         picker.ref(ref);
         props.inputRef?.(ref);
       }}
+      testID={props.testID}
       role={props.role}
       autoFocus={props.autoFocus}
       accessibilityState={props.accessibilityState}

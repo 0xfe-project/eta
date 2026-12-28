@@ -60,38 +60,54 @@ export const conversationsApi = {
     resetContext: mutationOf((trpc) => trpc.conversations.resetContext),
 
     /**
-     * Creates the directory's project unless `projectId` names it, then the conversation in it.
-     * `onProject` hears the project, and only then is `conversation` read.
+     * Creates the directory's project (or an Eta-managed group workspace) unless `projectId`
+     * names it, then creates the conversation in it. `onProject` hears the project, and only then
+     * is `conversation` read.
      */
     createInDirectory: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: async ({
           machineId,
           path,
+          managed,
+          name,
           projectId,
           onProject,
           conversation,
         }: {
           machineId: string;
-          path: string;
+          path?: string;
+          managed?: boolean;
+          name?: string;
           projectId?: string;
-          onProject?: (projectId: string) => void;
+          onProject?: (projectId: string, path?: string) => void;
           conversation: () => Omit<ConversationArgs["create"], "projectId">;
         }) => {
-          const id =
-            projectId ??
-            (
-              await transport.trpc.projects.create.mutate({
-                machineId,
-                path,
-              })
-            ).project.id;
-          onProject?.(id);
+          let resolvedPath = path;
+          let id = projectId;
+          if (!id) {
+            const res = managed
+              ? await transport.trpc.projects.createManaged.mutate({
+                  machineId,
+                  ...(name ? { name } : {}),
+                })
+              : await transport.trpc.projects.create.mutate({
+                  machineId,
+                  path: path!,
+                });
+            id = res.project.id;
+            resolvedPath = res.project.path ?? path;
+          }
+          onProject?.(id, resolvedPath);
           const created = await transport.trpc.conversations.create.mutate({
             projectId: id,
             ...conversation(),
           });
-          return { projectId: id, conversationId: created.conversation.id };
+          return {
+            projectId: id,
+            conversationId: created.conversation.id,
+            path: resolvedPath,
+          };
         },
       }),
   },

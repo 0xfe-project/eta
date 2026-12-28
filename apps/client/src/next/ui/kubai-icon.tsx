@@ -34,6 +34,7 @@ import settingsIcon from "kubai-icons/duotone/icons/settings";
 import shareIcon from "kubai-icons/duotone/icons/share";
 import sidebarIcon from "kubai-icons/duotone/icons/sidebar";
 import slidersIcon from "kubai-icons/duotone/icons/sliders";
+import sparklesIcon from "kubai-icons/duotone/icons/sparkles";
 import stopIcon from "kubai-icons/duotone/icons/stop";
 import terminalIcon from "kubai-icons/duotone/icons/terminal";
 import triangleAlertIcon from "kubai-icons/duotone/icons/triangle-alert";
@@ -85,6 +86,7 @@ import settingsLineIcon from "kubai-icons/line/icons/settings";
 import shareLineIcon from "kubai-icons/line/icons/share";
 import sidebarLineIcon from "kubai-icons/line/icons/sidebar";
 import slidersLineIcon from "kubai-icons/line/icons/sliders";
+import sparklesLineIcon from "kubai-icons/line/icons/sparkles";
 import stopLineIcon from "kubai-icons/line/icons/stop";
 import terminalLineIcon from "kubai-icons/line/icons/terminal";
 import triangleAlertLineIcon from "kubai-icons/line/icons/triangle-alert";
@@ -439,6 +441,12 @@ const KUBAI_SPECS = {
     data: shareIcon as KubaiIconData,
     lineData: shareLineIcon as KubaiIconData,
     hue: { token: "mutedInk" },
+  },
+  sparkles: {
+    kind: "duo",
+    data: sparklesIcon as KubaiIconData,
+    lineData: sparklesLineIcon as KubaiIconData,
+    hue: { accent: "violet" },
   },
 } satisfies Record<string, KubaiSpec>;
 

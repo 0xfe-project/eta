@@ -197,3 +197,50 @@ test("Stack 3 en-US: NextNewConversation browse/mkdir, machine switch, clone can
   expect(app.texts()).toContain("Created Group");
   expect(app.texts()).toContain("steward");
 });
+
+test("NextNewConversation managed folder: desktop zh-CN and phone en-US live slug and machine switch", async () => {
+  const zh = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+  await zh.press("id:next-sidebar-new-group-btn");
+  await zh.waitFor("id:next-new-conversation-modal");
+  await zh.press("id:next-newconv-machine-m-gpu");
+  await zh.waitFor("id:next-newconv-managed");
+  expect(zh.texts()).toContain("让 Eta 自动管理目录");
+  await zh.waitFor("id:next-project-proj-gpu");
+  await zh.press("id:next-newconv-managed");
+  await zh.waitFor("id:next-newconv-workspace-path");
+  expect(zh.texts()).toContain("~/.eta/group/<group> · Linux GPU Box");
+  await zh.type("id:next-newconv-name", "Q2 发布计划");
+  await zh.waitFor("text:~/.eta/group/q2-发布计划 · Linux GPU Box");
+  await zh.press("id:next-newconv-change-workspace");
+  await zh.waitFor("id:next-newconv-managed");
+  await zh.press("id:next-newconv-machine-m-studio");
+  await zh.press("id:next-newconv-managed");
+  await zh.waitFor("text:~/.eta/group/q2-发布计划 · Mac Studio");
+  await zh.press("id:next-new-conversation-create");
+  await zh.waitFor("text:projects.createManaged:q2-发布计划@m-studio");
+  await zh.waitFor(
+    "text:conversations.create:proj-managed-2:neon:steward=neon",
+  );
+
+  const phone = await open(fixture, {
+    width: 390,
+    height: 844,
+    locale: "en-US",
+    platform: "ios",
+  });
+  await phone.press("id:next-phone-chat-new-btn");
+  await phone.waitFor("id:next-new-conversation-modal");
+  await phone.press("id:next-newconv-machine-m-studio");
+  await phone.waitFor("id:next-newconv-managed");
+  expect(phone.texts()).toContain("Let Eta manage the folder");
+  await phone.press("id:next-newconv-managed");
+  await phone.waitFor("id:next-newconv-name");
+  await phone.type("id:next-newconv-name", "Weekly Notes");
+  await phone.waitFor("text:~/.eta/group/weekly-notes · Mac Studio");
+  await phone.press("id:next-new-conversation-create");
+  await phone.waitFor("text:projects.createManaged:weekly-notes@m-studio");
+});

@@ -19,6 +19,7 @@ import {
   currentPage,
   isGitRemote,
   isOpenablePath,
+  managedGroupDisplayPath,
   openFlow,
   queryMode,
   setActive,
@@ -39,6 +40,7 @@ export interface DirectoryChoice extends PlaceRef {
   machineId: string;
   name?: string;
   projectId?: string | null;
+  managed?: boolean;
 }
 
 /** The most folders a search lists. */
@@ -153,6 +155,14 @@ export function usePlaceFlow() {
   });
   const canBrowse = computed(() => host.can("places.list"));
   const canSearch = computed(() => host.can("places.search"));
+  const canChooseManaged = computed(
+    () =>
+      machineId() !== undefined &&
+      machine()?.status === "online" &&
+      machine()?.kind !== "ssh" &&
+      (capabilities() === undefined || capabilities()!.mkdir) &&
+      host.can("projects.createManaged"),
+  );
   const canSearchGitHub = computed(
     () => capabilities()?.gh === "ready" && host.can("places.repos"),
   );
@@ -294,6 +304,21 @@ export function usePlaceFlow() {
     place: PlaceRef & { projectId?: string | null; name?: string },
   ) {
     directory.set({ ...place, machineId: id });
+    naming.set(false);
+    error.set(undefined);
+  }
+
+  function chooseManaged() {
+    const id = machineId();
+    if (!id || !canChooseManaged() || busy() || clone()) return;
+    directory.set({
+      machineId: id,
+      path: "",
+      display: managedGroupDisplayPath("", flavor(), {
+        placeholder: "<group>",
+      }),
+      managed: true,
+    });
     naming.set(false);
     error.set(undefined);
   }
@@ -468,7 +493,9 @@ export function usePlaceFlow() {
     },
     cancelClone,
     cancelling,
+    canChooseManaged,
     capabilities,
+    chooseManaged,
     clone,
     cloneProgress,
     cloneTo,

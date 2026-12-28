@@ -77,6 +77,9 @@ import {
   INBOX_ACTIONS,
   LLM_ACTIONS,
   MACHINE_ACTIONS,
+  MANAGED_GROUP_DIR,
+  managedGroupDisplayPath,
+  managedGroupSlug,
   MCP_ACTIONS,
   MEMORY_ACTIONS,
   PLACES_ACTIONS,
@@ -387,6 +390,41 @@ describe("etaRpcSchema type contracts", () => {
     expect(RPC_METHOD_KINDS.memory.setSettings).toBe("mutation");
     expect(RPC_METHOD_KINDS.tasks.update).toBe("mutation");
     expect(RPC_METHOD_KINDS.conversations.releaseSession).toBe("mutation");
+    expect(RPC_METHOD_KINDS.projects.createManaged).toBe("mutation");
+  });
+
+  it("sanitizes managed group slugs and preview paths across POSIX and Windows", () => {
+    expect(MANAGED_GROUP_DIR).toBe("group");
+    expect(managedGroupSlug("Q2 Release Plan")).toBe("q2-release-plan");
+    expect(managedGroupSlug("Q2 发布计划")).toBe("q2-发布计划");
+    expect(managedGroupSlug("  Hello,  World!!  ")).toBe("hello-world");
+    expect(managedGroupSlug("")).toBe("group");
+    expect(managedGroupSlug("   ---   ")).toBe("group");
+    expect(managedGroupSlug(".")).toBe("group");
+    expect(managedGroupSlug("..")).toBe("group");
+    expect(managedGroupSlug("../../etc/passwd")).toBe("etc-passwd");
+    expect(managedGroupSlug("a\\b\0c")).toBe("a-b-c");
+    expect(managedGroupSlug("CON")).toBe("con-group");
+    expect(managedGroupSlug("nul")).toBe("nul-group");
+    expect(managedGroupSlug("com1")).toBe("com1-group");
+    expect(managedGroupSlug("lpt9")).toBe("lpt9-group");
+    const longCjk = "计".repeat(80);
+    expect(Array.from(managedGroupSlug(longCjk))).toHaveLength(48);
+    expect(managedGroupSlug(`${"a".repeat(47)}-b`)).toBe("a".repeat(47));
+
+    expect(managedGroupDisplayPath("Q2 发布计划", "posix")).toBe(
+      "~/.eta/group/q2-发布计划",
+    );
+    expect(managedGroupDisplayPath("Q2 Plan", "win32")).toBe(
+      "~\\.eta\\group\\q2-plan",
+    );
+    expect(
+      managedGroupDisplayPath("   ", "posix", { placeholder: "<group>" }),
+    ).toBe("~/.eta/group/<group>");
+    expect(
+      managedGroupDisplayPath("", "win32", { placeholder: "<group>" }),
+    ).toBe("~\\.eta\\group\\<group>");
+    expect(managedGroupDisplayPath("")).toBe("~/.eta/group/group");
   });
 
   it("infers EtaAppRouter query/mutate procedures and _raw.dispatch on TRPCClient", () => {

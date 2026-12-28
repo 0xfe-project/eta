@@ -3218,6 +3218,7 @@ export function createProduct(options: {
         projectsPlugin(
           {
             ...shared,
+            dataDir,
             hub,
             places: placeStore,
             onMachine,

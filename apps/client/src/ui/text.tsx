@@ -14,6 +14,7 @@ import {
 import { icon, opacity, space, tracking, weight } from "../components/tokens";
 
 export function Label(props: {
+  testID?: string;
   children?: JSX.Element | string | number;
   /** The text's role in the type scale; the density's (`body` in regular) by default. */
   variant?: TextVariant;
@@ -35,6 +36,7 @@ export function Label(props: {
   const face = () => type(props.variant ?? density().text);
   return (
     <Text
+      testID={props.testID}
       style={{
         fontFamily: props.mono
           ? monoFontFamily(fonts())

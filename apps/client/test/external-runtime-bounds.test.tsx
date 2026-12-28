@@ -439,3 +439,60 @@ test("modelWarning shows See it in Runtimes instead of Go to model services for 
   await eta.waitFor("text:open modelServices");
   expect(eta.texts()).not.toContain("open Runtimes");
 });
+
+test("NewConversation phone zh-CN managed folder previews Windows and POSIX paths and creates on selected machine", async () => {
+  const app = await open(fixture, {
+    platform: "ios",
+    width: 390,
+    height: 844,
+    locale: "zh-CN",
+    urlScheme: "eta://fixture/new-conv-phone",
+  });
+  await app.waitFor("text:gpu-box");
+  await app.press("text:gpu-box");
+  await app.waitFor("id:legacy-newconv-managed");
+  expect(app.texts()).toContain("让 Eta 自动管理目录");
+
+  await app.press("id:legacy-newconv-managed");
+  await app.waitFor("id:legacy-newconv-workspace-path");
+  await app.waitFor("text:~\\.eta\\group\\<group> · gpu-box");
+
+  await app.type("id:legacy-newconv-name", "Q2 发布计划");
+  await app.waitFor("text:~\\.eta\\group\\q2-发布计划 · gpu-box");
+
+  await app.press("label:更换");
+  await app.waitFor("id:legacy-newconv-managed");
+  await app.press("label:返回");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitFor("id:legacy-newconv-managed");
+  await app.press("id:legacy-newconv-managed");
+  await app.waitFor("text:~/.eta/group/q2-发布计划 · studio");
+
+  await app.press("label:开始");
+  const callLines = () => app.texts().flatMap((line) => line.split("\n"));
+  await app.waitUntil(() =>
+    callLines().some((line) => line.startsWith("projects.createManaged ")),
+  );
+  const managedLine = callLines().find((line) =>
+    line.startsWith("projects.createManaged "),
+  )!;
+  expect(
+    JSON.parse(managedLine.slice("projects.createManaged ".length)),
+  ).toEqual({
+    machineId: "m-primary",
+    name: "Q2 发布计划",
+  });
+  await app.waitUntil(() =>
+    callLines().some((line) => line.startsWith("conversations.create ")),
+  );
+  const convLine = callLines().find((line) =>
+    line.startsWith("conversations.create "),
+  )!;
+  expect(
+    JSON.parse(convLine.slice("conversations.create ".length)),
+  ).toMatchObject({
+    projectId: "p-managed",
+    name: "Q2 发布计划",
+  });
+});
