@@ -662,6 +662,153 @@ describe("places on a remote machine", () => {
         w.client.call("projects", "create", { machineId: id, path: "/srv" }),
       ),
     ).toBe("unsupported");
+    expect(
+      await problem(
+        w.client.call("projects", "createManaged", {
+          machineId: id,
+          name: "ssh-notes",
+        }),
+      ),
+    ).toBe("unsupported");
+  });
+});
+
+describe("projects.createManaged", () => {
+  it("creates sanitized, collision-safe managed folders under <dataDir>/group and preserves files on archive", async () => {
+    const { w } = await primaryWorld();
+    const agent = await w.agent("Ada");
+    const first = (await w.client.call("projects", "createManaged", {
+      name: "Q2 发布计划",
+    })) as ProjectResults["createManaged"];
+    expect(first.existed).toBe(false);
+    expect(first.project).toMatchObject({
+      name: "Q2 发布计划",
+      kind: "project",
+      path: join(w.host.dataDir, "group", "q2-发布计划"),
+    });
+    expect(existsSync(first.project.path)).toBe(true);
+    await until(
+      () => recentOf(w, primaryId(w))[0]?.path === first.project.path,
+    );
+
+    // Path traversal input is sanitized into a single segment inside <dataDir>/group.
+    const traversal = (await w.client.call("projects", "createManaged", {
+      name: "../../etc/passwd",
+    })) as ProjectResults["createManaged"];
+    expect(traversal.project.path).toBe(
+      join(w.host.dataDir, "group", "etc-passwd"),
+    );
+    expect(existsSync(traversal.project.path)).toBe(true);
+
+    // Collision with an active group appends a 4-hex suffix without overwriting.
+    const notesPath = join(first.project.path, "notes.md");
+    await writeFile(notesPath, "keep these notes");
+    const second = (await w.client.call("projects", "createManaged", {
+      name: "Q2 发布计划",
+    })) as ProjectResults["createManaged"];
+    expect(second.project.path).not.toBe(first.project.path);
+    expect(second.project.path).toMatch(
+      /[/\\]group[/\\]q2-发布计划-[0-9a-f]{4}$/,
+    );
+    expect(existsSync(second.project.path)).toBe(true);
+
+    // Archiving conversation & project preserves files on disk.
+    const group = await w.group(first.project.id, [agent.id], "Q2 发布计划");
+    await w.client.call("conversations", "update", {
+      conversationId: group.id,
+      archived: true,
+    });
+    await w.client.call("projects", "update", {
+      projectId: first.project.id,
+      archived: true,
+    });
+    expect(existsSync(notesPath)).toBe(true);
+
+    // A new managed group with the same name never reuses the archived group's folder.
+    const third = (await w.client.call("projects", "createManaged", {
+      name: "Q2 发布计划",
+    })) as ProjectResults["createManaged"];
+    expect(third.project.path).not.toBe(first.project.path);
+    expect(third.project.path).not.toBe(second.project.path);
+    expect(existsSync(notesPath)).toBe(true);
+
+    // Empty name falls back to "group" (and suffixes on collision).
+    const unnamed = (await w.client.call("projects", "createManaged", {
+      name: "   ",
+    })) as ProjectResults["createManaged"];
+    expect(unnamed.project.path).toBe(join(w.host.dataDir, "group", "group"));
+    expect(unnamed.project.name).toBe("group");
+  });
+
+  it("creates managed folders on a fresh remote daemon, preserves files on machine removal, and refuses offline", async () => {
+    const w = await world();
+    w.client.subscribe("places");
+    const daemonHome = await realpath(await tempDir("eta-daemon-managed-"));
+    const daemon = await startDaemon(w.host, w.client, {
+      node: { places: new Places({ home: daemonHome, os: hostOs }) },
+    });
+    await approve(w.client, daemon);
+    const machineId = daemon.machineId;
+
+    // Fresh daemon home has no ~/.eta yet; createManaged creates ~/.eta and ~/.eta/group.
+    expect(existsSync(join(daemonHome, ".eta"))).toBe(false);
+    const made = (await w.client.call("projects", "createManaged", {
+      machineId,
+      name: "Remote Notes",
+    })) as ProjectResults["createManaged"];
+    expect(made.existed).toBe(false);
+    expect(made.project).toMatchObject({
+      machineId,
+      name: "Remote Notes",
+      path: join(daemonHome, ".eta", "group", "remote-notes"),
+      display: hostDisplay(".eta/group/remote-notes"),
+    });
+    const noteFile = join(made.project.path, "notes.md");
+    await writeFile(noteFile, "remote notes stay safe");
+    expect(existsSync(noteFile)).toBe(true);
+
+    // Stopping the daemon makes subsequent createManaged fail cleanly as offline.
+    await daemon.stop();
+    await until(() => w.host.product.hub.link(machineId) === undefined);
+    expect(
+      await problem(
+        w.client.call("projects", "createManaged", {
+          machineId,
+          name: "Offline Attempt",
+        }),
+      ),
+    ).toBe("offline");
+
+    // Removing the daemon machine cascades DB rows while leaving ~/.eta/group/<slug> on disk.
+    await w.client.call("machines", "remove", { machineId });
+    expect(existsSync(noteFile)).toBe(true);
+  });
+
+  it("creates managed folders on a Windows daemon using Windows path rules", async () => {
+    const w = await world();
+    w.client.subscribe("places");
+    const fs = windowsFs(["C:\\Users\\Ada"]);
+    const daemon = await startDaemon(w.host, w.client, {
+      node: {
+        places: new Places({
+          home: "C:\\Users\\Ada",
+          os: "win32",
+          fs,
+          run: programs(),
+        }),
+      },
+    });
+    await approve(w.client, daemon);
+    const made = (await w.client.call("projects", "createManaged", {
+      machineId: daemon.machineId,
+      name: "CON",
+    })) as ProjectResults["createManaged"];
+    expect(made.project).toMatchObject({
+      machineId: daemon.machineId,
+      name: "CON",
+      path: "C:\\Users\\Ada\\.eta\\group\\con-group",
+      display: "~\\.eta\\group\\con-group",
+    });
   });
 });
 

@@ -759,6 +759,13 @@ export function failureFromThrown(error: unknown): RunFailureView | undefined {
       retryable: false,
       providerMessage: messageOf(error),
     };
+  if (code === "session_in_use" || code === "session_archived")
+    return {
+      code,
+      attempt: 1,
+      retryable: false,
+      providerMessage: messageOf(error),
+    };
   return undefined;
 }
 

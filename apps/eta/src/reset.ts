@@ -31,6 +31,7 @@ const KEPT = new Set([
   "logs.sqlite-wal",
   "logs.sqlite-shm",
   "worktrees",
+  "group",
   "desktop",
   "bin",
   "daemon",

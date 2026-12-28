@@ -1,41 +1,26 @@
-import type { ConversationSummary } from "@eta/client-contracts";
 import type { ScrollRef } from "nsh";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
-import type { TilingActivityMap } from "../../../shared/tiling-order";
-import { effect, signal, untracked, View } from "nsh";
+import type { TileSpan } from "../../../shared/tiling-visibility";
+import { cleanup, effect, signal, Storage, untracked, View } from "nsh";
 import { paneWidth } from "../../../app/pane-width";
-import { navigationFill } from "../../../desktop/material";
-import { useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-import { canHover } from "../../../shared/pointer";
-import {
-  colors,
-  focusRing,
-  grow,
-  nextElevation,
-  row,
-} from "../../../shared/theme";
+import { colors, grow, nextElevation, row } from "../../../shared/theme";
 import { archivedTiles } from "../../../shared/tiling-archived";
 import {
-  isConversationWorking,
-  orderOpenTilingIds,
-  reconcileTilingActivity,
-  sortTilingGroups,
-} from "../../../shared/tiling-order";
-import {
-  border,
-  control,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
-import { KubaiIcon, NextScroll, NextText } from "../../ui";
+  captainTile,
+  closeTile,
+  openTile,
+  parseStoredTiles,
+  reconcileTiles,
+  storedTilesKey,
+  tileOrder,
+} from "../../../shared/tiling-columns";
+import { tileOnScreen } from "../../../shared/tiling-visibility";
+import { border, radius, space } from "../../../shared/tokens";
+import { NextScroll } from "../../ui";
 import { NextChatPage } from "./chat-page";
 
-// design-value: 44px top groups bar height matches NextChatHeader and NextRightSidebar tabbar
-const groupsBarHeight = 44;
 // design-value: tiling chat column widths harmonized with Appearance -> Chat content width
 const tilingWidthByChatWidth: Record<ChatWidth, number> = {
   "extra-narrow": 480,
@@ -43,137 +28,15 @@ const tilingWidthByChatWidth: Record<ChatWidth, number> = {
   standard: 560,
   wide: 680,
 };
-// design-value: 7px status dot diameter matches sidebar host/group indicators
-const statusDotSize = 7;
-// design-value: 16px numeric pill badge height matching NextSidebar .num-badge
-const badgeHeight = 16;
+/** How long a column stays on screen before it counts as read (a scroll passing over it does not). */
+const readDwellMs = 800;
 
-function GroupBarTab(props: {
-  group: ConversationSummary;
-  inStrip: boolean;
-  focused: boolean;
-  canClose: boolean;
-  onSelect: () => void;
-  onClose: () => void;
-}) {
-  const c = colors();
-  const el = () => nextElevation(c());
-  const text = useText();
-  const hovered = signal(false);
-  const working = () => isConversationWorking(props.group);
-  const unread = () => props.group.unread;
-
-  return (
-    <View
-      testID={`next-tiling-group-tab-${props.group.id}`}
-      role="tab"
-      focusable
-      accessibilityLabel={props.group.name}
-      accessibilityState={{ selected: props.focused }}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      onPress={props.onSelect}
-      hoverStyle={
-        canHover && !props.focused
-          ? { backgroundColor: c().selectedSoft }
-          : undefined
-      }
-      activeStyle={{ opacity: opacity.hover }}
-      focusVisibleStyle={focusRing(c(), "inset")}
-      style={{
-        ...row,
-        position: "relative",
-        height: control.md,
-        paddingHorizontal: space[8],
-        gap: space[8],
-        borderRadius: radius.md,
-        flexShrink: 0,
-        cursor: "pointer",
-        backgroundColor: props.focused
-          ? c().canvas
-          : props.inStrip
-            ? c().selectedSoft
-            : "transparent",
-        ...(props.focused ? el().cardStyle : {}),
-      }}
-    >
-      <View
-        style={{
-          width: statusDotSize,
-          height: statusDotSize,
-          borderRadius: radius.pill,
-          backgroundColor: working() ? c().blue : c().green,
-          flexShrink: 0,
-        }}
-      />
-      <NextText
-        variant="small"
-        tone={props.focused || props.inStrip ? "ink" : "mutedInk"}
-        weight={props.focused ? weight.strong : weight.medium}
-        lines={1}
-      >
-        {props.group.name}
-      </NextText>
-      <If when={unread() > 0}>
-        <View
-          style={{
-            minWidth: badgeHeight,
-            height: badgeHeight,
-            paddingHorizontal: space[4],
-            borderRadius: radius.pill,
-            backgroundColor: c().warningFill,
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}
-        >
-          <NextText
-            variant="caption"
-            tone="warningInk"
-            weight={weight.strong}
-            mono
-            tabular
-          >
-            {String(unread())}
-          </NextText>
-        </View>
-      </If>
-      <If when={props.inStrip && props.canClose && hovered()}>
-        <View
-          testID={`next-tiling-group-close-${props.group.id}`}
-          role="button"
-          accessibilityLabel={text("closeTile")}
-          onPress={() => {
-            props.onClose();
-          }}
-          hoverStyle={{ backgroundColor: c().selected }}
-          style={{
-            width: space[16],
-            height: space[16],
-            borderRadius: radius.sm,
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-          }}
-        >
-          <KubaiIcon name="close" sm tone="muted" />
-        </View>
-      </If>
-      <If when={props.focused}>
-        <View
-          style={{
-            position: "absolute",
-            left: space[8],
-            right: space[8],
-            bottom: 0,
-            height: border.thick,
-            borderRadius: radius.pill,
-            backgroundColor: c().blue,
-          }}
-        />
-      </If>
-    </View>
-  );
+/** What the strip shows, for the left sidebar that serves as its tab bar. */
+export interface TilingTiles {
+  /** Whether Captain's column is open. */
+  captainOpen: boolean;
+  /** Whether Captain's column holds the focus (the selected group's column does otherwise). */
+  captainFocused: boolean;
 }
 
 export interface NextTilingWorkspaceProps {
@@ -181,38 +44,49 @@ export interface NextTilingWorkspaceProps {
   chatWidth: ChatWidth;
   dockedTaskId?: string;
   focusMessage?: ChatFocusTarget;
+  /** Captain's conversation, once known: its column shows from then on. */
+  captainId?: string;
+  captainProblem?: unknown;
+  onRetryCaptain?: () => void;
+  /**
+   * Set when Captain is asked for (also before the strip is shown): the strip opens Captain's
+   * column, or scrolls back to it, focuses it, and calls `onCaptainShown`.
+   */
+  captainWanted: boolean;
+  onCaptainShown: () => void;
+  /** Bumped on every group pick made outside the strip, to bring that group's column into view. */
+  selectRequest: number;
   onSelectConversation: (id: string) => void;
+  onTilesChange?: (tiles: TilingTiles) => void;
   onDockedTaskChange?: (taskId: string) => void;
-  onNavigateCaptain: () => void;
   onNewConversation: () => void;
   onPending?: (focus?: string) => void;
   onOpenRoutines?: (target?: { routineId: string; runId?: string }) => void;
 }
 
 /**
- * Scrollable Tiling workspace:
- * - Top Groups Bar: displays all groups sorted by latest user message / agent reply completion,
- *   plus the existing New Group wizard trigger.
- * - Horizontal Scrollable Tiling Strip: tiles open group conversations side by side, each
- *   reusing `NextChatPage` with its own bound, smoothly collapsible right sidebar.
+ * Scrollable Tiling workspace: open conversations side by side in a horizontal strip, each
+ * reusing `NextChatPage` with its own collapsible right sidebar. The left sidebar is the strip's
+ * tab bar: picking a group (or Captain) there opens its column at the end, or scrolls to it when
+ * it is open. Columns keep the place they were opened at, close from their header, and are kept
+ * per host across reloads.
  */
 export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
-  const text = useText();
 
-  const activity = signal<TilingActivityMap>({});
   const openIds = signal<string[]>(
     props.selectedConversation ? [props.selectedConversation] : [],
   );
+  const captainFocused = signal(false);
   const panelOpenById = signal<Record<string, boolean>>({});
-  let initializedTiling = false;
+  let started = false;
   let stripRef: ScrollRef | undefined;
 
-  /** Archived groups picked while tiling: they join the strip and the top bar like live ones. */
+  /** Archived groups picked while tiling: they join the strip like live ones. */
   const archivedOpen = signal<string[]>([]);
-  const rawGroups = () =>
+  const groups = () =>
     host
       .conversations()
       .filter(
@@ -243,58 +117,75 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     }
   });
 
-  // Reconcile user-sent / agent-completion activity timestamps whenever host conversations update.
+  // The open columns are kept per host; nothing is written until the kept ones are read back.
+  const tilesKey = () => storedTilesKey(host.address()?.origin);
+  const restored = signal<string[] | undefined>(undefined);
+  const restoreDone = signal(false);
   effect(() => {
-    const list = rawGroups();
-    const prev = untracked(() => activity());
-    const next = reconcileTilingActivity(prev, list, Date.now());
-    activity.set(next);
+    const key = tilesKey();
+    untracked(() => restoreDone.set(false));
+    void Storage.getItem(key)
+      .then((raw) => {
+        if (untracked(tilesKey) === key) restored.set(parseStoredTiles(raw));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (untracked(tilesKey) === key) restoreDone.set(true);
+      });
   });
 
-  const sortedGroups = () => sortTilingGroups(rawGroups(), activity());
-
-  // Keep selectedConversation open in the tiling strip and prune archived/deleted IDs.
+  // Close the columns of groups that are gone or archived, and keep the selected group open.
   effect(() => {
-    const groups = sortedGroups();
-    const validIds = new Set(groups.map((g) => g.id));
-    const currentOpen = untracked(() => openIds()).filter((id) =>
-      validIds.has(id),
-    );
-    const selected = props.selectedConversation;
-    let nextOpen = currentOpen;
-    if (selected && validIds.has(selected) && !nextOpen.includes(selected)) {
-      nextOpen = [...nextOpen, selected];
-    }
-    if (nextOpen.length === 0 && groups.length > 0) {
-      nextOpen = groups.slice(0, 2).map((g) => g.id);
-      initializedTiling = true;
-      if (!selected) props.onSelectConversation(groups[0]!.id);
-    } else if (
-      !initializedTiling &&
-      nextOpen.length === 1 &&
-      groups.length > 1
-    ) {
-      initializedTiling = true;
-      const neighbor = groups.find((g) => g.id !== nextOpen[0]);
-      if (neighbor) nextOpen = [...nextOpen, neighbor.id];
-    } else if (nextOpen.length > 0) {
-      initializedTiling = true;
-    }
-    if (
-      nextOpen.length !== currentOpen.length ||
-      nextOpen.some((id, idx) => id !== currentOpen[idx])
-    ) {
-      openIds.set(nextOpen);
-    }
-  });
-
-  const orderedOpenIds = () =>
-    orderOpenTilingIds({
-      openIds: openIds(),
-      groups: rawGroups(),
-      activity: activity(),
-      focusedId: props.selectedConversation || undefined,
+    const list = groups();
+    const pending = list.length > 0 ? restored() : undefined;
+    const result = reconcileTiles({
+      open: untracked(openIds),
+      groups: list,
+      selected: props.selectedConversation,
+      started,
+      restored: pending,
     });
+    if (pending) restored.set(undefined);
+    started = result.started;
+    const before = untracked(openIds);
+    if (
+      result.open.length !== before.length ||
+      result.open.some((id, index) => id !== before[index])
+    ) {
+      openIds.set(result.open);
+    }
+    if (result.select) props.onSelectConversation(result.select);
+  });
+
+  effect(() => {
+    const ids = openIds();
+    if (!restoreDone() || restored() || ids.length === 0) return;
+    void Storage.setItem(untracked(tilesKey), JSON.stringify(ids)).catch(
+      () => {},
+    );
+  });
+
+  const captainOpen = () => openIds().includes(captainTile);
+  const captainShown = () => Boolean(props.captainId) && captainOpen();
+  const tileIds = () => tileOrder(openIds(), props.captainId);
+  const focusedId = () =>
+    captainFocused() && captainShown()
+      ? props.captainId!
+      : props.selectedConversation;
+  /** The id a column has in the open list: Captain's place for Captain's conversation. */
+  const slotOf = (tileId: string) =>
+    tileId === props.captainId ? captainTile : tileId;
+
+  effect(() => {
+    if (!captainOpen()) captainFocused.set(false);
+  });
+
+  effect(() =>
+    props.onTilesChange?.({
+      captainOpen: captainOpen(),
+      captainFocused: captainFocused() && captainShown(),
+    }),
+  );
 
   const isTilePanelOpen = (id: string) => {
     const stored = panelOpenById()[id];
@@ -309,8 +200,11 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
 
   const tileChatBaseWidth = () => tilingWidthByChatWidth[props.chatWidth];
 
+  /** Each tile's laid-out width (its border and an open panel included); none: not laid out yet. */
+  const tileWidths: Record<string, number> = {};
+
   function scrollToTile(id: string) {
-    const ids = orderedOpenIds();
+    const ids = tileIds();
     const index = ids.indexOf(id);
     if (index < 0 || !stripRef) return;
     let offset = 0;
@@ -318,31 +212,120 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     const baseW = tileChatBaseWidth();
     for (let i = 0; i < index; i++) {
       const tileId = ids[i]!;
-      offset += baseW + (isTilePanelOpen(tileId) ? panelW : 0) + space[8];
+      // The laid-out width, so the scroll lands on the tile's edge; the estimate (which leaves
+      // out the borders) only before a tile has been laid out.
+      const width =
+        tileWidths[tileId] ?? baseW + (isTilePanelOpen(tileId) ? panelW : 0);
+      offset += width + space[8];
     }
     stripRef.scrollTo({ x: Math.max(0, offset), animated: true });
   }
 
-  function selectGroup(id: string) {
-    if (!openIds().includes(id)) {
-      openIds.set([...openIds(), id]);
+  /** A column (by its place in the open list) to scroll to once it has been laid out. */
+  let pendingReveal: string | undefined;
+
+  /** Brings a column into view: now when it is laid out, else as soon as it is. */
+  function revealTile(slot: string) {
+    const tileId = slot === captainTile ? props.captainId : slot;
+    if (tileId && tileWidths[tileId] !== undefined) {
+      pendingReveal = undefined;
+      setTimeout(scrollToTile, 0, tileId);
+    } else {
+      pendingReveal = slot;
     }
-    props.onSelectConversation(id);
-    setTimeout(scrollToTile, 0, id);
   }
 
-  function closeTile(id: string) {
-    const current = openIds();
-    if (current.length <= 1) return;
-    const next = current.filter((item) => item !== id);
-    openIds.set(next);
-    if (archivedOpen().includes(id)) {
-      archivedOpen.set(archivedOpen().filter((item) => item !== id));
+  // Coming back to the strip (or reloading) shows the focused column once the open ones are back.
+  let revealedOnce = false;
+  effect(() => {
+    if (revealedOnce || !restoreDone() || restored()) return;
+    const id = focusedId();
+    if (!id || !tileIds().includes(id)) return;
+    revealedOnce = true;
+    untracked(() => revealTile(slotOf(id)));
+  });
+
+  function showCaptain() {
+    openIds.set(openTile(openIds(), captainTile));
+    captainFocused.set(true);
+    revealTile(captainTile);
+  }
+
+  effect(() => {
+    if (!props.captainWanted) return;
+    untracked(() => {
+      showCaptain();
+      props.onCaptainShown();
+    });
+  });
+
+  let lastSelectRequest = props.selectRequest;
+  effect(() => {
+    const request = props.selectRequest;
+    if (request === lastSelectRequest) return;
+    lastSelectRequest = request;
+    untracked(() => {
+      captainFocused.set(false);
+      if (props.selectedConversation) revealTile(props.selectedConversation);
+    });
+  });
+
+  function closeColumn(slot: string) {
+    const result = closeTile(openIds(), slot);
+    if (!result) return;
+    openIds.set(result.open);
+    if (untracked(archivedOpen).includes(slot)) {
+      archivedOpen.set(untracked(archivedOpen).filter((id) => id !== slot));
     }
-    if (props.selectedConversation === id && next[0]) {
-      props.onSelectConversation(next[0]);
+    const tileId = slot === captainTile ? props.captainId : slot;
+    if (tileId) delete tileWidths[tileId];
+    if (slot === captainTile) {
+      captainFocused.set(false);
+      return;
+    }
+    if (props.selectedConversation === slot && result.next) {
+      props.onSelectConversation(result.next);
     }
   }
+
+  // A column moves its read mark only after staying mostly on screen for a moment: one off to the
+  // side, half cut off at the edge, or one a scroll only passes over keeps its unread.
+  const stripView = signal<TileSpan>({ x: 0, width: 0 });
+  const tileSpans = signal<Record<string, TileSpan>>({});
+  const settled = signal<Record<string, boolean>>({});
+  const settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const onScreen = (id: string) => tileOnScreen(tileSpans()[id], stripView());
+  effect(() => {
+    const ids = tileIds();
+    const before = untracked(settled);
+    const next: Record<string, boolean> = {};
+    for (const id of ids) {
+      if (onScreen(id)) {
+        next[id] = before[id] ?? false;
+        if (!next[id] && !settleTimers.has(id)) {
+          settleTimers.set(
+            id,
+            setTimeout(() => {
+              settleTimers.delete(id);
+              if (untracked(() => onScreen(id))) {
+                settled.set({ ...untracked(settled), [id]: true });
+              }
+            }, readDwellMs),
+          );
+        }
+      } else {
+        clearTimeout(settleTimers.get(id));
+        settleTimers.delete(id);
+      }
+    }
+    const changed =
+      Object.keys(next).length !== Object.keys(before).length ||
+      Object.entries(next).some(([id, value]) => before[id] !== value);
+    if (changed) settled.set(next);
+  });
+  cleanup(() => {
+    for (const timer of settleTimers.values()) clearTimeout(timer);
+  });
 
   return (
     <View
@@ -354,69 +337,6 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
         backgroundColor: c().canvas,
       }}
     >
-      {/* Top Groups Bar (group tabs only; Groups & Chats nav button stays in Left Sidebar) */}
-      <View
-        testID="next-tiling-groups-bar"
-        style={{
-          ...row,
-          height: groupsBarHeight,
-          flexShrink: 0,
-          paddingHorizontal: space[12],
-          gap: space[8],
-          backgroundColor: navigationFill(el().recessed),
-          borderBottomWidth: border.hair,
-          borderColor: el().railBorder,
-        }}
-      >
-        <NextScroll
-          horizontal
-          scrollbar={false}
-          style={{ flex: 1, minWidth: 0 }}
-          contentStyle={{ ...row, gap: space[4], paddingVertical: space[4] }}
-        >
-          <Each of={sortedGroups()} key={(g) => g.id}>
-            {(group) => (
-              <GroupBarTab
-                group={group()}
-                inStrip={openIds().includes(group().id)}
-                focused={props.selectedConversation === group().id}
-                canClose={openIds().length > 1}
-                onSelect={() => selectGroup(group().id)}
-                onClose={() => closeTile(group().id)}
-              />
-            )}
-          </Each>
-        </NextScroll>
-
-        <View
-          testID="next-tiling-new-group-btn"
-          role="button"
-          focusable
-          accessibilityLabel={text("newGroup")}
-          onPress={props.onNewConversation}
-          hoverStyle={
-            canHover ? { backgroundColor: el().cardHover } : undefined
-          }
-          activeStyle={{ opacity: opacity.hover }}
-          focusVisibleStyle={focusRing(c())}
-          style={{
-            ...row,
-            height: control.md,
-            paddingHorizontal: space[8],
-            gap: space[4],
-            borderRadius: radius.md,
-            flexShrink: 0,
-            cursor: "pointer",
-            ...el().cardStyle,
-          }}
-        >
-          <KubaiIcon name="plus" sm tone="ink" />
-          <NextText variant="small" tone="ink" weight={weight.medium} lines={1}>
-            {text("newGroup")}
-          </NextText>
-        </View>
-      </View>
-
       {/* Horizontal Infinite Scrollable Tiling Strip */}
       <NextScroll
         ref={(node) => {
@@ -424,6 +344,12 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
         }}
         testID="next-tiling-strip"
         horizontal
+        onLayout={({ bounds }) =>
+          stripView.set({ ...untracked(stripView), width: bounds.size.width })
+        }
+        onScroll={(event) =>
+          stripView.set({ x: event.offset.x, width: event.size.width })
+        }
         style={{
           ...grow,
           minWidth: 0,
@@ -438,13 +364,39 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
           gap: space[8],
         }}
       >
-        <Each of={orderedOpenIds()} key={(id) => id}>
+        <Each of={tileIds()} key={(id) => id}>
           {(tileId) => {
-            const focused = () => props.selectedConversation === tileId();
+            const isCaptain = () => tileId() === props.captainId;
+            const focused = () => focusedId() === tileId();
+            /** The selected group's column: the one a docked task or a jump target opens in. */
+            const selected = () =>
+              !isCaptain() && tileId() === props.selectedConversation;
+            const canClose = () =>
+              closeTile(openIds(), slotOf(tileId())) !== undefined;
             return (
               <View
                 testID={`next-tiling-tile-${tileId()}`}
+                onLayout={({ bounds }) => {
+                  const span = { x: bounds.origin.x, width: bounds.size.width };
+                  const known = untracked(tileSpans)[tileId()];
+                  if (known?.x !== span.x || known.width !== span.width) {
+                    tileSpans.set({
+                      ...untracked(tileSpans),
+                      [tileId()]: span,
+                    });
+                  }
+                  tileWidths[tileId()] = bounds.size.width;
+                  if (pendingReveal === slotOf(tileId())) {
+                    pendingReveal = undefined;
+                    setTimeout(scrollToTile, 0, tileId());
+                  }
+                }}
                 onPress={() => {
+                  if (isCaptain()) {
+                    captainFocused.set(true);
+                    return;
+                  }
+                  captainFocused.set(false);
                   if (props.selectedConversation !== tileId()) {
                     props.onSelectConversation(tileId());
                   }
@@ -473,16 +425,27 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
                   <NextChatPage
                     conversationId={tileId()}
                     chatWidth={props.chatWidth}
-                    dockedTaskId={focused() ? props.dockedTaskId : undefined}
-                    focusMessage={focused() ? props.focusMessage : undefined}
+                    captainMode={isCaptain()}
+                    captainProblem={
+                      isCaptain() ? props.captainProblem : undefined
+                    }
+                    onRetryCaptain={props.onRetryCaptain}
+                    dockedTaskId={selected() ? props.dockedTaskId : undefined}
+                    focusMessage={selected() ? props.focusMessage : undefined}
                     tilingTile
                     tilingChatWidth={tileChatBaseWidth()}
+                    readActive={settled()[tileId()] ?? false}
                     panelOpen={isTilePanelOpen(tileId())}
                     onTogglePanel={() => toggleTilePanel(tileId())}
-                    onDockedTaskChange={
-                      focused() ? props.onDockedTaskChange : undefined
+                    onCloseTile={
+                      canClose()
+                        ? () => closeColumn(slotOf(tileId()))
+                        : undefined
                     }
-                    onNavigateCaptain={props.onNavigateCaptain}
+                    onDockedTaskChange={
+                      selected() ? props.onDockedTaskChange : undefined
+                    }
+                    onNavigateCaptain={showCaptain}
                     onNewConversation={props.onNewConversation}
                     onPending={props.onPending}
                     onOpenRoutines={props.onOpenRoutines}

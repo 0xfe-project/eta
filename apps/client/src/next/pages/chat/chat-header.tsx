@@ -2,7 +2,7 @@ import type { RoutineSummary } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import { Overlay, signal, View } from "nsh";
-import { uiText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { createDismissable } from "../../../shared/dismissable";
 import { shortenHomePath } from "../../../shared/path-format";
 import { canHover } from "../../../shared/pointer";
@@ -68,10 +68,14 @@ export function NextChatHeader(props: {
   onBack?: () => void;
   rightSidebarOpen?: boolean;
   onToggleRightSidebar?: () => void;
+  /** Closes this column of the Scrollable Tiling strip (the conversation itself stays as it is). */
+  onCloseTile?: () => void;
 }) {
   const c = colors();
   const el = () => nextElevation(c());
   const toggleHovered = signal(false);
+  const closeHovered = signal(false);
+  const text = useText();
   const routinesOpen = signal(false);
   const actions = useRoutinePillActions();
   let routinesPillRef: ViewRef | undefined;
@@ -444,6 +448,38 @@ export function NextChatHeader(props: {
             }}
           >
             <KubaiIcon name="panel" sm hovered={toggleHovered()} />
+          </View>
+        </If>
+
+        <If when={props.onCloseTile}>
+          <View
+            testID="next-chat-tile-close"
+            role="button"
+            accessibilityLabel={text("closeTile")}
+            tooltip={nextHintTooltip(text("closeTile"), {
+              placement: "bottom",
+              align: "end",
+            })}
+            onPress={() => props.onCloseTile?.()}
+            onMouseEnter={() => closeHovered.set(canHover)}
+            onMouseLeave={() => closeHovered.set(false)}
+            hoverStyle={
+              canHover ? { backgroundColor: el().cardHover } : undefined
+            }
+            activeStyle={{ opacity: opacity.hover }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              width: control.md,
+              height: control.md,
+              borderRadius: radius.md,
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+              ...el().cardGhostStyle,
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="close" sm hovered={closeHovered()} />
           </View>
         </If>
       </View>
