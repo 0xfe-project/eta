@@ -8,7 +8,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
 import type { PaletteId } from "../../src/shared/palettes";
-import { mount, signal, Storage } from "nsh";
+import { host as nshHost, mount, signal, Storage } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
@@ -109,6 +109,32 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const taskSourceScenario =
     props.mode === "task-source" || props.mode === "task-source-conversation";
   const tilingScenario = props.mode === "tiling";
+  /** Scrollable Tiling on, with a second column (Release notes, 1 unread) the strip cuts off. */
+  const tilingReadScenario = props.mode === "tiling-read";
+  /** The read marks the tiling scenario's columns send, kept where a test can read them. */
+  const reads: string[] = [];
+  const tilingTimeline = (id: string, name: string, unread: number) => ({
+    [`conversations.${id}`]: {
+      version: 1,
+      revisions: {},
+      sections: {
+        timeline: {
+          messages: [
+            {
+              ...latest,
+              id: `${id}-latest`,
+              conversationId: id,
+              seq: 5,
+              text: `Latest in ${name}`,
+            },
+          ],
+          hasMore: false,
+          held: [],
+        },
+        info: conv(id, name, `Latest in ${name}`, unread, ["neon"]),
+      },
+    },
+  });
   const list = <T,>(items: T[]) => ({
     sections: { list: items },
     revisions: {},
@@ -145,16 +171,24 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
           "hydrogen",
         ]),
         conv("design", "Swiss Redesign", "Tokens synced", 0, ["neon"]),
-        ...(tilingScenario
+        ...(tilingReadScenario
           ? [
-              conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
-              conv("ops", "Ops rota", "Swapped Friday", 0, ["hydrogen"]),
               {
-                ...conv("attic", "Old site", "Moved", 0, ["neon"]),
-                archived: true,
+                ...conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
+                lastMessageAt: at + 60_000,
+                updatedAt: at + 60_000,
               },
             ]
-          : []),
+          : tilingScenario
+            ? [
+                conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
+                conv("ops", "Ops rota", "Swapped Friday", 0, ["hydrogen"]),
+                {
+                  ...conv("attic", "Old site", "Moved", 0, ["neon"]),
+                  archived: true,
+                },
+              ]
+            : []),
       ]),
       agents: list([
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
@@ -178,6 +212,12 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
             ],
       ),
       tasks: list(taskSourceScenario ? [sourceTask] : []),
+      ...(tilingReadScenario
+        ? {
+            ...tilingTimeline("eta", "eta", 2),
+            ...tilingTimeline("notes", "Release notes", 1),
+          }
+        : {}),
       ...(taskSourceScenario
         ? {
             "tasks.source-task": {
@@ -224,8 +264,72 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
     },
   }));
   host.address.set({ origin: "http://example.invalid" });
+  // A reply the host pushes into one of the tiling scenario's columns (`app.host.send("tiling-reply", id)`).
+  let replies = 0;
+  if (tilingReadScenario) {
+    nshHost.on("tiling-reply", (data) => {
+      const id = String(data);
+      replies += 1;
+      const text = `Reply ${replies} in ${id}`;
+      const bump = (item: ConversationSummary): ConversationSummary => ({
+        ...item,
+        lastSeq: item.lastSeq + 1,
+        unread: item.unread + 1,
+        preview: text,
+        lastMessageAt: at + replies * 120_000,
+        updatedAt: at + replies * 120_000,
+      });
+      host.state.update((s) => {
+        const key = `conversations.${id}`;
+        const target = s.targets[key]!;
+        const timeline = target.sections.timeline as {
+          messages: MessageView[];
+        };
+        const info = target.sections.info as ConversationSummary;
+        const reply: MessageView = {
+          ...latest,
+          id: `${id}-reply-${replies}`,
+          conversationId: id,
+          seq: info.lastSeq + 1,
+          text,
+        };
+        const conversations = s.targets.conversations!;
+        const items = conversations.sections.list as ConversationSummary[];
+        return {
+          ...s,
+          targets: {
+            ...s.targets,
+            [key]: {
+              ...target,
+              version: target.version + 1,
+              sections: {
+                ...target.sections,
+                timeline: {
+                  ...timeline,
+                  messages: [...timeline.messages, reply],
+                },
+                info: bump(info),
+              },
+            },
+            conversations: {
+              ...conversations,
+              version: conversations.version + 1,
+              sections: {
+                list: items.map((item) => (item.id === id ? bump(item) : item)),
+              },
+            },
+          },
+        };
+      });
+    });
+  }
   host.call = async <T,>(domain: string, op: string, args?: unknown) => {
     const input = args as Record<string, unknown> | undefined;
+    if (tilingReadScenario && domain === "conversations" && op === "read") {
+      reads.push(String(input?.conversationId));
+      await Storage.setItem("fixtureReads", JSON.stringify(reads));
+      return undefined as T;
+    }
     if (
       taskSourceScenario &&
       domain === "tasks" &&
@@ -282,7 +386,7 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
             chatRail={false}
             onChatRail={() => {}}
             onFonts={() => {}}
-            scrollableTiling={tilingScenario}
+            scrollableTiling={tilingScenario || tilingReadScenario}
             uiVersion={uiVersion()}
             onUiVersion={uiVersion.set}
             onConnect={() => {}}

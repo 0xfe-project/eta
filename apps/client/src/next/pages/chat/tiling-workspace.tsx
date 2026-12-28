@@ -1,7 +1,8 @@
 import type { ScrollRef } from "nsh";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
-import { effect, signal, Storage, untracked, View } from "nsh";
+import type { TileSpan } from "../../../shared/tiling-visibility";
+import { cleanup, effect, signal, Storage, untracked, View } from "nsh";
 import { paneWidth } from "../../../app/pane-width";
 import { useHost } from "../../../services/host";
 import { colors, grow, nextElevation, row } from "../../../shared/theme";
@@ -14,6 +15,7 @@ import {
   storedTilesKey,
   tileOrder,
 } from "../../../shared/tiling-columns";
+import { tileOnScreen } from "../../../shared/tiling-visibility";
 import { border, radius, space } from "../../../shared/tokens";
 import { NextScroll } from "../../ui";
 import { NextChatPage } from "./chat-page";
@@ -25,6 +27,8 @@ const tilingWidthByChatWidth: Record<ChatWidth, number> = {
   standard: 560,
   wide: 680,
 };
+/** How long a column stays on screen before it counts as read (a scroll passing over it does not). */
+const readDwellMs = 800;
 
 /** What the strip shows, for the left sidebar that serves as its tab bar. */
 export interface TilingTiles {
@@ -252,6 +256,45 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     }
   }
 
+  // A column moves its read mark only after staying mostly on screen for a moment: one off to the
+  // side, half cut off at the edge, or one a scroll only passes over keeps its unread.
+  const stripView = signal<TileSpan>({ x: 0, width: 0 });
+  const tileSpans = signal<Record<string, TileSpan>>({});
+  const settled = signal<Record<string, boolean>>({});
+  const settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const onScreen = (id: string) => tileOnScreen(tileSpans()[id], stripView());
+  effect(() => {
+    const ids = tileIds();
+    const before = untracked(settled);
+    const next: Record<string, boolean> = {};
+    for (const id of ids) {
+      if (onScreen(id)) {
+        next[id] = before[id] ?? false;
+        if (!next[id] && !settleTimers.has(id)) {
+          settleTimers.set(
+            id,
+            setTimeout(() => {
+              settleTimers.delete(id);
+              if (untracked(() => onScreen(id))) {
+                settled.set({ ...untracked(settled), [id]: true });
+              }
+            }, readDwellMs),
+          );
+        }
+      } else {
+        clearTimeout(settleTimers.get(id));
+        settleTimers.delete(id);
+      }
+    }
+    const changed =
+      Object.keys(next).length !== Object.keys(before).length ||
+      Object.entries(next).some(([id, value]) => before[id] !== value);
+    if (changed) settled.set(next);
+  });
+  cleanup(() => {
+    for (const timer of settleTimers.values()) clearTimeout(timer);
+  });
+
   return (
     <View
       testID="next-tiling-workspace"
@@ -269,6 +312,12 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
         }}
         testID="next-tiling-strip"
         horizontal
+        onLayout={({ bounds }) =>
+          stripView.set({ ...untracked(stripView), width: bounds.size.width })
+        }
+        onScroll={(event) =>
+          stripView.set({ x: event.offset.x, width: event.size.width })
+        }
         style={{
           ...grow,
           minWidth: 0,
@@ -296,6 +345,14 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
               <View
                 testID={`next-tiling-tile-${tileId()}`}
                 onLayout={({ bounds }) => {
+                  const span = { x: bounds.origin.x, width: bounds.size.width };
+                  const known = untracked(tileSpans)[tileId()];
+                  if (known?.x !== span.x || known.width !== span.width) {
+                    tileSpans.set({
+                      ...untracked(tileSpans),
+                      [tileId()]: span,
+                    });
+                  }
                   tileWidths[tileId()] = bounds.size.width;
                   if (pendingReveal === slotOf(tileId())) {
                     pendingReveal = undefined;
@@ -345,6 +402,7 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
                     focusMessage={selected() ? props.focusMessage : undefined}
                     tilingTile
                     tilingChatWidth={tileChatBaseWidth()}
+                    readActive={settled()[tileId()] ?? false}
                     panelOpen={isTilePanelOpen(tileId())}
                     onTogglePanel={() => toggleTilePanel(tileId())}
                     onCloseTile={
