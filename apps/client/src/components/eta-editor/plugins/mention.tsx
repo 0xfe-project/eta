@@ -13,7 +13,11 @@ import type {
 import type { EtaEditorHandle } from "../editor";
 import type { TextPlugin } from "../plugin";
 import { DOC_NODES } from "@eta/client-contracts/composer-doc";
-import { buildMenu } from "@eta/client-contracts/composer-menu";
+import {
+  buildMenu,
+  mentionPrefixes,
+  menuPrefixes,
+} from "@eta/client-contracts/composer-menu";
 import { effect, signal, untracked } from "nsh";
 import {
   defineExtension,
@@ -31,27 +35,8 @@ import { standIn } from "../view-source";
 const SUGGESTION_MAX_ANCHOR_OFFSET = 300;
 const SUGGESTION_CARET_MARGIN = 12;
 
-/** What may come right before `@` or `#`: a space, or a CJK or Latin punctuation mark. */
-const PREFIXES = [
-  " ",
-  "\n",
-  "\t",
-  "，",
-  "。",
-  "！",
-  "？",
-  "、",
-  "；",
-  "：",
-  ",",
-  ".",
-  "!",
-  "?",
-  ";",
-  ":",
-];
 /** Excludes `:` and `.` so URLs (`https://...`) and relative paths (`./foo`, `../bar`) do not trigger `/`. */
-const SLASH_PREFIXES = PREFIXES.filter(
+const SLASH_PREFIXES = menuPrefixes.filter(
   (prefix) => prefix !== ":" && prefix !== ".",
 );
 const KEYS = ["ArrowUp", "ArrowDown", "Enter", "Tab"];
@@ -306,7 +291,7 @@ export function mention(options: {
             suggestion({
               key: "mention",
               char: "@",
-              allowedPrefixes: PREFIXES,
+              allowedPrefixes: mentionPrefixes,
               captureKeys: KEYS,
             }),
             ...(options.tasks
@@ -314,7 +299,7 @@ export function mention(options: {
                   suggestion({
                     key: "task",
                     char: "#",
-                    allowedPrefixes: PREFIXES,
+                    allowedPrefixes: menuPrefixes,
                     captureKeys: KEYS,
                   }),
                 ]

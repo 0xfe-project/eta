@@ -18,6 +18,9 @@
  * part that can be tested without a browser.
  */
 
+import { startsMention } from "./composer-mentions";
+export { mentionPrefixes, menuPrefixes } from "./composer-mentions";
+
 export interface MenuMember {
   id: string;
   name: string;
@@ -113,16 +116,16 @@ export function fuzzyScore(query: string, target: string): number {
 export function mentionAt(
   text: string,
 ): { query: string; start: number } | null {
-  const match = /(?:^|[\s，。！？、；：,.!?;:])@([^\s@]*)$/.exec(text);
-  if (match === null) return null;
-  const query = match[1] ?? "";
-  return { query, start: text.length - query.length - 1 };
+  const start = text.lastIndexOf("@");
+  if (start < 0 || !startsMention(text, start)) return null;
+  const query = text.slice(start + 1);
+  return /\s/.test(query) ? null : { query, start };
 }
 
 /**
  * The `#` being typed, if the caret is in one.
  *
- * The same boundary as `@`, and for the same reason: `C#`, `F#` and a `#` that follows a word are
+ * After whitespace or punctuation: `C#`, `F#` and a `#` that follows a word are
  * prose. The query runs to the next space or `#`, so typing a second hash starts a fresh query
  * instead of joining the first (`##` is nobody's task number, so it opens nothing).
  */

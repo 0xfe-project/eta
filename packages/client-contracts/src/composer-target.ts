@@ -1,3 +1,5 @@
+import { mentionMatcher } from "./composer-mentions";
+
 interface Member {
   id: string;
   name: string;
@@ -18,17 +20,6 @@ export interface ComposerTarget {
   /** What the group keeps for its next message; nothing means back to the steward. */
   sticky: StickyTarget | undefined;
 }
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const written = (text: string, label: string) =>
-  new RegExp(
-    `(?:^|[\\s，。！？、,:;!?])@${escaped(label)}(?=\\s|[，。！？、,:;!?]|$)`,
-    "u",
-  ).exec(text);
-// Both aliases remain valid in saved drafts after switching language.
-const everyoneMention = (text: string) =>
-  [written(text, "所有人"), written(text, "everyone")]
-    .filter((result) => result !== null)
-    .sort((a, b) => a.index - b.index)[0];
 
 /** Disambiguate equal display names without exposing an id for every member. */
 export function mentionLabel(member: Member, members: readonly Member[]) {
@@ -37,18 +28,34 @@ export function mentionLabel(member: Member, members: readonly Member[]) {
     : member.name;
 }
 
+function resolveMentions(text: string, members: readonly Member[]) {
+  if (!text.includes("@")) return { ids: [], everyone: false };
+  const ids = new Set<string>();
+  const match = mentionMatcher([
+    // Both aliases remain valid in saved drafts after switching language.
+    { id: null, label: "所有人" },
+    { id: null, label: "everyone" },
+    ...members.map((member) => ({
+      id: member.id,
+      label: mentionLabel(member, members),
+    })),
+  ]);
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    const found = match(text, at);
+    if (!found) continue;
+    if (found.id === null) {
+      for (const member of members) ids.add(member.id);
+      return { ids: [...ids], everyone: true };
+    }
+    ids.add(found.id);
+    at += found.label.length;
+  }
+  return { ids: [...ids], everyone: false };
+}
+
 /** Resolve explicit mentions in their written order; a bare message has no targets. */
 export function mentionedMembers(text: string, members: readonly Member[]) {
-  const everyone = everyoneMention(text);
-  const ordered = members.flatMap((p) => {
-    const named = written(text, mentionLabel(p, members));
-    const index = Math.min(
-      named?.index ?? Infinity,
-      everyone?.index ?? Infinity,
-    );
-    return Number.isFinite(index) ? [{ id: p.id, index }] : [];
-  });
-  return ordered.sort((a, b) => a.index - b.index).map((p) => p.id);
+  return resolveMentions(text, members).ids;
 }
 
 /**
@@ -71,8 +78,8 @@ export function composerTarget({
       ? { kind: "none", ids: [], mentions: [], sticky: undefined }
       : { kind: "steward", ids: [steward.id], mentions: [], sticky: undefined };
   const all = members.map((member) => member.id);
-  const named = mentionedMembers(text, members);
-  if (everyoneMention(text) !== undefined && named.length > 0)
+  const { ids: named, everyone } = resolveMentions(text, members);
+  if (everyone && named.length > 0)
     return {
       kind: "everyone",
       ids: named,
