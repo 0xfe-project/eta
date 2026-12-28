@@ -1143,6 +1143,7 @@ export interface PullRequestMetadata {
 
 export const PROJECT_ACTIONS = [
   "create",
+  "createManaged",
   "update",
   "files",
   "directory",
@@ -1165,6 +1166,15 @@ export interface ProjectArgs {
    */
   create: {
     path: string;
+    machineId?: string;
+    name?: string;
+  };
+  /**
+   * Create a new Eta-managed group workspace under `<dataDir>/group/<slug>` (`~/.eta/group/<slug>`
+   * on default installs and remote daemons), choosing a collision-safe slug and registering it as a
+   * project on the target machine.
+   */
+  createManaged: {
     machineId?: string;
     name?: string;
   };
@@ -1220,6 +1230,7 @@ export interface ProjectArgs {
 export interface ProjectResults {
   /** `existed` when the machine already had a project at that path: that one is returned. */
   create: { project: ProjectView; existed: boolean };
+  createManaged: { project: ProjectView; existed: false };
   update: { project: ProjectView };
   /** `truncated` when more files exist than were returned. */
   files: { files: string[]; truncated: boolean };

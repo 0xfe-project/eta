@@ -4,6 +4,7 @@ import type { ChoiceRow } from "./place-choices";
 import type { usePlaceFlow } from "./use-place-flow";
 import {
   cloneStanding,
+  managedGroupDisplayPath,
   moveActive,
   pageKey,
   setActive,
@@ -28,7 +29,14 @@ import { DownloadProgressBar } from "../../components/download-progress";
 import { EmptyState } from "../../components/empty-state";
 import { shownWhile } from "../../components/pending";
 import { Spinner } from "../../components/spinner";
-import { border, control, icon, opacity, space } from "../../components/tokens";
+import {
+  border,
+  control,
+  icon,
+  opacity,
+  space,
+  weight,
+} from "../../components/tokens";
 import { localizedText, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { Callout } from "../../ui";
@@ -441,6 +449,76 @@ export function DirectoryOptions(props: {
 
   return (
     <View style={{ ...grow }}>
+      <If
+        when={
+          !browsing() &&
+          kind() === "search" &&
+          mode()?.kind !== "machine" &&
+          !cloneProgress() &&
+          props.picker.canChooseManaged()
+        }
+      >
+        <View
+          style={{
+            paddingHorizontal: space[16],
+            paddingTop: space[12],
+            paddingBottom: space[8],
+            flexShrink: 0,
+          }}
+        >
+          <View
+            testID="legacy-newconv-managed"
+            role="button"
+            focusable
+            accessibilityLabel={uiText("newConvManagedTitle")}
+            onPress={() => props.picker.chooseManaged()}
+            hoverStyle={{
+              backgroundColor: c().selected,
+              borderColor: c().strong,
+            }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              gap: space[12],
+              paddingVertical: space[8],
+              paddingHorizontal: space[12],
+              borderWidth: 1,
+              borderColor: c().border,
+              backgroundColor: c().surface,
+              cursor: "pointer",
+            }}
+          >
+            <View
+              style={{
+                width: control.md,
+                height: control.md,
+                borderWidth: 1,
+                borderColor: c().border,
+                backgroundColor: c().canvas,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <Icon name="sparkles" size={icon.md} />
+            </View>
+            <View style={{ ...grow, gap: space[2] }}>
+              <Label weight={weight.strong} lines={1}>
+                {uiText("newConvManagedTitle")}
+              </Label>
+              <Label variant="small" tone="muted" lines={1}>
+                {uiText("newConvManagedDesc", {
+                  machine: machineName(),
+                  path: managedGroupDisplayPath("", flavor(), {
+                    placeholder: "<group>",
+                  }),
+                })}
+              </Label>
+            </View>
+            <Icon name="right" size={icon.sm} tone="muted" />
+          </View>
+        </View>
+      </If>
       <If when={!browsing()}>
         <View
           style={{

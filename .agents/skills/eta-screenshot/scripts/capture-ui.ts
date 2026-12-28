@@ -1539,12 +1539,14 @@ async function seedHostData(
     join(skillsDir, "review-pr", "SKILL.md"),
     "---\nname: review-pr\ndescription: Inspect pull request diffs for regressions.\n---\n\nReview the diff.\n",
   );
-  const { project } = await wire.call<{ project: { id: string } }>(
-    "projects",
-    "create",
-    { path: demoProjectPath, name: "demo-project" },
-  );
+  const { project } = await wire.call<{
+    project: { id: string; machineId: string };
+  }>("projects", "create", { path: demoProjectPath, name: "demo-project" });
   summary.projectId = project.id;
+  await wire.call("machines", "rename", {
+    machineId: project.machineId,
+    name: "studio",
+  });
 
   const { agent: ada } = await wire.call<{ agent: { id: string } }>(
     "agents",

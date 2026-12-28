@@ -19,6 +19,7 @@ async function filled(): Promise<string> {
     ["secret.key", "key"],
     ["backups/daily-20261201T000000Z-1.0.0.sqlite", "copy"],
     ["worktrees/p1/task-1/README", "work"],
+    ["group/q2-plan/notes.md", "notes"],
   ] as const) {
     mkdirSync(join(dataDir, path, ".."), { recursive: true });
     writeFileSync(join(dataDir, path), text);
@@ -42,6 +43,7 @@ describe("a reset", () => {
       "backups/daily-20261201T000000Z-1.0.0.sqlite",
       "logs.sqlite",
       "worktrees/p1/task-1/README",
+      "group/q2-plan/notes.md",
     ])
       expect(has(dataDir, kept)).toBe(true);
     expect(readFileSync(join(archive.path, "eta.sqlite"), "utf8")).toBe(
@@ -57,6 +59,7 @@ describe("a reset", () => {
     const archive = resetData(dataDir, { factory: true });
     expect(has(dataDir, "access-token")).toBe(false);
     expect(has(dataDir, "secret.key")).toBe(false);
+    expect(has(dataDir, "group/q2-plan/notes.md")).toBe(true);
     expect(archive.name).toMatch(/^reset-\d{8}T\d{6}Z-factory$/);
   });
 
