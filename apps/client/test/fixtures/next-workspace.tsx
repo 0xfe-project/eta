@@ -8,7 +8,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
 import type { PaletteId } from "../../src/shared/palettes";
-import { mount, signal, Storage } from "nsh";
+import { host as nshHost, mount, signal, Storage } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
@@ -254,6 +254,65 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
     },
   }));
   host.address.set({ origin: "http://example.invalid" });
+  // A reply the host pushes into one of the tiling scenario's columns (`app.host.send("tiling-reply", id)`).
+  let replies = 0;
+  if (tilingReadScenario) {
+    nshHost.on("tiling-reply", (data) => {
+      const id = String(data);
+      replies += 1;
+      const text = `Reply ${replies} in ${id}`;
+      const bump = (item: ConversationSummary): ConversationSummary => ({
+        ...item,
+        lastSeq: item.lastSeq + 1,
+        unread: item.unread + 1,
+        preview: text,
+        lastMessageAt: at + replies * 120_000,
+        updatedAt: at + replies * 120_000,
+      });
+      host.state.update((s) => {
+        const key = `conversations.${id}`;
+        const target = s.targets[key]!;
+        const timeline = target.sections.timeline as {
+          messages: MessageView[];
+        };
+        const info = target.sections.info as ConversationSummary;
+        const reply: MessageView = {
+          ...latest,
+          id: `${id}-reply-${replies}`,
+          conversationId: id,
+          seq: info.lastSeq + 1,
+          text,
+        };
+        const conversations = s.targets.conversations!;
+        const items = conversations.sections.list as ConversationSummary[];
+        return {
+          ...s,
+          targets: {
+            ...s.targets,
+            [key]: {
+              ...target,
+              version: target.version + 1,
+              sections: {
+                ...target.sections,
+                timeline: {
+                  ...timeline,
+                  messages: [...timeline.messages, reply],
+                },
+                info: bump(info),
+              },
+            },
+            conversations: {
+              ...conversations,
+              version: conversations.version + 1,
+              sections: {
+                list: items.map((item) => (item.id === id ? bump(item) : item)),
+              },
+            },
+          },
+        };
+      });
+    });
+  }
   host.call = async <T,>(domain: string, op: string, args?: unknown) => {
     const input = args as Record<string, unknown> | undefined;
     if (tilingReadScenario && domain === "conversations" && op === "read") {

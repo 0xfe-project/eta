@@ -23,6 +23,10 @@ describe("tileOnScreen", () => {
   test("a column wider than the strip counts when it fills most of the strip", () => {
     expect(tileOnScreen({ x: 900, width: 1600 }, view)).toBe(true);
     expect(tileOnScreen({ x: 1800, width: 1600 }, view)).toBe(false);
+    // Filling the whole strip counts even though far less than two thirds of the column shows.
+    expect(
+      tileOnScreen({ x: 1000, width: 2000 }, { x: 1000, width: 900 }),
+    ).toBe(true);
   });
 
   test("nothing laid out yet is not on screen", () => {
