@@ -234,6 +234,45 @@ function isUnlistedResumeError(error: unknown): boolean {
   );
 }
 
+type UnavailableResumeReason = "in_use" | "archived";
+
+/**
+ * Classify OAR's runtime-agnostic `SessionUnavailableError` (or an unwrapped
+ * active-writer refusal from an older runtime adapter) without hardcoding any
+ * specific runtime or client name (#1814).
+ */
+function unavailableResumeReason(
+  error: unknown,
+): UnavailableResumeReason | undefined {
+  if (!(error instanceof Error)) return undefined;
+  if (error.name === "SessionUnavailableError") {
+    const reason = (error as { reason?: unknown }).reason;
+    if (reason === "in_use" || reason === "archived") return reason;
+  }
+  if (/already has an active writer/iu.test(error.message)) return "in_use";
+  return undefined;
+}
+
+function unavailableResumeError(
+  error: unknown,
+  runtimeLabel: string,
+  sessionId: string | undefined,
+): Error | undefined {
+  const reason = unavailableResumeReason(error);
+  if (reason === undefined) return undefined;
+  const target =
+    sessionId === undefined
+      ? `${runtimeLabel} session`
+      : `${runtimeLabel} session ${sessionId}`;
+  const message =
+    reason === "in_use"
+      ? `session_in_use: ${target} is currently held by another client or process. Close or release it in the other client, then retry.`
+      : `session_archived: ${target} was archived in ${runtimeLabel}. Unarchive it there or start a new session.`;
+  return Object.assign(new Error(message, { cause: error }), {
+    code: reason === "in_use" ? "session_in_use" : "session_archived",
+  });
+}
+
 function inputOf(messages: readonly AgentMessage[]): Input {
   const texts: string[] = [];
   const images: Input["images"] = [];
@@ -794,9 +833,19 @@ export class OarDelegate implements RunDelegate {
     } catch (error) {
       // The conversation is gone: the next run starts a new one, and there is nothing to compact.
       if (isUnlistedResumeError(error)) return { outcome: "empty" };
+      const unavailable = unavailableResumeError(
+        error,
+        this.#options.catalog.label(this.#options.runtime),
+        this.#resume,
+      );
       return {
         outcome: "failed",
-        reason: error instanceof Error ? error.message : String(error),
+        reason:
+          unavailable !== undefined
+            ? unavailable.message
+            : error instanceof Error
+              ? error.message
+              : String(error),
       };
     } finally {
       if (opened === undefined) await session?.dispose().catch(() => undefined);
@@ -1137,6 +1186,14 @@ export class OarDelegate implements RunDelegate {
     try {
       session = await openSession(this.#resume);
     } catch (error) {
+      if (this.#resume !== undefined) {
+        const unavailable = unavailableResumeError(
+          error,
+          catalog.label(id),
+          this.#resume,
+        );
+        if (unavailable !== undefined) throw unavailable;
+      }
       if (this.#resume === undefined || !isUnlistedResumeError(error))
         throw error;
       this.#options.warn(
