@@ -246,10 +246,6 @@ describe("channel-message & member-context & place-choices & bg helpers", () => 
         nearest: () => undefined,
         repositories: () => undefined,
         choose: () => {},
-        perform: async () => {},
-        place: async () => {
-          throw new Error("unexpected place call");
-        },
         takeLocation: () => {},
         recent: () => [
           {
@@ -266,7 +262,6 @@ describe("channel-message & member-context & place-choices & bg helpers", () => 
         browsing: () => false,
         walk: () => {},
         cloneTo: () => {},
-        loading: () => false,
       }).filter((entry) => !entry.docked);
 
     const startRows = listRows();

@@ -8,7 +8,10 @@ import type {
   PasteRange,
   Draft as PlainDraft,
 } from "@eta/client-contracts/composer-draft";
-import type { StickyTarget } from "@eta/client-contracts/composer-target";
+import type {
+  ComposerTarget,
+  StickyTarget,
+} from "@eta/client-contracts/composer-target";
 import type { useHost } from "../services/host";
 import {
   docToDraft,
@@ -341,6 +344,34 @@ export function openComposerDraft(origin: string, conversationId: string) {
   const draft = getDraft(JSON.stringify([origin, conversationId]));
   draft.retain();
   return draft;
+}
+
+/** The first message belongs to the new chat's durable outbox. Sending can fail
+ * independently of group creation and can be retried in that chat. */
+export async function queueOpeningMessage(
+  host: Host,
+  origin: string,
+  conversationId: string,
+  text: string,
+  target: ComposerTarget,
+) {
+  const draft = getDraft(JSON.stringify([origin, conversationId]));
+  await draft.loaded;
+  await draft.edit({
+    sticky: target.sticky,
+    outgoing: [
+      ...draft.outgoing(),
+      placedNow({
+        id: crypto.randomUUID(),
+        text,
+        mentions: target.mentions,
+        attachments: [],
+        at: Date.now(),
+        waitsFor: [],
+      }),
+    ],
+  });
+  await drainOutbox(draft, host, origin, conversationId);
 }
 
 function matchesOrigin(host: Host, origin: string) {

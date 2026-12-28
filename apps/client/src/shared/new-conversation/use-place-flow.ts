@@ -12,8 +12,9 @@ import type {
   RecentPlace,
   RepoChoice,
 } from "@eta/client-contracts";
-import type { ChoiceRow } from "./place-choices";
+import type { ChoiceRow, DirectoryTarget } from "./place-choices";
 import {
+  childDisplay,
   clampActive,
   cloneRepo,
   currentPage,
@@ -22,6 +23,7 @@ import {
   managedGroupDisplayPath,
   openFlow,
   queryMode,
+  repoName,
   setActive,
   setMachines,
   setQuery,
@@ -33,13 +35,11 @@ import { localizedText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { notePlaceRead, onMac } from "../../services/mac-permissions";
 import { startedHost } from "../local-host-state";
-import { placeChoices } from "./place-choices";
+import { placeChoices, validFolderName } from "./place-choices";
 import { placeFailure } from "./place-errors";
 
-export interface DirectoryChoice extends PlaceRef {
+export interface DirectoryChoice extends DirectoryTarget {
   machineId: string;
-  name?: string;
-  projectId?: string | null;
   managed?: boolean;
 }
 
@@ -54,10 +54,14 @@ export function usePlaceFlow() {
     host
       .list<MachineView>("machines")
       .filter((machine) => machine.status !== "pending");
-  const flow = signal(openFlow({ machines: machines(), entry: "search" }));
+  const primary = () =>
+    machines().find((m) => m.kind === "primary" && m.status === "online")?.id;
+  const flow = signal(
+    openFlow({ machines: machines(), machineId: primary(), entry: "search" }),
+  );
   effect(() => {
     const values = machines();
-    flow.update((state) => setMachines(state, values));
+    flow.update((state) => setMachines(state, values, primary()));
   });
   const page = () => currentPage(flow());
   const machineId = computed(() => {
@@ -299,10 +303,7 @@ export function usePlaceFlow() {
     }
   }
 
-  function choose(
-    id: string,
-    place: PlaceRef & { projectId?: string | null; name?: string },
-  ) {
+  function choose(id: string, place: DirectoryTarget) {
     directory.set({ ...place, machineId: id });
     naming.set(false);
     error.set(undefined);
@@ -376,22 +377,26 @@ export function usePlaceFlow() {
       );
   });
 
+  function startClone(options: PlacesArgs["clone"]) {
+    if (clone()) return;
+    void perform(
+      () => place("clone", options),
+      (result) => clone.set(result.clone),
+    );
+  }
+
   function takeLocation(
     current: FlowPage,
     target: PlaceRef & { projectId?: string | null; name?: string },
   ) {
     if (current.kind === "machine") return;
     if (current.kind === "clone-location") {
-      void perform(
-        () =>
-          place("clone", {
-            machineId: current.machineId,
-            url: current.repo.cloneUrl,
-            protocol: current.repo.protocol,
-            parent: target.path,
-          }),
-        (result) => clone.set(result.clone),
-      );
+      startClone({
+        machineId: current.machineId,
+        url: current.repo.cloneUrl,
+        protocol: current.repo.protocol,
+        parent: target.path,
+      });
     } else {
       choose(current.machineId, target);
     }
@@ -435,6 +440,44 @@ export function usePlaceFlow() {
     flow.update((state) => setQuery(cloneRepo(state, id, repo), text));
     typed.update((count) => count + 1);
   }
+  // A pasted remote already identifies the repository. Offer the final
+  // directory immediately while leaving the parent browser available.
+  const remote = computed(() => {
+    const current = mode();
+    return current?.kind === "github" && isGitRemote(current.words)
+      ? current.words
+      : undefined;
+  });
+  const destination = signal<string | undefined>(undefined);
+  const clonePath = () => {
+    const url = remote();
+    if (!url) return "";
+    const parent = capabilities()?.cloneParent ?? { display: "~", path: "~" };
+    const proposed = childDisplay(parent, repoName(url), flavor());
+    const used = new Set(recent().map((entry) => entry.display));
+    let candidate = proposed;
+    for (let i = 2; used.has(candidate); i++) candidate = `${proposed}-${i}`;
+    return destination() ?? candidate;
+  };
+  const cloneRequest = () => {
+    const url = remote();
+    const id = machineId();
+    const target = queryMode(clonePath(), flavor());
+    if (
+      !url ||
+      !id ||
+      target.kind !== "path" ||
+      !target.part ||
+      !validFolderName(target.part)
+    )
+      return;
+    return { machineId: id, url, parent: target.folder, name: target.part };
+  };
+  function cloneRemote() {
+    const request = cloneRequest();
+    if (request) startClone(request);
+  }
+
   const rows = () =>
     placeChoices({
       page,
@@ -449,8 +492,6 @@ export function usePlaceFlow() {
       nearest,
       repositories,
       choose,
-      perform,
-      place,
       takeLocation,
       recent,
       type,
@@ -458,7 +499,6 @@ export function usePlaceFlow() {
       browsing,
       walk,
       cloneTo,
-      loading,
     });
   effect(() => {
     const path = highlight();
@@ -499,6 +539,11 @@ export function usePlaceFlow() {
     clone,
     cloneProgress,
     cloneTo,
+    remote,
+    destination,
+    clonePath,
+    cloneRequest,
+    cloneRemote,
     directory,
     error,
     flavor,

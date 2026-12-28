@@ -399,13 +399,19 @@ for (const view of ["l-bg", "n-inspect"] as const) {
   });
 }
 
+async function previewWithBo(app: App) {
+  await app.press("label:Bo");
+  await app.press("id:group-preview");
+}
+
 for (const [view, choose, create] of [
-  ["l-new", "label:Fresh", "label:Start"],
+  ["l-new", "label:Fresh", "id:legacy-new-conversation-create"],
   ["n-new", "id:next-place-/work/fresh", "id:next-new-conversation-create"],
 ] as const) {
   test(`${view}: project then conversation is one submit that stops where it fails`, async () => {
     const app = await start(view);
     await app.press(choose);
+    await previewWithBo(app);
     await app.press(create);
     await pressAgain(app, create);
     await sent(app, "projects.create", 1);
@@ -421,7 +427,7 @@ for (const [view, choose, create] of [
     await resolve(app);
     await sent(app, "conversations.create", 1);
     expect(argsOf(app, "conversations.create")).toEqual([
-      { projectId: "p-new", agentIds: ["bo"], stewardId: "bo" },
+      { projectId: "p-new", agentIds: ["bo"], stewardId: "bo", name: "Fresh" },
     ]);
     await pressAgain(app, create);
     await refuse(app);
@@ -430,8 +436,7 @@ for (const [view, choose, create] of [
     expect(events(app)).not.toContain("opened");
 
     await app.press(create);
-    await sent(app, "projects.create", 3);
-    await resolve(app);
+    expect(calls(app, "projects.create")).toBe(2);
     await sent(app, "conversations.create", 2);
     await resolve(app);
     await happened(app, "opened:c-new");
@@ -440,6 +445,7 @@ for (const [view, choose, create] of [
 
 const inFlight = async (app: App, choose: string, create: string) => {
   await app.press(choose);
+  await previewWithBo(app);
   await app.press(create);
   await sent(app, "projects.create", 1);
 };
@@ -450,28 +456,25 @@ const created = async (app: App) => {
   return argsOf(app, "conversations.create")[0];
 };
 
-const legacyNew = () => ["label:Fresh", "label:Start"] as const;
+const legacyNew = () =>
+  ["label:Fresh", "id:legacy-new-conversation-create"] as const;
 const nextNew = () =>
   ["id:next-place-/work/fresh", "id:next-new-conversation-create"] as const;
 
-for (const [view, [choose, create], bo, cy, steward] of [
-  ["l-new", legacyNew(), "label:Bo", "label:Cy", "label:Make steward"],
-  [
-    "n-new",
-    nextNew(),
-    "id:next-agent-bo",
-    "id:next-agent-cy",
-    "id:next-steward-cy",
-  ],
+for (const [view, [choose, create], bo, cy] of [
+  ["l-new", legacyNew(), "label:Bo", "label:Cy"],
+  ["n-new", nextNew(), "id:next-agent-bo", "id:next-agent-cy"],
 ] as const) {
-  test(`${view}: member filters preserve the default, selection and steward in create`, async () => {
+  test(`${view}: member filters preserve the selection and steward in create`, async () => {
     const app = await start(view);
     await app.press(choose);
+    expect(app.enabled("id:group-preview")).toBe(false);
+    await app.press(bo);
     await app.waitFor("text:Selected: 1");
     await app.type("label:Search agent names", "  cY  ");
     await app.waitUntil(() => !app.shows(bo));
     await app.press(cy);
-    await app.press(steward);
+
     await app.waitFor("text:Selected: 2");
     await app.press("label:Clear filters");
     await app.waitFor(bo);
@@ -479,10 +482,16 @@ for (const [view, [choose, create], bo, cy, steward] of [
     await app.press("label:north:shared");
     await app.waitUntil(() => !app.shows(cy));
     expect(app.shows("text:Selected: 2")).toBe(true);
+    await app.press("id:group-selected");
+    await app.waitFor(cy);
+    await app.press("id:group-preview");
+    await app.press("label:Steward");
+    await app.press("label:Cy");
     await app.press(create);
     await sent(app, "projects.create", 1);
     expect(await created(app)).toEqual({
       projectId: "p-new",
+      name: "Fresh",
       agentIds: ["bo", "cy"],
       stewardId: "cy",
     });
@@ -523,52 +532,49 @@ for (const [view, dee, cy, confirm] of [
   });
 }
 
-test("l-new: a member ticked while the project is made is in the conversation", async () => {
-  const app = await start("l-new");
-  await inFlight(app, ...legacyNew());
-  await app.press("label:Cy");
-  expect(await created(app)).toEqual({
-    projectId: "p-new",
-    agentIds: ["bo", "cy"],
-    stewardId: "bo",
+for (const [view, [choose, create]] of [
+  ["l-new", legacyNew()],
+  ["n-new", nextNew()],
+] as const) {
+  test(`${view} previews an edited group and submits the reviewed snapshot once`, async () => {
+    const app = await start(view);
+    await app.press(choose);
+    await previewWithBo(app);
+    await app.press("id:group-rename");
+    await app.clear("id:group-rename-input");
+    await app.type("id:group-rename-input", " Ship ");
+    await app.submit("id:group-rename-input");
+    await app.waitFor("text:Ship");
+    expect(app.texts()).toContain("/work/fresh");
+    await app.type("id:group-message", "@Cy hello");
+    await app.press("id:group-edit-members");
+    await app.press("label:Cy");
+    await app.press("label:Bo");
+    await app.press("id:group-preview");
+    await app.waitFor("text:To Cy");
+    expect(app.value("id:group-message")).toBe("@Cy hello");
+    await app.press(create);
+    await sent(app, "projects.create", 1);
+    expect(calls(app, "conversations.send")).toBe(0);
+    expect(app.enabled("label:Members")).toBe(false);
+    expect(await created(app)).toEqual({
+      projectId: "p-new",
+      agentIds: ["cy"],
+      stewardId: "cy",
+      name: "Ship",
+    });
+    await resolve(app);
+    await happened(app, "opened:c-new");
+    await sent(app, "conversations.send", 1);
+    expect(argsOf(app, "conversations.send")[0]).toMatchObject({
+      conversationId: "c-new",
+      text: "@Cy hello",
+      mentions: ["cy"],
+    });
+    await refuse(app);
+    expect(calls(app, "conversations.create")).toBe(1);
   });
-  await resolve(app);
-  await happened(app, "l-new:closed");
-  await happened(app, "opened:c-new");
-});
-
-test("l-new: unticking the only member while the project is made sends none", async () => {
-  const app = await start("l-new");
-  await inFlight(app, ...legacyNew());
-  await app.press("label:Bo");
-  expect(await created(app)).toEqual({ projectId: "p-new", agentIds: [] });
-});
-
-test("n-new: unticking the steward while the project is made moves the steward, not the members", async () => {
-  const app = await start("n-new");
-  await app.press(nextNew()[0]);
-  await app.press("id:next-agent-cy");
-  await app.press(nextNew()[1]);
-  await sent(app, "projects.create", 1);
-  await app.press("id:next-agent-bo");
-  expect(await created(app)).toEqual({
-    projectId: "p-new",
-    agentIds: ["bo", "cy"],
-    stewardId: "cy",
-  });
-});
-
-test("n-new: a name typed while the project is made is sent", async () => {
-  const app = await start("n-new");
-  await inFlight(app, ...nextNew());
-  await app.type("id:next-newconv-name", "  Ship  ");
-  expect(await created(app)).toEqual({
-    projectId: "p-new",
-    agentIds: ["bo"],
-    stewardId: "bo",
-    name: "Ship",
-  });
-});
+}
 
 for (const [view, [choose, create]] of [
   ["l-new", legacyNew()],
@@ -578,6 +584,7 @@ for (const [view, [choose, create]] of [
     const app = await start(view);
     await app.keyboard.press("f6");
     await app.press(choose);
+    await previewWithBo(app);
     await app.press(create);
     await sent(app, "conversations.create", 1);
     expect(argsOf(app, "conversations.create")[0].projectId).toBe("p-new");
@@ -597,37 +604,26 @@ test("l-new: trying again after the conversation failed reuses the project just 
   expect(calls(app, "projects.create")).toBe(1);
 });
 
-for (const [view, card, pathId, nameInput, create] of [
-  [
-    "l-new",
-    "id:legacy-newconv-managed",
-    "id:legacy-newconv-workspace-path",
-    "id:legacy-newconv-name",
-    "label:Start",
-  ],
-  [
-    "n-new",
-    "id:next-newconv-managed",
-    "id:next-newconv-workspace-path",
-    "id:next-newconv-name",
-    "id:next-new-conversation-create",
-  ],
+for (const [view, nameInput, create] of [
+  ["l-new", "id:legacy-newconv-name", legacyNew()[1]],
+  ["n-new", "id:next-newconv-name", nextNew()[1]],
 ] as const) {
-  test(`${view}: managed folder shows live slug preview, calls createManaged once, and reuses project on retry`, async () => {
+  test(`${
+    view
+  } managed folder shows live slug preview, creates once, and reuses the project on retry`, async () => {
     const app = await start(view);
-    await app.waitFor(card);
-    await app.press(card);
-    await app.waitFor(pathId);
-    expect(app.texts()).toContain("~/.eta/group/<group> · studio");
-
+    expect(app.shows(nameInput)).toBe(false);
+    await app.press("id:group-new");
+    expect(app.enabled("id:group-use-new")).toBe(false);
     await app.type(nameInput, "Q2 发布计划");
-    await app.waitFor("text:~/.eta/group/q2-发布计划 · studio");
-
-    await app.press("label:Change");
-    await app.waitFor(card);
-    await app.press(card);
-    await app.waitFor("text:~/.eta/group/q2-发布计划 · studio");
-
+    await app.waitFor("text:~/.eta/group/q2-发布计划");
+    await app.press("id:group-use-new");
+    await previewWithBo(app);
+    await app.press("id:group-change-place");
+    expect(app.value(nameInput)).toBe("Q2 发布计划");
+    await app.press("id:group-use-new");
+    await app.waitFor("text:~/.eta/group/q2-发布计划");
+    expect(calls(app, "projects.createManaged")).toBe(0);
     await app.press(create);
     await pressAgain(app, create);
     await sent(app, "projects.createManaged", 1);
@@ -747,17 +743,28 @@ test("next members tab: invite, remove, restart, compaction and steward submit t
   await app.waitUntil(() => app.count("id:next-remove-member-modal") === 0);
 });
 
-test("colorful new folder: the name can be typed at once and Enter makes the folder", async () => {
+test("colorful new folder defers custom mkdir until submit and reuses it on retry", async () => {
   const app = await start("n-new");
-  await app.type("id:next-newconv-search", "/work/");
-  await app.waitFor("id:next-newconv-mkdir-toggle");
-  await app.press("id:next-newconv-mkdir-toggle");
-  for (const letter of "fresh") await app.keyboard.press(letter);
-  expect(app.value("id:next-newconv-mkdir-input")).toBe("fresh");
-  await app.submit("id:next-newconv-mkdir-input");
+  await app.press("id:group-new");
+  await app.type("id:next-newconv-name", "Release");
+  await app.press("label:Edit");
+  await app.waitFor("text:Type its name");
+  await app.type("id:next-newconv-search", "fresh");
+  await app.submit("id:next-newconv-search");
+  await previewWithBo(app);
+  await app.waitFor("text:Release");
+  expect(calls(app, "places.mkdir")).toBe(0);
+  await app.press(nextNew()[1]);
   await sent(app, "places.mkdir", 1);
   expect(argsOf(app, "places.mkdir")[0]).toMatchObject({
     parent: "/work",
     name: "fresh",
   });
+  await resolve(app);
+  await sent(app, "projects.create", 1);
+  await refuse(app);
+  await inline(app, "Error");
+  await app.press(nextNew()[1]);
+  await sent(app, "projects.create", 2);
+  expect(calls(app, "places.mkdir")).toBe(1);
 });

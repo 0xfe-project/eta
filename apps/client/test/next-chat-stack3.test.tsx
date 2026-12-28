@@ -72,12 +72,12 @@ test("Stack 3 zh-CN: history pagination, copy/retry, channel badge, show_widget,
   // Verify zh-CN New Conversation shows Repositories/Recent without 已有项目
   await app.press("id:next-sidebar-new-group-btn");
   await app.waitFor("id:next-new-conversation-modal");
-  await app.press("id:next-newconv-machine-m-studio");
   await app.waitFor("id:next-place-/Users/demo/Developer/local-repo");
   expect(app.texts()).toContain("本机仓库");
   expect(app.texts()).not.toContain("已有项目");
   expect(app.shows("id:next-project-proj-eta")).toBe(false);
-  await app.press("id:next-newconv-machine-m-gpu");
+  await app.press("label:目标机器");
+  await app.press("label:Linux GPU Box");
   await app.waitFor("id:next-project-proj-gpu");
   expect(app.texts()).toContain("最近使用");
   expect(app.texts()).not.toContain("已有项目");
@@ -85,7 +85,7 @@ test("Stack 3 zh-CN: history pagination, copy/retry, channel badge, show_widget,
   await app.waitFor("id:next-new-conversation-modal", { state: "gone" });
 });
 
-test("the phone new-conversation sheet is drawn 92% tall and rests on the bottom edge", async () => {
+test("the phone new-conversation sheet is drawn 78% tall and rests on the bottom edge", async () => {
   const app = await open(fixture, {
     width: 390,
     height: 844,
@@ -98,7 +98,7 @@ test("the phone new-conversation sheet is drawn 92% tall and rests on the bottom
   await app.clock!.runFor(400);
   const handle = app.layout("id:next-bottom-sheet-handle");
   const panel = app.layout("id:next-bottom-sheet-panel");
-  expect((handle?.height ?? 0) + (panel?.height ?? 0)).toBe(776);
+  expect((handle?.height ?? 0) + (panel?.height ?? 0)).toBe(658);
   expect((panel?.y ?? 0) + (panel?.height ?? 0)).toBe(844);
 });
 
@@ -111,13 +111,23 @@ test("the phone new-conversation sheet stays open and cancels a clone when it is
   });
   await app.press("id:next-phone-chat-new-btn");
   await app.waitFor("id:next-new-conversation-modal");
-  await app.press("id:next-newconv-machine-m-gpu");
+  await app.press("label:Target machine");
+  await app.press("label:Linux GPU Box");
   await app.waitFor("id:next-project-proj-gpu");
-  await app.press("id:next-newconv-dock-github");
-  await app.waitFor("id:next-place-gh-1");
-  await app.press("id:next-place-gh-1");
-  await app.waitFor("id:next-place-here");
-  await app.press("id:next-place-here");
+  await app.press("id:group-clone");
+  await app.type(
+    "id:next-newconv-search",
+    "https://github.com/0xfe-project/agent-kit.git",
+  );
+  await app.waitFor("id:group-clone-path");
+  expect(app.value("id:group-clone-path")).toBe("~/Developer/agent-kit");
+  await app.clear("id:group-clone-path");
+  await app.type("id:group-clone-path", "relative");
+  expect(app.enabled("id:group-start-clone")).toBe(false);
+  await app.clear("id:group-clone-path");
+  await app.type("id:group-clone-path", "~/code/other");
+  await app.press("id:group-start-clone");
+  await app.waitFor("text:destination:~/code/other");
   await app.waitFor("id:next-newconv-clone-progress");
   await app.press("label:Close >> nth=0", { position: { x: 5, y: 5 } });
   await app.waitFor("text:places.cancelClone:clone-1");
@@ -133,10 +143,16 @@ test("the phone new-conversation sheet cannot be closed while it is creating", a
   });
   await app.press("id:next-phone-chat-new-btn");
   await app.waitFor("id:next-new-conversation-modal");
-  await app.press("id:next-newconv-machine-m-gpu");
+  await app.press("label:Target machine");
+  await app.press("label:Linux GPU Box");
   await app.waitFor("id:next-project-proj-gpu");
   await app.press("id:next-project-proj-gpu");
-  await app.type("id:next-newconv-name", "hold create");
+  await app.press("id:next-agent-neon");
+  await app.press("id:group-preview");
+  await app.press("id:group-rename");
+  await app.clear("id:group-rename-input");
+  await app.type("id:group-rename-input", "hold create");
+  await app.submit("id:group-rename-input");
   await app.press("id:next-new-conversation-create");
   await app.waitFor("text:conversations.create:proj-gpu:neon:steward=neon");
   await app.press("label:Close >> nth=0", { position: { x: 5, y: 5 } });
@@ -152,20 +168,20 @@ test("Stack 3 en-US: NextNewConversation browse/mkdir, machine switch, clone can
 
   await app.press("id:next-sidebar-new-group-btn");
   await app.waitFor("id:next-new-conversation-modal");
-  await app.press("id:next-newconv-machine-m-studio");
   await app.waitFor("id:next-place-/Users/demo/Developer/local-repo");
-  expect(app.texts()).toContain("REPOSITORIES");
+  expect(app.texts()).toContain("Repositories");
   expect(app.texts()).not.toContain("PROJECTS");
   expect(app.shows("id:next-project-proj-eta")).toBe(false);
 
   // 1. Switch machine to Linux GPU Box
-  await app.press("id:next-newconv-machine-m-gpu");
+  await app.press("label:Target machine");
+  await app.press("label:Linux GPU Box");
   await app.waitFor("id:next-project-proj-gpu");
-  expect(app.texts()).toContain("RECENT");
+  expect(app.texts()).toContain("Recent");
   expect(app.texts()).not.toContain("PROJECTS");
 
   // 2. Test GitHub repo clone + cancel clone
-  await app.press("id:next-newconv-dock-github");
+  await app.press("id:group-clone");
   await app.waitFor("id:next-place-gh-1");
   await app.press("id:next-place-gh-1");
   await app.waitFor("id:next-place-here");
@@ -175,27 +191,27 @@ test("Stack 3 en-US: NextNewConversation browse/mkdir, machine switch, clone can
   await app.waitFor("text:places.cancelClone:clone-1");
   await app.waitFor("id:next-newconv-clone-progress", { state: "gone" });
 
-  // 3. Switch back to Mac Studio, browse folders, create a folder via mkdir, and pick steward
-  await app.press("id:next-newconv-machine-m-studio");
-  await app.press("id:next-newconv-dock-browse");
-  await app.waitFor("id:next-newconv-mkdir-toggle");
-  await app.press("id:next-newconv-mkdir-toggle");
-  await app.waitFor("id:next-newconv-mkdir-input");
-  await app.type("id:next-newconv-mkdir-input", "fresh-app");
-  await app.press("id:next-newconv-mkdir-submit");
-  await app.waitFor("text:places.mkdir:fresh-app");
+  await app.press("label:Target machine");
+  await app.press("label:Mac Studio");
+  await app.press("id:group-new");
+  await app.press("label:Edit");
+  await app.waitFor("text:Type its name");
+  await app.type("id:next-newconv-search", "fresh-app");
+  await app.submit("id:next-newconv-search");
+  expect(app.texts()).not.toContain("places.mkdir:fresh-app");
 
-  // Step 2: check GPU Runner disabled badge on Mac Studio, add Gold, make Gold steward, create!
-  await app.waitFor("id:next-agent-neon");
+  await app.press("id:next-agent-neon");
   await app.press("id:next-agent-gold");
-  await app.press("id:next-steward-gold");
+  await app.press("id:group-preview");
+  await app.press("label:Steward");
+  await app.press("label:Gold >> nth=1");
   await app.press("id:next-new-conversation-create");
+  await app.waitFor("text:places.mkdir:fresh-app");
   await app.waitFor("text:projects.create:fresh-app@m-studio");
   await app.waitFor(
     "text:conversations.create:proj-created-2:neon,gold:steward=gold",
   );
-  expect(app.texts()).toContain("Created Group");
-  expect(app.texts()).toContain("steward");
+  expect(app.texts()).toContain("fresh-app");
 });
 
 test("NextNewConversation managed folder: desktop zh-CN and phone en-US live slug and machine switch", async () => {
@@ -206,20 +222,19 @@ test("NextNewConversation managed folder: desktop zh-CN and phone en-US live slu
   });
   await zh.press("id:next-sidebar-new-group-btn");
   await zh.waitFor("id:next-new-conversation-modal");
-  await zh.press("id:next-newconv-machine-m-gpu");
-  await zh.waitFor("id:next-newconv-managed");
-  expect(zh.texts()).toContain("让 Eta 自动管理目录");
+  await zh.press("label:目标机器");
+  await zh.press("label:Linux GPU Box");
   await zh.waitFor("id:next-project-proj-gpu");
-  await zh.press("id:next-newconv-managed");
-  await zh.waitFor("id:next-newconv-workspace-path");
-  expect(zh.texts()).toContain("~/.eta/group/<group> · Linux GPU Box");
+  await zh.press("id:group-new");
   await zh.type("id:next-newconv-name", "Q2 发布计划");
-  await zh.waitFor("text:~/.eta/group/q2-发布计划 · Linux GPU Box");
-  await zh.press("id:next-newconv-change-workspace");
-  await zh.waitFor("id:next-newconv-managed");
-  await zh.press("id:next-newconv-machine-m-studio");
-  await zh.press("id:next-newconv-managed");
-  await zh.waitFor("text:~/.eta/group/q2-发布计划 · Mac Studio");
+  await zh.waitFor("text:~/.eta/group/q2-发布计划");
+  await zh.press("label:目标机器");
+  await zh.press("label:Mac Studio");
+  await zh.press("id:group-new");
+  await zh.waitFor("text:~/.eta/group/q2-发布计划");
+  await zh.press("id:group-use-new");
+  await zh.press("id:next-agent-neon");
+  await zh.press("id:group-preview");
   await zh.press("id:next-new-conversation-create");
   await zh.waitFor("text:projects.createManaged:q2-发布计划@m-studio");
   await zh.waitFor(
@@ -234,13 +249,12 @@ test("NextNewConversation managed folder: desktop zh-CN and phone en-US live slu
   });
   await phone.press("id:next-phone-chat-new-btn");
   await phone.waitFor("id:next-new-conversation-modal");
-  await phone.press("id:next-newconv-machine-m-studio");
-  await phone.waitFor("id:next-newconv-managed");
-  expect(phone.texts()).toContain("Let Eta manage the folder");
-  await phone.press("id:next-newconv-managed");
-  await phone.waitFor("id:next-newconv-name");
+  await phone.press("id:group-new");
   await phone.type("id:next-newconv-name", "Weekly Notes");
-  await phone.waitFor("text:~/.eta/group/weekly-notes · Mac Studio");
+  await phone.waitFor("text:~/.eta/group/weekly-notes");
+  await phone.press("id:group-use-new");
+  await phone.press("id:next-agent-neon");
+  await phone.press("id:group-preview");
   await phone.press("id:next-new-conversation-create");
   await phone.waitFor("text:projects.createManaged:weekly-notes@m-studio");
 });
