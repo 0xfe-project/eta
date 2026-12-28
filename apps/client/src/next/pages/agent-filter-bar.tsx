@@ -15,7 +15,7 @@ import {
   textFaces,
   textStyle,
 } from "../../shared/theme";
-import { border, control, opacity, radius, space } from "../../shared/tokens";
+import { control, opacity, radius, space } from "../../shared/tokens";
 import { KubaiIcon, nextHintTooltip, NextSelect } from "../ui";
 
 const searchMinWidth = 140;
@@ -26,7 +26,6 @@ export function NextAgentFilterBar(props: {
   filters: ReturnType<typeof createAgentFilters>;
 }) {
   const c = colors();
-  const el = () => nextElevation(c());
   const fonts = Fonts();
   const type = textFaces();
   const searchFocused = signal(false);
@@ -49,9 +48,8 @@ export function NextAgentFilterBar(props: {
           paddingHorizontal: space[8],
           gap: space[8],
           borderRadius: radius.md,
-          backgroundColor: searchFocused() ? el().card : el().recessed,
-          borderWidth: border.hair,
-          borderColor: searchFocused() ? c().strong : c().border,
+          ...nextElevation(c()).cardStyle,
+          ...(searchFocused() ? focusRing(c()) : {}),
         }}
       >
         <KubaiIcon name="search" sm tone="faint" />
