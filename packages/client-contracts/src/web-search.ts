@@ -8,6 +8,8 @@ export type WebSearchMode = "off" | "searxng" | "provider";
 export const WEB_SEARCH_PROVIDERS = [
   "brave",
   "tavily",
+  "deepseek",
+  "keenable",
   "exa",
   "serper",
   "serpapi",
@@ -31,6 +33,8 @@ export interface WebSearchProviderMeta {
 export const WEB_SEARCH_PROVIDER_META: readonly WebSearchProviderMeta[] = [
   { id: "brave", name: "Brave Search" },
   { id: "tavily", name: "Tavily" },
+  { id: "deepseek", name: "DeepSeek Search" },
+  { id: "keenable", name: "Keenable" },
   { id: "exa", name: "Exa" },
   { id: "serper", name: "Serper" },
   { id: "serpapi", name: "SerpApi" },
