@@ -29,6 +29,7 @@ import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { createDismissable } from "../../shared/dismissable";
 import { AgentEditor } from "./agents/editor";
+import { AgentSettingsList } from "./agents/list";
 import { Appearance } from "./appearance";
 import { ArchiveSettings } from "./archive";
 import { ChannelSettings } from "./channels/channel-list";
@@ -56,7 +57,6 @@ import { sections, useSettingsOverview } from "./overview";
 import { PluginSettings } from "./plugins";
 import { RuntimeList } from "./runtimes/runtime-list";
 import { emptyStyle, SectionHeader } from "./section";
-import { AgentSetting } from "./setting-row";
 import { TaskSettings } from "./tasks";
 import { UpdateSettings } from "./updates/update";
 
@@ -342,18 +342,10 @@ export function Settings(
                       />
                     }
                   >
-                    <SmoothScroll style={grow} scrollbar={false}>
-                      <Each of={host.people()} key={(item) => item.id}>
-                        {(item) => (
-                          <AgentSetting
-                            agent={item()}
-                            avatar={props.layout === "tablet" ? 28 : undefined}
-                            phone={phone()}
-                            onPress={() => agent.set(item().id)}
-                          />
-                        )}
-                      </Each>
-                    </SmoothScroll>
+                    <AgentSettingsList
+                      layout={props.layout}
+                      onEdit={agent.set}
+                    />
                   </If>
                 </If>
                 <If when={current() === "Model services"}>

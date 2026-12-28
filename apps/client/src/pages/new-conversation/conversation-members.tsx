@@ -26,6 +26,8 @@ import { localizedText, uiText } from "../../i18n";
 import { onlyOnMachineNote } from "../../services/agent-machine";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { createAgentFilters } from "../../shared/agent-filters";
+import { AgentFilterBar } from "../../ui/agent-filter-bar";
 import { FormField } from "../../ui/input";
 
 /** A member row: a finger's row on phones, a list row elsewhere. */
@@ -51,6 +53,7 @@ export function ConversationMembers(props: {
   const host = useHost();
   const load = useLoadState({ targets: () => ["agents"] });
   const c = colors();
+  const filters = createAgentFilters(host.people);
   const machines = () => host.list<MachineView>("machines");
   const managedPath = () =>
     managedGroupDisplayPath(props.name ?? "", props.flavor ?? "posix", {
@@ -150,7 +153,22 @@ export function ConversationMembers(props: {
           "谁来参与这次对话？",
         )}
       </Label>
-      <Each of={host.people()} key={(agent) => agent.id}>
+      <If when={host.people().length > 0}>
+        <View style={{ marginHorizontal: space[16], marginBottom: space[8] }}>
+          <AgentFilterBar filters={filters} phone={props.phone} />
+        </View>
+        <If when={filters.matches().length === 0}>
+          <EmptyState
+            size="row"
+            status="empty"
+            loading={null}
+            error={null}
+            empty={{ title: uiText("agentFilterNoMatches") }}
+            announce
+          />
+        </If>
+      </If>
+      <Each of={filters.matches()} key={(agent) => agent.id}>
         {(agent, index) => {
           const note = () =>
             onlyOnMachineNote(agent(), props.directory.machineId, machines());

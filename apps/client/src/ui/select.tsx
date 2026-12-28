@@ -86,6 +86,8 @@ export function LayoutSelect(
     accessibilityLabel: string;
     /** The width of the list as a popup of rows (NSH's is as wide as the trigger). */
     menuWidth?: number;
+    /** Wrap option labels in the default row without changing the trigger. */
+    wrapOptions?: boolean;
   },
 ) {
   const c = colors();
@@ -100,8 +102,9 @@ export function LayoutSelect(
   const open = signal(false);
   const titled = () => sheet() && !!props.accessibilityLabel;
   const items = () => props.items ?? [];
-  const hasItemFonts = () =>
-    !props.renderItem && items().some((item) => Boolean(item.fontFamily));
+  const styledItems = () =>
+    !props.renderItem &&
+    (props.wrapOptions || items().some((item) => Boolean(item.fontFamily)));
   const itemStyle = () => (props.itemStyle ?? {}) as TextStyle;
   const choose = (value: string) => {
     if (props.disabled) return;
@@ -206,6 +209,7 @@ export function LayoutSelect(
                     paddingHorizontal: inSheet()
                       ? space[16]
                       : (itemStyle().paddingHorizontal ?? space[8]),
+                    paddingVertical: props.wrapOptions ? space[4] : undefined,
                     ...(inSheet()
                       ? { borderTopWidth: 1, borderColor: c().border }
                       : {}),
@@ -220,7 +224,7 @@ export function LayoutSelect(
                         <Label
                           variant="small"
                           tone={item().disabled ? "muted" : undefined}
-                          lines={1}
+                          lines={props.wrapOptions ? 0 : 1}
                           style={{
                             flex: 1,
                             minWidth: 0,
@@ -257,7 +261,7 @@ export function LayoutSelect(
       }
     >
       <If
-        when={hasItemFonts()}
+        when={styledItems()}
         else={
           <Select
             {...props}
@@ -288,6 +292,7 @@ export function LayoutSelect(
                 minHeight: itemStyle().minHeight ?? control.md,
                 gap: space[8],
                 paddingHorizontal: itemStyle().paddingHorizontal ?? space[8],
+                paddingVertical: props.wrapOptions ? space[4] : undefined,
                 backgroundColor:
                   entry.value === props.value ? c().selected : "transparent",
               }}
@@ -295,7 +300,7 @@ export function LayoutSelect(
               <Label
                 variant="small"
                 tone={entry.disabled ? "muted" : undefined}
-                lines={1}
+                lines={props.wrapOptions ? 0 : 1}
                 style={{
                   flex: 1,
                   minWidth: 0,

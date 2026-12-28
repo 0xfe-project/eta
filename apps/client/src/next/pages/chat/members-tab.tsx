@@ -19,6 +19,7 @@ import { uiText, useText } from "../../../i18n";
 import { onlyOnMachineNote } from "../../../services/agent-machine";
 import { followSession, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { createAgentFilters } from "../../../shared/agent-filters";
 import { memberFaceState } from "../../../shared/avatar-state";
 import {
   channelSenderProfile,
@@ -58,6 +59,7 @@ import {
   TonalCard,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextAgentFilterBar } from "../agent-filter-bar";
 import { MemberInspectModal } from "./member-inspect-modal";
 
 // design-value: compact horizontal grid card avatar (34×34 context ring wrapping 26px avatar) & 6px status dot
@@ -69,7 +71,6 @@ const dotSize = 6;
 const stepTrackHeight = 3;
 // design-value: member action menu width
 const menuWidth = 176;
-const modalMaxListHeight = 280;
 // design-value: responsive auto-fill horizontal member card minimum width (minmax(130px, 1fr))
 const memberCardMinWidth = 130;
 
@@ -226,6 +227,7 @@ export function InviteAgentsModal(props: {
         (agent) => !props.members.some((member) => member.agentId === agent.id),
       );
 
+  const filters = createAgentFilters(candidates);
   const inviteIds = () =>
     selected().filter((id) => {
       const found = candidates().find((agent) => agent.id === id);
@@ -276,7 +278,9 @@ export function InviteAgentsModal(props: {
             <View
               testID="next-invite-confirm-btn"
               role="button"
-              accessibilityLabel={uiText("invite2")}
+              accessibilityLabel={uiText("invite", {
+                length: inviteIds().length,
+              })}
               accessibilityState={{
                 disabled: saving() || inviteIds().length === 0,
               }}
@@ -295,7 +299,7 @@ export function InviteAgentsModal(props: {
               }}
             >
               <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("invite2")}
+                {uiText("invite", { length: inviteIds().length })}
               </NextText>
             </View>
           </View>
@@ -312,8 +316,19 @@ export function InviteAgentsModal(props: {
           </View>
         }
       >
-        <View style={{ gap: space[4], maxHeight: modalMaxListHeight }}>
-          <Each of={candidates()} key={(agent) => agent.id}>
+        <View style={{ gap: space[4] }}>
+          <View style={{ marginBottom: space[4] }}>
+            <NextAgentFilterBar filters={filters} />
+          </View>
+          <If when={filters.matches().length === 0}>
+            <NextEmptyState
+              size="row"
+              loading={null}
+              empty={{ title: uiText("agentFilterNoMatches") }}
+              announce
+            />
+          </If>
+          <Each of={filters.matches()} key={(agent) => agent.id}>
             {(agent) => {
               const note = () =>
                 onlyOnMachineNote(agent(), props.projectMachineId, machines());

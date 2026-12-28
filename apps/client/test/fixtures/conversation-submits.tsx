@@ -231,8 +231,9 @@ function Fixture() {
         agents: section({
           list: [
             { id: "ada", name: "Ada", runtime: "acp.fake" },
-            { id: "bo", name: "Bo", runtime: "eta" },
-            { id: "cy", name: "Cy", runtime: "eta" },
+            { id: "bo", name: "Bo", runtime: "eta", model: "north:shared" },
+            { id: "cy", name: "Cy", runtime: "eta", model: "south:shared" },
+            { id: "dee", name: "Dee", runtime: "eta", model: "north:shared" },
           ] as unknown as AgentView[],
         }),
         machines: section({ list: [machine] }),

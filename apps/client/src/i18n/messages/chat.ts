@@ -198,6 +198,7 @@ export const chatMessages = {
   showQuote: ["Show quote", "查看引用"],
   removeQuote: ["Remove quote", "移除引用"],
   invite: ["Invite {{length}}", "邀请 {{length}} 位"],
+  selectedMemberCount: ["Selected: {{length}}", "已选 {{length}} 位"],
   invite2: ["Invite", "邀请"],
   inviteAgents: ["Invite agents", "邀请智能体"],
   loadEarlierMessages: ["Load earlier messages…", "加载更早的消息…"],

@@ -24,6 +24,7 @@ import { NextText } from "./text";
 
 const defaultSelectMinWidth = 148;
 const defaultSelectMaxHeight = 260;
+const selectPopupMaxWidth = 360;
 
 function Passthrough(props: { children?: JSX.Element }) {
   return <>{props.children}</>;
@@ -55,6 +56,8 @@ export function NextSelect<T extends string>(props: {
   disabled?: boolean;
   busy?: boolean;
   fullWidth?: boolean;
+  /** Give long option labels a wider, wrapping popup without changing the trigger. */
+  wrapOptions?: boolean;
   minWidth?: number;
   maxHeight?: number;
   align?: "start" | "center" | "end";
@@ -127,6 +130,8 @@ export function NextSelect<T extends string>(props: {
 
   const inactive = () => Boolean(props.disabled || props.busy);
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const popupMaxWidth = () =>
+    Math.min(selectPopupMaxWidth, windowSize().width - space[16]);
 
   effect(() => {
     if (inactive() && untracked(open)) setOpen(false);
@@ -224,13 +229,15 @@ export function NextSelect<T extends string>(props: {
         }}
         popupStyle={{
           padding: space[4],
-          ...(props.fullWidth && triggerWidth()
-            ? { width: triggerWidth() }
-            : {
-                minWidth:
-                  triggerWidth() ?? props.minWidth ?? defaultSelectMinWidth,
-                maxWidth: Math.min(360, windowSize().width - space[16]),
-              }),
+          ...(props.wrapOptions
+            ? { width: popupMaxWidth() }
+            : props.fullWidth && triggerWidth()
+              ? { width: triggerWidth() }
+              : {
+                  minWidth:
+                    triggerWidth() ?? props.minWidth ?? defaultSelectMinWidth,
+                  maxWidth: popupMaxWidth(),
+                }),
         }}
         trigger={trigger()}
       >
@@ -295,7 +302,7 @@ export function NextSelect<T extends string>(props: {
                     <NextText
                       variant="small"
                       weight={weight.medium}
-                      lines={1}
+                      lines={props.wrapOptions ? 0 : 1}
                       style={{
                         flexShrink: 1,
                         minWidth: 0,

@@ -23,6 +23,7 @@ import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
+import { createAgentFilters } from "../../../shared/agent-filters";
 import {
   externalModelPickerState,
   externalRuntimeInfo,
@@ -61,6 +62,7 @@ import {
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextAgentFilterBar } from "../agent-filter-bar";
 import { NextAgentPluginSetup } from "./agent-plugin-setup";
 import { AvatarLookPicker } from "./avatar-look-picker";
 import {
@@ -102,6 +104,7 @@ export function AgentsSection(props: {
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
   const agents = () => host.people();
+  const filters = createAgentFilters(agents);
   const agentsLoad = useLoadState({ targets: () => ["agents"] });
   const machines = () => acpMachines(host.list<MachineView>("machines"));
   const installedPlugins = () => host.list<PluginView>("plugins");
@@ -588,7 +591,19 @@ export function AgentsSection(props: {
             />
           }
         >
-          <Each of={agents()} key={(ag) => ag.id}>
+          <View style={{ padding: space[12] }}>
+            <NextAgentFilterBar filters={filters} />
+          </View>
+          <If when={filters.matches().length === 0}>
+            <NextEmptyState
+              testID="next-agent-filter-empty"
+              size="row"
+              loading={null}
+              empty={{ title: uiText("agentFilterNoMatches") }}
+              announce
+            />
+          </If>
+          <Each of={filters.matches()} key={(ag) => ag.id}>
             {(ag, idx) => {
               const isSystem = () => ag().systemRole === "captain";
               return (

@@ -25,7 +25,8 @@ import { usePlaceFlow } from "./use-place-flow";
 
 /** The dialog's height off phones; on a phone the sheet keeps one height through both steps. */
 const dialogHeight = 560;
-const phoneSheetHeight = "82.8%";
+// The drag wrapper fits its content, so the panel needs a viewport-based height.
+const phoneSheetHeightFraction = 0.828;
 
 /** The footer bar with the step's buttons. */
 const footerHeight = { phone: 56, desktop: 52 } as const;
@@ -218,7 +219,11 @@ export function NewConversation(props: {
       }}
       onClose={props.onClose}
       width={dialogWidth.lg}
-      height={phone() ? phoneSheetHeight : dialogHeight}
+      height={
+        phone()
+          ? Math.round(windowSize().height * phoneSheetHeightFraction)
+          : dialogHeight
+      }
       panelStyle={
         props.layout === "tablet" && windowSize().width >= 960
           ? { position: "absolute", right: 24, bottom: 38 }
@@ -327,6 +332,11 @@ export function NewConversation(props: {
             borderColor: c().border,
           }}
         >
+          <If when={directory()}>
+            <Label tone="muted" variant="caption" style={grow}>
+              {uiText("selectedMemberCount", { length: agents().length })}
+            </Label>
+          </If>
           <Button
             label={uiText("back")}
             tone="ghost"
