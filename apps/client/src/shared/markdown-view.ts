@@ -276,11 +276,12 @@ function inline(
  * cannot read such Markdown itself (`viewDocument` puts them right). */
 const CODE_LIKE = /`|~~~|\]\(|<|(?:^|\n)(?: {4}|\t| {0,3}:{3,})/;
 
-/** Whether the view can read `markdown` itself, its blocks' custom nodes taken back one by one
- * as they are drawn (`standNode`): no line of a paragraph to keep, no block where code is. */
+/** A reused TextView can keep the same stand-in when a mention changes. Give it the
+ * member ID and label in the document so both the chip and its press target update. */
 export function readsDirectly(markdown: string, stands: readonly Stand[]) {
   return (
     !markdown.includes(LINE_END) &&
+    !stands.some((stand) => stand.type === DOC_NODES.mention) &&
     (!stands.some((stand) => stand.type !== DOC_NODES.text) ||
       !CODE_LIKE.test(markdown))
   );
