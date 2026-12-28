@@ -26,7 +26,6 @@ import { CheckControl } from "../../components/check-control";
 import { Spinner } from "../../components/spinner";
 import { StatusDot } from "../../components/status-dot";
 import { densityDefaults } from "../../components/theme";
-import { shouldShowMobilePhotoPicker } from "../../shared/mobile-photo-picker";
 import {
   avatar,
   control,
@@ -38,6 +37,7 @@ import {
 import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { taskFaceState } from "../../shared/avatar-state";
+import { shouldShowMobilePhotoPicker } from "../../shared/mobile-photo-picker";
 import { useCommentRoute } from "./comment-route";
 import { ActorName } from "./creator";
 import { activeExternalWait, externalWaitText, taskMoment } from "./facts";

@@ -9,8 +9,8 @@ import {
 } from "../../../app/task-comment-input";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-import { shouldShowMobilePhotoPicker } from "../../../shared/mobile-photo-picker";
 import { useCommentRoute } from "../../../shared/comment-route";
+import { shouldShowMobilePhotoPicker } from "../../../shared/mobile-photo-picker";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { canHover } from "../../../shared/pointer";
 import { isActiveRunStatus } from "../../../shared/task-runs";
