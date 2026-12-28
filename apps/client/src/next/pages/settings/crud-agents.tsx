@@ -591,7 +591,13 @@ export function AgentsSection(props: {
             />
           }
         >
-          <View style={{ padding: space[12] }}>
+          <View
+            style={{
+              paddingHorizontal: space[16],
+              paddingTop: space[8],
+              paddingBottom: space[4],
+            }}
+          >
             <NextAgentFilterBar filters={filters} />
           </View>
           <If when={filters.matches().length === 0}>

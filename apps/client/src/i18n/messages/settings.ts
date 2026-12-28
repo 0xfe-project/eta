@@ -148,6 +148,7 @@ export const settingsMessages = {
   ],
   agentSearchName: ["Search agent names", "搜索智能体名称"],
   agentFilterRuntime: ["Filter by runtime", "按运行时筛选"],
+  agentFilterRuntimePill: ["Runtime", "运行时"],
   agentFilterModel: ["Filter by model", "按模型筛选"],
   agentFilterAllRuntimes: ["All runtimes", "所有运行时"],
   agentFilterAllModels: ["All models", "所有模型"],

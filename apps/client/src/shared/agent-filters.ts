@@ -6,6 +6,11 @@ import { runtimeLabelFor } from "./agent-runtimes";
 const modelKey = (model: AgentView["model"]) =>
   model ? `model:${model}` : "unconfigured";
 
+export function shortAgentModelLabel(modelId: string): string {
+  const slash = modelId.lastIndexOf("/");
+  return slash >= 0 ? modelId.slice(slash + 1) : modelId;
+}
+
 export function createAgentFilters(agents: () => readonly AgentView[]) {
   const search = signal("");
   const runtime = signal<AgentRuntime | "">("");
@@ -53,12 +58,30 @@ export function createAgentFilters(agents: () => readonly AgentView[]) {
     );
   };
 
+  const runtimeTriggerLabel = () => {
+    const selected = runtime();
+    if (!selected) return uiText("agentFilterRuntimePill");
+    return (
+      runtimeOptions().find((option) => option.value === selected)?.label ??
+      selected
+    );
+  };
+
+  const modelTriggerLabel = () => {
+    const selected = model();
+    if (!selected) return uiText("model");
+    if (selected === modelKey(null)) return uiText("agentFilterNoModel");
+    return shortAgentModelLabel(selected.slice("model:".length));
+  };
+
   return {
     search,
     runtime,
     model,
     runtimeOptions,
     modelOptions,
+    runtimeTriggerLabel,
+    modelTriggerLabel,
     matches,
     active: () => Boolean(search() || runtime() || model()),
     clear() {

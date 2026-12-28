@@ -9,6 +9,7 @@ import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
 import { canHover } from "../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import {
+  border,
   control,
   icon,
   opacity,
@@ -56,9 +57,17 @@ export function NextSelect<T extends string>(props: {
   disabled?: boolean;
   busy?: boolean;
   fullWidth?: boolean;
+  /** Compact toolbar pill metrics without forcing a wide minimum trigger width. */
+  compact?: boolean;
+  /** Highlight the closed trigger as an active filter pill. */
+  active?: boolean;
+  /** Override the closed trigger label without altering popup option labels. */
+  triggerLabel?: string;
   /** Give long option labels a wider, wrapping popup without changing the trigger. */
   wrapOptions?: boolean;
   minWidth?: number;
+  maxWidth?: number;
+  popupMinWidth?: number;
   maxHeight?: number;
   align?: "start" | "center" | "end";
   placement?: "top" | "bottom" | "left" | "right";
@@ -101,7 +110,9 @@ export function NextSelect<T extends string>(props: {
   const selectedOption = () =>
     props.options.find((opt) => opt.value === props.value);
   const currentLabel = () =>
-    selectedOption()?.label ?? (props.value || props.placeholder || "");
+    props.triggerLabel ??
+    selectedOption()?.label ??
+    (props.value || props.placeholder || "");
   const isPlaceholder = () => !selectedOption() && !props.value;
 
   const listMaxHeight = () => {
@@ -154,25 +165,41 @@ export function NextSelect<T extends string>(props: {
       hoverStyle={
         !canHover || inactive()
           ? undefined
-          : { backgroundColor: el().cardHover }
+          : props.active
+            ? { opacity: opacity.hover }
+            : { backgroundColor: el().cardHover }
       }
       activeStyle={
         inactive()
           ? undefined
-          : { backgroundColor: el().cardHover, opacity: opacity.hover }
+          : props.active
+            ? { opacity: opacity.muted }
+            : { backgroundColor: el().cardHover, opacity: opacity.hover }
       }
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
         justifyContent: "space-between",
-        gap: space[8],
+        gap: props.compact ? space[4] : space[8],
         height: isPhone() ? control.lg : control.md,
-        paddingHorizontal: space[12],
+        paddingHorizontal: props.compact ? space[8] : space[12],
         borderRadius: radius.md,
         ...(props.fullWidth
           ? { width: "100%" }
-          : { minWidth: props.minWidth ?? defaultSelectMinWidth }),
-        ...el().cardStyle,
+          : {
+              minWidth:
+                props.minWidth ?? (props.compact ? 0 : defaultSelectMinWidth),
+            }),
+        ...(props.maxWidth !== undefined ? { maxWidth: props.maxWidth } : {}),
+        ...(props.active
+          ? {
+              backgroundColor: c().button,
+              boxShadow: [...el().shadow.primary],
+              ...(el().isDark
+                ? { borderWidth: border.hair, borderColor: c().button }
+                : {}),
+            }
+          : el().cardStyle),
         opacity: inactive() ? opacity.disabled : 1,
         cursor: inactive() ? "default" : "pointer",
       }}
@@ -185,10 +212,21 @@ export function NextSelect<T extends string>(props: {
       </If>
       <NextText
         variant="small"
-        tone={isPlaceholder() ? "muted" : undefined}
+        tone={
+          props.active
+            ? "buttonInk"
+            : props.compact
+              ? "mutedInk"
+              : isPlaceholder()
+                ? "muted"
+                : undefined
+        }
+        weight={props.active || props.compact ? weight.medium : undefined}
         lines={1}
         style={{
-          flex: 1,
+          ...(props.compact && !props.fullWidth
+            ? { flexShrink: 1 }
+            : { flex: 1 }),
           minWidth: 0,
           ...(selectedOption()?.fontFamily
             ? { fontFamily: selectedOption()!.fontFamily }
@@ -197,7 +235,12 @@ export function NextSelect<T extends string>(props: {
       >
         {currentLabel()}
       </NextText>
-      <KubaiIcon name="down" sm rotateDeg={!inactive() && open() ? 180 : 0} />
+      <KubaiIcon
+        name="down"
+        sm
+        tone={props.active ? "buttonInk" : undefined}
+        rotateDeg={!inactive() && open() ? 180 : 0}
+      />
     </SelectParts.Trigger>
   );
 
@@ -234,8 +277,12 @@ export function NextSelect<T extends string>(props: {
             : props.fullWidth && triggerWidth()
               ? { width: triggerWidth() }
               : {
-                  minWidth:
-                    triggerWidth() ?? props.minWidth ?? defaultSelectMinWidth,
+                  minWidth: Math.max(
+                    triggerWidth() ?? 0,
+                    props.popupMinWidth ??
+                      props.minWidth ??
+                      defaultSelectMinWidth,
+                  ),
                   maxWidth: popupMaxWidth(),
                 }),
         }}

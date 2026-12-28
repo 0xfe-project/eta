@@ -1,6 +1,6 @@
 import type { Layout } from "../../../components";
 import { View } from "nsh";
-import { grow, SmoothScroll } from "../../../components";
+import { colors, grow, SmoothScroll } from "../../../components";
 import { EmptyState } from "../../../components/empty-state";
 import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
@@ -14,11 +14,19 @@ export function AgentSettingsList(props: {
   onEdit: (id: string) => void;
 }) {
   const host = useHost();
+  const c = colors();
   const filters = createAgentFilters(host.people);
   const phone = () => props.layout === "phone";
   return (
     <>
-      <View style={{ padding: space[12] }}>
+      <View
+        style={{
+          paddingHorizontal: space[16],
+          paddingVertical: space[8],
+          borderBottomWidth: 1,
+          borderColor: c().border,
+        }}
+      >
         <AgentFilterBar filters={filters} phone={phone()} />
       </View>
       <SmoothScroll style={grow} scrollbar={false}>
