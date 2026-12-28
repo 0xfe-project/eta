@@ -8,7 +8,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
 import type { PaletteId } from "../../src/shared/palettes";
-import { host as nshHost, mount, signal, Storage } from "nsh";
+import { host as nshHost, mount, signal, Storage, Text, View } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
@@ -108,6 +108,8 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const uiVersion = signal<UiVersion>("colorful");
   const taskSourceScenario =
     props.mode === "task-source" || props.mode === "task-source-conversation";
+  /** Scrollable Tiling on, with an archived group (Old site) to pick from the quick switcher. */
+  const tilingArchivedScenario = props.mode === "tiling-archived";
   const tilingScenario = props.mode === "tiling";
   /** Scrollable Tiling on, with a second column (Release notes, 1 unread) the strip cuts off. */
   const tilingReadScenario = props.mode === "tiling-read";
@@ -171,24 +173,31 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
           "hydrogen",
         ]),
         conv("design", "Swiss Redesign", "Tokens synced", 0, ["neon"]),
-        ...(tilingReadScenario
+        ...(tilingArchivedScenario
           ? [
               {
-                ...conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
-                lastMessageAt: at + 60_000,
-                updatedAt: at + 60_000,
+                ...conv("attic", "Old site", "Moved", 0, ["neon"]),
+                archived: true,
               },
             ]
-          : tilingScenario
+          : tilingReadScenario
             ? [
-                conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
-                conv("ops", "Ops rota", "Swapped Friday", 0, ["hydrogen"]),
                 {
-                  ...conv("attic", "Old site", "Moved", 0, ["neon"]),
-                  archived: true,
+                  ...conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
+                  lastMessageAt: at + 60_000,
+                  updatedAt: at + 60_000,
                 },
               ]
-            : []),
+            : tilingScenario
+              ? [
+                  conv("notes", "Release notes", "Draft ready", 1, ["gold"]),
+                  conv("ops", "Ops rota", "Swapped Friday", 0, ["hydrogen"]),
+                  {
+                    ...conv("attic", "Old site", "Moved", 0, ["neon"]),
+                    archived: true,
+                  },
+                ]
+              : []),
       ]),
       agents: list([
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
@@ -369,6 +378,35 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const c = () =>
     palette(theme() === "dark" ? "dark" : "light", props.paletteId);
 
+  /** Archives or unarchives a group the way a host update does (another client, or the chat page). */
+  const setArchived = (id: string, archived: boolean) =>
+    host.state.update((s) => {
+      const conversations = s.targets.conversations!;
+      const rows = conversations.sections.list as ConversationSummary[];
+      return {
+        ...s,
+        targets: {
+          ...s.targets,
+          conversations: {
+            ...conversations,
+            sections: {
+              list: rows.map((row) =>
+                row.id === id ? { ...row, archived } : row,
+              ),
+            },
+          },
+        },
+      };
+    });
+  const archiveDesign = () => setArchived("design", true);
+  // The same from a test: `app.host.send("tiling-archived", { id, archived })`.
+  if (tilingArchivedScenario) {
+    nshHost.on("tiling-archived", (data) => {
+      const { id, archived } = data as { id: string; archived: boolean };
+      setArchived(id, archived);
+    });
+  }
+
   return (
     <Host.Provider value={host}>
       <SavedHosts.Provider value={savedHosts}>
@@ -386,11 +424,23 @@ function Fixture(props: { mode?: string; paletteId: PaletteId }) {
             chatRail={false}
             onChatRail={() => {}}
             onFonts={() => {}}
-            scrollableTiling={tilingScenario || tilingReadScenario}
+            scrollableTiling={
+              tilingScenario || tilingReadScenario || tilingArchivedScenario
+            }
             uiVersion={uiVersion()}
             onUiVersion={uiVersion.set}
             onConnect={() => {}}
           />
+          <If when={tilingArchivedScenario}>
+            <View
+              testID="test-archive-design"
+              role="button"
+              onPress={archiveDesign}
+              style={{ position: "absolute", left: 0, bottom: 0 }}
+            >
+              <Text>archive-design</Text>
+            </View>
+          </If>
         </Palette.Provider>
       </SavedHosts.Provider>
     </Host.Provider>

@@ -34,6 +34,8 @@ bun run --cwd apps/client test test/next-tiling.test.tsx
 bun run --cwd apps/client test test/tiling-columns.test.ts
 bun run --cwd apps/client test test/next-tiling-read.test.tsx
 bun run --cwd apps/client test test/tiling-visibility.test.ts
+bun run --cwd apps/client test test/next-tiling-archived.test.tsx
+bun run --cwd apps/client test test/tiling-archived.test.ts
 bun run --cwd apps/client test test/next-drag-customization.test.tsx
 bun run --cwd apps/client test test/back-handler.test.ts
 bun run --cwd apps/client test test/push-transition.test.tsx
@@ -57,6 +59,7 @@ bun run --cwd apps/client test test/android-back-navigation.test.tsx
 - Check for a single top-left control cluster when collapsing, reconnecting, opening Settings and resizing. Hover to check the marks. Native window buttons use system hit-testing, so verify minimize, restore, maximize and close on a disposable platform window.
 - On macOS desktop, overlays, modals, lightboxes, and `NextPhonePage` keep their backdrops full-bleed while reserving reactive hidden `titleBar().height` (`44px`, `0` in native full screen or default title-bar mode) via `overlaySafeInsets()` without padding the root `<SafeArea>` workspace.
 - A conversation's preview is the last thing said as plain words: Markdown marks and the data of drawn blocks are left out (a block's title stays), and a failed reply is skipped (`apps/eta/src/conversations/preview.ts`).
+- With Scrollable Tiling on, an archived group picked from `Cmd/Ctrl+K` (or reached by a link) gets a column like a live group; the column shows the chat page's Archived bar with Unarchive. Closing its column removes it; a live group archived while its column is open still loses the column.
 - With Scrollable Tiling on, a column marks its conversation read only after at least two thirds of it (or of the strip) has stayed on screen for 0.8s: a column cut off at the strip's edge, or one a scroll passes over, keeps its unread in the column and in the sidebar until the user brings it into view.
 - Empty conversations show a localized fallback string in `NextSidebar` and must never render blank.
 - Active chat card borders clip if horizontal list padding shrinks; native desktop context menus differ from web and need manual checks.

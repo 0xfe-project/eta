@@ -6,6 +6,7 @@ import { cleanup, effect, signal, Storage, untracked, View } from "nsh";
 import { paneWidth } from "../../../app/pane-width";
 import { useHost } from "../../../services/host";
 import { colors, grow, nextElevation, row } from "../../../shared/theme";
+import { archivedTiles } from "../../../shared/tiling-archived";
 import {
   captainTile,
   closeTile,
@@ -83,10 +84,38 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   let started = false;
   let stripRef: ScrollRef | undefined;
 
+  /** Archived groups picked while tiling: they join the strip like live ones. */
+  const archivedOpen = signal<string[]>([]);
   const groups = () =>
     host
       .conversations()
-      .filter((item) => item.kind === "group" && !item.archived);
+      .filter(
+        (item) =>
+          item.kind === "group" &&
+          (!item.archived || archivedOpen().includes(item.id)),
+      );
+
+  // An archived group picked while tiling (from the quick switcher, a notification or a link) gets
+  // a column, which shows the chat page's Archived bar with Unarchive. It leaves when its column
+  // closes; unarchived, it is a live group like any other.
+  let lastSelected = "";
+  effect(() => {
+    const selected = props.selectedConversation;
+    const archived = host
+      .conversations()
+      .filter((item) => item.kind === "group" && item.archived)
+      .map((item) => item.id);
+    const picked = selected !== lastSelected ? selected : undefined;
+    lastSelected = selected;
+    const before = untracked(archivedOpen);
+    const next = archivedTiles({ allowed: before, archived, picked });
+    if (
+      next.length !== before.length ||
+      next.some((id, index) => id !== before[index])
+    ) {
+      archivedOpen.set(next);
+    }
+  });
 
   // The open columns are kept per host; nothing is written until the kept ones are read back.
   const tilesKey = () => storedTilesKey(host.address()?.origin);
@@ -245,6 +274,9 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     const result = closeTile(openIds(), slot);
     if (!result) return;
     openIds.set(result.open);
+    if (untracked(archivedOpen).includes(slot)) {
+      archivedOpen.set(untracked(archivedOpen).filter((id) => id !== slot));
+    }
     const tileId = slot === captainTile ? props.captainId : slot;
     if (tileId) delete tileWidths[tileId];
     if (slot === captainTile) {
