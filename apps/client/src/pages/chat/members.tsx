@@ -260,8 +260,13 @@ export function InviteAgents(props: {
   }
   const popoverWidth = () =>
     Math.min(dialogWidth.md, Math.max(0, windowSize().width - space[32]));
+  const filterBarWrapWidth = 360;
   const filterBarHeight = () =>
-    candidates().length ? 2 * control.md + space[8] + space[12] : 0;
+    candidates().length
+      ? (popoverWidth() < filterBarWrapWidth
+          ? 2 * control.md + space[4]
+          : control.md) + space[12]
+      : 0;
   const placement = () => ({
     left: Math.max(
       space[16],
