@@ -8,7 +8,9 @@ import type {
   Context,
   Model,
 } from "@eta/core";
+import { Kernel, Runner } from "@eta/core";
 import { describe, expect, it } from "vitest";
+import { buildModels } from "../src/providers/runtime";
 import { xsaiProviderStreams } from "../src/providers/xsai-adapter";
 
 const MODEL: Model<"openai-completions"> = {
@@ -178,6 +180,78 @@ describe("xsai-adapter boundary mapping", () => {
       totalTokens: 120,
     });
   });
+
+  it.each(["sequential", "parallel"] as const)(
+    "rejects malformed tool arguments without running the tool or losing siblings (%s)",
+    async (toolExecution) => {
+      const args = {
+        incomplete: '{"q":',
+        object: "{}",
+        nil: "null",
+        array: "[]",
+        scalar: '"text"',
+        empty: "",
+      };
+      const tool_calls = Object.entries(args).map(([id, raw], index) => ({
+        index,
+        id,
+        type: "function",
+        function: { name: "search", arguments: raw },
+      }));
+      let requests = 0;
+      const fetch = (async () => {
+        const first = requests++ === 0;
+        const delta = first ? { tool_calls } : { content: "done" };
+        const finish_reason = first ? "tool_calls" : "stop";
+        return sseResponse([{ choices: [{ index: 0, delta, finish_reason }] }]);
+      }) as unknown as typeof globalThis.fetch;
+      const { models } = await buildModels([
+        {
+          id: MODEL.provider,
+          baseUrl: MODEL.baseUrl,
+          models: [{ id: MODEL.id }],
+        },
+      ]);
+      const kernel = Kernel.create({
+        config: {
+          model: { provider: MODEL.provider, modelId: MODEL.id },
+          streamOptions: { fetch },
+          toolExecution,
+        },
+      });
+      const executed: string[] = [];
+      kernel.tools.register({
+        name: "search",
+        execute: (_args, call) => {
+          executed.push(call.toolCallId);
+          return "found";
+        },
+      });
+      try {
+        const runner = new Runner(kernel, { models: models! });
+        kernel.inject({ role: "user", content: "search", timestamp: 0 });
+        expect(await runner.run()).toMatchObject({
+          status: "completed",
+          turns: 2,
+        });
+        expect(executed).toEqual(["object", "empty"]);
+        const results = runner
+          .getTranscript()
+          .filter((m) => m.role === "toolResult");
+        expect(results).toMatchObject(
+          tool_calls.map(({ id }) => ({
+            toolCallId: id,
+            isError: !executed.includes(id),
+          })),
+        );
+        expect(results[0]?.content).toMatchObject([
+          { text: expect.stringContaining("JSON object") },
+        ]);
+      } finally {
+        await kernel.dispose();
+      }
+    },
+  );
 
   it("emits error without throwing on HTTP 400 and aborted on aborted signal", async () => {
     const errFetch = (async () =>

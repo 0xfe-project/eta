@@ -14,8 +14,13 @@
 
 import type { Context } from "cordis";
 import type { ToolExecution } from "../types/config";
+import type { ToolCall } from "../types/llm";
 import { Service } from "cordis";
 import { AbortRequested, cancellationOf } from "./effect-gate";
+
+type BatchCall = Pick<ToolCall, "id" | "name" | "invalidArguments"> & {
+  arguments: unknown;
+};
 
 /** The minimal tool shape the seam requires. Plugin tools may carry more. */
 export interface KernelTool<TArgs = unknown, TResult = unknown> {
@@ -196,7 +201,7 @@ export class ToolService extends Service {
    * happens, never what order it is recorded in.
    */
   async executeBatch(
-    calls: readonly { id: string; name: string; arguments: unknown }[],
+    calls: readonly BatchCall[],
     options: {
       execution: ToolExecution;
       turn: number;
@@ -214,11 +219,7 @@ export class ToolService extends Service {
       ) => void;
     },
   ): Promise<{ id: string; result: unknown }[]> {
-    const run = async (call: {
-      id: string;
-      name: string;
-      arguments: unknown;
-    }) => {
+    const run = async (call: BatchCall) => {
       const admit = options.admit ?? (<T>(work: () => T) => work());
       // The call owns its update channel: open while it runs, closed the moment
       // it settles, whichever way that happens.
@@ -227,9 +228,8 @@ export class ToolService extends Service {
       const onUpdate = options.onUpdate;
       try {
         const admitted = admit(() =>
-          this.execute(call.name, call.arguments, {
+          this.executeCall(call, {
             turn: options.turn,
-            toolCallId: call.id,
             ...(options.signal === undefined ? {} : { signal: options.signal }),
             ...(options.toolContext === undefined
               ? {}
@@ -283,6 +283,28 @@ export class ToolService extends Service {
       id: call.id,
       result: settled[index],
     }));
+  }
+
+  /** Both runner batches and nested asks must reject a bad payload before middleware. */
+  async executeCall(
+    call: BatchCall,
+    context: Omit<ToolCallInfo, "toolCallId">,
+  ): Promise<unknown> {
+    if (call.invalidArguments) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: "Tool did not run. Retry with a valid JSON object for the arguments.",
+          },
+        ],
+      };
+    }
+    return this.execute(call.name, call.arguments, {
+      ...context,
+      toolCallId: call.id,
+    });
   }
 
   /** Execute a call through the full chain: before (outer→inner) → tool → after (inner→outer). */

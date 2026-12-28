@@ -478,9 +478,8 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       for (const call of toolCalls) {
         if (call.type !== "toolCall") continue;
         const raw = await askStack.run(stack, () =>
-          kernel.tools.execute(call.name, call.arguments, {
+          kernel.tools.executeCall(call, {
             turn: kernel.turns,
-            toolCallId: call.id,
             ...(signal === undefined ? {} : { signal }),
           }),
         );
