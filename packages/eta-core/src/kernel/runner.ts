@@ -365,6 +365,7 @@ export class Runner {
     this.transcript.push({
       role: "compactionSummary",
       summary,
+      retainedTailLength: retainedTail.length,
       tokensBefore,
       timestamp: Date.now(),
     });

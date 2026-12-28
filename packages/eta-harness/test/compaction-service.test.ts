@@ -20,7 +20,11 @@ import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it } from "vitest";
-import { CompactionMisconfigured, CompactionService } from "../src/index";
+import {
+  CompactionMisconfigured,
+  CompactionService,
+  estimateContextTokens,
+} from "../src/index";
 import { journaledKernel } from "../src/testing";
 
 /**
@@ -398,6 +402,53 @@ describe("compactionService signals", () => {
         .pathOldestFirst()
         .some((entry) => entry.type === "compaction"),
     ).toBe(true);
+    s.dispose();
+  });
+
+  it("anchors only on usage generated after the cut, live and on replay (#1828)", async () => {
+    const answer = (totalTokens: number) =>
+      assistantMessage({
+        content: [{ type: "text", text: "done" }],
+        usage: { ...assistantMessage().usage, input: totalTokens, totalTokens },
+        timestamp: 0,
+      });
+    const kept = answer(190_000);
+    const { summarizer, requests } = fakeSummarizer(() => ({
+      summary: "12345678",
+      retainedTail: [kept],
+    }));
+    const s = session([answer(45_297)], {
+      summarizer,
+      initialTranscript: [userMsg("old"), kept],
+    });
+    expect(estimateContextTokens(s.runner.readContext()).tokens).toBe(190_000);
+    expect(await s.compaction.manual()).toBe(true);
+    await s.log.commit();
+    const contexts = async () => [
+      s.runner.readContext(),
+      (await SessionLog.load(s.storage)).transcript(),
+    ];
+    for (const messages of await contexts()) {
+      expect(messages[1]).toEqual(kept);
+      expect(estimateContextTokens(messages)).toEqual({
+        tokens: 3,
+        historyTokens: 3,
+        trailingTokens: 3,
+        usageTokens: 0,
+        overheadTokens: 0,
+        lastUsageIndex: null,
+      });
+    }
+    expect(await s.compaction.threshold()).toBe(false);
+    s.kernel.inject(userMsg("next"));
+    await s.runner.run();
+    expect(requests).toHaveLength(1);
+    for (const messages of await contexts()) {
+      expect(estimateContextTokens(messages)).toMatchObject({
+        tokens: 45_297,
+        lastUsageIndex: 3,
+      });
+    }
     s.dispose();
   });
 

@@ -41,6 +41,7 @@ describe("convertToLlm", () => {
       {
         role: "compactionSummary",
         summary: "the gist",
+        retainedTailLength: 0,
         tokensBefore: 1234,
         timestamp: 3,
       },
@@ -77,6 +78,7 @@ describe("convertToLlm", () => {
       {
         role: "compactionSummary",
         summary: "cut here",
+        retainedTailLength: 0,
         tokensBefore: 10,
         timestamp: 5,
       },

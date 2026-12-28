@@ -101,6 +101,7 @@ describe("token arithmetic", () => {
       estimateTokens({
         role: "compactionSummary",
         summary: "12345678",
+        retainedTailLength: 0,
         tokensBefore: 1,
         timestamp: 0,
       }),

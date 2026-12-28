@@ -75,7 +75,12 @@ export interface ContextUsageEstimate {
 function getLastAssistantUsageInfo(
   messages: readonly AgentMessage[],
 ): { usage: Usage; index: number } | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+  // Both live and replayed contexts start with the summary after a cut.
+  // The retained tail measured the old prefix, even if timestamps tie.
+  const first = messages[0];
+  const start =
+    first?.role === "compactionSummary" ? 1 + first.retainedTailLength : 0;
+  for (let index = messages.length - 1; index >= start; index -= 1) {
     const usage = getAssistantUsage(messages[index]!);
     if (usage !== undefined) return { usage, index };
   }

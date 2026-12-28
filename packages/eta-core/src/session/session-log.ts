@@ -201,6 +201,7 @@ export class SessionLog {
           {
             role: "compactionSummary",
             summary: entry.summary,
+            retainedTailLength: entry.retainedTail.length,
             tokensBefore: entry.tokensBefore,
             timestamp: entry.timestamp,
           },

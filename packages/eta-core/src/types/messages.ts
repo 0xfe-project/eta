@@ -60,6 +60,8 @@ export type ThinkingLevel =
 export interface CompactionSummaryMessage {
   role: "compactionSummary";
   summary: string;
+  /** Number of following messages carried over from the previous context. */
+  retainedTailLength: number;
   tokensBefore: number;
   timestamp: number;
 }
