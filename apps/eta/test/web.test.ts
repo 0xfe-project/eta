@@ -287,6 +287,77 @@ describe("web_search modes and web_fetch removal", () => {
     expect(failed.text).toContain("AUTH:");
     expect(failed.text).not.toContain("BSA-secret");
   });
+
+  it("supports DeepSeek Search and Keenable via @searxng-js/searchkit 0.2.0", async () => {
+    const seen: { url: string; auth: string | null; key: string | null }[] = [];
+    const web = new Web({
+      fetch: async (request) => {
+        seen.push({
+          url: request.url,
+          auth: request.headers.get("authorization"),
+          key: request.headers.get("x-api-key"),
+        });
+        if (request.url.includes("api.deepseek.com")) {
+          return Response.json({
+            type: "text",
+            results: [
+              {
+                title: "DeepSeek Result",
+                url: "https://deepseek.example/hit",
+                snippet: "DeepSeek snippet",
+                rerank_score: 2.1,
+              },
+            ],
+          });
+        }
+        return Response.json({
+          id: "req-1",
+          results: [
+            {
+              title: "Keenable Result",
+              url: "https://keenable.example/hit",
+              snippet: "Keenable snippet",
+            },
+          ],
+        });
+      },
+      warn: () => {},
+    });
+
+    web.setSearchConfig({
+      mode: "provider",
+      provider: "deepseek",
+      apiKey: "ds-test-key",
+    });
+    const ds = await runTool(toolsOf(web).get("web_search"), {
+      query: "eta deepseek",
+      limit: 3,
+    });
+    expect(ds.isError).toBe(false);
+    expect(ds.text).toContain("DeepSeek Result");
+    expect(seen[0]).toEqual({
+      url: "https://api.deepseek.com/v1/tools/search",
+      auth: "Bearer ds-test-key",
+      key: null,
+    });
+
+    web.setSearchConfig({
+      mode: "provider",
+      provider: "keenable",
+      apiKey: "kn-test-key",
+    });
+    const kn = await runTool(toolsOf(web).get("web_search"), {
+      query: "eta keenable",
+      limit: 3,
+    });
+    expect(kn.isError).toBe(false);
+    expect(kn.text).toContain("Keenable Result");
+    expect(seen[1]).toEqual({
+      url: "https://api.keenable.ai/v1/search",
+      auth: null,
+      key: "kn-test-key",
+    });
+  });
 });
 
 describe("privateNetworkAccessOf and FAKE_IP_NETWORKS", () => {

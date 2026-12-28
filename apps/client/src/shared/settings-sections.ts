@@ -740,7 +740,17 @@ export const SETTINGS_ROW_INDEX: readonly SettingsSearchRow[] = [
       en: "Configure Perplexity, Exa, Tavily, Brave, or Serper web search",
       zh: "配置搜索引擎模式及 API 密钥",
     },
-    keywords: ["search", "web", "tavily", "exa", "brave", "perplexity", "搜索"],
+    keywords: [
+      "search",
+      "web",
+      "tavily",
+      "deepseek",
+      "keenable",
+      "exa",
+      "brave",
+      "perplexity",
+      "搜索",
+    ],
   },
   {
     id: "network-private-network",
