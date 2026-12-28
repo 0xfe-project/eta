@@ -471,6 +471,44 @@ describe("compacting an external runtime's context", () => {
     await manager.closeAll();
   });
 
+  it("surfaces SessionUnavailableError (in_use / archived) cleanly using the runtime label (#1814)", async () => {
+    const { manager: inUseMgr } = compacting(async () => {
+      throw Object.assign(
+        new Error("thread thr-1 already has an active writer"),
+        { name: "SessionUnavailableError", reason: "in_use" },
+      );
+    });
+    const inUseSession = await inUseMgr.create({
+      cwd: "/work",
+      runtime: "claude",
+    });
+    await run(inUseSession, "before");
+    const inUseResult = await inUseMgr.compactRuntime(inUseSession);
+    expect(inUseResult.outcome).toBe("failed");
+    expect(inUseResult.reason).toContain("session_in_use:");
+    expect(inUseResult.reason).toContain("Claude Code session");
+    expect(inUseResult.reason).toContain("another client or process");
+    expect(inUseResult.reason).not.toContain("Codex");
+    await inUseMgr.closeAll();
+
+    const { manager: archivedMgr } = compacting(async () => {
+      throw Object.assign(new Error("session thr-2 is archived"), {
+        name: "SessionUnavailableError",
+        reason: "archived",
+      });
+    });
+    const archivedSession = await archivedMgr.create({
+      cwd: "/work",
+      runtime: "claude",
+    });
+    await run(archivedSession, "before");
+    const archivedResult = await archivedMgr.compactRuntime(archivedSession);
+    expect(archivedResult.outcome).toBe("failed");
+    expect(archivedResult.reason).toContain("session_archived:");
+    expect(archivedResult.reason).toContain("Claude Code session");
+    await archivedMgr.closeAll();
+  });
+
   it("holds a run back until the compaction is over", async () => {
     let finish!: (value: CompactionOutcome) => void;
     const { manager, turns } = compacting(
