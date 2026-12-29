@@ -3,7 +3,8 @@ import { clampPaneWidth, paneLimits } from "../app/pane-width";
 
 /**
  * The Scrollable Tiling strip's columns. The left sidebar is the strip's tab bar, so a column
- * keeps the place it was opened at: a new one goes to the end, and activity never moves one.
+ * keeps the place it was opened at: a new one goes to the end, and activity never moves one. The
+ * reader moves one by dragging its title (`draggedTilePlace`, `tileDragGeometry`, `moveTile`).
  */
 
 /** Captain's column in the list of open columns (its conversation may not be known yet). */
@@ -103,6 +104,82 @@ export function tileOrder(
     if (isGroupTile(id)) return [id];
     return captainId ? [captainId] : [];
   });
+}
+
+/**
+ * Where a column carried `dx` points along the strip from place `from` lands: its place among the
+ * other columns once it is let go, past the middle of every one it has crossed (they stand where
+ * they were laid out).
+ */
+export function draggedTilePlace(params: {
+  from: number;
+  dx: number;
+  /** Each column's laid-out width, in order. */
+  widths: readonly number[];
+  gap: number;
+}): number {
+  const { from, dx, widths, gap } = params;
+  const centers: number[] = [];
+  let carried = 0;
+  let at = 0;
+  for (const [index, width] of widths.entries()) {
+    if (index === from) carried = at + width / 2 + dx;
+    else centers.push(at + width / 2);
+    at += width + gap;
+  }
+  let place = 0;
+  for (const center of centers) if (carried > center) place += 1;
+  return place;
+}
+
+/** How the strip is drawn while a column is dragged: every column off its laid-out place. */
+export interface TileDragGeometry {
+  /** How far each column is drawn from where it is laid out (the dragged one's is 0). */
+  shifts: readonly number[];
+  /** How far the dragged column is drawn where it lands (0 when it does not move). */
+  landing: number;
+}
+
+/**
+ * The drag's drawing: the column from `from` landing at `to` (its place among the others), the
+ * ones it crosses drawn a column's width and a gap out of its way.
+ */
+export function tileDragGeometry(params: {
+  from: number;
+  to: number;
+  widths: readonly number[];
+  gap: number;
+}): TileDragGeometry {
+  const { from, to, widths, gap } = params;
+  const others = widths.filter((_, index) => index !== from);
+  let laidOutAt = 0;
+  for (let index = 0; index < from; index += 1)
+    laidOutAt += widths[index]! + gap;
+  let landingAt = 0;
+  for (let index = 0; index < to; index += 1) landingAt += others[index]! + gap;
+  const step = widths[from]! + gap;
+  return {
+    shifts: widths.map((_, index) => {
+      if (index === from) return 0;
+      const among = index < from ? index : index - 1;
+      const place = among < to ? among : among + 1;
+      return place === index ? 0 : place > index ? step : -step;
+    }),
+    landing: landingAt - laidOutAt,
+  };
+}
+
+/** The columns with the one at `from` moved to `to` (its place among the others). */
+export function moveTile<T>(
+  order: readonly T[],
+  from: number,
+  to: number,
+): T[] {
+  const moved = order[from];
+  if (moved === undefined) return [...order];
+  const rest = order.filter((_, index) => index !== from);
+  rest.splice(to, 0, moved);
+  return rest;
 }
 
 /**

@@ -14,7 +14,9 @@ import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
 import type { HistoryWindow } from "../../../shared/history-window";
 import type { SheetDetent } from "../../ui";
+import type { TileDragHandlers } from "./chat-header";
 import type { NextRightTab } from "./right-sidebar";
+import type { TilePlace } from "./tile-place-controls";
 import {
   cleanup,
   computed,
@@ -169,6 +171,10 @@ export function NextChatPage(props: {
   tilingHovered?: boolean;
   /** Scrollable Tiling: the column's edge is being dragged, so its chat changes width. */
   tilingResizing?: boolean;
+  /** Scrollable Tiling: the header's title drags the column along the strip (set when there is somewhere to drag it). */
+  tilingDrag?: TileDragHandlers;
+  /** Scrollable Tiling: the column menu's control for moving the column along the strip (set when there is somewhere to move it). */
+  tilePlace?: TilePlace;
 }) {
   const host = useHost();
   const c = colors();
@@ -1090,6 +1096,8 @@ export function NextChatPage(props: {
               onToggleRightSidebar={toggleRightSidebar}
               onCloseTile={props.onCloseTile}
               tileHovered={props.tilingHovered}
+              tileDrag={props.tilingDrag}
+              tilePlace={props.tilePlace}
             />
 
             <NextPendingJumpBar

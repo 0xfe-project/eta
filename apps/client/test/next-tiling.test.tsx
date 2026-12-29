@@ -62,6 +62,36 @@ function widths(app: App, id: string) {
 
 const all = ["eta", "design", "notes", "ops", "captain-chat", "attic"];
 
+/** Closes a column from its menu: the close is the menu's last row. */
+async function closeColumnFromMenu(app: App, tile: string) {
+  await app.press(`id:next-tiling-tile-${tile} >> id:next-chat-tile-menu`);
+  await app.waitFor(`id:next-chat-tile-close`);
+  await app.press(`id:next-chat-tile-close`);
+}
+
+/** Presses the column menu's bridge on `node`: the column goes there. */
+async function pressBridgeNode(app: App, node: number) {
+  await app.press(`id:next-chat-tile-place-node-${node}`);
+}
+
+/**
+ * Drags the bridge's handle from node `from` onto node `to`, with `of` columns on the deck, and
+ * lets go there.
+ */
+async function dragBridgeHandle(
+  app: App,
+  from: number,
+  to: number,
+  of: number,
+) {
+  const deck = app.layout("id:next-chat-tile-place")!;
+  // The handle's half at either end, the rest shared out between the nodes.
+  const spacing = (deck.width - 16) / (of - 1);
+  await app.drag("id:next-chat-tile-place-handle", {
+    x: (to - from) * spacing,
+  });
+}
+
 test("tiling keeps the sidebar as it is and has no top bar", async () => {
   const app = await openTiling();
   await app.waitFor("id:next-tiling-tile-design");
@@ -116,17 +146,26 @@ test("a column closes from its header, the focus moves left, and one group colum
   await app.press("id:next-conv-row-notes");
   await app.waitFor("id:next-tiling-tile-notes");
 
-  // With no mouse to hover with, the close button is always in view.
-  await app.press("id:next-tiling-tile-notes >> id:next-chat-tile-close");
+  // With no mouse to hover with, the menu button is always in view; the close is its last row.
+  await app.press("id:next-tiling-tile-notes >> id:next-chat-tile-menu");
+  await app.waitFor("id:next-chat-tile-close");
+  expect(app.accessibility("id:next-chat-tile-close")).toMatchObject({
+    role: "menuitem",
+    label: "Close tile",
+  });
+  // Above the close: the position bar, a segment per column.
+  expect(app.shows("id:next-chat-tile-place-node-3")).toBe(true);
+  expect(app.shows("id:next-chat-tile-place-node-4")).toBe(false);
+  await app.press("id:next-chat-tile-close");
   expect(columns(app, all)).toEqual(["eta", "design"]);
   expect(app.accessibility("id:next-conv-row-design")!.selected).toBe(true);
   // Closing only closes the column: the group is still in the sidebar.
   expect(app.shows("id:next-conv-row-notes")).toBe(true);
 
-  await app.press("id:next-tiling-tile-eta >> id:next-chat-tile-close");
+  await closeColumnFromMenu(app, "eta");
   expect(columns(app, all)).toEqual(["design"]);
   expect(
-    app.shows("id:next-tiling-tile-design >> id:next-chat-tile-close"),
+    app.shows("id:next-tiling-tile-design >> id:next-chat-tile-menu"),
   ).toBe(false);
   app.dispose();
 });
@@ -136,9 +175,7 @@ test("Captain's column closes too, and the selected group keeps the focus", asyn
   await app.waitFor("id:next-tiling-tile-design");
   await app.press("id:next-captain-card");
   await app.waitFor("id:next-tiling-tile-captain-chat");
-  await app.press(
-    "id:next-tiling-tile-captain-chat >> id:next-chat-tile-close",
-  );
+  await closeColumnFromMenu(app, "captain-chat");
   expect(columns(app, all)).toEqual(["eta", "design"]);
   expect(app.accessibility("id:next-conv-row-eta")!.selected).toBe(true);
   app.dispose();
@@ -353,4 +390,241 @@ test("the edge between two columns resizes the chat on its left, and the widths 
   ).toBe(332);
   expect(widths(again, "design")).toEqual({ chat: 560, tile: 562 });
   again.dispose();
+});
+
+test("a column dragged by its title lands where it was let go, takes the focus, and the order is kept", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  await app.press("id:next-conv-row-ops");
+  await app.waitFor("id:next-tiling-tile-ops");
+  expect(columns(app, all)).toEqual(["eta", "design", "ops"]);
+  const title = "id:next-tiling-tile-eta >> id:next-chat-title-handle";
+
+  // The first column carried past the second one's middle (570 points and a little more).
+  await app.drag(title, { x: 600 });
+  await app.waitUntil(() => columns(app, all)[0] === "design");
+  expect(columns(app, all)).toEqual(["design", "eta", "ops"]);
+  // Dragging it is pressing it: it has the focus.
+  expect(app.accessibility("id:next-conv-row-eta")!.selected).toBe(true);
+  // Not far enough to cross the next one: it stays where it landed.
+  await app.drag(title, { x: 300 });
+  await app.wait(100);
+  expect(columns(app, all)).toEqual(["design", "eta", "ops"]);
+  // Far enough: on to the end.
+  await app.drag(title, { x: 600 });
+  await app.waitUntil(() => columns(app, all)[2] === "eta");
+  expect(columns(app, all)).toEqual(["design", "ops", "eta"]);
+  // Past the last column there is nowhere to go, and neither is there before the first.
+  await app.drag(title, { x: 5000 });
+  await app.wait(100);
+  expect(columns(app, all)).toEqual(["design", "ops", "eta"]);
+  await app.drag(title, { x: -5000 });
+  await app.waitUntil(() => columns(app, all)[0] === "eta");
+  expect(columns(app, all)).toEqual(["eta", "design", "ops"]);
+  await app.wait(400);
+  const kept = app.storage()[storedKey];
+  expect(JSON.parse(kept!)).toEqual(["eta", "design", "ops"]);
+
+  // The order the reader left the strip in is the one it comes back in.
+  await app.drag(title, { x: 600 });
+  await app.waitUntil(() => columns(app, all)[0] === "design");
+  await app.wait(400);
+  const left = app.storage()[storedKey];
+  app.dispose();
+  const again = await openTiling({ [storedKey]: left! });
+  await again.waitFor("id:next-tiling-tile-ops");
+  expect(columns(again, all)).toEqual(["design", "eta", "ops"]);
+  again.dispose();
+});
+
+test("a title pressed without moving focuses its column; one moved up or down does nothing", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  expect(app.accessibility("id:next-conv-row-eta")!.selected).toBe(true);
+
+  // Moved down: not a drag of the column, and not a press on it either.
+  await app.drag("id:next-tiling-tile-design >> id:next-chat-title-handle", {
+    y: 40,
+  });
+  await app.wait(100);
+  expect(columns(app, all)).toEqual(["eta", "design"]);
+  expect(app.accessibility("id:next-conv-row-design")!.selected).toBe(false);
+
+  // Pressed: the column takes the focus, as the rest of it does.
+  await app.press("id:next-tiling-tile-design >> id:next-chat-title-handle");
+  expect(app.accessibility("id:next-conv-row-design")!.selected).toBe(true);
+  expect(columns(app, all)).toEqual(["eta", "design"]);
+  app.dispose();
+});
+
+test("Captain's column is dragged like any other, and its place is kept too", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  await app.press("id:next-captain-card");
+  await app.waitFor("id:next-tiling-tile-captain-chat");
+  await app.press("id:next-conv-row-notes");
+  await app.waitFor("id:next-tiling-tile-notes");
+  expect(columns(app, all)).toEqual(["eta", "design", "captain-chat", "notes"]);
+
+  await app.drag(
+    "id:next-tiling-tile-captain-chat >> id:next-chat-title-handle",
+    {
+      x: 700,
+    },
+  );
+  await app.waitUntil(() => columns(app, all)[3] === "captain-chat");
+  expect(columns(app, all)).toEqual(["eta", "design", "notes", "captain-chat"]);
+  // Carried all the way to the front.
+  await app.drag(
+    "id:next-tiling-tile-captain-chat >> id:next-chat-title-handle",
+    {
+      x: -5000,
+    },
+  );
+  await app.waitUntil(() => columns(app, all)[0] === "captain-chat");
+  expect(columns(app, all)).toEqual(["captain-chat", "eta", "design", "notes"]);
+  await app.wait(400);
+  const kept = app.storage()[storedKey];
+  expect(JSON.parse(kept!)).toEqual(["@captain", "eta", "design", "notes"]);
+  app.dispose();
+
+  const again = await openTiling({ [storedKey]: kept! });
+  await again.waitFor("id:next-tiling-tile-notes");
+  expect(columns(again, all)).toEqual([
+    "captain-chat",
+    "eta",
+    "design",
+    "notes",
+  ]);
+  again.dispose();
+});
+
+test("the column menu's bridge moves a column to the node pressed, and its handle drags it, the way a drag lands", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  await app.press("id:next-conv-row-ops");
+  await app.waitFor("id:next-tiling-tile-ops");
+
+  await app.press("id:next-tiling-tile-eta >> id:next-chat-tile-menu");
+  await app.waitFor("id:next-chat-tile-place-handle");
+  // A node a column along a deck as wide as ever, this column's node the handle: a slider.
+  expect(app.accessibility("id:next-chat-tile-place")).toMatchObject({
+    role: "adjustable",
+    label: "Position among the columns",
+  });
+  expect(app.shows("id:next-chat-tile-place-node-3")).toBe(true);
+  expect(app.shows("id:next-chat-tile-place-node-4")).toBe(false);
+  const deck = app.layout("id:next-chat-tile-place")!;
+  // Each node owns a stretch of the deck (so the deck is as wide as ever, whatever presses land
+  // on it): the first starts it, the last ends it, and the handle sits over the first.
+  const cell = (node: number) =>
+    app.layout(`id:next-chat-tile-place-node-${node}`)!;
+  expect(cell(1).x).toBe(deck.x);
+  expect(cell(2).x).toBe(cell(1).x + cell(1).width);
+  expect(cell(3).x + cell(3).width).toBe(deck.x + deck.width);
+  expect(app.layout("id:next-chat-tile-place-handle")!.x).toBe(deck.x);
+
+  // Its own node: a press is no move.
+  await pressBridgeNode(app, 1);
+  expect(columns(app, all)).toEqual(["eta", "design", "ops"]);
+
+  // The handle dragged to the end: the column follows and lands there.
+  await dragBridgeHandle(app, 1, 3, 3);
+  await app.waitUntil(() => columns(app, all)[2] === "eta");
+  expect(columns(app, all)).toEqual(["design", "ops", "eta"]);
+
+  // The front, in one press on its node; the menu stays open, back under its column's button.
+  await pressBridgeNode(app, 1);
+  await app.waitUntil(() => columns(app, all)[0] === "eta");
+  expect(columns(app, all)).toEqual(["eta", "design", "ops"]);
+  const button = app.layout(
+    "id:next-tiling-tile-eta >> id:next-chat-tile-menu",
+  )!;
+  const popover = app.layout("id:next-chat-tile-menu-popover")!;
+  expect(popover.x + popover.width).toBe(button.x + button.width);
+  expect(app.shows("id:next-chat-tile-place-handle")).toBe(true);
+  expect(app.accessibility("id:next-conv-row-eta")!.selected).toBe(true);
+
+  // The end again, in one press.
+  await pressBridgeNode(app, 3);
+  await app.waitUntil(() => columns(app, all)[2] === "eta");
+  expect(columns(app, all)).toEqual(["design", "ops", "eta"]);
+
+  // The front again, where it stays.
+  await pressBridgeNode(app, 1);
+  await app.waitUntil(() => columns(app, all)[0] === "eta");
+  await app.wait(400);
+  expect(JSON.parse(app.storage()[storedKey]!)).toEqual([
+    "eta",
+    "design",
+    "ops",
+  ]);
+  app.dispose();
+});
+
+test("a column moved from its menu lands in view: past an edge, the strip scrolls after it", async () => {
+  const app = await openTiling({
+    [storedKey]: JSON.stringify(["eta", "design", "notes", "ops"]),
+  });
+  await app.waitFor("id:next-tiling-tile-ops");
+  await app.wait(500);
+  // Four columns: the last starts past the strip's right edge.
+  const strip = app.layout("id:next-tiling-strip")!;
+  expect(app.layout("id:next-tiling-tile-ops")!.x).toBeGreaterThanOrEqual(
+    strip.x + strip.width,
+  );
+
+  // To the end: the strip follows, and the menu stays on the moved column.
+  await app.press("id:next-tiling-tile-eta >> id:next-chat-tile-menu");
+  await app.waitFor("id:next-chat-tile-place-handle");
+  await pressBridgeNode(app, 4);
+  await app.waitUntil(() => columns(app, all)[3] === "eta");
+  await app.wait(500);
+  const moved = app.layout("id:next-tiling-tile-eta")!;
+  expect(moved.x).toBeGreaterThanOrEqual(strip.x);
+  expect(moved.x + moved.width).toBeLessThanOrEqual(strip.x + strip.width);
+  expect(app.shows("id:next-chat-tile-place-handle")).toBe(true);
+
+  // To the front again: it follows back.
+  await pressBridgeNode(app, 1);
+  await app.waitUntil(() => columns(app, all)[0] === "eta");
+  await app.wait(500);
+  const front = app.layout("id:next-tiling-tile-eta")!;
+  expect(front.x).toBeGreaterThanOrEqual(strip.x);
+  expect(front.x).toBeLessThan(strip.x + 16);
+  app.dispose();
+});
+
+test("the column menu closes on a press anywhere else, and on Escape", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  await app.press("id:next-tiling-tile-eta >> id:next-chat-tile-menu");
+  await app.waitFor("id:next-chat-tile-close");
+
+  // A press on another column (not on a control): the menu goes.
+  await app.press("id:next-tiling-tile-design >> id:next-chat-header");
+  await app.waitFor("id:next-chat-tile-close", { state: "gone" });
+  expect(
+    app.accessibility("id:next-tiling-tile-eta >> id:next-chat-tile-menu")!
+      .expanded,
+  ).toBe(false);
+
+  // Open again: the other column's menu button is outside this one, so it switches.
+  await app.press("id:next-tiling-tile-eta >> id:next-chat-tile-menu");
+  await app.waitFor("id:next-chat-tile-close");
+  await app.press("id:next-tiling-tile-design >> id:next-chat-tile-menu");
+  await app.waitFor("id:next-chat-tile-close");
+  expect(
+    app.accessibility("id:next-tiling-tile-eta >> id:next-chat-tile-menu")!
+      .expanded,
+  ).toBe(false);
+  expect(
+    app.accessibility("id:next-tiling-tile-design >> id:next-chat-tile-menu")!
+      .expanded,
+  ).toBe(true);
+
+  // Escape closes it too.
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:next-chat-tile-close", { state: "gone" });
+  app.dispose();
 });

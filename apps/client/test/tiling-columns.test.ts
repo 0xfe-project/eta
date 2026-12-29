@@ -4,6 +4,8 @@ import {
   captainTile,
   clampTileChatWidth,
   closeTile,
+  draggedTilePlace,
+  moveTile,
   openTile,
   parseStoredTiles,
   parseStoredTileSizes,
@@ -12,6 +14,7 @@ import {
   storedTileSizesKey,
   storedTilesKey,
   tileChatLimits,
+  tileDragGeometry,
   tileOrder,
   tilePanelMax,
 } from "../src/shared/tiling-columns";
@@ -302,5 +305,82 @@ describe("column widths", () => {
     expect(storedTileSizesKey("http://a.test")).not.toBe(
       storedTilesKey("http://a.test"),
     );
+  });
+});
+
+describe("draggedTilePlace", () => {
+  // Four columns of 500, laid out 8 apart: their centers at 250, 758, 1266, 1774.
+  const widths = [500, 500, 500, 500];
+
+  test("a column lands past the middle of every one it has crossed", () => {
+    // The first, carried right: not yet at the second's middle, then past it, past two.
+    expect(draggedTilePlace({ from: 0, dx: 0, widths, gap: 8 })).toBe(0);
+    expect(draggedTilePlace({ from: 0, dx: 400, widths, gap: 8 })).toBe(0);
+    expect(draggedTilePlace({ from: 0, dx: 509, widths, gap: 8 })).toBe(1);
+    expect(draggedTilePlace({ from: 0, dx: 1017, widths, gap: 8 })).toBe(2);
+    expect(draggedTilePlace({ from: 0, dx: 5000, widths, gap: 8 })).toBe(3);
+    // One in the middle, carried left.
+    expect(draggedTilePlace({ from: 2, dx: -509, widths, gap: 8 })).toBe(1);
+    expect(draggedTilePlace({ from: 2, dx: -1017, widths, gap: 8 })).toBe(0);
+    // The last, carried left past the end of the columns.
+    expect(draggedTilePlace({ from: 3, dx: -5000, widths, gap: 8 })).toBe(0);
+  });
+
+  test("columns of different widths are crossed at their own middles", () => {
+    // 300 and 900, 8 apart: centers at 150 and 758.
+    expect(
+      draggedTilePlace({ from: 0, dx: 0, widths: [300, 900], gap: 8 }),
+    ).toBe(0);
+    // The narrow one's middle reaches the wide one's after 608 points.
+    expect(
+      draggedTilePlace({ from: 0, dx: 609, widths: [300, 900], gap: 8 }),
+    ).toBe(1);
+    // The wide one's middle reaches the narrow one's after 608 points too.
+    expect(
+      draggedTilePlace({ from: 1, dx: -609, widths: [300, 900], gap: 8 }),
+    ).toBe(0);
+  });
+});
+
+describe("tileDragGeometry", () => {
+  // Centers aside, these are what the strip draws: the dragged column under the pointer, the
+  // ones it crosses a column's width and a gap out of its way.
+  const widths = [400, 600, 500, 300];
+
+  test("carried right over one column: it steps left by the dragged one's width and the gap", () => {
+    expect(tileDragGeometry({ from: 0, to: 1, widths, gap: 8 })).toEqual({
+      shifts: [0, -408, 0, 0],
+      landing: 608,
+    });
+    expect(tileDragGeometry({ from: 0, to: 3, widths, gap: 8 })).toEqual({
+      shifts: [0, -408, -408, -408],
+      landing: 608 + 508 + 308,
+    });
+  });
+
+  test("carried left: the ones it crosses step right by the dragged one's width and the gap", () => {
+    expect(tileDragGeometry({ from: 2, to: 1, widths, gap: 8 })).toEqual({
+      shifts: [0, 508, 0, 0],
+      landing: -608,
+    });
+    expect(tileDragGeometry({ from: 2, to: 0, widths, gap: 8 })).toEqual({
+      shifts: [508, 508, 0, 0],
+      landing: -(408 + 608),
+    });
+    // Let go where it was: nothing moves.
+    expect(tileDragGeometry({ from: 2, to: 2, widths, gap: 8 })).toEqual({
+      shifts: [0, 0, 0, 0],
+      landing: 0,
+    });
+  });
+});
+
+describe("moveTile", () => {
+  test("moves the column to its place among the others", () => {
+    expect(moveTile(["a", "b", "c", "d"], 0, 2)).toEqual(["b", "c", "a", "d"]);
+    expect(moveTile(["a", "b", "c", "d"], 3, 1)).toEqual(["a", "d", "b", "c"]);
+    expect(moveTile(["a", "b", "c", "d"], 1, 1)).toEqual(["a", "b", "c", "d"]);
+    // A column that is not there (gone meanwhile) moves nothing.
+    expect(moveTile(["a", "b"], 5, 0)).toEqual(["a", "b"]);
   });
 });

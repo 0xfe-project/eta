@@ -1,10 +1,13 @@
-import type { ScrollRef } from "nsh";
+import type { Bounds, Motion, ScrollRef } from "nsh";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
 import type { TileSize } from "../../../shared/tiling-columns";
 import type { TileSpan } from "../../../shared/tiling-visibility";
+import type { TileDragHandlers } from "./chat-header";
+import type { TilePlace } from "./tile-place-controls";
 import {
   cleanup,
+  createMotion,
   effect,
   reduceMotion,
   signal,
@@ -24,6 +27,8 @@ import {
   captainTile,
   clampTileChatWidth,
   closeTile,
+  draggedTilePlace,
+  moveTile,
   openTile,
   parseStoredTiles,
   parseStoredTileSizes,
@@ -32,11 +37,12 @@ import {
   storedTileSizesKey,
   storedTilesKey,
   tileChatLimits,
+  tileDragGeometry,
   tileOrder,
   tilePanelMax,
 } from "../../../shared/tiling-columns";
 import { tileOnScreen } from "../../../shared/tiling-visibility";
-import { border, radius, space } from "../../../shared/tokens";
+import { border, layer, radius, space } from "../../../shared/tokens";
 import { NextScroll } from "../../ui";
 import { NextChatPage } from "./chat-page";
 
@@ -55,6 +61,27 @@ const closeMs = motion.pageOut;
 const sizesSaveDelayMs = 250;
 /** How long after a column's last width change its scroll indicator may show again. */
 const resizeSettleMs = 200;
+/** A column dragged along the strip takes this long to reach its place, and so does each one stepping out of its way. */
+const dragGlideMs = 180;
+/** A drag held this close to either edge of the strip scrolls it, faster the deeper it is in, by up to `dragScrollStep` a frame. */
+const dragScrollEdge = 96;
+const dragScrollStep = 22;
+/** A dragged column is drawn a little smaller: lifted off the strip. */
+const dragLiftScale = 0.98;
+
+/** A column dragged along the strip by its title, until it has reached the place it was let go at. */
+interface TileDrag {
+  /** The column, by its tile. */
+  id: string;
+  /** How far it is drawn from where it is laid out. */
+  dx: number;
+  /** Where it lands: its place among the other columns. */
+  place: number;
+  /** Let go: it glides to its place, and the order changes once it has. */
+  settling: boolean;
+  /** Where it is laid out in the strip: the slot is drawn there. */
+  frame?: Bounds;
+}
 
 /** What the strip shows, for the left sidebar that serves as its tab bar. */
 export interface TilingTiles {
@@ -93,10 +120,10 @@ export interface NextTilingWorkspaceProps {
  * Scrollable Tiling workspace: open conversations side by side in a horizontal strip, each
  * reusing `NextChatPage` with its own collapsible right sidebar. The left sidebar is the strip's
  * tab bar: picking a group (or Captain) there opens its column at the end, or scrolls to it when
- * it is open. Columns keep the place they were opened at, close from their header, and are kept
- * per host across reloads with the widths they were dragged to: the edge between two columns
- * resizes the one on its left, and a panel's edge moves the line between the panel and the chat
- * inside its column, the column keeping its width.
+ * it is open. Columns keep the place they were opened at (the reader drags one by its title to
+ * move it), close from their header, and are kept per host across reloads with the widths they
+ * were dragged to: the edge between two columns resizes the one on its left, and a panel's edge
+ * moves the line between the panel and the chat inside its column, the column keeping its width.
  */
 export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   const host = useHost();
@@ -284,6 +311,10 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
 
   /** Each tile's laid-out width (its border and an open panel included); none: not laid out yet. */
   const tileWidths: Record<string, number> = {};
+  /** Each tile's laid-out frame in the strip, where its landing slot is drawn. */
+  const tileFrames: Record<string, Bounds> = {};
+  /** What of the strip is in view: how far it is scrolled, and how wide it shows. */
+  const stripView = signal<TileSpan>({ x: 0, width: 0 });
 
   function scrollToTile(id: string) {
     const ids = tileIds();
@@ -390,7 +421,10 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
       archivedOpen.set(untracked(archivedOpen).filter((id) => id !== slot));
     }
     const tileId = slot === captainTile ? props.captainId : slot;
-    if (tileId) delete tileWidths[tileId];
+    if (tileId) {
+      delete tileWidths[tileId];
+      delete tileFrames[tileId];
+    }
   }
 
   function closeColumn(slot: string) {
@@ -436,9 +470,350 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     );
   }
 
+  // A column is dragged along the strip by its title. It lifts off the strip and follows the
+  // pointer while each one it crosses steps a column's width and a gap out of its way, a slot
+  // showing where it lands; let go, it glides into the slot, and the order changes once it has,
+  // so nothing jumps. The column menu moves a column the same way, without the drag.
+  const drag = signal<TileDrag | undefined>(undefined);
+  /** Each column's slide along the strip, drawn from where the column is laid out. */
+  const slides = new Map<string, Motion>();
+  /** The slot a moving column lands in: drawn over its laid-out frame, slid to where it lands. */
+  const slot = createMotion();
+  /** How far each column was last drawn aside for the moving one. */
+  const shifts = new Map<string, number>();
+  let dragPointerDx = 0;
+  let dragPointerX = 0;
+  /** The strip's visible span on the page, measured when a drag begins. */
+  let dragPage = { x: 0, width: 0 };
+  let dragScrollStart = 0;
+  let dragScrollFrame: number | undefined;
+  cleanup(() => {
+    if (dragScrollFrame !== undefined) cancelAnimationFrame(dragScrollFrame);
+    slot.stop();
+  });
+
+  /** A column's press: one on its way out stays, and the column takes the focus. */
+  function focusTile(tileId: string) {
+    stopClose(slotOf(tileId));
+    if (slotOf(tileId) === captainTile) {
+      captainFocused.set(true);
+      return;
+    }
+    captainFocused.set(false);
+    if (props.selectedConversation !== tileId)
+      props.onSelectConversation(tileId);
+  }
+
+  /** Each column's laid-out width (its border and an open panel included), in the strip's order. */
+  const laidOutWidths = (ids: readonly string[]) =>
+    ids.map(
+      (id) =>
+        tileWidths[id] ??
+        chatWidthOf(id) + (isTilePanelOpen(id) ? panelWidthOf(id) : 0),
+    );
+
+  /** Draws a column `shift` points from where it is laid out, gliding there unless motion is reduced. */
+  function glide(motion_: Motion | undefined, shift: number) {
+    if (!motion_) return;
+    motion_.stop();
+    if (reduceMotion()) motion_.translateX.set(shift);
+    else
+      void motion_.play({
+        keyframes: { translateX: [shift] },
+        duration: dragGlideMs,
+        easing: motion.open,
+      });
+  }
+
+  /** The strip's drawing with column `id` landing at `place` (its place among the others): the ones it crosses step aside, and the slot goes to where it lands. */
+  function drawLanding(id: string, from: number, place: number) {
+    const ids = tileIds();
+    const geometry = tileDragGeometry({
+      from,
+      to: place,
+      widths: laidOutWidths(ids),
+      gap: space[8],
+    });
+    ids.forEach((other, index) => {
+      if (other === id) return;
+      const shift = geometry.shifts[index] ?? 0;
+      if (shifts.get(other) === shift) return;
+      shifts.set(other, shift);
+      glide(slides.get(other), shift);
+    });
+    glide(slot, geometry.landing);
+  }
+
+  /** Draws the drag of `id`, the pointer having carried its title `pointerDx` points. */
+  function drawTileDrag(id: string, pointerDx: number) {
+    const ids = tileIds();
+    const from = ids.indexOf(id);
+    if (from < 0) return;
+    const widths = laidOutWidths(ids);
+    const landingAt = (place: number) =>
+      tileDragGeometry({ from, to: place, widths, gap: space[8] }).landing;
+    // The strip may have scrolled under the drag (a pointer held at its edge): the column stays
+    // under the pointer.
+    const carried = pointerDx + untracked(stripView).x - dragScrollStart;
+    const place = draggedTilePlace({
+      from,
+      dx: carried,
+      widths,
+      gap: space[8],
+    });
+    // Drawn no further than where it lands: it is not carried past the columns at either end.
+    const dx = Math.max(
+      landingAt(0),
+      Math.min(landingAt(ids.length - 1), carried),
+    );
+    slides.get(id)?.translateX.set(dx);
+    drawTileMove(id, place);
+  }
+
+  /**
+   * Draws column `id` landing at `index` in the strip (a drag's place, a menu's choice): the
+   * ones it crosses step aside, and the slot goes to where it lands.
+   */
+  function drawTileMove(id: string, index: number) {
+    const ids = tileIds();
+    const from = ids.indexOf(id);
+    const current = untracked(drag);
+    if (from < 0 || !current || current.id !== id || current.settling) return;
+    const place = Math.max(0, Math.min(ids.length - 1, index));
+    if (current.place !== place) drawLanding(id, from, place);
+    drag.set({ ...current, place });
+  }
+
+  /** The open columns in the order the strip shows them (`moved`); a column it does not show keeps its place. */
+  function reorderOpen(moved: readonly string[]) {
+    const slots = moved.map(slotOf);
+    const shown = new Set(slots);
+    let next = 0;
+    openIds.set(
+      untracked(openIds).map((slot_) =>
+        shown.has(slot_) ? slots[next++]! : slot_,
+      ),
+    );
+  }
+
+  /** Puts a moving column where it was drawn: the order changes now, and every column is drawn where it is laid out. */
+  function landTileDrag() {
+    const current = untracked(drag);
+    if (!current) return;
+    const ids = tileIds();
+    const moved = moveTile(ids, ids.indexOf(current.id), current.place);
+    if (moved.some((id, index) => id !== ids[index])) reorderOpen(moved);
+    drag.set(undefined);
+    shifts.clear();
+    for (const slide of slides.values()) {
+      slide.stop();
+      slide.translateX.set(0);
+      slide.scale.set(1);
+    }
+  }
+
+  /**
+   * A column leaves its place, dragged by its title or moved from its menu: lifted, with the
+   * slot under it where it lays now. `false` when it cannot move (alone, or on its way out).
+   */
+  function beginTileMove(id: string): boolean {
+    // One let go a moment ago is put in its place now, so this move starts from the laid-out strip.
+    landTileDrag();
+    const ids = tileIds();
+    if (ids.length < 2 || untracked(closing)[slotOf(id)] !== undefined)
+      return false;
+    focusTile(id);
+    shifts.clear();
+    drag.set({
+      id,
+      dx: 0,
+      place: ids.indexOf(id),
+      settling: false,
+      frame: tileFrames[id],
+    });
+    // The slot is under the column where it lays now: let go at once, that is where it lands.
+    slot.translateX.set(0);
+    if (reduceMotion()) slot.opacity.set(1);
+    else {
+      slot.opacity.set(0);
+      void slot.play({
+        keyframes: { opacity: [1] },
+        duration: motion.avatarSettle,
+        easing: motion.open,
+      });
+    }
+    // Lifted: a little smaller, over the others, in a floating shadow (the tile draws that).
+    const slide = slides.get(id);
+    if (slide && !reduceMotion())
+      void slide.play({
+        keyframes: { scale: [dragLiftScale] },
+        duration: motion.menuIn,
+        easing: motion.open,
+      });
+    return true;
+  }
+
+  function beginTileDrag(id: string) {
+    if (!beginTileMove(id)) return;
+    dragPointerDx = 0;
+    dragScrollStart = untracked(stripView).x;
+    void stripRef?.measure().then((measured) => {
+      if (measured)
+        dragPage = {
+          x: measured.pagePosition.x,
+          width: measured.bounds.size.width,
+        };
+    });
+  }
+
+  function moveTileDrag(id: string, dx: number, pageX: number) {
+    const current = untracked(drag);
+    if (!current || current.id !== id || current.settling) return;
+    dragPointerDx = dx;
+    dragPointerX = pageX;
+    drawTileDrag(id, dx);
+    if (dragScrollFrame === undefined)
+      dragScrollFrame = requestAnimationFrame(scrollUnderDrag);
+  }
+
+  /** A pointer held at an edge of the strip scrolls it, so a column can be carried further than what is in view. */
+  function scrollUnderDrag() {
+    dragScrollFrame = undefined;
+    const current = untracked(drag);
+    if (!current || current.settling || !stripRef) return;
+    const view = untracked(stripView);
+    const over = dragPointerX - (dragPage.x + view.width - dragScrollEdge);
+    const under = dragPage.x + dragScrollEdge - dragPointerX;
+    const push =
+      over > 0
+        ? Math.min(over, dragScrollEdge)
+        : under > 0
+          ? -Math.min(under, dragScrollEdge)
+          : 0;
+    if (push !== 0 && view.width > 0) {
+      stripRef.scrollTo({
+        x: view.x + (push / dragScrollEdge) * dragScrollStep,
+        animated: false,
+      });
+      drawTileDrag(current.id, dragPointerDx);
+    }
+    dragScrollFrame = requestAnimationFrame(scrollUnderDrag);
+  }
+
+  /** The column reaches the place it was drawn at (`cancelled`: it goes back to where it was), and the order changes once it has. */
+  function endTileDrag(id: string, cancelled = false) {
+    const current = untracked(drag);
+    if (!current || current.id !== id || current.settling) return;
+    const ids = tileIds();
+    const from = ids.indexOf(id);
+    const landing =
+      cancelled || from < 0
+        ? 0
+        : tileDragGeometry({
+            from,
+            to: current.place,
+            widths: laidOutWidths(ids),
+            gap: space[8],
+          }).landing;
+    if (cancelled) {
+      // The ones it had stepped aside go back too.
+      for (const other of shifts.keys()) glide(slides.get(other), 0);
+      glide(slot, 0);
+      shifts.clear();
+    }
+    const settling: TileDrag = {
+      ...current,
+      place: cancelled ? Math.max(0, from) : current.place,
+      settling: true,
+    };
+    const slide = slides.get(id);
+    if (!slide || reduceMotion()) {
+      // Drawn where it is laid out at once.
+      drag.set(settling);
+      landTileDrag();
+      return;
+    }
+    drag.set(settling);
+    void slide
+      .play({
+        keyframes: { translateX: [landing], scale: [1] },
+        duration: motion.pageIn,
+        easing: motion.close,
+      })
+      .then(() => {
+        // Interrupted by another drag, which put this column in its place already.
+        if (untracked(drag) === settling) landTileDrag();
+      });
+  }
+
+  /**
+   * A column moved from its menu lands in view: past either edge of the strip, the strip
+   * scrolls after it as it glides, the way a tab moved by its shortcut stays in the tab bar.
+   */
+  function followLanding(id: string) {
+    const current = untracked(drag);
+    const view = untracked(stripView);
+    if (!current || current.id !== id || !stripRef || view.width <= 0) return;
+    const ids = tileIds();
+    const widths = laidOutWidths(ids);
+    const from = ids.indexOf(id);
+    if (from < 0) return;
+    const { landing } = tileDragGeometry({
+      from,
+      to: current.place,
+      widths,
+      gap: space[8],
+    });
+    // The strip's content is padded with a column's gap, at both ends.
+    let left = space[8] + landing;
+    for (let i = 0; i < from; i++) left += widths[i]! + space[8];
+    const right = left + widths[from]!;
+    // Scrolled to, a column sits a gap in from the strip's edge.
+    const past = right + space[8] - (view.x + view.width);
+    const before = view.x + space[8] - left;
+    if (past <= 0 && before <= 0) return;
+    stripRef.scrollTo({
+      x: Math.max(0, past > 0 ? view.x + past : left - space[8]),
+      animated: true,
+    });
+  }
+
+  /** The column menu's move: the column glides to `index` in the strip the way a dragged one lands. */
+  function moveTileTo(id: string, index: number) {
+    if (!beginTileMove(id)) return;
+    drawTileMove(id, index);
+    followLanding(id);
+    endTileDrag(id);
+  }
+
+  /** The menu's control dragging the column: it lifts, lands where the control draws it (gliding there as it goes), and for good when let go. */
+  const dragTileFromMenu = {
+    start: (id: string) => {
+      beginTileMove(id);
+    },
+    at: (id: string, index: number) => {
+      const current = untracked(drag);
+      if (!current || current.id !== id || current.settling) return;
+      const before = current.place;
+      drawTileMove(id, index);
+      if (before === untracked(drag)?.place) return;
+      followLanding(id);
+      const ids = tileIds();
+      glide(
+        slides.get(id),
+        tileDragGeometry({
+          from: ids.indexOf(id),
+          to: untracked(drag)!.place,
+          widths: laidOutWidths(ids),
+          gap: space[8],
+        }).landing,
+      );
+    },
+    end: (id: string, cancelled?: boolean) => endTileDrag(id, cancelled),
+  };
+
   // A column moves its read mark only after staying mostly on screen for a moment: one off to the
   // side, half cut off at the edge, or one a scroll only passes over keeps its unread.
-  const stripView = signal<TileSpan>({ x: 0, width: 0 });
   const tileSpans = signal<Record<string, TileSpan>>({});
   const settled = signal<Record<string, boolean>>({});
   const settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -545,6 +920,40 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
             const canClose = () => closeTile(liveIds(), slot()) !== undefined;
             const chatWidth = () => chatWidthOf(tileId());
             const panelWidth = () => panelWidthOf(tileId());
+            /** The column is being dragged or reaching its place: drawn above the others, lifted off the strip. */
+            const dragged = () => drag()?.id === tileId();
+            // Its slide along the strip, bound to the tile below; gone with it.
+            const slide = createMotion();
+            slides.set(tileId(), slide);
+            cleanup(() => {
+              slides.delete(tileId());
+              shifts.delete(tileId());
+              // Dragged while it left: it goes back, and the drag is over.
+              if (untracked(drag)?.id === tileId()) endTileDrag(tileId(), true);
+            });
+            /** The column menu's control over where this column sits in the strip (none while the column is alone or on its way out). */
+            const tilePlace = (): TilePlace | undefined => {
+              if (tileIds().length < 2 || leaving() !== undefined)
+                return undefined;
+              return {
+                columns: () => ({
+                  ids: tileIds(),
+                  index: tileIds().indexOf(tileId()),
+                }),
+                move: (index) => moveTileTo(tileId(), index),
+                drag: {
+                  start: () => dragTileFromMenu.start(tileId()),
+                  at: (index) => dragTileFromMenu.at(tileId(), index),
+                  end: (cancelled) => dragTileFromMenu.end(tileId(), cancelled),
+                },
+              };
+            };
+            const dragHandlers: TileDragHandlers = {
+              onDragStart: () => beginTileDrag(tileId()),
+              onDragMove: (dx, pageX) => moveTileDrag(tileId(), dx, pageX),
+              onDragEnd: () => endTileDrag(tileId()),
+              onDragCancel: () => endTileDrag(tileId(), true),
+            };
             return (
               <View
                 testID={`next-tiling-tile-${tileId()}`}
@@ -562,24 +971,14 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
                       });
                     }
                     tileWidths[tileId()] = bounds.size.width;
+                    tileFrames[tileId()] = bounds;
                   }
                   if (pendingReveal === slot()) {
                     pendingReveal = undefined;
                     setTimeout(scrollToTile, 0, tileId());
                   }
                 }}
-                onPress={() => {
-                  // Pressed on its way out: it stays.
-                  stopClose(slot());
-                  if (isCaptain()) {
-                    captainFocused.set(true);
-                    return;
-                  }
-                  captainFocused.set(false);
-                  if (props.selectedConversation !== tileId()) {
-                    props.onSelectConversation(tileId());
-                  }
-                }}
+                onPress={() => focusTile(tileId())}
                 onMouseEnter={() => hovered.set(canHover)}
                 onMouseLeave={() => hovered.set(false)}
                 style={{
@@ -587,6 +986,8 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
                   flexShrink: 0,
                   minWidth: leaving() ? 0 : chatWidth(),
                   height: "100%",
+                  transform: slide.transform,
+                  ...(dragged() ? { zIndex: layer.sticky } : {}),
                   ...(leaving()
                     ? {
                         width: leaving()!.from * (1 - left()),
@@ -610,7 +1011,9 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
                     overflow: "hidden",
                     backgroundColor: c().canvas,
                     borderWidth: border.hair,
-                    borderColor: focused() ? c().strong : el().surfaceBorder,
+                    borderColor:
+                      focused() || dragged() ? c().strong : el().surfaceBorder,
+                    ...(dragged() ? { boxShadow: [...el().shadow.float] } : {}),
                   }}
                 >
                   <View
@@ -640,12 +1043,18 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
                       tilingPanelMax={tilePanelMax(chatWidth(), panelWidth())}
                       tilingHovered={hovered()}
                       tilingResizing={resizing()}
+                      tilingDrag={
+                        leaving() === undefined && tileIds().length > 1
+                          ? dragHandlers
+                          : undefined
+                      }
                       readActive={settled()[tileId()] ?? false}
                       panelOpen={isTilePanelOpen(tileId())}
                       onTogglePanel={() => toggleTilePanel(tileId())}
                       onCloseTile={
                         canClose() ? () => closeColumn(slot()) : undefined
                       }
+                      tilePlace={tilePlace()}
                       onDockedTaskChange={
                         selected() ? props.onDockedTaskChange : undefined
                       }
@@ -683,6 +1092,27 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
             );
           }}
         </Each>
+        {/* Where a dragged or moved column lands: its own frame, slid to its place. */}
+        <If when={drag()}>
+          {(current) => (
+            <View
+              testID="next-tiling-drop-slot"
+              style={{
+                position: "absolute",
+                left: current().frame?.origin.x ?? 0,
+                top: current().frame?.origin.y ?? 0,
+                width: current().frame?.size.width ?? 0,
+                height: current().frame?.size.height ?? 0,
+                borderRadius: radius.lg,
+                backgroundColor: c().selectedSoft,
+                borderWidth: border.hair,
+                borderColor: c().ring,
+                pointerEvents: "none",
+                ...slot.style,
+              }}
+            />
+          )}
+        </If>
       </NextScroll>
     </View>
   );

@@ -1,10 +1,11 @@
 import type { RoutineSummary } from "@eta/client-contracts";
-import type { ViewRef } from "nsh";
+import type { Bounds, ViewRef } from "nsh";
 import type { RoutineDeepLink } from "../../../shared/inbox-items";
-import { Overlay, signal, View } from "nsh";
+import type { TilePlace } from "./tile-place-controls";
+import { Overlay, PanResponder, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { createDismissable } from "../../../shared/dismissable";
-import { switchTransition } from "../../../shared/motion";
+import { menuEnter, switchTransition } from "../../../shared/motion";
 import { shortenHomePath } from "../../../shared/path-format";
 import { canHover } from "../../../shared/pointer";
 import { routineModeBadgeLabel } from "../../../shared/routines/automations";
@@ -32,6 +33,7 @@ import {
   WinkfoldAvatar,
 } from "../../ui";
 import { AutoButton, TogglePill } from "../automations/automations-controls";
+import { TilePlaceControl } from "./tile-place-controls";
 
 // design-value: concept v73 .main-head height is 44px
 const headerHeight = 44;
@@ -40,6 +42,55 @@ const routinesPopoverWidth = 316;
 // design-value: keep anchored popover inside narrow phone viewports
 const routinesPopoverMaxWidth = "92%";
 const runningDotSize = 6;
+/** How far the title moves sideways before a press on it is a drag of its column, not a press on it. */
+const tileDragSlack = 8;
+/** The column menu's width. */
+const tileMenuWidth = 176;
+
+/** Scrollable Tiling: a column dragged along the strip by its title. */
+export interface TileDragHandlers {
+  /** The title moved sideways: the column leaves its place. */
+  onDragStart: () => void;
+  /** The drag carried the title `dx` points since it began; `pageX` is where the pointer is on the page. */
+  onDragMove: (dx: number, pageX: number) => void;
+  /** Let go: the column lands where it is drawn. */
+  onDragEnd: () => void;
+  /** The gesture was taken away: the column goes back to its place. */
+  onDragCancel: () => void;
+}
+
+/** A row of the column menu. */
+function TileMenuRow(props: {
+  testID: string;
+  label: string;
+  onPress: () => void;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
+  return (
+    <View
+      testID={props.testID}
+      role="menuitem"
+      focusable
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+      hoverStyle={{ backgroundColor: el().cardHover }}
+      activeStyle={{ opacity: opacity.hover }}
+      focusVisibleStyle={focusRing(c(), "inset")}
+      style={{
+        ...row,
+        height: control.md,
+        paddingHorizontal: space[12],
+        borderRadius: radius.sm,
+        cursor: "pointer",
+      }}
+    >
+      <NextText variant="small" tone="ink" lines={1}>
+        {props.label}
+      </NextText>
+    </View>
+  );
+}
 
 function modeBadgeOfRoutine(routine: RoutineSummary) {
   return routine.execution?.mode === "script"
@@ -71,21 +122,107 @@ export function NextChatHeader(props: {
   onToggleRightSidebar?: () => void;
   /** Closes this column of the Scrollable Tiling strip (the conversation itself stays as it is). */
   onCloseTile?: () => void;
-  /** Scrollable Tiling: the pointer is over the column, which is what shows its close button. */
+  /** Scrollable Tiling: the column menu's control for moving the column along the strip (set when there is somewhere to move it). */
+  tilePlace?: TilePlace;
+  /** Scrollable Tiling: the pointer is over the column, which is what shows its menu button. */
   tileHovered?: boolean;
+  /** Scrollable Tiling: the title drags the column along the strip (set when there is somewhere to drag it). */
+  tileDrag?: TileDragHandlers;
 }) {
   const c = colors();
   const el = () => nextElevation(c());
   const toggleHovered = signal(false);
-  const closeFocused = signal(false);
+  const menuFocused = signal(false);
+  const menuOpen = signal(false);
+  let tileMenuRef: ViewRef | undefined;
+  /**
+   * What the menu is placed against: its button, which goes with its column; while the control
+   * drags the column, the box the button had when the drag began, so the menu stays under the
+   * pointer; let go, and back to the button, gliding with the column as it lands.
+   */
+  const menuAnchor = signal<ViewRef | Bounds | null>(null);
+  const openMenu = () => {
+    menuAnchor.set(tileMenuRef ?? null);
+    menuOpen.set(true);
+  };
+  /**
+   * The control's move of the column, the menu kept in place meanwhile (see `menuAnchor`): the
+   * column starts moving only once the menu is seen to, so the box is the button's at rest.
+   */
+  const menuPlace = (place: TilePlace): TilePlace => {
+    let begun: Promise<void> = Promise.resolve();
+    return {
+      ...place,
+      drag: {
+        start: () => {
+          const button = tileMenuRef?.measure() ?? Promise.resolve(null);
+          begun = button.then((measured) => {
+            if (measured)
+              menuAnchor.set({
+                origin: measured.pagePosition,
+                size: measured.bounds.size,
+              });
+            place.drag.start();
+          });
+        },
+        at: (index) => {
+          void begun.then(() => place.drag.at(index));
+        },
+        end: (cancelled) => {
+          void begun.then(() => {
+            place.drag.end(cancelled);
+            menuAnchor.set(tileMenuRef ?? null);
+          });
+        },
+      },
+    };
+  };
+  const tileDragging = signal(false);
   const text = useText();
   const routinesOpen = signal(false);
   const actions = useRoutinePillActions();
   let routinesPillRef: ViewRef | undefined;
 
-  /** The column's close button is in view under the pointer, on keyboard focus, and wherever there is no hovering. */
-  const closeShown = () =>
-    Boolean(props.tileHovered) || closeFocused() || !canHover;
+  // The title becomes a drag of its column once the pointer has moved sideways past a press's
+  // slack (`panActivation` decides that before a scroll view around takes the touch, so a finger
+  // still scrolls the strip with a sweep anywhere else, and a sweep up or down is not a drag). A
+  // press that stays put is a press on the column like any other.
+  let tileDragBase: number | undefined;
+  const tileResponder = PanResponder.create({
+    onStartShouldSetPanResponder: () => props.tileDrag !== undefined,
+    onPanResponderGrant: () => {
+      tileDragBase = undefined;
+      tileDragging.set(true);
+      props.tileDrag?.onDragStart();
+    },
+    onPanResponderMove: (e, gesture) => {
+      tileDragBase ??= gesture.dx;
+      props.tileDrag?.onDragMove(gesture.dx - tileDragBase, e.pageX);
+    },
+    onPanResponderRelease: () => {
+      tileDragging.set(false);
+      props.tileDrag?.onDragEnd();
+    },
+    onPanResponderTerminate: () => {
+      tileDragging.set(false);
+      props.tileDrag?.onDragCancel();
+    },
+  });
+  const tileCursor = () =>
+    props.tileDrag === undefined
+      ? undefined
+      : tileDragging()
+        ? "grabbing"
+        : "grab";
+
+  /** The column's menu button is in view under the pointer, on keyboard focus, and wherever there is no hovering. */
+  const menuShown = () =>
+    Boolean(props.tileHovered) || menuFocused() || menuOpen() || !canHover;
+
+  const closeTile = () => {
+    menuOpen.set(false);
+    props.onCloseTile?.();
+  };
 
   const visibleRoutines = () =>
     props.isCaptain ? [] : (props.groupRoutines ?? []);
@@ -182,46 +319,68 @@ export function NextChatHeader(props: {
             </If>
           </View>
         </If>
-        <NextText
-          variant="body"
-          weight={weight.bold}
-          tracking="tight"
-          lines={1}
-          style={{ flexShrink: 1, minWidth: 0 }}
+        {/* The title: a tap focuses its column, a drag carries it along the strip. */}
+        <View
+          testID="next-chat-title-handle"
+          {...tileResponder.panHandlers}
+          panActivation={{
+            activeOffsetX: tileDragSlack,
+            failOffsetY: tileDragSlack,
+          }}
+          desktop={props.tileDrag ? { windowDrag: false } : undefined}
+          tooltip={
+            props.tileDrag &&
+            nextHintTooltip(text("moveTile"), { placement: "bottom" })
+          }
+          style={{
+            ...row,
+            gap: space[4],
+            minWidth: 0,
+            flex: 1,
+            cursor: tileCursor(),
+          }}
         >
-          {props.title}
-        </NextText>
+          <NextText
+            variant="body"
+            weight={weight.bold}
+            tracking="tight"
+            lines={1}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
+            {props.title}
+          </NextText>
 
-        <If when={displayPath()}>
-          {(path) => (
-            <View
-              testID="next-chat-header-path"
-              style={{
-                ...row,
-                gap: space[4],
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.sm,
-                ...el().surfaceStyle,
-                maxWidth: pathChipMaxWidth,
-                minWidth: 0,
-                flexShrink: 1,
-                overflow: "hidden",
-              }}
-            >
-              <KubaiIcon name="folder" sm />
-              <NextText
-                variant="caption"
-                tone="mutedInk"
-                mono
-                lines={1}
-                style={{ flexShrink: 1, minWidth: 0 }}
+          <If when={displayPath()}>
+            {(path) => (
+              <View
+                testID="next-chat-header-path"
+                style={{
+                  ...row,
+                  gap: space[4],
+                  paddingVertical: space[2],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.sm,
+                  ...el().surfaceStyle,
+                  maxWidth: pathChipMaxWidth,
+                  minWidth: 0,
+                  flexShrink: 1,
+                  overflow: "hidden",
+                }}
               >
-                {path()}
-              </NextText>
-            </View>
-          )}
-        </If>
+                <KubaiIcon name="folder" sm />
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  mono
+                  lines={1}
+                  style={{ flexShrink: 1, minWidth: 0 }}
+                >
+                  {path()}
+                </NextText>
+              </View>
+            )}
+          </If>
+        </View>
       </View>
 
       <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
@@ -458,20 +617,24 @@ export function NextChatHeader(props: {
           </View>
         </If>
 
-        <If when={props.onCloseTile}>
+        <If when={props.onCloseTile || props.tilePlace}>
           {/* Quiet like a drawer's close: no card, the width kept whether or not it is in view. */}
           <View
-            testID="next-chat-tile-close"
+            ref={(node) => {
+              tileMenuRef = node ?? undefined;
+            }}
+            testID="next-chat-tile-menu"
             role="button"
             focusable
-            accessibilityLabel={text("closeTile")}
-            tooltip={nextHintTooltip(text("closeTile"), {
+            accessibilityLabel={text("tileMenu")}
+            accessibilityState={{ expanded: menuOpen() }}
+            tooltip={nextHintTooltip(text("tileMenu"), {
               placement: "bottom",
               align: "end",
             })}
-            onPress={() => props.onCloseTile?.()}
-            onFocus={() => closeFocused.set(true)}
-            onBlur={() => closeFocused.set(false)}
+            onPress={() => (menuOpen() ? menuOpen.set(false) : openMenu())}
+            onFocus={() => menuFocused.set(true)}
+            onBlur={() => menuFocused.set(false)}
             hoverStyle={
               canHover ? { backgroundColor: el().cardHover } : undefined
             }
@@ -485,15 +648,67 @@ export function NextChatHeader(props: {
               justifyContent: "center",
               flexShrink: 0,
               cursor: "pointer",
-              opacity: closeShown() ? 1 : 0,
-              pointerEvents: closeShown() ? "auto" : "none",
+              opacity: menuShown() ? 1 : 0,
+              pointerEvents: menuShown() ? "auto" : "none",
               ...switchTransition("opacity"),
             }}
           >
-            <KubaiIcon name="close" sm />
+            <KubaiIcon name="more" sm />
           </View>
         </If>
       </View>
+
+      {/* The column's menu: where to move it along the strip, and out of the strip. */}
+      <If when={menuOpen() && menuAnchor()}>
+        {() => {
+          const enter = menuEnter("top right");
+          return (
+            // Any press elsewhere closes it, as a menu does; so does Escape.
+            <Overlay
+              anchor={menuAnchor()}
+              placement="bottom"
+              align="end"
+              offset={space[4]}
+              style={{ zIndex: layer.modal }}
+              onPressOutside={() => menuOpen.set(false)}
+              onCancel={() => menuOpen.set(false)}
+            >
+              <RoutinesPopoverDismiss onDismiss={() => menuOpen.set(false)} />
+              <View
+                testID="next-chat-tile-menu-popover"
+                role="menu"
+                style={{
+                  width: tileMenuWidth,
+                  padding: space[4],
+                  borderRadius: radius.md,
+                  ...el().popoverStyle,
+                  ...enter(),
+                }}
+              >
+                <If when={props.tilePlace}>
+                  {(place) => <TilePlaceControl place={menuPlace(place())} />}
+                </If>
+                <If when={props.tilePlace && props.onCloseTile}>
+                  <View
+                    style={{
+                      height: border.hair,
+                      marginVertical: space[4],
+                      backgroundColor: c().border,
+                    }}
+                  />
+                </If>
+                <If when={props.onCloseTile}>
+                  <TileMenuRow
+                    testID="next-chat-tile-close"
+                    label={text("closeTile")}
+                    onPress={closeTile}
+                  />
+                </If>
+              </View>
+            </Overlay>
+          );
+        }}
+      </If>
     </View>
   );
 }
