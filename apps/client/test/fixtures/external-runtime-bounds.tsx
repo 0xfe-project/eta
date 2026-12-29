@@ -392,6 +392,7 @@ function Fixture() {
       "places.search",
       "places.list",
       "places.mkdir",
+      "places.clone",
       "places.capabilities",
       "projects.createManaged",
     ],

@@ -33,7 +33,11 @@ export type Glyph =
   | "check"
   | "close"
   | "pencil"
-  | "search";
+  | "search"
+  | "clock"
+  | "home"
+  | "eye"
+  | "eyeOff";
 interface ChoiceProps {
   label: string;
   value: string;
