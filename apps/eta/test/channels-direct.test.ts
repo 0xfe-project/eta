@@ -659,7 +659,7 @@ it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", 
     "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
   );
   expect(sockets[0]?.headers).toEqual({ Authorization: "Bearer fixture" });
-  expect(sockets[0]?.options).not.toHaveProperty("Host");
+  expect(sockets[0]?.headers).not.toHaveProperty("Host");
   expect(sockets[0]?.options).not.toHaveProperty("tls");
   vi.stubEnv("HTTPS_PROXY", "http://proxy.example.test:8080");
   vi.stubEnv("NO_PROXY", "");
@@ -688,7 +688,7 @@ it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", 
     input,
   );
   expect(sockets[2]?.options).not.toHaveProperty("proxy");
-  expect(sockets[2]?.options).not.toHaveProperty("Host");
+  expect(sockets[2]?.headers).not.toHaveProperty("Host");
   expect(sockets[2]?.options).not.toHaveProperty("tls");
   expect(resolve.mock.calls.at(-1)?.[0]).toBeInstanceOf(URL);
   expect((resolve.mock.calls.at(-1)?.[0] as URL).href).toBe(
@@ -781,7 +781,8 @@ it("preserves safe Feishu WebSocket failure reasons without credentials", () => 
     error: new Error(
       "ECONNREFUSED wss://msg-frontier.feishu.cn/ws?access_key=secret&x=private",
     ),
-    message: "WebSocket failed Authorization: Bearer jwt-secret",
+    message:
+      'WebSocket failed Authorization: Bearer jwt-secret Authorization: Basic basic-secret {"token":"json-secret"}',
   });
   expect(error.message).toContain("ECONNREFUSED");
   expect(error.message).not.toMatch(
@@ -794,7 +795,8 @@ it("preserves safe WebSocket reasons across direct platforms", () => {
     error: new Error(
       "ECONNREFUSED wss://gateway.example.test/ws?access_key=secret&ticket=signed",
     ),
-    message: "Authorization: Bearer token-secret",
+    message:
+      'Authorization: Bearer token-secret Authorization: Basic basic-secret {"token":"json-secret"}',
   };
   for (const platform of ["QQ", "Slack", "DingTalk", "WeCom"]) {
     const error = directConnectionError(
