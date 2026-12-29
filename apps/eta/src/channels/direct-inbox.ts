@@ -10,6 +10,7 @@ import type { DirectInput } from "./direct";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError, ChannelSenderNotReachableError } from "./adapter";
 import { media } from "./direct-files";
+import { FeishuContentError } from "./direct-network";
 
 export function escapeMarkup(text: string) {
   return text
@@ -338,6 +339,8 @@ export function directInbox(
             ref.actions = ref.actions.filter((a) => a !== action);
             save(to);
             if (error instanceof ChannelAuthError) throw error;
+            if (platform === "feishu" && !(error instanceof FeishuContentError))
+              throw error;
           }
         }
         if (reply.rich && /\*\*[^*\n]+\*\*/.test(text)) {

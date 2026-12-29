@@ -2,6 +2,7 @@ import type { DirectPlatform } from "@eta/client-contracts";
 import type { ChannelAdapter } from "./adapter";
 import { directPlatform, directPlatforms } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
+import { feishuPieces } from "./feishu-markdown";
 
 // Only fixed, local diagnostics may cross the adapter boundary. Never expose a gateway URL or SDK error.
 const kookFailures = {
@@ -31,6 +32,7 @@ export const directAdapters = directPlatforms.map(
       platform,
       name: spec.name,
       maxText: spec.maxText,
+      pieces: platform === "feishu" ? feishuPieces : undefined,
       buttons: spec.buttons,
       commandMenu: spec.buttons,
       maxCommands: 100,
