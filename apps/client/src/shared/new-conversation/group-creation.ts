@@ -34,6 +34,7 @@ export function useGroupCreation(onOpen: (id: string) => void) {
   const managedName = signal("");
   const message = signal("");
   const preview = signal(false);
+  const previousDirectory = signal<ReturnType<typeof directory>>(undefined);
 
   const rename = signal<string | undefined>(undefined);
   const customName = signal("");
@@ -126,8 +127,24 @@ export function useGroupCreation(onOpen: (id: string) => void) {
     if (saving()) return;
     finishRename();
     error.set(undefined);
+    const current = directory();
+    if (current) previousDirectory.set(current);
     directory.set(undefined);
   }
+  function cancelDirectoryChange() {
+    const prior = previousDirectory();
+    if (!prior || saving()) return;
+    batch(() => {
+      picker.leaveBrowser();
+      source.set(undefined);
+      custom.set(false);
+      error.set(undefined);
+      directory.set(prior);
+      previousDirectory.set(undefined);
+    });
+  }
+  const canCancelDirectoryChange = () =>
+    step() === 1 && !!previousDirectory() && !picker.clone() && !saving();
   function selectSource(next?: Source, id = machineId()) {
     if (picker.busy() || picker.clone()) return;
     batch(() => {
@@ -157,6 +174,7 @@ export function useGroupCreation(onOpen: (id: string) => void) {
     )
       return;
     selectSource(undefined, id);
+    previousDirectory.set(undefined);
     filters.clear();
     onlyPicked.set(false);
     // A different machine can have a different set of eligible members.
@@ -194,6 +212,10 @@ export function useGroupCreation(onOpen: (id: string) => void) {
     }
     if (source()) {
       selectSource();
+      return true;
+    }
+    if (previousDirectory()) {
+      cancelDirectoryChange();
       return true;
     }
     return false;
@@ -321,6 +343,8 @@ export function useGroupCreation(onOpen: (id: string) => void) {
     managedPath,
     path,
     editDirectory,
+    cancelDirectoryChange,
+    canCancelDirectoryChange,
 
     people,
     members,

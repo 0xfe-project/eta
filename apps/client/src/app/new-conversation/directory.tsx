@@ -12,15 +12,36 @@ import {
 import { cleanup, effect, keymap, signal, untracked, View } from "nsh";
 import { localizedText as t, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { colors, focusRing, grow, row } from "../../shared/theme";
-import { control, icon, opacity, space, weight } from "../../shared/tokens";
-import { Action, Entry, inset, rounding } from "./controls";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../shared/theme";
+import {
+  border,
+  control,
+  icon,
+  opacity,
+  space,
+  weight,
+} from "../../shared/tokens";
+import {
+  Action,
+  Entry,
+  inset,
+  recessedSurface,
+  rounding,
+  tileSurface,
+} from "./controls";
 
 const machineShare = "50%";
 const detailShare = "55%";
 const recentLimit = 6;
-const tileHeight = 60;
-const placeHeight = 44;
+const tileHeight = 56;
+const placeHeight = 40;
+const footerHeight = 56;
 const options = ["choose", "new", "clone"] as const;
 
 export function DirectoryStep(props: StepProps) {
@@ -28,6 +49,7 @@ export function DirectoryStep(props: StepProps) {
   const { picker: p } = g;
   const { Select, Label, Icon } = ui;
   const c = colors();
+  const el = () => nextElevation(c());
   const host = useHost();
   const enabled = () =>
     !!p.machineId() &&
@@ -56,12 +78,18 @@ export function DirectoryStep(props: StepProps) {
         style={{
           paddingHorizontal: inset(props.phone),
           gap: space[8],
-          paddingVertical: space[12],
+          paddingTop: space[12],
+          paddingBottom: space[8],
           flexShrink: 0,
         }}
       >
-        <View style={{ ...row, minHeight: control.lg, gap: space[8] }}>
-          <Label style={grow} weight={weight.medium} variant="body">
+        <View style={{ ...row, minHeight: control.md, gap: space[8] }}>
+          <Label
+            style={grow}
+            weight={weight.medium}
+            variant="small"
+            tone="muted"
+          >
             {t("Working folder", "工作目录")}
           </Label>
           <If when={p.machines().length > 0}>
@@ -99,7 +127,13 @@ export function DirectoryStep(props: StepProps) {
             </If>
           </If>
         </View>
-        <View style={{ ...row, gap: space[8] }}>
+        <View
+          style={{
+            ...row,
+            gap: space[8],
+            margin: ui.style === "next" ? space[1] : 0,
+          }}
+        >
           <Each of={options}>
             {(method, i) => {
               const active = () =>
@@ -120,7 +154,17 @@ export function DirectoryStep(props: StepProps) {
                   hoverStyle={
                     active() || disabled()
                       ? undefined
-                      : { backgroundColor: c().selected }
+                      : ui.style === "next"
+                        ? {
+                            backgroundColor: el().cardHover,
+                            ...(el().isDark
+                              ? { borderColor: el().cardBorderHover }
+                              : {}),
+                          }
+                        : {
+                            backgroundColor: c().selected,
+                            borderColor: c().strong,
+                          }
                   }
                   onPress={() => {
                     if (!disabled())
@@ -129,12 +173,11 @@ export function DirectoryStep(props: StepProps) {
                   style={{
                     ...grow,
                     flexDirection: props.phone ? "column" : "row",
-                    height: props.phone ? tileHeight : space[48],
+                    height: props.phone ? tileHeight : space[40],
                     alignItems: "center",
                     justifyContent: "center",
                     gap: props.phone ? space[4] : space[8],
-                    borderRadius: rounding(ui),
-                    backgroundColor: active() ? c().button : c().surface,
+                    ...tileSurface(ui, c(), active()),
                     opacity: disabled() ? opacity.disabled : 1,
                     cursor: disabled() ? "default" : "pointer",
                   }}
@@ -147,13 +190,13 @@ export function DirectoryStep(props: StepProps) {
                           ? "new"
                           : "clone"
                     }
-                    size={icon.lg}
+                    size={icon.md}
                     accent
                     inverted={active()}
                   />
                   <Label
                     weight={weight.medium}
-                    variant={props.phone ? "caption" : "body"}
+                    variant={props.phone ? "caption" : "small"}
                     tone={active() ? "buttonInk" : "ink"}
                   >
                     {methods()[i()]}
@@ -266,57 +309,84 @@ function FallbackProjects(props: StepProps) {
 function NewFolder(props: StepProps) {
   const { group: g, ui } = props;
   const { Label, StepScroll } = ui;
+  const c = colors();
   const host = useHost();
   return (
     <>
       <StepScroll style={{ ...grow, paddingHorizontal: inset(props.phone) }}>
-        <View style={{ gap: space[12], paddingTop: space[4] }}>
-          <Label variant="small" tone="muted">
-            {uiText("groupName")}
-          </Label>
-          <Entry
-            ui={ui}
-            phone={props.phone}
-            testID={`${ui.style}-newconv-name`}
-            label={uiText("groupName")}
-            value={g.managedName()}
-            change={g.managedName.set}
-            focus={!props.phone}
-            onSubmit={g.chooseManaged}
-          />
-          <View style={{ ...row, justifyContent: "space-between" }}>
-            <Label variant="small" tone="muted">
-              {t("Folder location", "新目录位置")}
+        <View style={{ gap: space[16], paddingTop: space[8] }}>
+          <View style={{ gap: space[4] }}>
+            <Label variant="small" weight={weight.medium} tone="muted">
+              {uiText("groupName")}
             </Label>
-            <If when={host.can("places.mkdir") && host.can("places.list")}>
-              <Action
-                ui={ui}
-                phone={props.phone}
-                leading="pencil"
-                label={t("Edit", "修改")}
-                onPress={g.changeLocation}
-              />
-            </If>
+            <Entry
+              ui={ui}
+              phone={props.phone}
+              testID={`${ui.style}-newconv-name`}
+              label={uiText("groupName")}
+              value={g.managedName()}
+              change={g.managedName.set}
+              focus={!props.phone}
+              onSubmit={g.chooseManaged}
+            />
           </View>
-          <Label variant="small" mono>
-            {g.managedPath(g.managedName())}
-          </Label>
-          <Label variant="caption" tone="muted">
-            {t(
-              "Created with the group. Files stay when the group is removed.",
-              "建群时创建文件夹。删除群组后，文件仍会保留。",
-            )}
-          </Label>
+          <View style={{ gap: space[4] }}>
+            <View style={{ ...row, justifyContent: "space-between" }}>
+              <Label variant="small" weight={weight.medium} tone="muted">
+                {t("Folder location", "新目录位置")}
+              </Label>
+              <If when={host.can("places.mkdir") && host.can("places.list")}>
+                <Action
+                  ui={ui}
+                  phone={props.phone}
+                  leading="pencil"
+                  label={t("Edit", "修改")}
+                  onPress={g.changeLocation}
+                />
+              </If>
+            </View>
+            <View
+              style={{
+                paddingHorizontal: space[12],
+                paddingVertical: space[8],
+                ...recessedSurface(ui, c()),
+              }}
+            >
+              <Label variant="small" mono lines={2}>
+                {g.managedPath(g.managedName())}
+              </Label>
+            </View>
+            <Label variant="caption" tone="muted">
+              {t(
+                "Created with the group. Files stay when the group is removed.",
+                "建群时创建文件夹。删除群组后，文件仍会保留。",
+              )}
+            </Label>
+          </View>
         </View>
       </StepScroll>
       <View
         style={{
           ...row,
-          justifyContent: "flex-end",
-          padding: inset(props.phone),
-          paddingVertical: space[12],
+          justifyContent: g.canCancelDirectoryChange()
+            ? "space-between"
+            : "flex-end",
+          height: footerHeight,
+          flexShrink: 0,
+          paddingHorizontal: inset(props.phone),
+          borderTopWidth: border.hair,
+          borderColor: c().border,
         }}
       >
+        <If when={g.canCancelDirectoryChange()}>
+          <Action
+            ui={ui}
+            phone={props.phone}
+            leading="back"
+            label={t("Keep current folder", "保留原目录")}
+            onPress={g.cancelDirectoryChange}
+          />
+        </If>
         <Action
           ui={ui}
           phone={props.phone}
@@ -621,10 +691,10 @@ function PlaceList(props: StepProps) {
             style={{
               ...row,
               ...grow,
-              minHeight: placeHeight,
+              minHeight: props.phone ? control.touch : placeHeight,
               gap: space[8],
               borderRadius: rounding(ui),
-              paddingHorizontal: space[4],
+              paddingHorizontal: space[8],
               backgroundColor: active() ? c().selectedSoft : undefined,
               opacity: disabled() ? opacity.disabled : 1,
               cursor: disabled() ? "default" : "pointer",
@@ -644,7 +714,12 @@ function PlaceList(props: StepProps) {
               }
               size={icon.md}
             />
-            <Label variant="body" weight={weight.medium} lines={1} style={grow}>
+            <Label
+              variant={props.phone ? "body" : "small"}
+              weight={weight.medium}
+              lines={1}
+              style={grow}
+            >
               {entry().label}
             </Label>
             <If when={detail()}>
@@ -704,7 +779,7 @@ function PlaceList(props: StepProps) {
               : t(`Clone ${cloning()} into`, `克隆 ${cloning()} 到`)}
           </Label>
         </If>
-        <View style={{ ...row, gap: space[8] }}>
+        <View style={{ ...row, gap: space[8], marginBottom: space[4] }}>
           <Each of={[`${pageKey(page())}-${typed()}-${g.source()}`]}>
             {() => (
               <Entry
@@ -956,19 +1031,37 @@ function PlaceList(props: StepProps) {
           </View>
         </If>
       </If>
-      <If when={g.source() && !clone() && !direct()}>
+      <If
+        when={
+          (g.source() || g.canCancelDirectoryChange()) && !clone() && !direct()
+        }
+      >
         <View
           style={{
             ...row,
             gap: space[8],
             justifyContent: "space-between",
             flexWrap: "wrap",
+            borderTopWidth: border.hair,
+            borderColor: c().border,
+            paddingTop: space[8],
+            marginTop: space[4],
           }}
         >
+          <If when={g.canCancelDirectoryChange() && !g.source()}>
+            <Action
+              ui={ui}
+              phone={phone()}
+              leading="back"
+              label={t("Keep current folder", "保留原目录")}
+              onPress={g.cancelDirectoryChange}
+            />
+          </If>
           <If when={kind() === "clone-location" || browsing() || g.custom()}>
             <Action
               ui={ui}
               phone={phone()}
+              leading="back"
               label={uiText("back")}
               onPress={g.handleBack}
             />

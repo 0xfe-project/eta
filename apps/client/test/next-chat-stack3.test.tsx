@@ -85,7 +85,7 @@ test("Stack 3 zh-CN: history pagination, copy/retry, channel badge, show_widget,
   await app.waitFor("id:next-new-conversation-modal", { state: "gone" });
 });
 
-test("the phone new-conversation sheet is drawn 78% tall and rests on the bottom edge", async () => {
+test("the phone new-conversation sheet is drawn 84% tall and rests on the bottom edge", async () => {
   const app = await open(fixture, {
     width: 390,
     height: 844,
@@ -98,7 +98,7 @@ test("the phone new-conversation sheet is drawn 78% tall and rests on the bottom
   await app.clock!.runFor(400);
   const handle = app.layout("id:next-bottom-sheet-handle");
   const panel = app.layout("id:next-bottom-sheet-panel");
-  expect((handle?.height ?? 0) + (panel?.height ?? 0)).toBe(658);
+  expect((handle?.height ?? 0) + (panel?.height ?? 0)).toBe(709);
   expect((panel?.y ?? 0) + (panel?.height ?? 0)).toBe(844);
 });
 
