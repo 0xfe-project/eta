@@ -13,13 +13,22 @@ const feishuStages = {
 } as const;
 
 function safeNetworkReason(error: unknown): string | undefined {
-  if (!(error instanceof Error) || !error.message) return undefined;
-  const reason = error.message
-    .replace(/https?:\/\/[^\s<>"\x27]+/gi, "[address]")
+  const event = error as { error?: unknown; message?: unknown } | undefined;
+  const messages = [
+    event?.error instanceof Error ? event.error.message : undefined,
+    typeof event?.message === "string" ? event.message : undefined,
+    error instanceof Error ? error.message : undefined,
+  ].filter((message): message is string => !!message);
+  if (!messages.length) return undefined;
+  const reason = messages
+    .join(" ")
+    .replace(/\b(?:https?|wss?):\/\/[^\s<>"\x27]+/gi, "[address]")
     .replace(
-      /\b(?:authorization|token|secret|signature|sig|ticket)\s*[:=]\s*\S+/gi,
+      /(?:authorization|access[_-]?token|access[_-]?key|app[_-]?secret|tenant[_-]?access[_-]?token|token|secret|signature|sig|ticket)\s*[:=]\s*(?:Bearer\s+)?\S+/gi,
       "[credential redacted]",
     )
+    .replace(/\bBearer\s+\S+/gi, "[credential redacted]")
+    .replace(/[?&][a-z][\w.-]*=[^\s&]+/g, "[query redacted]")
     .replace(/\s+/g, " ")
     .trim();
   return reason ? reason.slice(0, 240) : undefined;

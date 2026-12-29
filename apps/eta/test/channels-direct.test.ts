@@ -1,8 +1,9 @@
 import type { ChannelView } from "@eta/client-contracts";
 import type { ServerWebSocket } from "bun";
-import { egressFor } from "@searxng-js/sex-egress";
 import { Buffer } from "node:buffer";
+import { egressFor } from "@searxng-js/sex-egress";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { FeishuConnectionError } from "../src/channels/direct";
 import { media } from "../src/channels/direct-files";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
@@ -669,6 +670,19 @@ it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", 
       input,
     ),
   ).rejects.toThrow("Unexpected event address");
+});
+
+it("preserves safe Feishu WebSocket failure reasons without credentials", () => {
+  const error = new FeishuConnectionError("handshake", {
+    error: new Error(
+      "ECONNREFUSED wss://msg-frontier.feishu.cn/ws?access_key=secret&x=private",
+    ),
+    message: "WebSocket failed Authorization: Bearer jwt-secret",
+  });
+  expect(error.message).toContain("ECONNREFUSED");
+  expect(error.message).not.toMatch(
+    /wss?:\/\/|access_key|Authorization|Bearer|jwt-secret|secret|[?&]x=/i,
+  );
 });
 
 it("reports Feishu resolution failures without credentials or signed URLs", async () => {
