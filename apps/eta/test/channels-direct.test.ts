@@ -675,6 +675,8 @@ it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", 
   expect((sockets[1]?.options as { proxy?: string }).proxy).toBe(
     "http://proxy.example.test:8080",
   );
+  expect(sockets[1]?.headers).not.toHaveProperty("Host");
+  expect(sockets[1]?.options).not.toHaveProperty("tls");
   expect(resolve.mock.calls.at(-1)?.[0]).toBeInstanceOf(URL);
   expect((resolve.mock.calls.at(-1)?.[0] as URL).href).toBe(
     "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
