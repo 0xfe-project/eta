@@ -162,76 +162,88 @@ test("Switching the machine never silently selects an agent for the new group", 
   expect(app.enabled("id:group-preview")).toBe(false);
 });
 
-test("NewConversation goes back a page with Back and closes at once with the header's close", async () => {
+test("NewConversation Clone repo goes back a page with Back and closes at once with the header's close", async () => {
   const app = await openPage("new-conv");
-  await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "AkaraChen/eta");
-  await app.waitFor("label:Clone AkaraChen/eta");
-  await app.press("label:Clone AkaraChen/eta");
+  await app.press("id:group-clone");
+  await app.type("label:Repository URL", "AkaraChen/eta");
+  await app.waitFor("text:⏎ Clone AkaraChen/eta");
+  await app.submit("label:Repository URL");
   await app.waitFor("text:Clone here");
-  expect(app.shows("text:Browse folders")).toBe(false);
 
   await app.press("label:Back");
-  await app.waitFor("text:Browse folders");
-  await app.press("label:Clone AkaraChen/eta");
+  await app.waitFor("text:⏎ Clone AkaraChen/eta");
+  await app.submit("label:Repository URL");
   await app.waitFor("text:Clone here");
   await app.press("label:Close");
   await app.waitUntil(() => !app.shows("label:Close"));
 });
 
-test("NewConversation browses another drive without typing and keeps the folder on Back", async () => {
+test("FolderBrowser switches drives on Windows, enters subfolders, and supports Keep current folder", async () => {
   const app = await openPage("new-conv");
   await app.press("label:Target machine");
   await app.press("label:gpu-box");
   await app.press("id:group-choose");
-  await app.press("label:Browse folders");
-  await app.press("label:E:\\");
-  await app.press("label:sample");
+  await app.waitFor("id:folder-quick-drive:E:\\");
+  await app.press("id:folder-quick-drive:E:\\");
+  await app.waitFor("id:folder-enter-sample");
+  await app.press("id:folder-enter-sample");
   await app.waitFor("text:No subfolders");
-  await app.press("label:Select this folder");
+  await app.press("id:folder-confirm");
   await app.waitFor("text:2 / 3");
   await app.press("label:Directory");
-  await app.waitFor("text:No subfolders");
-  await app.press("label:Back");
-  await app.waitFor("label:Browse folders");
+  await app.waitFor("label:Keep current folder");
+  await app.press("label:Keep current folder");
+  await app.waitFor("text:2 / 3");
 });
 
-test("NewConversation walks into a typed folder and chooses a folder inside it", async () => {
+test("FolderBrowser navigates via editable path input and clickable breadcrumbs", async () => {
   const app = await openPage("new-conv");
   await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "~/");
-  await app.waitFor("text:Choose this folder");
-  expect(app.texts().some((text) => text.startsWith("⏎ Choose"))).toBe(true);
+  await app.waitFor("id:folder-row-code");
+  await app.press("id:folder-edit-path");
+  await app.clear("id:folder-path-input");
+  await app.type("id:folder-path-input", "~/code");
+  await app.submit("id:folder-path-input");
+  await app.waitFor("id:folder-crumb-1");
+  await app.press("id:folder-crumb-0");
+  await app.waitFor("id:folder-row-code");
 });
 
-test("NewConversation goes up a level with the folder it left highlighted", async () => {
+test("FolderBrowser single-click selects a folder and updates the confirm CTA", async () => {
   const app = await openPage("new-conv");
   await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "~/code/");
-  await app.waitFor("text:Choose this folder");
-  await app.press("label:Up one level");
-  await app.waitUntil(() => app.texts().includes("⏎ Open code"));
+  await app.waitFor("id:folder-row-code");
+  expect(app.shows("text:Select this folder")).toBe(true);
+  await app.press("id:folder-row-code");
+  await app.waitFor("text:Select code");
+  await app.press("id:folder-confirm");
+  await app.waitFor("text:2 / 3");
 });
 
-test("NewConversation names a new folder in the folder being browsed, and goes back to browsing it", async () => {
+test("FolderBrowser filters the current folder live and switches to Recent projects", async () => {
   const app = await openPage("new-conv");
   await app.press("id:group-choose");
+  await app.waitFor("id:folder-row-code");
+  await app.type("id:legacy-newconv-search", "zzzq");
+  await app.waitFor("text:No matching folders");
+  await app.press("id:folder-quick-recent");
   await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "~/code/");
-  await app.waitFor("text:Choose this folder");
+  await app.press("id:folder-row-Studio App");
+  await app.press("id:folder-confirm");
+  await app.waitFor("text:2 / 3");
+});
+
+test("FolderBrowser creates a new folder inline and rejects invalid names", async () => {
+  const app = await openPage("new-conv");
+  await app.press("id:group-choose");
+  await app.waitFor("id:folder-row-code");
   await app.press("id:place-mkdir");
-  await app.waitFor("text:Type its name");
-  expect(app.shows("text:Choose this folder")).toBe(false);
-  expect(app.value("label:Search directories")).toBe("~/code/");
-
-  await app.type("label:Search directories", "demo");
-  await app.waitFor("text:⏎ Create and choose ~/code/demo");
-  await app.press("label:Browse folders");
-  await app.waitFor("label:Select this folder");
-  expect(app.shows("text:Type its name")).toBe(false);
+  await app.waitFor("id:folder-mkdir-input");
+  await app.type("id:folder-mkdir-input", "a:b");
+  await app.submit("id:folder-mkdir-input");
+  await app.waitFor("text:Invalid folder name");
+  await app.press("id:folder-mkdir-cancel");
+  await app.waitUntil(() => !app.shows("id:folder-mkdir-input"));
 });
 
 test("NewConversation keeps naming a new folder while it walks into one", async () => {
@@ -265,80 +277,12 @@ test("NewConversation does not make a folder whose name is taken or cannot be us
   expect(app.enabled("label:New folder “a:b”")).toBe(false);
 });
 
-test("NewConversation searches a name that starts with new like any other", async () => {
-  const app = await openPage("new-conv");
-  await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "new demo");
-  await app.waitFor("text:No folders match “new demo”");
-});
-
-test("NewConversation waits for a folder's list before a key acts on it", async () => {
-  const app = await openPage("new-conv");
-  await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "~/hold/");
-  await app.submit("label:Search directories");
-  expect(app.value("label:Search directories")).toBe("~/hold/");
-
-  // A folder that is not there waits too, for the nearest folder that is.
-  await app.type("label:Search directories", "gone/");
-  await app.submit("label:Search directories");
-  expect(app.value("label:Search directories")).toBe("~/hold/gone/");
-
-  await app.clear("label:Search directories");
-  await app.type("label:Search directories", "~/code/");
-  await app.waitFor("text:⏎ Choose ~/code");
-  await app.submit("label:Search directories");
-  await app.waitFor("text:2 / 3");
-});
-
-test("NewConversation chooses a folder used lately while the machine is still searching", async () => {
-  const app = await openPage("new-conv");
-  await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "studio");
-  await app.waitFor("text:⏎ Choose /work/studio-app");
-  await app.submit("label:Search directories");
-  await app.waitFor("text:2 / 3");
-});
-
-test("NewConversation goes back to its list when the machine in use is chosen again", async () => {
-  const app = await openPage("new-conv");
-  await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "@");
-  await app.waitFor("text:⏎ Switch to studio");
-  await app.submit("label:Search directories");
-  await app.waitFor("text:Studio App");
-  expect(app.value("label:Search directories")).toBe("");
-});
-
-test("NewConversation moves the highlight onto the ways under the list", async () => {
-  const app = await openPage("new-conv");
-  await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "zzzq");
-  await app.waitFor("text:⏎ Browse folders");
-  expect(app.accessibility("label:Browse folders")?.selected).toBe(true);
-});
-
-test("NewConversation opens the folder a typed name matches, not the one above it", async () => {
-  const app = await openPage("new-conv");
-  await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "~/co");
-  await app.waitFor("text:⏎ Open code");
-  expect(app.shows("text:Choose this folder")).toBe(false);
-});
-
 test("NewConversation walks to where a repository is cloned, with the clone on the first row", async () => {
   const app = await openPage("new-conv");
-  await app.press("id:group-choose");
-  await app.waitFor("text:Studio App");
-  await app.type("label:Search directories", "AkaraChen/eta");
-  await app.waitFor("label:Clone AkaraChen/eta");
-  await app.press("label:Clone AkaraChen/eta");
+  await app.press("id:group-clone");
+  await app.type("label:Repository URL", "AkaraChen/eta");
+  await app.waitFor("text:⏎ Clone AkaraChen/eta");
+  await app.submit("label:Repository URL");
   await app.waitFor("text:⏎ Clone to ~/eta");
   expect(app.shows("label:code")).toBe(true);
   expect(app.shows("label:Choose")).toBe(false);

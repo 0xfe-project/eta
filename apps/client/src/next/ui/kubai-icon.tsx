@@ -59,12 +59,15 @@ import copyLineIcon from "kubai-icons/line/icons/copy";
 import cornerDownLeftIcon from "kubai-icons/line/icons/corner-down-left";
 import downloadLineIcon from "kubai-icons/line/icons/download";
 import externalLinkLineIcon from "kubai-icons/line/icons/external-link";
+import eyeIcon from "kubai-icons/line/icons/eye";
+import eyeOffIcon from "kubai-icons/line/icons/eye-off";
 import fileTextLineIcon from "kubai-icons/line/icons/file-text";
 import filterLineIcon from "kubai-icons/line/icons/filter";
 import folderLineIcon from "kubai-icons/line/icons/folder";
 import folderPlusLineIcon from "kubai-icons/line/icons/folder-plus";
 import gitBranchLineIcon from "kubai-icons/line/icons/git-branch";
 import globeLineIcon from "kubai-icons/line/icons/globe";
+import homeLineIcon from "kubai-icons/line/icons/home";
 import imageLineIcon from "kubai-icons/line/icons/image";
 import infoLineIcon from "kubai-icons/line/icons/info";
 import linkLineIcon from "kubai-icons/line/icons/link";
@@ -431,6 +434,26 @@ const KUBAI_SPECS = {
     data: gitBranchIcon as KubaiIconData,
     lineData: gitBranchLineIcon as KubaiIconData,
     hue: { token: "green" },
+  },
+  home: {
+    kind: "line",
+    data: homeLineIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
+  },
+  clock: {
+    kind: "line",
+    data: clockLineIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
+  },
+  eye: {
+    kind: "line",
+    data: eyeIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
+  },
+  eyeOff: {
+    kind: "line",
+    data: eyeOffIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
   },
   lock: {
     kind: "duo",

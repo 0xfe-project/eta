@@ -35,6 +35,7 @@ import {
   rounding,
   tileSurface,
 } from "./controls";
+import { FolderBrowser } from "./folder-browser";
 
 const machineShare = "50%";
 const detailShare = "55%";
@@ -227,7 +228,20 @@ export function DirectoryStep(props: StepProps) {
           >
             <If
               when={g.source() === "new" && !g.custom()}
-              else={<PlaceList {...props} />}
+              else={
+                <If
+                  when={
+                    g.source() === "choose" &&
+                    !g.custom() &&
+                    !p.clone() &&
+                    p.kind() === "search" &&
+                    host.can("places.list")
+                  }
+                  else={<PlaceList {...props} />}
+                >
+                  <FolderBrowser {...props} />
+                </If>
+              }
             >
               <NewFolder {...props} />
             </If>

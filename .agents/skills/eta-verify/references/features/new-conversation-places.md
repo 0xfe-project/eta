@@ -5,7 +5,7 @@ Open New Group from the sidebar, the phone conversation list or the command pale
 ## Sub-features
 
 - `machine-switch` defaults to the online primary machine. Use the machine menu to switch to an online daemon. The new machine has its own directory queries and eligible members.
-- `place-search-browse` shows recent folders before a source is chosen. Open one directly or use Choose folder to search, enter a path, browse directories or name a new child folder.
+- `place-search-browse` shows recent folders before a source is chosen. Open one directly or use Choose folder to open the file-manager folder browser (clickable breadcrumbs / editable path bar, quick places & Windows drives, inline directory filter, inline new folder, hidden-folder toggle, single-click select & double-click/`›` open).
 - `managed-folder` offers New folder alongside Choose folder and Clone repo. The name previews the folder under `~/.eta/group`. Edit lets the user choose a different location.
 - `repo-clone` accepts a Git URL or a GitHub repository. Pick a parent and explicitly start the clone. The user can cancel a running clone or reuse an existing checkout.
 - `member-steward-pick` supports name, runtime and model filters. The first selected member is the initial steward. Change or clear the steward in the preview.
