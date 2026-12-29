@@ -90,6 +90,8 @@ export interface ToolCall {
   thoughtSignature?: string;
   /** Fingerprint of the Chat endpoint that supplied the opaque signature. */
   thoughtSignatureSource?: string;
+  /** The provider sent invalid arguments. The empty object is for replay only. */
+  invalidArguments?: true;
 }
 
 export interface Usage {

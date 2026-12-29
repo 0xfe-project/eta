@@ -504,16 +504,17 @@ function toEtaUsage(usage: XsaiUsage | undefined): Usage {
   };
 }
 
-function parseToolArguments(raw: string): Record<string, unknown> {
+function parseToolArguments(raw: string): Record<string, unknown> | undefined {
   const trimmed = raw.trim();
+  // Some providers omit the payload for a call with no arguments.
   if (trimmed.length === 0) return {};
   try {
     const parsed: unknown = JSON.parse(trimmed);
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed))
       return parsed as Record<string, unknown>;
-    return {};
+    return undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
@@ -751,15 +752,15 @@ function runXsaiStream(
             });
           } else if (kind === "toolCall") {
             const block = partial.content[contentIndex] as ToolCall;
+            let raw = toolArgBuffers.get(event.index) ?? "";
             if (event.content.type === "tool-call") {
               if (event.content.callId) block.id = event.content.callId;
               if (event.content.name) block.name = event.content.name;
-              block.arguments = parseToolArguments(event.content.arguments);
-            } else {
-              block.arguments = parseToolArguments(
-                toolArgBuffers.get(event.index) ?? "",
-              );
+              raw = event.content.arguments;
             }
+            const args = parseToolArguments(raw);
+            if (args === undefined) block.invalidArguments = true;
+            else block.arguments = args;
             const signature = orderedSignatures.next().value;
             if (signature !== undefined) {
               block.thoughtSignature = signature;

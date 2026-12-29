@@ -949,6 +949,7 @@ export class Runner {
         id: call.id,
         name: call.name,
         arguments: call.arguments,
+        invalidArguments: call.invalidArguments,
       })),
       {
         execution,

@@ -6,7 +6,7 @@ import { kernelOn } from "@eta/core";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { Type } from "typebox";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ESM_TOOL_NAMES } from "../src/esm";
 import { openSession } from "../src/open";
 import { Agent } from "../src/realm";
@@ -268,6 +268,40 @@ describe("esmrunandkeep", () => {
 });
 
 describe("eta.ask", () => {
+  it("reports invalid tool arguments in a nested turn without calling the tool", async () => {
+    const { session, models } = await open([
+      call("esmrun", {
+        script: 'import eta from "eta";\n(await eta.ask("get a picture")).text',
+      }),
+      assistantMessage({
+        stopReason: "toolUse",
+        content: [
+          {
+            type: "toolCall",
+            id: "bad",
+            name: "picture",
+            arguments: {},
+            invalidArguments: true,
+          },
+        ],
+      }),
+      stop("nested answer"),
+      stop(),
+    ]);
+    const picture = vi.spyOn(session.kernel.tools.get("picture")!, "execute");
+    session.kernel.nextRun(userMsg("go"));
+    await session.runner.run();
+    expect(picture).not.toHaveBeenCalled();
+    expect(models.calls[2]!.context.messages).toContainEqual(
+      expect.objectContaining({
+        role: "toolResult",
+        toolCallId: "bad",
+        isError: true,
+      }),
+    );
+    session.stop();
+  });
+
   it("runs a nested turn with the session's tools and history, and reports its stack", async () => {
     const { session, models } = await open([
       call("esmrun", {
