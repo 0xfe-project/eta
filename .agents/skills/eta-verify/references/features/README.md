@@ -26,7 +26,7 @@ Walk this index top to bottom for broad regression sweeps, ending with `multi-su
 ## Workspace & Navigation
 
 - [sidebar-navigation](sidebar-navigation.md): Left sidebar collapse/resize, nav reorder, conversation rows, group menu, `Cmd/Ctrl+K` palette, host switcher.
-- [new-conversation-places](new-conversation-places.md): Two-step New Conversation wizard, machine switch, folder browse/mkdir, repo clone, member/steward pick.
+- [new-conversation-places](new-conversation-places.md): Three-step group creation, folder selection and cloning, members, steward and optional opening message.
 
 ## Chat & Right Sidebar
 

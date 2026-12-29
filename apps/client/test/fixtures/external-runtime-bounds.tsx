@@ -17,7 +17,7 @@ import { Button } from "../../src/components";
 import { Proposal } from "../../src/pages/chat/approvals";
 import { InviteAgents } from "../../src/pages/chat/members";
 import { NewConversation } from "../../src/pages/new-conversation";
-import { ConversationMembers } from "../../src/pages/new-conversation/conversation-members";
+
 import { AgentEditor } from "../../src/pages/settings/agents/editor";
 import { AgentSetting } from "../../src/pages/settings/setting-row";
 import { NewTask } from "../../src/pages/tasks/new-task";
@@ -571,59 +571,6 @@ function Fixture() {
   );
 }
 
-function MembersHarness() {
-  const dir = signal({
-    machineId: "m-primary",
-    path: "/work/studio-app",
-    display: "Studio App",
-    name: "Studio App",
-    projectId: "p-primary",
-  });
-  const agentIds = signal<string[]>(["a-eta", "a-ext-primary"]);
-  const stewardId = signal<string | null | undefined>("a-eta");
-  return (
-    <View style={{ gap: 8 }}>
-      <Button
-        label="Pick studio"
-        onPress={() =>
-          dir.set({
-            machineId: "m-primary",
-            path: "/work/studio-app",
-            display: "Studio App",
-            name: "Studio App",
-            projectId: "p-primary",
-          })
-        }
-      />
-      <Button
-        label="Pick gpu-box"
-        onPress={() =>
-          dir.set({
-            machineId: "m-daemon",
-            path: "/work/gpu-job",
-            display: "GPU Job",
-            name: "GPU Job",
-            projectId: "p-daemon",
-          })
-        }
-      />
-      <ConversationMembers
-        directory={dir()}
-        machineName={dir().machineId === "m-primary" ? "studio" : "gpu-box"}
-        phone={false}
-        agentIds={agentIds()}
-        stewardId={stewardId()}
-        onToggleAgent={(id) =>
-          agentIds.update((list) =>
-            list.includes(id) ? list.filter((x) => x !== id) : [...list, id],
-          )
-        }
-        onSteward={stewardId.set}
-      />
-    </View>
-  );
-}
-
 function Page(props: {
   page: string;
   calls: { (): string[]; set: (next: string[]) => void };
@@ -689,8 +636,6 @@ function Page(props: {
           <Proposal operation={etaProposal} />
           <Proposal operation={extProposal} />
         </View>
-      ) : props.page === "conv-members" ? (
-        <MembersHarness />
       ) : props.page === "new-conv" ? (
         <If when={conversationOpen()}>
           <NewConversation

@@ -136,6 +136,7 @@ const answers: Record<string, unknown> = {
   "conversations.recall": { recalled: true },
   "conversations.update": { conversation: {} },
   "conversations.resetContext": { cleared: 1 },
+  "conversations.send": { held: [] },
   "conversations.create": { conversation: { id: "c-new" } },
   "projects.create": { project: { id: "p-new" } },
   "projects.createManaged": {

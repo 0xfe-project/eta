@@ -6,8 +6,6 @@ import type {
   PlaceListing,
   PlaceMatch,
   PlaceRef,
-  PlacesAction,
-  PlacesArgs,
   PlacesResults,
   QueryMode,
   RecentPlace,
@@ -32,7 +30,8 @@ import {
 import { localizedText } from "../../i18n";
 
 type Flow = ReturnType<typeof openFlow>;
-type DirectoryTarget = PlaceRef & {
+export type DirectoryTarget = PlaceRef & {
+  mkdir?: { parent: string; name: string };
   projectId?: string | null;
   name?: string;
 };
@@ -44,6 +43,8 @@ export interface ChoiceRow {
   detail?: string;
   icon: IconName;
   disabled?: boolean;
+  /** The full display path, independent of the project label. */
+  display?: string;
   /** A git repository. */
   git?: boolean;
   /** Eta already has a group there: the project's name, or a plain mark when it is the folder's. */
@@ -85,7 +86,7 @@ type WalkTask =
   | { kind: "new" };
 
 /** A name a folder can have on any machine: the rule the machine applies when it makes one. */
-function validFolderName(name: string): boolean {
+export function validFolderName(name: string): boolean {
   return name !== "." && name !== ".." && !/[<>:"/\\|?*\p{Cc}]/u.test(name);
 }
 
@@ -104,14 +105,6 @@ export function placeChoices(context: {
     | undefined;
   repositories: () => PlacesResults["repos"] | undefined;
   choose: (id: string, place: DirectoryTarget) => void;
-  perform: <T>(
-    request: () => Promise<T>,
-    done: (result: T) => void,
-  ) => Promise<void>;
-  place: <K extends PlacesAction>(
-    operation: K,
-    args: PlacesArgs[K],
-  ) => Promise<PlacesResults[K]>;
   takeLocation: (page: FlowPage, target: DirectoryTarget) => void;
   recent: () => RecentPlace[];
   /** Put `text` in the box; `highlight` is the path to highlight once it is listed. */
@@ -123,8 +116,6 @@ export function placeChoices(context: {
   walk: (name: boolean) => void;
   /** Open the page that asks where `repo` is cloned to. */
   cloneTo: (repo: RepoChoice) => void;
-  /** What the box asks is still on its way. */
-  loading: () => boolean;
 }): ChoiceRow[] {
   const {
     page,
@@ -139,8 +130,6 @@ export function placeChoices(context: {
     nearest,
     repositories,
     choose,
-    perform,
-    place,
     takeLocation,
     recent,
     type,
@@ -148,7 +137,6 @@ export function placeChoices(context: {
     browsing,
     walk,
     cloneTo,
-    loading,
   } = context;
   const current = page();
   const caps = capabilities();
@@ -176,6 +164,7 @@ export function placeChoices(context: {
       id: target.path,
       label: name,
       detail: up,
+      display: target.display,
       icon: "folder",
       ...(git ? { git } : {}),
       ...(target.projectId ? { projectId: target.projectId } : {}),
@@ -195,7 +184,6 @@ export function placeChoices(context: {
   /** The rows under every list. */
   const docked = (): ChoiceRow[] => {
     const browse = localizedText("Browse folders", "浏览文件夹");
-    const clone = localizedText("Clone from GitHub", "从 GitHub 克隆");
     const made = localizedText("New folder", "新建文件夹");
     // Where a new folder would go: the folder being walked, or the home.
     const asked = mode();
@@ -203,30 +191,23 @@ export function placeChoices(context: {
       asked?.kind === "path"
         ? (listing()?.display ?? asked.folder.replace(/(?<=.)[\\/]+$/, ""))
         : "~";
+    const browseRow: ChoiceRow = {
+      id: "dock:browse",
+      label: browse,
+      icon: "folder",
+      docked: true,
+      disabled: !host.can("places.list"),
+      action: browse,
+      select: () => walk(false),
+    };
+    if (asked?.kind !== "path" || naming()) return [browseRow];
     return [
-      {
-        id: "dock:browse",
-        label: browse,
-        icon: "folder",
-        docked: true,
-        disabled: !host.can("places.list"),
-        action: browse,
-        select: () => walk(false),
-      },
-      {
-        id: "dock:github",
-        label: clone,
-        icon: "download",
-        docked: true,
-        disabled: caps !== undefined && !caps.git,
-        action: clone,
-        select: () => type("gh "),
-      },
+      browseRow,
       {
         id: "dock:new",
         label: made,
         icon: "plus",
-        ...(asked?.kind === "path" ? { detail: into } : {}),
+        detail: into,
         docked: true,
         disabled:
           (caps !== undefined && !caps.mkdir) || !host.can("places.mkdir"),
@@ -363,10 +344,12 @@ export function placeChoices(context: {
         disabled: why !== undefined || !canMake(),
         action: localizedText(`Create and choose ${at}`, `新建并选择 ${at}`),
         select: () =>
-          void perform(
-            () => place("mkdir", { machineId: id, parent: found.path, name }),
-            (made) => choose(id, made),
-          ),
+          choose(id, {
+            path: "",
+            display: at,
+            name,
+            mkdir: { parent: found.path, name },
+          }),
       };
     };
     // A name that matches no folder: the first row leads back, so Enter never acts on a typo.
@@ -507,8 +490,7 @@ export function placeChoices(context: {
               select: () => cloneTo(repo),
             }),
           );
-          // Nothing found, or no answer, is not a dead end: the other ways stay under the list.
-          return repos.length === 0 && !loading() ? docked() : repos;
+          return repos;
         }
         case "start": {
           const gitOf = new Map(

@@ -39,6 +39,7 @@ test("New Group modal backdrop covers viewport, stays steady during interaction,
   expect(initialBackdrop.height).toBe(800);
 
   // Interact with search input and assert backdrop bounds stay identical
+  await app.press("id:group-choose");
   await app.type("id:next-newconv-search", "eta");
   const afterTypeBackdrop = app.layout(
     "id:next-new-conversation-modal-backdrop",
@@ -164,16 +165,16 @@ test("docked task back button uses control.sm height and steward toggle keeps co
   const tabActive = app.layout("id:next-tasks-tab-in_progress")!;
   expect(withinHalfPx(tabActive.height, tabInactive.height)).toBe(true);
 
-  // Open New Group -> Step 2 in Dark mode and toggle Steward to verify zero border-toggle jitter
+  // The checkmark stays inside its row without shifting the list.
   await app.press("id:fixture-open-group");
-  await app.waitFor("id:next-project-proj-eta");
   await app.press("id:next-project-proj-eta");
-  await app.waitFor("id:next-steward-ada");
-  const stewardOn = app.layout("id:next-steward-ada")!;
-  expect(stewardOn.height).toBe(24);
-  await app.press("id:next-steward-ada");
-  const stewardOff = app.layout("id:next-steward-ada")!;
-  expect(withinHalfPx(stewardOff.height, stewardOn.height)).toBe(true);
+  const box = app.layout("id:next-agent-ada")!;
+  await app.press("id:next-agent-ada");
+  expect(
+    withinHalfPx(box.height, app.layout("id:next-agent-ada")!.height),
+  ).toBe(true);
+  await app.press("id:group-preview");
+  await app.waitFor("label:Steward");
   await app.press("id:next-new-conversation-cancel");
   await app.waitFor("id:next-new-conversation-modal", { state: "gone" });
 });

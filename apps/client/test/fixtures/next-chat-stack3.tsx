@@ -564,7 +564,9 @@ function Fixture() {
         machineId: string;
         url: string;
         parent: string;
+        name?: string;
       };
+      if (payload.name) logRpc(`destination:${payload.parent}${payload.name}`);
       logRpc(`places.clone:${payload.url}`);
       const activeClone: CloneView = {
         id: "clone-1",
