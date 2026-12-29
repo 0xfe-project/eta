@@ -13,6 +13,7 @@
 import type { DocNode, SerializedDraft } from "./composer-doc";
 import type { PasteRange } from "./composer-draft";
 import { DOC_NODES, normalizeNewlines } from "./composer-doc";
+import { mentionMatcher } from "./composer-mentions";
 
 /** The rich document's node and mark names (nsh's StarterKit, Tiptap's names). */
 export const RICH_NODES = {
@@ -435,8 +436,6 @@ export interface MentionRef {
 /** What `markdownSource` stood in for: put back by `restoreDoc`. */
 export type Stand = DocNode;
 
-const PREFIX = /[\s,.!?;:，。！？、；：（(]/;
-
 /**
  * Markdown ready for the parser: each folded paste (`blocks`) and each mention of `mentions`
  * replaced by one character that stands for it, so the parser reads neither (a paste is never
@@ -455,9 +454,7 @@ export function markdownSource(input: {
     return String.fromCharCode(TOKEN_BASE + stands.length - 1);
   };
   const text = input.text;
-  const labels = [...(input.mentions ?? [])]
-    .filter((mention) => mention.label)
-    .sort((a, b) => b.label.length - a.label.length);
+  const match = mentionMatcher(input.mentions ?? []);
   /** Text between pastes: mentions and private-use characters stood in for. */
   const words = (part: string) => {
     let out = "";
@@ -468,10 +465,8 @@ export function markdownSource(input: {
         at++;
         continue;
       }
-      if (part[at] === "@" && (at === 0 || PREFIX.test(part[at - 1]!))) {
-        const found = labels.find((mention) =>
-          part.startsWith(mention.label, at + 1),
-        );
+      if (part[at] === "@") {
+        const found = match(part, at);
         if (found) {
           const token = stand({
             type: DOC_NODES.mention,

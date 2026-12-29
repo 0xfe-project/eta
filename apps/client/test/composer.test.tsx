@@ -69,6 +69,24 @@ test("a picked member goes in as a mention and out in the text", async () => {
   await app.waitFor(sent(["alpha", "看 @Ada hi", "queue", []]));
 });
 
+test("a hand-written mention and a menu pick override the same previous recipient", async () => {
+  for (const pick of [true, false]) {
+    const app = await fixture(640);
+    await app.press("label:Ada");
+    if (pick) {
+      await app.type(input, "请看：@B");
+      await app.press("label:Mention Bo");
+      await app.type(input, "hi");
+    } else {
+      await app.type(input, "请看：@Bo hi");
+    }
+    expect(app.accessibility("label:Bo")?.selected).toBe(true);
+    expect(app.accessibility("label:Ada")?.selected).toBe(false);
+    await app.keyboard.press("enter");
+    await app.waitFor(sent(["alpha", "请看：@Bo hi", "queue", []]));
+  }
+});
+
 test("a pasted file is a block where the caret is, kept with its chat, sent as an attachment", async () => {
   const app = await fixture();
   await app.type(input, "see ");

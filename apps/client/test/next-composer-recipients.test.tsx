@@ -66,3 +66,22 @@ test("NextComposer defaults to steward, never everyone, and supports toggles and
     'SENT:{"conversationId":"conv-1","text":"@Gold check this","mentions":["gold"]}',
   );
 });
+
+test("a menu pick after a full-width colon selects and sends only the named member", async () => {
+  const app = await open(fixture, {
+    width: 1024,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.type("id:next-composer-input", "请看：@Go");
+  await app.press("label:Mention Gold");
+  await app.type("id:next-composer-input", "hello");
+  expect(app.accessibility("id:next-recipient-gold")?.selected).toBe(true);
+  expect(app.accessibility("id:next-recipient-neon")?.selected === true).toBe(
+    false,
+  );
+  await app.press("id:next-composer-send-btn");
+  await app.waitFor(
+    'text:SENT:{"conversationId":"conv-1","text":"请看：@Gold hello","mentions":["gold"]}',
+  );
+});

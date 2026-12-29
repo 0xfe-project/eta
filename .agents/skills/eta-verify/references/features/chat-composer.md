@@ -20,6 +20,8 @@ Click the composer at the bottom of a conversation. Type `@` to mention, click `
 ## How to verify
 
 ```sh
+bun run --cwd packages/client-contracts test test/composer-target.test.ts
+bun run --cwd apps/client test test/next-composer-recipients.test.tsx
 bun run --cwd apps/client test test/next-composer-parity.test.tsx
 bun run --cwd apps/client test test/composer.test.tsx
 bun run --cwd apps/client test test/composer-skills.test.tsx
@@ -29,6 +31,7 @@ bun run --cwd apps/client test test/next-line.test.tsx
 bun run --cwd apps/eta test test/next-line.test.ts
 ```
 
+- In both skins, use a group with steward Ada and member Bob. Pick Bob after `请看：`, then compare with typing `请看：@Bob hello`, `@Bob：hello`, `@Bob.` and `请看；@Bob；好` by hand. Each should select only Bob even with a different sticky recipient. Check the sent `mentions`, persisted `woke` and reply author after reload. With no Bobby in the group, `@Bobby` must stay plain text and leave the recipient unchanged.
 - Type a draft, switch conversations, and reload; confirm restore from `eta.composer.v2.<origin>:<convId>` in `Storage`.
 - Pick an MP4 alone, then mix a video with text and a picture. Check the play icon, retry/removal and oversized file feedback. Send, then verify both the `attachment` row in `eta.sqlite` and the file under `$HOME/.eta/attachments/<convId>/`. Verify the agent gets a video path and only the picture counts as image input.
 - Send a follow-up while streaming to observe `NextHeldMessages` queuing/coalescing, and test failed-outbox retry/discard plus archived restore.
