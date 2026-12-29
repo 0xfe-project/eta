@@ -10,10 +10,24 @@
  * wins. Line numbers are kept: `export default (` goes on the tail's own first
  * line and the closing paren on a line after the last one.
  *
- * A snippet that already exports something is a module and is left alone, as
- * is one whose last statement is not an expression (it simply has no value).
+ * A snippet that already exports something is a module and keeps its exports; one
+ * whose last statement is not an expression simply has no value.
+ *
+ * `eta` is in scope without an import. The import goes after the last line, where
+ * it is hoisted all the same and moves no line or column. A script that already
+ * has an `eta` of its own, imported or declared, does not parse with a second one
+ * and is left alone.
  */
 export function snippetSource(
+  source: string,
+  parses: (source: string) => boolean,
+): string {
+  const module = withDefaultExport(source, parses);
+  const withEta = `${module}\nimport eta from "eta";\n`;
+  return parses(withEta) ? withEta : module;
+}
+
+function withDefaultExport(
   source: string,
   parses: (source: string) => boolean,
 ): string {

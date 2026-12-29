@@ -49,6 +49,25 @@ describe("a snippet's last expression is its value", () => {
   });
 });
 
+describe("eta is in scope without an import", () => {
+  it("in a snippet", async () => {
+    expect(await run("const define = eta.define;\ntypeof define")).toBe(
+      "function",
+    );
+  });
+  it("in a module that exports", async () => {
+    expect(await run("export default typeof eta.define;")).toBe("function");
+  });
+  it("next to a script that imports it", async () => {
+    expect(await run('import eta from "eta";\ntypeof eta.define')).toBe(
+      "function",
+    );
+  });
+  it("unless the script declares its own", async () => {
+    expect(await run("const eta = 1;\neta")).toBe(1);
+  });
+});
+
 describe("cwd", () => {
   it.skipIf(process.platform === "win32")(
     "$, fs and view resolve relative paths in the session cwd",

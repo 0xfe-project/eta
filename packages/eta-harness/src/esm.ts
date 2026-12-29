@@ -358,8 +358,8 @@ function askHistory(transcript: readonly AgentMessage[]): Message[] {
 }
 
 const ESMRUN_DESCRIPTION = [
-  "Run JavaScript in this session's ESM realm. The script is a module (imports, top-level await); its last expression is the result, or `export default` it. Relative paths, `$` and `search` resolve in the session cwd.",
-  'Prefer search/view/edit over `$` for files. Bare imports (`import pg from "pg"`) are installed from npm on first use.',
+  "Run JavaScript in this session's ESM realm. The script is a module (imports, top-level await); its last expression is the result, or `export default` it. `eta` is in scope without an import. Relative paths, `$` and `search` resolve in the session cwd.",
+  'Prefer search/view/edit over `$` for files. Bare imports (`import postgres from "postgres"`; ES modules only) are installed from npm on first use.',
   "Default to esmrun; use esmrunandkeep only for something you will call again.",
 ].join(" ");
 

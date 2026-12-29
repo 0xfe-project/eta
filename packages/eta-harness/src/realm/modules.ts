@@ -692,7 +692,12 @@ export function mountModules(
     const cached = files.get(path);
     if (cached !== undefined) return cached;
 
-    const module = new vm.SourceTextModule(readFileSync(path, "utf8"), {
+    const source = readFileSync(path, "utf8");
+    if (isCommonJs(path, source))
+      throw new Error(
+        `cannot import ${path}: it is CommonJS, and the realm loads only ES modules. Write the code that needs it to a file and run it with \`$\` (node or bun) instead.`,
+      );
+    const module = new vm.SourceTextModule(source, {
       context: realm.context,
       identifier: path,
       importModuleDynamically: async (specifier: string) => {
@@ -711,6 +716,22 @@ export function mountModules(
   }
 
   return link;
+}
+
+/**
+ * Whether `source` is CommonJS: it uses `module`, `exports` or `require`, and it
+ * compiles as a function body, which `import` and `export` never do.
+ */
+function isCommonJs(path: string, source: string): boolean {
+  if (path.endsWith(".cjs")) return true;
+  if (!/\bmodule\.exports\b|\bexports\s*[.[]|\brequire\s*\(/.test(source))
+    return false;
+  try {
+    vm.compileFunction(source);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** `Linker` speaks in identifiers; `vm.ModuleLinker` hands over the module. */

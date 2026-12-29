@@ -485,13 +485,11 @@ export const REALM_EXAMPLES: RealmExample[] = [
       "Top-level const does not reach the next call; eta.state does, with any value (a client, a function, a Map)",
     scripts: [
       [
-        'import eta from "eta";',
         'eta.state.seen = new Set(["a.ts"]);',
         'eta.state.slug = (s) => s.toLowerCase().replace(/\\W+/g, "-");',
         "eta.state.seen.size;",
       ].join("\n"),
       [
-        'import eta from "eta";',
         'eta.state.seen.add("b.ts");',
         '[eta.state.seen.size, eta.state.slug("Hello World")];',
       ].join("\n"),
@@ -502,7 +500,6 @@ export const REALM_EXAMPLES: RealmExample[] = [
       "eta.ask runs a nested turn of you, with your tools and the history so far; Promise.all fans out (5 at a time) and you merge the answers in code",
     scripts: [
       [
-        'import eta from "eta";',
         'const areas = ["the parser", "the type checker"];',
         "const answers = await Promise.all(areas.map((a) => eta.ask(`Find the riskiest bug in ${a}. One line.`)));",
         'answers.map((r) => `${r.status}: ${r.text.split("\\n").at(-1)}`);',
@@ -514,7 +511,6 @@ export const REALM_EXAMPLES: RealmExample[] = [
       "eta.platform.<tool> is every tool you have, callable from code; eta.platform.llm is a bare model call with no tools and no history",
     scripts: [
       [
-        'import eta from "eta";',
         'const summary = await eta.platform.llm({ system: "Answer in five words.", prompt: "What does a linker do?" });',
         "summary;",
       ].join("\n"),
@@ -531,7 +527,6 @@ export const MCP_EXAMPLE: RealmExample = {
     "MCP: find the tool from cached metadata, read its types, then import the server and call it with one argument object",
   scripts: [
     [
-      'import eta from "eta";',
       'const [hit] = eta.mcp.search("read file");',
       "eta.mcp.describe(hit.server);",
     ].join("\n"),
@@ -550,8 +545,9 @@ function realmLines(mcpServers: readonly string[]): string[] {
     "",
     "How a script behaves:",
     "- The last expression is the result. Do not `export default` it.",
+    '- `eta` is already in scope in `esmrun`. A module saved with `esmrunandkeep` imports it: `import eta from "eta"`.',
     "- Each call is its own module. Top-level `const`/`let` are gone in the next call; put what the next call needs on `eta.state`, never on `globalThis`.",
-    '- A bare import (`import x from "some-package"`) installs that package from npm on first use. Before writing a helper, check whether a package already does it: a driver, a parser, a browser, an SDK.',
+    '- A bare import (`import x from "some-package"`) installs that package from npm on first use. Only ES modules load; for a CommonJS package, write the code to a file and run it with `$`. Before writing a helper, check whether a package already does it: a driver, a parser, a browser, an SDK.',
     "- For files use `search`, `view` and `edit`. Do not reach for `$` with cat/sed/grep to read or change a file.",
     "",
     "Shell (`$`, zx):",

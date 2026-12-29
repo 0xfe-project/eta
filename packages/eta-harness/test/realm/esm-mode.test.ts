@@ -251,6 +251,47 @@ describe("modules", () => {
     },
   );
 
+  it.each([
+    ["module.exports", "index.js", `module.exports = { chunk() {} };`],
+    ["exports.name", "index.js", `exports.chunk = () => {};`],
+    ["require", "index.js", `require("./other");`],
+    [".cjs", "index.cjs", `globalThis.loaded = true;`],
+  ])(
+    "a CommonJS package is refused by name, with the way around it: %s",
+    async (_title, main, source) => {
+      const dir = join(root, "node_modules", "old-package");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "package.json"), JSON.stringify({ main }));
+      await writeFile(join(dir, main), source);
+      const realm = new Realm({
+        name: "test",
+        mounts: (r) => mountModules(r, { root }),
+      });
+
+      await expect(
+        realm.evaluate(`import * as old from "old-package";`, {
+          identifier: join(root, "probe.js"),
+        }),
+      ).rejects.toThrow(/old-package.*is CommonJS.*run it with `\$`/s);
+    },
+  );
+
+  it("an ES module that mentions CommonJS still loads", async () => {
+    await writeFile(
+      join(root, "esm.js"),
+      `const usage = "module.exports = require('x')";export{usage as default};`,
+    );
+    const realm = new Realm({
+      name: "test",
+      mounts: (r) => mountModules(r, { root }),
+    });
+
+    const result = await realm.evaluate(`export { default } from "./esm.js";`, {
+      identifier: join(root, "probe.js"),
+    });
+    expect(result.value).toContain("module.exports");
+  });
+
   it("an unmounted specifier names itself in the error", async () => {
     const effects: Effect[] = [];
     const realm = new Realm({
