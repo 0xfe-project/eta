@@ -24,9 +24,15 @@ export function localGateway(server: (url: URL) => number) {
           return;
         }
         const { Host, ...headers } = options.headers;
-        expect(url.origin).toBe("wss://192.0.2.1");
-        expect(options.tls.serverName).toBe(Host);
-        hosts.push(options.tls.serverName);
+        if (url.hostname === "msg-frontier.feishu.cn") {
+          expect(url.origin).toBe("wss://msg-frontier.feishu.cn");
+          expect(options.tls).toBeUndefined();
+          hosts.push(url.hostname);
+        } else {
+          expect(url.origin).toBe("wss://192.0.2.1");
+          expect(options.tls.serverName).toBe(Host);
+          hosts.push(options.tls.serverName);
+        }
         super(`ws://127.0.0.1:${server(url)}${url.pathname}`, { headers });
       }
     },

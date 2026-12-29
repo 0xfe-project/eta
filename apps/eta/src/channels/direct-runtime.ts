@@ -5,7 +5,7 @@ import type { DirectInput } from "./direct";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { Context, Universal } from "@koishijs/core";
 import { ChannelAuthError, ChannelTimeoutError } from "./adapter";
-import { KookConnectionError } from "./direct";
+import { FeishuConnectionError, KookConnectionError } from "./direct";
 import {
   lineEndpoint,
   openCallback,
@@ -78,7 +78,8 @@ function streamReader(
       if (failure || closed) return;
       if (
         error instanceof ChannelAuthError ||
-        error instanceof KookConnectionError
+        error instanceof KookConnectionError ||
+        error instanceof FeishuConnectionError
       )
         failure = error;
       else if (platform === "kook")
@@ -86,6 +87,8 @@ function streamReader(
           stage,
           error instanceof ChannelTimeoutError,
         );
+      else if (platform === "feishu")
+        failure = new FeishuConnectionError(stage, error);
       else failure = new Error(`${spec.name} connection interrupted`);
       ready.resolve();
     }

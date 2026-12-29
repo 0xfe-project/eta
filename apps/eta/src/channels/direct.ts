@@ -3,6 +3,36 @@ import type { ChannelAdapter } from "./adapter";
 import { directPlatform, directPlatforms } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
 
+const feishuStages = {
+  gateway: "gateway request",
+  resolution: "gateway resolution",
+  handshake: "WebSocket handshake",
+  hello: "connection",
+  identity: "bot identity",
+  stream: "connection",
+} as const;
+
+function safeNetworkReason(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !error.message) return undefined;
+  const reason = error.message
+    .replace(/https?:\/\/[^\s<>"\x27]+/gi, "[address]")
+    .replace(
+      /\b(?:authorization|token|secret|signature|sig|ticket)\s*[:=]\s*\S+/gi,
+      "[credential redacted]",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  return reason ? reason.slice(0, 240) : undefined;
+}
+
+export class FeishuConnectionError extends Error {
+  constructor(stage: keyof typeof feishuStages, cause?: unknown) {
+    const reason = safeNetworkReason(cause);
+    super(`Feishu ${feishuStages[stage]} failed${reason ? `: ${reason}` : ""}`);
+    this.name = "FeishuConnectionError";
+  }
+}
+
 // Only fixed, local diagnostics may cross the adapter boundary. Never expose a gateway URL or SDK error.
 const kookFailures = {
   gateway: "gateway request failed. Check HTTPS access and WebSocket mode.",
@@ -67,7 +97,8 @@ export const directAdapters = directPlatforms.map(
         } catch (error) {
           if (
             error instanceof ChannelAuthError ||
-            error instanceof KookConnectionError
+            error instanceof KookConnectionError ||
+            error instanceof FeishuConnectionError
           )
             throw error;
           throw new Error(

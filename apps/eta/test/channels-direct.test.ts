@@ -1,5 +1,6 @@
 import type { ChannelView } from "@eta/client-contracts";
 import type { ServerWebSocket } from "bun";
+import { egressFor } from "@searxng-js/sex-egress";
 import { Buffer } from "node:buffer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { media } from "../src/channels/direct-files";
@@ -611,4 +612,89 @@ it("keeps QQ, WeCom, Slack and DingTalk sockets on their own secure gateways", a
       ).rejects.toThrow("Unexpected");
     }
   }
+});
+
+it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", async () => {
+  const input = { token: "fixture", http: vi.fn(), warn: vi.fn() };
+  const resolve = vi
+    .spyOn(egressFor(false), "resolve")
+    .mockResolvedValue(["192.0.2.25"]);
+  const sockets: {
+    url: string;
+    headers: Record<string, string>;
+    options: unknown;
+  }[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      constructor(url: string, options: { headers: Record<string, string> }) {
+        sockets.push({ url, headers: options.headers, options });
+      }
+    },
+  );
+  onTestFinished(() => {
+    resolve.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  await network.connectDirect(
+    "feishu",
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+    { Authorization: "Bearer fixture" },
+    input,
+  );
+  expect(resolve).toHaveBeenCalledOnce();
+  expect(sockets[0]?.url).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect(sockets[0]?.headers).toEqual({ Authorization: "Bearer fixture" });
+  vi.stubEnv("HTTPS_PROXY", "http://proxy.example.test:8080");
+  vi.stubEnv("NO_PROXY", "");
+  await network.connectDirect(
+    "feishu",
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+    {},
+    input,
+  );
+  expect(sockets[1]?.url).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect((sockets[1]?.options as { proxy?: string }).proxy).toBe(
+    "http://proxy.example.test:8080",
+  );
+  await expect(
+    network.connectDirect(
+      "feishu",
+      "wss://msg-frontier.feishu.cn:8443/",
+      {},
+      input,
+    ),
+  ).rejects.toThrow("Unexpected event address");
+});
+
+it("reports Feishu resolution failures without credentials or signed URLs", async () => {
+  const input = { token: "secret-token", http: vi.fn(), warn: vi.fn() };
+  const resolve = vi
+    .spyOn(egressFor(false), "resolve")
+    .mockRejectedValue(
+      new Error(
+        "TLS failed for https://msg-frontier.feishu.cn/ws?ticket=secret&sig=private",
+      ),
+    );
+  onTestFinished(() => resolve.mockRestore());
+  await expect(
+    network.connectDirect(
+      "feishu",
+      "wss://msg-frontier.feishu.cn/ws?v=secret",
+      {},
+      input,
+    ),
+  ).rejects.toThrow("Feishu gateway resolution failed");
+  await expect(
+    network.connectDirect(
+      "feishu",
+      "wss://msg-frontier.feishu.cn/ws?v=secret",
+      {},
+      input,
+    ),
+  ).rejects.not.toThrow(/secret|ticket|sig|https?:\/\//i);
 });
