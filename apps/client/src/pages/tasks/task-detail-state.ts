@@ -16,6 +16,7 @@ import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { problemText } from "../../services/problem-text";
+import { randomUUID } from "../../shared/random-uuid";
 import { confirmMove } from "./run-confirm";
 import { isActiveRunStatus } from "./run-log";
 
@@ -181,7 +182,7 @@ export function createTaskDetailState(props: {
       attachments.map((file) => file.id),
       wake ?? null,
     ]);
-    if (attempt?.key !== key) attempt = { key, id: crypto.randomUUID() };
+    if (attempt?.key !== key) attempt = { key, id: randomUUID() };
     const clientId = attempt.id;
     // Drawn as the host will draw it, so nothing moves when the host's row takes its place.
     const optimisticRow: TaskActivityView = {
@@ -325,7 +326,7 @@ export function createTaskDetailState(props: {
     }
     const body = feedback().trim();
     if (!body) return;
-    feedbackId ??= crypto.randomUUID();
+    feedbackId ??= randomUUID();
     void comment.run(
       { taskId: props.id, body, clientId: feedbackId },
       {

@@ -74,6 +74,7 @@ import {
   shownMessageIds,
   waitsForOf,
 } from "../../../shared/outbox";
+import { randomUUID } from "../../../shared/random-uuid";
 import { groupRoutinesOf } from "../../../shared/routines/automations";
 import { screenInsets } from "../../../shared/safe-area";
 import {
@@ -816,7 +817,7 @@ export function NextChatPage(props: {
     void host.action(() =>
       host.call("conversations", "send", {
         conversationId: convId,
-        clientId: crypto.randomUUID(),
+        clientId: randomUUID(),
         text: source.text,
         mode: "queue",
         mentions: reply.agentId ? [reply.agentId] : source.mentions,

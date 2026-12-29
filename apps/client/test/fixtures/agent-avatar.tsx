@@ -11,12 +11,19 @@ import { createHost, Host } from "../../src/services/host";
 // asked the host is listed under "Sent:", the faces the host keeps under "Kept:".
 const drawn = signal<string[]>([]);
 let first = 0;
-crypto.randomUUID = (() => {
+// A drawn seed is the first eight hex digits of the UUID, so the bytes that make them are
+// the seed itself.
+crypto.getRandomValues = ((array: ArrayBufferView) => {
   const seed = `face${String(drawn().length + 1).padStart(4, "0")}`;
   if (drawn().length === 0) first = Date.now();
   drawn.set([...drawn(), `${seed}+${Date.now() - first}`]);
-  return `${seed}-0000-4000-8000-000000000000`;
-}) as typeof crypto.randomUUID;
+  new DataView(array.buffer, array.byteOffset, array.byteLength).setUint32(
+    0,
+    Number.parseInt(seed, 16),
+    false,
+  );
+  return array;
+}) as typeof crypto.getRandomValues;
 
 function agentWith(seeds: string[]): AgentView {
   return {

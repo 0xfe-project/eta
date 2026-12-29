@@ -53,6 +53,7 @@ import {
   latestAttentionRun,
   proposalDisplayTitle,
 } from "../../shared/inbox-items";
+import { randomUUID } from "../../shared/random-uuid";
 import { routineModeBadgeLabel } from "../../shared/routines/automations";
 import { buildRoutineDraftDryRunSpine } from "../../shared/routines/spine";
 import { buildTaskSharePayload } from "../../shared/share-format";
@@ -867,7 +868,7 @@ export function PendingBoard(props: {
       const body = reply().trim();
       if (!body) return;
       await comment.run(
-        { taskId: task.id, body, clientId: crypto.randomUUID() },
+        { taskId: task.id, body, clientId: randomUUID() },
         { onSuccess: () => reply.set("") },
       );
     }

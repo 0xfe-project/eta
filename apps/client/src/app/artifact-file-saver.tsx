@@ -17,6 +17,7 @@ import { homedir } from "os";
 import { cleanup, platform, signal, WebView } from "nsh";
 import { namedDownloadDir } from "../pages/chat/artifacts/system-downloads";
 import { artifactFilename } from "../shared/artifact-preview";
+import { randomUUID } from "../shared/random-uuid";
 import { shareAvailable, showShare } from "../shared/system-share";
 
 // NSH expands these placeholders when its file and share APIs access app storage and the home directory.
@@ -260,7 +261,7 @@ export function createFileSaver(options: { temporary?: boolean } = {}) {
       throw new Error("Another file export is in progress.");
     active = true;
     savedPath.set("");
-    const id = crypto.randomUUID();
+    const id = randomUUID();
     let directory: string | undefined;
     // A file written into the Downloads folder, removed alone if the save does not finish.
     let download: string | undefined;
