@@ -38,7 +38,12 @@ export async function openSocket<Frame>(
   },
 ): Promise<ChannelSession> {
   const spec = DIRECT_PLATFORMS[platform];
-  const socket = await connect(platform, url, {}, input);
+  let socket: WebSocket;
+  try {
+    socket = await connect(platform, url, {}, input);
+  } catch (error) {
+    throw directConnectionError(spec.name, "connection failed", error);
+  }
   const ready = Promise.withResolvers<void>();
   let failure: Error | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -78,7 +83,7 @@ export async function openSocket<Frame>(
     failure =
       error instanceof ChannelAuthError
         ? error
-        : directConnectionError(spec.name, "connection", error);
+        : directConnectionError(spec.name, "connection failed", error);
     ready.resolve();
     clearInterval(timer);
     input.signal?.removeEventListener("abort", fail);

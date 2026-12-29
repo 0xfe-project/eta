@@ -4,11 +4,14 @@ import { Buffer } from "node:buffer";
 import { egressFor } from "@searxng-js/sex-egress";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
+  directAdapters,
   directConnectionError,
   FeishuConnectionError,
 } from "../src/channels/direct";
 import { media } from "../src/channels/direct-files";
 import * as network from "../src/channels/direct-network";
+import * as runtime from "../src/channels/direct-runtime";
+import { openSocket } from "../src/channels/direct-socket";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { checkChoice, choiceModel } from "./support/im-decisions";
@@ -673,6 +676,77 @@ it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", 
       input,
     ),
   ).rejects.toThrow("Unexpected event address");
+});
+
+it.each(["qq", "slack", "dingtalk", "wecom"] as const)(
+  "keeps %s direct connection diagnostics through adapter.open",
+  async (platform) => {
+    const adapter = directAdapters.find(
+      (entry) => entry.platform === platform,
+    )!;
+    const open = vi
+      .spyOn(runtime, "openDirect")
+      .mockRejectedValue(
+        directConnectionError(
+          adapter.name,
+          "connection failed",
+          new Error("ECONNREFUSED wss://gateway.example/ws?access_key=secret"),
+        ),
+      );
+    try {
+      await expect(
+        adapter.open({
+          accountId: "fixture",
+          token: "fixture-secret",
+          http: vi.fn(),
+          warn: vi.fn(),
+        }),
+      ).rejects.toThrow(/ECONNREFUSED/);
+    } finally {
+      open.mockRestore();
+    }
+  },
+);
+
+it("preserves WeCom socket ErrorEvent reasons through openSocket", async () => {
+  const input = {
+    accountId: "fixture",
+    token: "secret",
+    http: vi.fn(),
+    warn: vi.fn(),
+  };
+  const connect = vi.fn(async () => {
+    throw new ErrorEvent("error", {
+      message: "ECONNREFUSED wss://openws.work.weixin.qq.com/?ticket=secret",
+      error: new Error(
+        "access_key=private Authorization: Bearer bearer-secret",
+      ),
+    });
+  });
+  await expect(
+    openSocket(
+      "wecom",
+      input,
+      connect,
+      "wss://openws.work.weixin.qq.com",
+      () => ({
+        message: () => {},
+      }),
+    ),
+  ).rejects.toThrow(/ECONNREFUSED/);
+  await expect(
+    openSocket(
+      "wecom",
+      input,
+      connect,
+      "wss://openws.work.weixin.qq.com",
+      () => ({
+        message: () => {},
+      }),
+    ),
+  ).rejects.not.toThrow(
+    /wss?:\/\/|ticket|access_key|Authorization|bearer-secret|secret/i,
+  );
 });
 
 it("preserves safe Feishu WebSocket failure reasons without credentials", () => {

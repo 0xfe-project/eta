@@ -96,7 +96,7 @@ function streamReader(
       else
         failure = directConnectionError(
           spec.name,
-          "connection interrupted",
+          stage === "stream" ? "connection interrupted" : "connection failed",
           error,
         );
       ready.resolve();
