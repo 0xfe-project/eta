@@ -1,16 +1,23 @@
 import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/next-workspace.tsx";
-const storedKey = "eta.next.tiling.open:http://example.invalid";
+const origin = "http://example.invalid";
+const storedKey = `eta.next.tiling.open:${origin}`;
+const sizesKey = `eta.next.tiling.sizes:${origin}`;
 
 /** The workspace with tiling on; `url` opens it at that web address. */
-function openWorkspace(storage: Record<string, string> = {}, url?: string) {
+function openWorkspace(
+  storage: Record<string, string> = {},
+  url?: string,
+  options: { reducedMotion?: boolean; platform?: "macos" } = {},
+) {
   return open(fixture, {
     width: 1440,
     height: 900,
     locale: "en-US",
-    reducedMotion: true,
+    reducedMotion: options.reducedMotion ?? true,
     storage: { nextWorkspaceMode: "tiling", ...storage },
+    ...(options.platform ? { platform: options.platform } : {}),
     ...(url
       ? {
           platform: "web" as const,
@@ -22,8 +29,12 @@ function openWorkspace(storage: Record<string, string> = {}, url?: string) {
   });
 }
 
-async function openTiling(storage: Record<string, string> = {}, url?: string) {
-  const app = await openWorkspace(storage, url);
+async function openTiling(
+  storage: Record<string, string> = {},
+  url?: string,
+  options: { reducedMotion?: boolean; platform?: "macos" } = {},
+) {
+  const app = await openWorkspace(storage, url, options);
   await app.waitFor("id:next-tiling-workspace");
   return app;
 }
@@ -39,6 +50,14 @@ function columns(app: App, ids: string[]): string[] {
         app.layout(`id:next-tiling-tile-${a}`)!.x -
         app.layout(`id:next-tiling-tile-${b}`)!.x,
     );
+}
+
+/** A column's chat width and its whole width (a border of 1px each side, an open panel included). */
+function widths(app: App, id: string) {
+  return {
+    chat: app.layout(`id:next-tiling-tile-${id} >> id:next-chat-canvas`)!.width,
+    tile: app.layout(`id:next-tiling-tile-${id}`)!.width,
+  };
 }
 
 const all = ["eta", "design", "notes", "ops", "captain-chat", "attic"];
@@ -97,6 +116,7 @@ test("a column closes from its header, the focus moves left, and one group colum
   await app.press("id:next-conv-row-notes");
   await app.waitFor("id:next-tiling-tile-notes");
 
+  // With no mouse to hover with, the close button is always in view.
   await app.press("id:next-tiling-tile-notes >> id:next-chat-tile-close");
   expect(columns(app, all)).toEqual(["eta", "design"]);
   expect(app.accessibility("id:next-conv-row-design")!.selected).toBe(true);
@@ -179,15 +199,158 @@ test("scrolling to a column in the middle leaves none of the column before it in
   await app.waitFor("id:next-tiling-tile-design");
   await app.press("id:next-conv-row-notes");
   await app.waitFor("id:next-tiling-tile-notes");
+  // A fourth column, so the strip has room to scroll the first one out entirely.
+  await app.press("id:next-conv-row-ops");
+  await app.waitFor("id:next-tiling-tile-ops");
   await app.wait(300);
-  // eta's panel closes once it loses the selection, so its width changes under the scroll.
   await app.press("id:next-conv-row-design");
   await app.wait(500);
-  expect(columns(app, all)).toEqual(["eta", "design", "notes"]);
+  expect(columns(app, all)).toEqual(["eta", "design", "notes", "ops"]);
   const strip = app.layout("id:next-tiling-strip")!;
   const before = app.layout("id:next-tiling-tile-eta")!;
   const target = app.layout("id:next-tiling-tile-design")!;
   expect(before.x + before.width).toBeLessThanOrEqual(strip.x);
   expect(target.x).toBe(strip.x + 8);
   app.dispose();
+});
+
+test("a column's right panel stays closed until the reader opens it, and then stays as they left it", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  expect(widths(app, "eta")).toEqual({ chat: 560, tile: 562 });
+  expect(app.shows("id:next-tiling-tile-eta >> id:next-right-sidebar")).toBe(
+    false,
+  );
+  expect(app.shows("id:next-tiling-tile-design >> id:next-right-sidebar")).toBe(
+    false,
+  );
+
+  // Picking a column does not open its panel.
+  await app.press("id:next-conv-row-design");
+  await app.wait(100);
+  expect(app.shows("id:next-tiling-tile-design >> id:next-right-sidebar")).toBe(
+    false,
+  );
+
+  // The reader opens eta's: its column grows by the panel, the chat keeps its width.
+  await app.press("id:next-tiling-tile-eta >> id:next-chat-rail-toggle");
+  await app.waitFor("id:next-tiling-tile-eta >> id:next-right-sidebar");
+  await app.wait(100);
+  expect(widths(app, "eta")).toEqual({ chat: 560, tile: 854 });
+  expect(app.shows("id:next-tiling-tile-design >> id:next-right-sidebar")).toBe(
+    false,
+  );
+
+  // It stays open when the focus moves, and closes when the reader closes it.
+  await app.press("id:next-conv-row-design");
+  await app.wait(100);
+  expect(app.shows("id:next-tiling-tile-eta >> id:next-right-sidebar")).toBe(
+    true,
+  );
+  await app.press("id:next-tiling-tile-eta >> id:next-chat-rail-toggle");
+  await app.waitFor("id:next-tiling-tile-eta >> id:next-right-sidebar", {
+    state: "gone",
+  });
+  expect(widths(app, "eta")).toEqual({ chat: 560, tile: 562 });
+  app.dispose();
+});
+
+test("dragging a panel's edge moves it with the pointer: the chat gives way and the column keeps its width", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  await app.press("id:next-tiling-tile-eta >> id:next-chat-rail-toggle");
+  await app.waitFor("id:next-tiling-tile-eta >> id:next-right-sidebar");
+  const handle = `id:next-tiling-tile-eta >> id:pane-handle-nextPanel`;
+  const panel = `id:next-tiling-tile-eta >> id:next-right-sidebar`;
+  expect(app.layout(panel)!.width).toBe(292);
+  expect(app.layout(handle)!.x).toBe(app.layout(panel)!.x - 4);
+  expect(app.accessibility(handle)).toMatchObject({
+    role: "adjustable",
+    label: "Resize panel",
+  });
+
+  // Left: wider, into the chat, so the edge stays under the pointer.
+  await app.drag(handle, { x: -68 });
+  await app.waitUntil(() => app.layout(panel)!.width === 360);
+  expect(widths(app, "eta")).toEqual({ chat: 492, tile: 854 });
+  expect(app.layout(handle)!.x).toBe(app.layout(panel)!.x - 4);
+  expect(app.layout(panel)!.x).toBe(296 + 1 + 492);
+  // The other column is not in it.
+  expect(widths(app, "design")).toEqual({ chat: 560, tile: 562 });
+
+  // Far left: the chat keeps those.
+  await app.drag(handle, { x: -500 });
+  await app.waitUntil(() => app.layout(panel)!.width === 492);
+  expect(widths(app, "eta")).toEqual({ chat: 360, tile: 854 });
+
+  // Right: narrower, and the chat takes the room back.
+  await app.drag(handle, { x: 140 });
+  await app.waitUntil(() => app.layout(panel)!.width === 352);
+  expect(widths(app, "eta")).toEqual({ chat: 500, tile: 854 });
+  // The device's own panel width is not the one that moved.
+  expect(app.storage()["eta.next.panel.width"]).toBeUndefined();
+  app.dispose();
+});
+
+test("the edge between two columns resizes the chat on its left, and the widths come back after a reload", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  const handle = "id:next-tiling-tile-resize-eta";
+  // The last column has no edge on its right.
+  expect(app.shows("id:next-tiling-tile-resize-design")).toBe(false);
+  expect(app.accessibility(handle)).toMatchObject({
+    role: "adjustable",
+    label: "Resize column",
+  });
+  expect(app.layout(handle)!.x + app.layout(handle)!.width).toBe(
+    app.layout("id:next-tiling-tile-eta")!.x +
+      app.layout("id:next-tiling-tile-eta")!.width +
+      4,
+  );
+
+  // Right: wider; the next column moves over by as much.
+  const designX = app.layout("id:next-tiling-tile-design")!.x;
+  await app.drag(handle, { x: 100 });
+  await app.waitUntil(() => widths(app, "eta").chat === 660);
+  expect(widths(app, "eta")).toEqual({ chat: 660, tile: 662 });
+  expect(app.layout("id:next-tiling-tile-design")!.x).toBe(designX + 100);
+
+  // Far left: no narrower than 360.
+  await app.drag(handle, { x: -500 });
+  await app.waitUntil(() => widths(app, "eta").chat === 360);
+  expect(widths(app, "design")).toEqual({ chat: 560, tile: 562 });
+  await app.drag(handle, { x: 200 });
+  await app.waitUntil(() => widths(app, "eta").chat === 560);
+
+  // The panel's share is kept beside the chat's, and both come back.
+  await app.press("id:next-tiling-tile-eta >> id:next-chat-rail-toggle");
+  await app.waitFor("id:next-tiling-tile-eta >> id:next-right-sidebar");
+  await app.drag(`id:next-tiling-tile-eta >> id:pane-handle-nextPanel`, {
+    x: -40,
+  });
+  await app.waitUntil(
+    () =>
+      app.layout(`id:next-tiling-tile-eta >> id:next-right-sidebar`)!.width ===
+      332,
+  );
+  expect(widths(app, "eta")).toEqual({ chat: 520, tile: 854 });
+  await app.wait(400);
+  const kept = app.storage()[sizesKey];
+  expect(JSON.parse(kept!)).toEqual({ eta: { chat: 520, panel: 332 } });
+  app.dispose();
+
+  const again = await openTiling({
+    [sizesKey]: kept!,
+    [storedKey]: '["eta", "design"]',
+  });
+  await again.waitFor("id:next-tiling-tile-design");
+  await again.press("id:next-tiling-tile-eta >> id:next-chat-rail-toggle");
+  await again.waitFor("id:next-tiling-tile-eta >> id:next-right-sidebar");
+  await again.wait(200);
+  expect(widths(again, "eta")).toEqual({ chat: 520, tile: 854 });
+  expect(
+    again.layout("id:next-tiling-tile-eta >> id:next-right-sidebar")!.width,
+  ).toBe(332);
+  expect(widths(again, "design")).toEqual({ chat: 560, tile: 562 });
+  again.dispose();
 });

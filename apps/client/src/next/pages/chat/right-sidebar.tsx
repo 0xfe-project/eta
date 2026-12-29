@@ -99,6 +99,8 @@ const tabbarHeight = 44;
 const tabDragThreshold = 5;
 // design-value: segmented control sliding thumb timing (matches shared motion.open)
 const segSlideMs = 220;
+/** How long after the panel's last width change its scroll indicator may show again. */
+const resizeSettleMs = 200;
 const segEasing = "cubic-bezier(0.32, 0.72, 0, 1)" as const;
 
 function tabIcon(id: RightTabId): KubaiIconName {
@@ -373,6 +375,14 @@ export function NextRightSidebar(props: {
   onOpenArtifact: (artifact: ArtifactPreviewTarget, version?: number) => void;
   onOpenCaptain: () => void;
   onMentionFile?: (path: string) => void;
+  /** The panel's width, kept by the caller (a tiling column shares its width with its chat); the device's otherwise. */
+  panelWidth?: number;
+  /** Where a drag of the panel's edge goes when the caller keeps its width. */
+  onPanelResize?: (next: number) => void;
+  /** Told when the panel's edge starts and stops being dragged, for what follows it without animating. */
+  onPanelDragChange?: (dragging: boolean) => void;
+  /** Narrower than the panel's own widest, where the caller needs the room (a tiling column's chat). */
+  panelMax?: number;
 }) {
   const c = colors();
   const text = useText();
@@ -501,12 +511,28 @@ export function NextRightSidebar(props: {
   }
 
   const measuredWidth = signal(0);
+  const width = () => props.panelWidth ?? paneWidth("nextPanel");
+  /** The panel's width is being dragged (or nudged by the keyboard): its scroll indicator waits
+   * it out, as it cannot follow a width, and is back a moment after the last change. */
+  const resizing = signal(false);
+  let resizedTimer: ReturnType<typeof setTimeout> | undefined;
+  const noteResized = () => {
+    resizing.set(true);
+    if (resizedTimer !== undefined) clearTimeout(resizedTimer);
+    resizedTimer = setTimeout(() => {
+      resizedTimer = undefined;
+      resizing.set(false);
+    }, resizeSettleMs);
+  };
+  cleanup(() => {
+    if (resizedTimer !== undefined) clearTimeout(resizedTimer);
+  });
   const dockedPushTravel = () =>
     resolveRightSidebarPushTravel({
       measuredWidth: measuredWidth(),
       sheet: props.sheet,
       viewportWidth: windowSize().width,
-      panelWidth: paneWidth("nextPanel"),
+      panelWidth: width(),
     });
   const dockedPushEnterMs = 200;
   const dockedPushExitMs = 160;
@@ -573,7 +599,7 @@ export function NextRightSidebar(props: {
       }}
       style={{
         position: "relative",
-        width: props.drawer ? "100%" : paneWidth("nextPanel"),
+        width: props.drawer ? "100%" : width(),
         height: props.drawer ? "100%" : undefined,
         flexShrink: 0,
         backgroundColor: props.drawer
@@ -735,6 +761,7 @@ export function NextRightSidebar(props: {
           }}
         >
           <NextScroll
+            scrollbar={resizing() ? false : undefined}
             style={{
               ...grow,
               display:
@@ -852,7 +879,20 @@ export function NextRightSidebar(props: {
         </If>
       </View>
       <If when={!props.drawer}>
-        <PaneHandle pane="nextPanel" />
+        <PaneHandle
+          pane="nextPanel"
+          width={props.panelWidth}
+          onResize={(next) => {
+            noteResized();
+            props.onPanelResize?.(next);
+          }}
+          onDragChange={(dragging) => {
+            if (dragging) resizing.set(true);
+            else noteResized();
+            props.onPanelDragChange?.(dragging);
+          }}
+          max={props.panelMax}
+        />
       </If>
 
       {/* Floating drag ghost */}

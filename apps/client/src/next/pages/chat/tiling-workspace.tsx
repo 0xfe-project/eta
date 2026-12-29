@@ -1,20 +1,39 @@
 import type { ScrollRef } from "nsh";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
+import type { TileSize } from "../../../shared/tiling-columns";
 import type { TileSpan } from "../../../shared/tiling-visibility";
-import { cleanup, effect, signal, Storage, untracked, View } from "nsh";
+import {
+  cleanup,
+  effect,
+  reduceMotion,
+  signal,
+  Storage,
+  untracked,
+  View,
+} from "nsh";
 import { paneWidth } from "../../../app/pane-width";
+import { PaneHandle } from "../../../app/split-pane";
+import { useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { easing, motion } from "../../../shared/motion";
+import { canHover } from "../../../shared/pointer";
 import { colors, grow, nextElevation, row } from "../../../shared/theme";
 import { archivedTiles } from "../../../shared/tiling-archived";
 import {
   captainTile,
+  clampTileChatWidth,
   closeTile,
   openTile,
   parseStoredTiles,
+  parseStoredTileSizes,
   reconcileTiles,
+  resizeTilePanel,
+  storedTileSizesKey,
   storedTilesKey,
+  tileChatLimits,
   tileOrder,
+  tilePanelMax,
 } from "../../../shared/tiling-columns";
 import { tileOnScreen } from "../../../shared/tiling-visibility";
 import { border, radius, space } from "../../../shared/tokens";
@@ -30,6 +49,12 @@ const tilingWidthByChatWidth: Record<ChatWidth, number> = {
 };
 /** How long a column stays on screen before it counts as read (a scroll passing over it does not). */
 const readDwellMs = 800;
+/** A closing column shrinks and fades over this long, and leaves once it has. */
+const closeMs = motion.pageOut;
+/** Column widths are written once the reader has stopped dragging, not at every point of it. */
+const sizesSaveDelayMs = 250;
+/** How long after a column's last width change its scroll indicator may show again. */
+const resizeSettleMs = 200;
 
 /** What the strip shows, for the left sidebar that serves as its tab bar. */
 export interface TilingTiles {
@@ -69,17 +94,21 @@ export interface NextTilingWorkspaceProps {
  * reusing `NextChatPage` with its own collapsible right sidebar. The left sidebar is the strip's
  * tab bar: picking a group (or Captain) there opens its column at the end, or scrolls to it when
  * it is open. Columns keep the place they were opened at, close from their header, and are kept
- * per host across reloads.
+ * per host across reloads with the widths they were dragged to: the edge between two columns
+ * resizes the one on its left, and a panel's edge moves the line between the panel and the chat
+ * inside its column, the column keeping its width.
  */
 export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
+  const text = useText();
 
   const openIds = signal<string[]>(
     props.selectedConversation ? [props.selectedConversation] : [],
   );
   const captainFocused = signal(false);
+  /** A column's right panel shows once the reader opens it, and then as they left it. */
   const panelOpenById = signal<Record<string, boolean>>({});
   let started = false;
   let stripRef: ScrollRef | undefined;
@@ -132,6 +161,46 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
       .finally(() => {
         if (untracked(tilesKey) === key) restoreDone.set(true);
       });
+  });
+
+  // The widths the columns were dragged to are kept per host too; one dragged before storage
+  // answered is newer than what storage held.
+  const sizes = signal<Record<string, TileSize>>({});
+  const sizesDone = signal(false);
+  const sizesKey = () => storedTileSizesKey(host.address()?.origin);
+  effect(() => {
+    const key = sizesKey();
+    untracked(() => {
+      sizes.set({});
+      sizesDone.set(false);
+    });
+    void Storage.getItem(key)
+      .then((raw) => {
+        if (untracked(sizesKey) !== key) return;
+        sizes.set({
+          ...(parseStoredTileSizes(raw) ?? {}),
+          ...untracked(sizes),
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (untracked(sizesKey) === key) sizesDone.set(true);
+      });
+  });
+  let sizesTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => {
+    if (sizesTimer !== undefined) clearTimeout(sizesTimer);
+  });
+  effect(() => {
+    const current = sizes();
+    if (!sizesDone()) return;
+    if (sizesTimer !== undefined) clearTimeout(sizesTimer);
+    sizesTimer = setTimeout(() => {
+      sizesTimer = undefined;
+      void Storage.setItem(untracked(sizesKey), JSON.stringify(current)).catch(
+        () => {},
+      );
+    }, sizesSaveDelayMs);
   });
 
   // Close the columns of groups that are gone or archived, and keep the selected group open.
@@ -187,18 +256,31 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     }),
   );
 
-  const isTilePanelOpen = (id: string) => {
-    const stored = panelOpenById()[id];
-    if (stored !== undefined) return stored;
-    return id === props.selectedConversation;
-  };
+  const isTilePanelOpen = (id: string) => panelOpenById()[id] ?? false;
 
   function toggleTilePanel(id: string) {
-    const current = isTilePanelOpen(id);
-    panelOpenById.set({ ...panelOpenById(), [id]: !current });
+    panelOpenById.set({ ...panelOpenById(), [id]: !isTilePanelOpen(id) });
   }
 
   const tileChatBaseWidth = () => tilingWidthByChatWidth[props.chatWidth];
+  /** A column's chat width: the one it was dragged to, else the appearance's. */
+  const chatWidthOf = (id: string) =>
+    clampTileChatWidth(sizes()[id]?.chat ?? tileChatBaseWidth());
+  /** A column's panel width: the one it was dragged to, else the device's right panel width. */
+  const panelWidthOf = (id: string) =>
+    sizes()[id]?.panel ?? paneWidth("nextPanel");
+
+  function resizeChat(id: string, next: number) {
+    sizes.set({ ...sizes(), [id]: { ...sizes()[id], chat: next } });
+  }
+
+  /** A panel's edge moved to `next`: the column keeps its width, so its chat gives what the panel takes. */
+  function resizePanel(id: string, next: number) {
+    sizes.set({
+      ...sizes(),
+      [id]: resizeTilePanel(chatWidthOf(id), panelWidthOf(id), next),
+    });
+  }
 
   /** Each tile's laid-out width (its border and an open panel included); none: not laid out yet. */
   const tileWidths: Record<string, number> = {};
@@ -208,14 +290,14 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     const index = ids.indexOf(id);
     if (index < 0 || !stripRef) return;
     let offset = 0;
-    const panelW = paneWidth("nextPanel");
-    const baseW = tileChatBaseWidth();
     for (let i = 0; i < index; i++) {
       const tileId = ids[i]!;
       // The laid-out width, so the scroll lands on the tile's edge; the estimate (which leaves
       // out the borders) only before a tile has been laid out.
       const width =
-        tileWidths[tileId] ?? baseW + (isTilePanelOpen(tileId) ? panelW : 0);
+        tileWidths[tileId] ??
+        chatWidthOf(tileId) +
+          (isTilePanelOpen(tileId) ? panelWidthOf(tileId) : 0);
       offset += width + space[8];
     }
     stripRef.scrollTo({ x: Math.max(0, offset), animated: true });
@@ -266,26 +348,92 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     lastSelectRequest = request;
     untracked(() => {
       captainFocused.set(false);
-      if (props.selectedConversation) revealTile(props.selectedConversation);
+      if (props.selectedConversation) {
+        // A column picked again while on its way out stays.
+        stopClose(slotOf(props.selectedConversation));
+        revealTile(props.selectedConversation);
+      }
     });
   });
 
-  function closeColumn(slot: string) {
-    const result = closeTile(openIds(), slot);
-    if (!result) return;
-    openIds.set(result.open);
+  // A column closes the way a drawer does: it shrinks to nothing and fades while the columns
+  // after it slide over, and only then does it leave. No transition glides a width the engine
+  // lays out, so the column is moved frame by frame along the curve every exit takes.
+  const closing = signal<Record<string, { from: number; progress: number }>>(
+    {},
+  );
+  const closeFrames = new Map<string, number>();
+  const closeEase = easing(motion.close);
+  cleanup(() => {
+    for (const frame of closeFrames.values()) cancelAnimationFrame(frame);
+  });
+  /** The columns still in the strip: the open ones but those on their way out. */
+  const liveIds = () => {
+    const gone = closing();
+    return openIds().filter((id) => gone[id] === undefined);
+  };
+
+  /** A column on its way out that is wanted again: it stays, where it was. */
+  function stopClose(slot: string) {
+    const frame = closeFrames.get(slot);
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    closeFrames.delete(slot);
+    if (closing()[slot] === undefined) return;
+    const { [slot]: _, ...rest } = closing();
+    closing.set(rest);
+  }
+
+  function removeColumn(slot: string) {
+    stopClose(slot);
+    openIds.set(openIds().filter((id) => id !== slot));
     if (untracked(archivedOpen).includes(slot)) {
       archivedOpen.set(untracked(archivedOpen).filter((id) => id !== slot));
     }
     const tileId = slot === captainTile ? props.captainId : slot;
     if (tileId) delete tileWidths[tileId];
-    if (slot === captainTile) {
-      captainFocused.set(false);
-      return;
-    }
-    if (props.selectedConversation === slot && result.next) {
+  }
+
+  function closeColumn(slot: string) {
+    const result = closeTile(liveIds(), slot);
+    if (!result) return;
+    // The focus leaves at once, so the reader sees where it went while the column is still fading.
+    if (slot === captainTile) captainFocused.set(false);
+    else if (props.selectedConversation === slot && result.next) {
       props.onSelectConversation(result.next);
     }
+    const tileId = slot === captainTile ? props.captainId : slot;
+    const from = tileId ? tileWidths[tileId] : undefined;
+    if (reduceMotion() || from === undefined) {
+      removeColumn(slot);
+      return;
+    }
+    const glide = (now: number, start?: number) => {
+      if (untracked(closing)[slot]?.from !== from) return;
+      const begun = start ?? now;
+      const progress = Math.min(1, (now - begun) / closeMs);
+      closing.set({ ...untracked(closing), [slot]: { from, progress } });
+      if (progress < 1) {
+        closeFrames.set(
+          slot,
+          requestAnimationFrame((time) => glide(time, begun)),
+        );
+        return;
+      }
+      // Picked again on its way out: it stays.
+      if (
+        props.selectedConversation === slot ||
+        (slot === captainTile && captainFocused())
+      ) {
+        stopClose(slot);
+        return;
+      }
+      removeColumn(slot);
+    };
+    closing.set({ ...untracked(closing), [slot]: { from, progress: 0 } });
+    closeFrames.set(
+      slot,
+      requestAnimationFrame((now) => glide(now)),
+    );
   }
 
   // A column moves its read mark only after staying mostly on screen for a moment: one off to the
@@ -365,33 +513,64 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
         }}
       >
         <Each of={tileIds()} key={(id) => id}>
-          {(tileId) => {
+          {(tileId, index) => {
             const isCaptain = () => tileId() === props.captainId;
             const focused = () => focusedId() === tileId();
             /** The selected group's column: the one a docked task or a jump target opens in. */
             const selected = () =>
               !isCaptain() && tileId() === props.selectedConversation;
-            const canClose = () =>
-              closeTile(openIds(), slotOf(tileId())) !== undefined;
+            const slot = () => slotOf(tileId());
+            /** The column on its way out (`undefined` while it stays) and how far along that is. */
+            const leaving = () => closing()[slot()];
+            const left = () => {
+              const gone = leaving();
+              return gone ? closeEase(gone.progress) : 0;
+            };
+            const hovered = signal(false);
+            /** The column's edge is dragged, or nudged by the keyboard: while its width moves, the
+             * scroll indicator stays out of it (it cannot follow), back a moment after. */
+            const resizing = signal(false);
+            let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+            cleanup(() => {
+              if (resizeTimer !== undefined) clearTimeout(resizeTimer);
+            });
+            const noteResized = () => {
+              resizing.set(true);
+              if (resizeTimer !== undefined) clearTimeout(resizeTimer);
+              resizeTimer = setTimeout(() => {
+                resizeTimer = undefined;
+                resizing.set(false);
+              }, resizeSettleMs);
+            };
+            const canClose = () => closeTile(liveIds(), slot()) !== undefined;
+            const chatWidth = () => chatWidthOf(tileId());
+            const panelWidth = () => panelWidthOf(tileId());
             return (
               <View
                 testID={`next-tiling-tile-${tileId()}`}
                 onLayout={({ bounds }) => {
-                  const span = { x: bounds.origin.x, width: bounds.size.width };
-                  const known = untracked(tileSpans)[tileId()];
-                  if (known?.x !== span.x || known.width !== span.width) {
-                    tileSpans.set({
-                      ...untracked(tileSpans),
-                      [tileId()]: span,
-                    });
+                  if (untracked(leaving) === undefined) {
+                    const span = {
+                      x: bounds.origin.x,
+                      width: bounds.size.width,
+                    };
+                    const known = untracked(tileSpans)[tileId()];
+                    if (known?.x !== span.x || known.width !== span.width) {
+                      tileSpans.set({
+                        ...untracked(tileSpans),
+                        [tileId()]: span,
+                      });
+                    }
+                    tileWidths[tileId()] = bounds.size.width;
                   }
-                  tileWidths[tileId()] = bounds.size.width;
-                  if (pendingReveal === slotOf(tileId())) {
+                  if (pendingReveal === slot()) {
                     pendingReveal = undefined;
                     setTimeout(scrollToTile, 0, tileId());
                   }
                 }}
                 onPress={() => {
+                  // Pressed on its way out: it stays.
+                  stopClose(slot());
                   if (isCaptain()) {
                     captainFocused.set(true);
                     return;
@@ -401,56 +580,105 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
                     props.onSelectConversation(tileId());
                   }
                 }}
+                onMouseEnter={() => hovered.set(canHover)}
+                onMouseLeave={() => hovered.set(false)}
                 style={{
-                  ...row,
-                  alignItems: "stretch",
+                  position: "relative",
                   flexShrink: 0,
-                  minWidth: tileChatBaseWidth(),
+                  minWidth: leaving() ? 0 : chatWidth(),
                   height: "100%",
-                  borderRadius: radius.lg,
-                  overflow: "hidden",
-                  backgroundColor: c().canvas,
-                  borderWidth: border.hair,
-                  borderColor: focused() ? c().strong : el().surfaceBorder,
+                  ...(leaving()
+                    ? {
+                        width: leaving()!.from * (1 - left()),
+                        opacity: 1 - left(),
+                        // The gap behind it closes with it, so the next column is already where
+                        // it ends up when this one leaves.
+                        marginRight: -space[8] * left(),
+                        overflow: "hidden",
+                      }
+                    : {}),
                 }}
               >
                 <View
                   style={{
                     ...row,
                     alignItems: "stretch",
-                    minWidth: tileChatBaseWidth(),
+                    flexShrink: 0,
+                    minWidth: chatWidth(),
                     height: "100%",
+                    borderRadius: radius.lg,
+                    overflow: "hidden",
+                    backgroundColor: c().canvas,
+                    borderWidth: border.hair,
+                    borderColor: focused() ? c().strong : el().surfaceBorder,
                   }}
                 >
-                  <NextChatPage
-                    conversationId={tileId()}
-                    chatWidth={props.chatWidth}
-                    captainMode={isCaptain()}
-                    captainProblem={
-                      isCaptain() ? props.captainProblem : undefined
-                    }
-                    onRetryCaptain={props.onRetryCaptain}
-                    dockedTaskId={selected() ? props.dockedTaskId : undefined}
-                    focusMessage={selected() ? props.focusMessage : undefined}
-                    tilingTile
-                    tilingChatWidth={tileChatBaseWidth()}
-                    readActive={settled()[tileId()] ?? false}
-                    panelOpen={isTilePanelOpen(tileId())}
-                    onTogglePanel={() => toggleTilePanel(tileId())}
-                    onCloseTile={
-                      canClose()
-                        ? () => closeColumn(slotOf(tileId()))
-                        : undefined
-                    }
-                    onDockedTaskChange={
-                      selected() ? props.onDockedTaskChange : undefined
-                    }
-                    onNavigateCaptain={showCaptain}
-                    onNewConversation={props.onNewConversation}
-                    onPending={props.onPending}
-                    onOpenRoutines={props.onOpenRoutines}
-                  />
+                  <View
+                    style={{
+                      ...row,
+                      alignItems: "stretch",
+                      minWidth: chatWidth(),
+                      height: "100%",
+                    }}
+                  >
+                    <NextChatPage
+                      conversationId={tileId()}
+                      chatWidth={props.chatWidth}
+                      captainMode={isCaptain()}
+                      captainProblem={
+                        isCaptain() ? props.captainProblem : undefined
+                      }
+                      onRetryCaptain={props.onRetryCaptain}
+                      dockedTaskId={selected() ? props.dockedTaskId : undefined}
+                      focusMessage={selected() ? props.focusMessage : undefined}
+                      tilingTile
+                      tilingChatWidth={chatWidth()}
+                      tilingPanelWidth={panelWidth()}
+                      onTilingPanelResize={(next) =>
+                        resizePanel(tileId(), next)
+                      }
+                      tilingPanelMax={tilePanelMax(chatWidth(), panelWidth())}
+                      tilingHovered={hovered()}
+                      tilingResizing={resizing()}
+                      readActive={settled()[tileId()] ?? false}
+                      panelOpen={isTilePanelOpen(tileId())}
+                      onTogglePanel={() => toggleTilePanel(tileId())}
+                      onCloseTile={
+                        canClose() ? () => closeColumn(slot()) : undefined
+                      }
+                      onDockedTaskChange={
+                        selected() ? props.onDockedTaskChange : undefined
+                      }
+                      onNavigateCaptain={showCaptain}
+                      onNewConversation={props.onNewConversation}
+                      onPending={props.onPending}
+                      onOpenRoutines={props.onOpenRoutines}
+                    />
+                  </View>
                 </View>
+                {/* The edge between this column and the next one: dragging it resizes this chat. */}
+                <If
+                  when={
+                    leaving() === undefined && index() < tileIds().length - 1
+                  }
+                >
+                  <PaneHandle
+                    pane="nextPanel"
+                    edge="right"
+                    limits={tileChatLimits}
+                    width={chatWidth()}
+                    onResize={(next) => {
+                      noteResized();
+                      resizeChat(tileId(), next);
+                    }}
+                    onDragChange={(dragging) => {
+                      if (dragging) resizing.set(true);
+                      else noteResized();
+                    }}
+                    label={text("resizeColumn")}
+                    testID={`next-tiling-tile-resize-${tileId()}`}
+                  />
+                </If>
               </View>
             );
           }}

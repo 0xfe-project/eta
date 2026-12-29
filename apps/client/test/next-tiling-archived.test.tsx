@@ -28,6 +28,7 @@ test("an archived group picked from the quick switcher gets a column with Unarch
     "id:next-tiling-tile-attic >> id:next-composer-blocked-action",
   );
 
+  await app.hover("id:next-tiling-tile-attic");
   await app.press("id:next-tiling-tile-attic >> id:next-chat-tile-close");
   await app.waitFor("id:next-tiling-tile-attic", { state: "gone" });
   expect(app.shows("id:next-tiling-tile-eta")).toBe(true);

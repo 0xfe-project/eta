@@ -4,6 +4,7 @@ import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import { Overlay, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { createDismissable } from "../../../shared/dismissable";
+import { switchTransition } from "../../../shared/motion";
 import { shortenHomePath } from "../../../shared/path-format";
 import { canHover } from "../../../shared/pointer";
 import { routineModeBadgeLabel } from "../../../shared/routines/automations";
@@ -70,15 +71,21 @@ export function NextChatHeader(props: {
   onToggleRightSidebar?: () => void;
   /** Closes this column of the Scrollable Tiling strip (the conversation itself stays as it is). */
   onCloseTile?: () => void;
+  /** Scrollable Tiling: the pointer is over the column, which is what shows its close button. */
+  tileHovered?: boolean;
 }) {
   const c = colors();
   const el = () => nextElevation(c());
   const toggleHovered = signal(false);
-  const closeHovered = signal(false);
+  const closeFocused = signal(false);
   const text = useText();
   const routinesOpen = signal(false);
   const actions = useRoutinePillActions();
   let routinesPillRef: ViewRef | undefined;
+
+  /** The column's close button is in view under the pointer, on keyboard focus, and wherever there is no hovering. */
+  const closeShown = () =>
+    Boolean(props.tileHovered) || closeFocused() || !canHover;
 
   const visibleRoutines = () =>
     props.isCaptain ? [] : (props.groupRoutines ?? []);
@@ -452,34 +459,38 @@ export function NextChatHeader(props: {
         </If>
 
         <If when={props.onCloseTile}>
+          {/* Quiet like a drawer's close: no card, the width kept whether or not it is in view. */}
           <View
             testID="next-chat-tile-close"
             role="button"
+            focusable
             accessibilityLabel={text("closeTile")}
             tooltip={nextHintTooltip(text("closeTile"), {
               placement: "bottom",
               align: "end",
             })}
             onPress={() => props.onCloseTile?.()}
-            onMouseEnter={() => closeHovered.set(canHover)}
-            onMouseLeave={() => closeHovered.set(false)}
+            onFocus={() => closeFocused.set(true)}
+            onBlur={() => closeFocused.set(false)}
             hoverStyle={
               canHover ? { backgroundColor: el().cardHover } : undefined
             }
             activeStyle={{ opacity: opacity.hover }}
             focusVisibleStyle={focusRing(c())}
             style={{
-              width: control.md,
-              height: control.md,
+              width: control.sm,
+              height: control.sm,
               borderRadius: radius.md,
               alignItems: "center",
               justifyContent: "center",
               flexShrink: 0,
-              ...el().cardGhostStyle,
               cursor: "pointer",
+              opacity: closeShown() ? 1 : 0,
+              pointerEvents: closeShown() ? "auto" : "none",
+              ...switchTransition("opacity"),
             }}
           >
-            <KubaiIcon name="close" sm hovered={closeHovered()} />
+            <KubaiIcon name="close" sm />
           </View>
         </If>
       </View>
