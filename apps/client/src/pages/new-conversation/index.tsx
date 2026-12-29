@@ -18,7 +18,7 @@ import {
 } from "../../components";
 import { AgentFace } from "../../components/agent-face";
 import { useGroupCreation } from "../../shared/new-conversation/group-creation";
-import { control, icon, space } from "../../shared/tokens";
+import { border, control, icon, space } from "../../shared/tokens";
 import { AgentFilterBar } from "../../ui/agent-filter-bar";
 import { LayoutSelect } from "../../ui/select";
 
@@ -61,12 +61,19 @@ const ui: GroupUI = {
           <View
             style={{
               ...row,
-              minHeight: control.lg,
+              minHeight: control.md,
               maxWidth: menuMaxWidth,
+              paddingHorizontal: space[8],
+              borderWidth: border.hair,
+              borderColor: c().border,
+              backgroundColor: c().canvas,
               gap: space[4],
               cursor: "pointer",
             }}
-            hoverStyle={{ backgroundColor: c().surface }}
+            hoverStyle={{
+              backgroundColor: c().selected,
+              borderColor: c().strong,
+            }}
           >
             <Label variant="small" lines={1} style={{ flexShrink: 1 }}>
               {props.options.find((o) => o.value === props.value)?.label ??

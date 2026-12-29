@@ -1,7 +1,7 @@
 import type { InputRef } from "nsh";
 import type { StepProps } from "./controls";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
-import { View, windowSize } from "nsh";
+import { cleanup, effect, keymap, signal, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
 import { localizedText as t, uiText } from "../../i18n";
 import { onlyOnMachineNote } from "../../services/agent-machine";
@@ -14,11 +14,13 @@ import {
   fontFamily,
   Fonts,
   grow,
+  nextElevation,
   row,
   textFaces,
 } from "../../shared/theme";
 import {
   avatar,
+  border,
   control,
   icon,
   opacity,
@@ -26,21 +28,30 @@ import {
   space,
   weight,
 } from "../../shared/tokens";
-import { Action, Entry, inset, rounding } from "./controls";
+import {
+  Action,
+  controlRounding,
+  Entry,
+  fieldSurface,
+  inset,
+  recessedSurface,
+  rounding,
+} from "./controls";
 import { DirectoryStep } from "./directory";
 
-const memberHeight = 52;
+const memberHeight = 48;
+const phoneMemberHeight = 52;
 const selectedFacesWidth = 388;
-const footerHeight = 64;
-const messageHeight = 68;
-const portraitSize = 56;
+const footerHeight = 56;
+const messageHeight = 72;
 const machineShare = "36%";
-const previewHeight = 196;
+const previewHeight = 144;
 
 export function GroupSteps(props: StepProps & { close: () => void }) {
   const { group: g, ui } = props;
   const { Label, Icon } = ui;
   const c = colors();
+  const el = () => nextElevation(c());
   return (
     <View style={grow}>
       <View
@@ -48,34 +59,49 @@ export function GroupSteps(props: StepProps & { close: () => void }) {
           ...row,
           paddingHorizontal: inset(props.phone),
           height: space[48],
-          gap: space[12],
+          gap: space[8],
           flexShrink: 0,
+          borderBottomWidth: border.hair,
+          borderColor: c().border,
         }}
       >
-        <Label variant="subtitle" weight={weight.strong}>
+        <Label variant="body" weight={weight.strong}>
           {g.title()}
         </Label>
-        <Label variant="caption" mono tone="muted">
-          {`${g.step()} / 3`}
-        </Label>
+        <View
+          style={{
+            paddingHorizontal: space[8],
+            paddingVertical: space[2],
+            ...recessedSurface(ui, c()),
+            borderRadius: controlRounding(ui),
+          }}
+        >
+          <Label variant="caption" mono tone="muted">
+            {`${g.step()} / 3`}
+          </Label>
+        </View>
         <View style={grow} />
         <View
           role="button"
           testID={`${ui.style}-new-conversation-cancel`}
           accessibilityLabel={uiText("close")}
           onPress={props.close}
-          hitSlop={space[8]}
+          hitSlop={props.phone ? (control.touch - control.lg) / 2 : space[4]}
           focusVisibleStyle={focusRing(c())}
-          hoverStyle={{ backgroundColor: c().surface }}
+          hoverStyle={{
+            backgroundColor:
+              ui.style === "next" ? el().cardHover : c().selected,
+          }}
           style={{
             ...row,
             justifyContent: "center",
-            width: control.md,
-            height: control.md,
+            width: props.phone ? control.lg : control.md,
+            height: props.phone ? control.lg : control.md,
+            borderRadius: controlRounding(ui),
             cursor: "pointer",
           }}
         >
-          <Icon name="close" size={icon.md} />
+          <Icon name="close" size={icon.sm} />
         </View>
       </View>
       <If when={g.picker.error()}>
@@ -83,7 +109,10 @@ export function GroupSteps(props: StepProps & { close: () => void }) {
           <View
             style={{
               paddingHorizontal: inset(props.phone),
-              paddingVertical: space[4],
+              paddingVertical: space[8],
+              backgroundColor: c().redFill,
+              borderBottomWidth: border.hair,
+              borderColor: c().border,
             }}
           >
             <Label variant="small" tone="red" lines={3}>
@@ -115,13 +144,25 @@ function MemberStep(props: StepProps) {
   const { Filters, Face, Label, Icon, StepScroll } = ui;
   const c = colors();
   const count = () => g.ids().length;
+  effect(() => {
+    cleanup(
+      keymap.bind(
+        {
+          "mod+enter": () => {
+            if (count() > 0) g.preview.set(true);
+          },
+        },
+        { when: "always" },
+      ),
+    );
+  });
   return (
     <>
       <View
         style={{
           paddingHorizontal: inset(props.phone),
-          paddingTop: space[8],
-          paddingBottom: space[12],
+          paddingTop: space[12],
+          paddingBottom: space[8],
           flexShrink: 0,
         }}
       >
@@ -164,15 +205,18 @@ function MemberStep(props: StepProps) {
                 testID={`${ui.style}-agent-${agent().id}`}
                 accessibilityState={{ checked: selected(), disabled: !!note() }}
                 focusVisibleStyle={focusRing(c())}
-                hoverStyle={{ backgroundColor: c().selected }}
+                hoverStyle={
+                  note() ? undefined : { backgroundColor: c().selectedSoft }
+                }
                 onPress={() => g.toggle(agent().id)}
                 style={{
                   ...row,
                   flexShrink: 0,
-                  height: memberHeight,
+                  height: props.phone ? phoneMemberHeight : memberHeight,
                   borderRadius: rounding(ui),
                   gap: space[12],
-                  paddingHorizontal: space[12],
+                  paddingHorizontal: space[8],
+                  marginVertical: space[1],
                   opacity: note() ? opacity.disabled : 1,
                   cursor: note() ? "default" : "pointer",
                   backgroundColor: selected() ? c().selectedSoft : undefined,
@@ -180,7 +224,11 @@ function MemberStep(props: StepProps) {
               >
                 <Face id={agent().id} size={avatar.lg} />
                 <View style={{ ...grow, gap: space[2] }}>
-                  <Label variant="body" weight={weight.strong} lines={1}>
+                  <Label
+                    variant={props.phone ? "body" : "small"}
+                    weight={weight.strong}
+                    lines={1}
+                  >
                     {agent().name}
                   </Label>
                   <Label variant="caption" tone="muted" lines={1}>
@@ -193,8 +241,8 @@ function MemberStep(props: StepProps) {
                     justifyContent: "center",
                     width: props.phone ? icon.lg : icon.md,
                     height: props.phone ? icon.lg : icon.md,
-                    borderWidth: 1,
-                    borderRadius: ui.style === "next" ? radius.sm : 0,
+                    borderWidth: border.hair,
+                    borderRadius: ui.style === "next" ? radius.sm : radius.none,
                     borderColor: selected() ? c().button : c().strong,
                     backgroundColor: selected() ? c().button : undefined,
                   }}
@@ -215,6 +263,8 @@ function MemberStep(props: StepProps) {
           paddingHorizontal: inset(props.phone),
           gap: space[8],
           flexShrink: 0,
+          borderTopWidth: border.hair,
+          borderColor: c().border,
         }}
       >
         <Action
@@ -235,6 +285,7 @@ function MemberStep(props: StepProps) {
             }
             accessibilityState={{ selected: g.onlyPicked() }}
             focusVisibleStyle={focusRing(c())}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
             onPress={() => {
               g.filters.clear();
               g.onlyPicked.set(!g.onlyPicked());
@@ -242,22 +293,32 @@ function MemberStep(props: StepProps) {
             style={{
               ...row,
               flexShrink: 1,
-              gap: space[4],
-              paddingHorizontal: space[4],
-              height: props.phone ? control.touch : control.lg,
+              gap: space[8],
+              paddingHorizontal: space[8],
+              height: props.phone ? control.touch : control.md,
               cursor: "pointer",
-              borderRadius: rounding(ui),
+              borderRadius: controlRounding(ui),
               backgroundColor: g.onlyPicked() ? c().selected : undefined,
             }}
           >
             <If when={!props.phone || windowSize().width >= selectedFacesWidth}>
               <View style={row}>
                 <Each of={g.ids().slice(0, 3)} key={(id) => id}>
-                  {(id) => <Face id={id()} size={avatar.md} />}
+                  {(id, idx) => (
+                    <View
+                      style={idx() > 0 ? { marginLeft: -space[4] } : undefined}
+                    >
+                      <Face id={id()} size={avatar.sm} />
+                    </View>
+                  )}
                 </Each>
               </View>
             </If>
-            <Label variant="caption" tone="muted" lines={1}>
+            <Label
+              variant="caption"
+              tone={g.onlyPicked() ? "ink" : "muted"}
+              lines={1}
+            >
               {uiText("selectedMemberCount", { length: count() })}
             </Label>
           </View>
@@ -284,6 +345,19 @@ function PreviewStep(props: StepProps) {
   const c = colors();
   const type = textFaces();
   const fonts = Fonts();
+  const msgFocus = signal(false);
+  effect(() => {
+    cleanup(
+      keymap.bind(
+        {
+          "mod+enter": () => {
+            if (g.canCreate()) g.create();
+          },
+        },
+        { when: "always" },
+      ),
+    );
+  });
   const options = () =>
     g.members().map((agent) => ({
       value: agent.id,
@@ -328,7 +402,8 @@ function PreviewStep(props: StepProps) {
             alignItems: "center",
             justifyContent: "center",
             minHeight: previewHeight,
-            gap: space[8],
+            paddingVertical: space[16],
+            gap: space[4],
           }}
         >
           <View
@@ -336,12 +411,20 @@ function PreviewStep(props: StepProps) {
             accessibilityLabel={t("Edit members", "修改成员")}
             testID="group-edit-members"
             onPress={g.editMembers}
-            style={{ ...row, cursor: "pointer" }}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            style={{
+              ...row,
+              gap: space[8],
+              paddingHorizontal: space[12],
+              paddingVertical: space[8],
+              borderRadius: rounding(ui),
+              cursor: "pointer",
+            }}
             focusVisibleStyle={focusRing(c())}
           >
             <Each of={g.ids().slice(0, 5)} key={(id) => id}>
               {(id) => (
-                <Face id={id()} size={props.phone ? space[48] : portraitSize} />
+                <Face id={id()} size={props.phone ? avatar.lg : avatar.xl} />
               )}
             </Each>
             <If when={g.ids().length > 5}>
@@ -360,24 +443,29 @@ function PreviewStep(props: StepProps) {
                 onPress={() => {
                   if (!g.saving()) g.rename.set(g.name());
                 }}
+                hoverStyle={{ backgroundColor: c().selectedSoft }}
                 style={{
                   ...row,
                   maxWidth: "100%",
                   cursor: "pointer",
                   minHeight: control.lg,
-                  gap: space[4],
+                  paddingHorizontal: space[8],
+                  borderRadius: controlRounding(ui),
+                  gap: space[8],
                 }}
                 focusVisibleStyle={focusRing(c())}
               >
                 <Label
-                  variant="title"
+                  variant="subtitle"
                   weight={weight.strong}
                   lines={2}
                   style={{ flexShrink: 1 }}
                 >
                   {g.name()}
                 </Label>
-                <Icon name="pencil" size={icon.md} />
+                <View style={{ flexShrink: 0 }}>
+                  <Icon name="pencil" size={icon.sm} />
+                </View>
               </View>
             }
           >
@@ -399,17 +487,20 @@ function PreviewStep(props: StepProps) {
             accessibilityLabel={t("Change directory", "更换目录")}
             testID="group-change-place"
             onPress={g.editDirectory}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
             focusVisibleStyle={focusRing(c())}
             style={{
               ...row,
               gap: space[4],
               cursor: "pointer",
               maxWidth: "100%",
-              minHeight: control.lg,
+              minHeight: control.md,
+              paddingHorizontal: space[8],
+              borderRadius: controlRounding(ui),
               justifyContent: "center",
             }}
           >
-            <Icon name="monitor" size={icon.md} />
+            <Icon name="monitor" size={icon.sm} />
             <Label
               variant="caption"
               tone="muted"
@@ -427,21 +518,30 @@ function PreviewStep(props: StepProps) {
                     ? "clone"
                     : "folder"
               }
-              size={icon.md}
+              size={icon.sm}
               accent
             />
             <Label
               variant="caption"
               mono
               tone="muted"
+              lines={1}
               style={{ flexShrink: 1 }}
             >
               {g.path()}
             </Label>
           </View>
         </View>
-        <View style={{ ...row, minHeight: space[48], gap: space[4] }}>
-          <Label variant="body" weight={weight.strong} style={grow}>
+        <View
+          style={{
+            ...row,
+            minHeight: space[48],
+            gap: space[8],
+            borderTopWidth: border.hair,
+            borderColor: c().border,
+          }}
+        >
+          <Label variant="small" weight={weight.medium} style={grow}>
             {t("Steward", "主理人")}
           </Label>
           <If when={g.currentSteward()}>
@@ -462,9 +562,11 @@ function PreviewStep(props: StepProps) {
           style={{
             paddingHorizontal: space[12],
             paddingVertical: space[8],
+            gap: space[8],
+            margin: ui.style === "next" ? space[1] : 0,
+            marginBottom: space[12],
+            ...fieldSurface(ui, c(), msgFocus()),
             borderRadius: rounding(ui),
-            borderWidth: 1,
-            borderColor: c().border,
           }}
         >
           <Input
@@ -478,6 +580,8 @@ function PreviewStep(props: StepProps) {
               "First message (optional)",
               "写下第一条消息（选填）",
             )}
+            onFocus={() => msgFocus.set(true)}
+            onBlur={() => msgFocus.set(false)}
             value={g.message()}
             onChange={({ value }) => {
               if (!g.saving()) g.message.set(value);
@@ -485,9 +589,10 @@ function PreviewStep(props: StepProps) {
             style={{
               height: messageHeight,
               fontFamily: fontFamily(fonts().interface),
-              fontSize: type("body").size,
+              fontSize: type(props.phone ? "body" : "small").size,
               color: c().ink,
               placeholderColor: c().faint,
+              caretColor: c().ink,
             }}
           />
           <View style={{ ...row, gap: space[8] }}>
@@ -502,6 +607,7 @@ function PreviewStep(props: StepProps) {
             <Label
               variant="caption"
               tone="muted"
+              lines={1}
               style={{ ...grow, textAlign: "right" }}
             >
               {route()}
@@ -516,6 +622,8 @@ function PreviewStep(props: StepProps) {
           height: footerHeight,
           flexShrink: 0,
           paddingHorizontal: inset(props.phone),
+          borderTopWidth: border.hair,
+          borderColor: c().border,
         }}
       >
         <Action
