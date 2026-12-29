@@ -31,6 +31,7 @@ import {
   taskMentionMembers,
 } from "../shared/comment-route";
 import { isTouchIme } from "../shared/pointer";
+import { randomUUID } from "../shared/random-uuid";
 import { EditorSurfaceSkin } from "./editor-skin";
 
 export { commentFilesKey, openCommentFiles };
@@ -184,7 +185,7 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
       attachments.map((file) => file.id),
       wake ?? null,
     ]);
-    if (attempt?.key !== key) attempt = { key, id: crypto.randomUUID() };
+    if (attempt?.key !== key) attempt = { key, id: randomUUID() };
     const clientId = attempt.id;
     hooks.sent?.();
     try {

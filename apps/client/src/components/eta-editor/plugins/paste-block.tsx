@@ -8,6 +8,7 @@ import {
 import { signal } from "nsh";
 import { defineExtension, insertContent, insertContentAt } from "nsh/base";
 import { uiText } from "../../../i18n";
+import { randomUUID } from "../../../shared/random-uuid";
 import { EtaNodeView } from "../node-view";
 import { EtaEditorSkinContext } from "../skin";
 import { oneStep } from "../step";
@@ -155,7 +156,7 @@ export function pasteBlock(): TextPlugin {
           oneStep(
             insertContent({
               type: DOC_NODES.paste,
-              attrs: { id: crypto.randomUUID(), text: action.text },
+              attrs: { id: randomUUID(), text: action.text },
             }),
           ),
         );

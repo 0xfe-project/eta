@@ -38,6 +38,7 @@ import {
   conversationUploads,
   createUploadQueue,
 } from "../services/upload-queue";
+import { randomUUID } from "./random-uuid";
 
 export interface Outgoing {
   /** The `clientId` it is sent with, which the host makes the row's id. */
@@ -362,7 +363,7 @@ export async function queueOpeningMessage(
     outgoing: [
       ...draft.outgoing(),
       placedNow({
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         text,
         mentions: target.mentions,
         attachments: [],
@@ -605,7 +606,7 @@ export function prependPlainMessage(
     blocks?: PasteRange[];
     attachments: readonly AttachmentView[];
   },
-  makeId: () => string = () => crypto.randomUUID(),
+  makeId: () => string = () => randomUUID(),
 ): { text: string; pasteBlocks: PasteBlock[]; fileIds: string[] } {
   const validBlocks = message.blocks
     ? pasteBlocksOf({ blocks: message.blocks }, message.text)

@@ -14,6 +14,7 @@ import { uiText } from "../i18n";
 import { useHost } from "../services/host";
 import { problemText } from "../services/problem-text";
 import { isTouchIme } from "../shared/pointer";
+import { randomUUID } from "../shared/random-uuid";
 import { EditorSurfaceSkin } from "./editor-skin";
 
 /** Opens the persisted `EtaEditor` draft document for a steer/insert popover. */
@@ -84,7 +85,7 @@ export function createInsertInput(options: InsertInputOptions) {
     drafts.flush();
     const sent = out.read();
     if (attempt?.text !== sent.text) {
-      attempt = { text: sent.text, id: crypto.randomUUID() };
+      attempt = { text: sent.text, id: randomUUID() };
     }
     sending.set(true);
     error.set("");

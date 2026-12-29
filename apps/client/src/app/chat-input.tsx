@@ -59,6 +59,7 @@ import {
   waitsForOf,
 } from "../shared/outbox";
 import { isTouchIme } from "../shared/pointer";
+import { randomUUID } from "../shared/random-uuid";
 import { EditorSurfaceSkin } from "./editor-skin";
 import { NextLineHint, nextLineKeys, nextLineReserve } from "./next-line";
 
@@ -465,7 +466,7 @@ export function createChatInput(options: ChatInputOptions) {
       outgoing: [
         ...outgoing(),
         placedNow({
-          id: crypto.randomUUID(),
+          id: randomUUID(),
           text: sent.text,
           blocks: sent.blocks,
           mentions,

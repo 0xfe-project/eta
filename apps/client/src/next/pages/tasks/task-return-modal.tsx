@@ -6,6 +6,7 @@ import { useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
+import { randomUUID } from "../../../shared/random-uuid";
 import { sendShortcut } from "../../../shared/shortcuts";
 import {
   colors,
@@ -67,7 +68,7 @@ function ReturnModalBody(props: {
     const body = feedback().trim();
     if (!body || sending()) return;
     await sendBack.run(
-      { taskId: props.task.id, body, clientId: crypto.randomUUID() },
+      { taskId: props.task.id, body, clientId: randomUUID() },
       {
         onSuccess: () => {
           props.onSubmitted?.();

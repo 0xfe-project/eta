@@ -1,5 +1,6 @@
 import { Avatars } from "etavatar";
 import { localizedText } from "../i18n";
+import { randomUUID } from "./random-uuid";
 
 /** The states a face acts out in eta, of those etavatar has. */
 export type LifecycleStateId =
@@ -184,10 +185,7 @@ export function resolveCaptainAvatarSeed(
 }
 
 function defaultRandomSeed(): string {
-  return typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID().slice(0, 8)
-    : Math.random().toString(36).slice(2, 10);
+  return randomUUID().slice(0, 8);
 }
 
 /**

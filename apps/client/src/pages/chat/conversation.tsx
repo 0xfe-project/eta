@@ -59,6 +59,7 @@ import {
 } from "../../shared/chat-timeline";
 import { indexInserts } from "../../shared/insert-message";
 import { keptMessages } from "../../shared/kept-messages";
+import { randomUUID } from "../../shared/random-uuid";
 import { groupRoutinesOf } from "../../shared/routines/automations";
 import { isActiveRunStatus } from "../tasks/run-log";
 import { flashQuestion, PendingStrip, pendingStripHeight } from "./approvals";
@@ -599,7 +600,7 @@ export function Conversation(props: {
     void host.action(() =>
       host.call("conversations", "send", {
         conversationId: props.id,
-        clientId: crypto.randomUUID(),
+        clientId: randomUUID(),
         text: source.text,
         mode: "queue",
         mentions: reply.agentId ? [reply.agentId] : source.mentions,
