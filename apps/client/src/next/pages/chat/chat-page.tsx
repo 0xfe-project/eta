@@ -154,12 +154,21 @@ export function NextChatPage(props: {
   onTogglePanel?: () => void;
   /** When true, always use inline right sidebar (never overlay drawer) inside a horizontal tile. */
   tilingTile?: boolean;
-  /** Fixed chat column width in Scrollable Tiling so right-panel transitions glide smoothly. */
+  /** Scrollable Tiling: the chat column's width (the reader drags it), so the column, never its content, gives way to the panel. */
   tilingChatWidth?: number;
   /** False holds the read mark: a Scrollable Tiling column that is not on screen. */
   readActive?: boolean;
   /** Scrollable Tiling: a close button in the header that closes this column. */
   onCloseTile?: () => void;
+  /** Scrollable Tiling: the column's own panel width (its edge and the chat share the column's width), and where a drag of it goes. */
+  tilingPanelWidth?: number;
+  onTilingPanelResize?: (next: number) => void;
+  /** The widest that panel can be dragged, so the chat beside it keeps its narrowest. */
+  tilingPanelMax?: number;
+  /** Scrollable Tiling: the pointer is over the column, which shows its close button. */
+  tilingHovered?: boolean;
+  /** Scrollable Tiling: the column's edge is being dragged, so its chat changes width. */
+  tilingResizing?: boolean;
 }) {
   const host = useHost();
   const c = colors();
@@ -196,6 +205,10 @@ export function NextChatPage(props: {
   };
   const inlinePanelMounted = signal(responsive().rightSidebarInline);
   const inlinePanelPhase = signal<"collapsing" | "expanding" | null>(null);
+  /** The panel's edge is being dragged: its width follows the pointer at once, not after a glide. */
+  const panelDragging = signal(false);
+  const inlinePanelWidth = () =>
+    props.tilingPanelWidth ?? paneWidth("nextPanel");
   let inlinePanelTimer: ReturnType<typeof setTimeout> | undefined;
   let prevInlineOpen = responsive().rightSidebarInline;
   cleanup(() => {
@@ -904,6 +917,10 @@ export function NextChatPage(props: {
           text: `@${path} `,
         })
       }
+      panelWidth={props.tilingPanelWidth}
+      onPanelResize={props.onTilingPanelResize}
+      onPanelDragChange={panelDragging.set}
+      panelMax={props.tilingPanelMax}
     />
   );
 
@@ -1072,6 +1089,7 @@ export function NextChatPage(props: {
               rightSidebarOpen={responsive().rightSidebarVisible}
               onToggleRightSidebar={toggleRightSidebar}
               onCloseTile={props.onCloseTile}
+              tileHovered={props.tilingHovered}
             />
 
             <NextPendingJumpBar
@@ -1093,6 +1111,7 @@ export function NextChatPage(props: {
               conversationId={props.conversationId}
               isCaptainConversation={isCaptainConversation()}
               chatWidth={props.chatWidth}
+              resizing={panelDragging() || Boolean(props.tilingResizing)}
               messages={messages()}
               members={members()}
               load={convLoad}
@@ -1209,15 +1228,13 @@ export function NextChatPage(props: {
             style={{
               ...row,
               alignItems: "stretch",
-              width: responsive().rightSidebarInline
-                ? paneWidth("nextPanel")
-                : 0,
+              width: responsive().rightSidebarInline ? inlinePanelWidth() : 0,
               flexShrink: 0,
               overflow:
                 inlinePanelPhase() !== null || !responsive().rightSidebarInline
                   ? "hidden"
                   : undefined,
-              ...(platform.os === "web" && !reduceMotion()
+              ...(platform.os === "web" && !reduceMotion() && !panelDragging()
                 ? {
                     transitionProperty: "width",
                     transitionDuration:

@@ -2,6 +2,10 @@ import type { Easing, KeyframeValue, MotionSpec, ViewStyle } from "nsh";
 import { cleanup, createMotion, reduceMotion, signal } from "nsh";
 import { space } from "./tokens";
 
+/** The curves: what comes in, and what goes out (an ease-out both, the exit the quicker). */
+const openCurve: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const closeCurve: [number, number, number, number] = [0.23, 1, 0.32, 1];
+
 export const motion = {
   reveal: 300,
   minShown: 500,
@@ -25,8 +29,8 @@ export const motion = {
   toastIn: 240,
   toastOut: 160,
   shift: space[16],
-  open: [0.32, 0.72, 0, 1] as Easing,
-  close: [0.23, 1, 0.32, 1] as Easing,
+  open: openCurve,
+  close: closeCurve,
   avatarFlick: 60,
   avatarSettle: 160,
   avatarFade: 120,
@@ -145,6 +149,42 @@ export function switchTransition(property: string): ViewStyle {
 
 function curve(points: Easing) {
   return `cubic-bezier(${(points as number[]).join(", ")})` as const;
+}
+
+/**
+ * A Bézier curve of `motion`, as a function of time (0..1) giving progress (0..1), solved the way
+ * browsers solve `cubic-bezier()`: for what a transition cannot glide (a width the engine lays
+ * out), the caller moves it frame by frame along the curve instead.
+ */
+export function easing(points: readonly [number, number, number, number]) {
+  const [x1, y1, x2, y2] = points;
+  const coordinate = (u: number, a: number, b: number) =>
+    3 * a * u * (1 - u) ** 2 + 3 * b * u ** 2 * (1 - u) + u ** 3;
+  return (time: number) => {
+    if (time <= 0) return 0;
+    if (time >= 1) return 1;
+    // Newton from a first guess; a halving search where that does not settle.
+    let u = time;
+    for (let i = 0; i < 8; i++) {
+      const offset = coordinate(u, x1, x2) - time;
+      if (Math.abs(offset) < 1e-5) return coordinate(u, y1, y2);
+      const slope =
+        3 * x1 * (1 - u) * (1 - 3 * u) + 3 * x2 * u * (2 - 3 * u) + 3 * u * u;
+      if (Math.abs(slope) < 1e-6) break;
+      u -= offset / slope;
+    }
+    let low = 0;
+    let high = 1;
+    u = time;
+    for (let i = 0; i < 24; i++) {
+      const at = coordinate(u, x1, x2);
+      if (Math.abs(at - time) < 1e-5) break;
+      if (at < time) low = u;
+      else high = u;
+      u = (low + high) / 2;
+    }
+    return coordinate(u, y1, y2);
+  };
 }
 
 function fade(to: 0 | 1, duration: number): MotionSpec {

@@ -28,12 +28,27 @@ const labels: Record<Pane, "resizeSidebar" | "resizePanel" | "resizeTaskRail"> =
  * to resize it. It straddles the pane's border (the sidebar's right edge, the panel's and task
  * rail's left) with an 8px inward hit region and takes only the pointer there, so the pane's
  * content, its scrolling and its inputs are untouched.
+ *
+ * A caller that keeps the width itself (a tiling column's chat, or the panel it shares its width
+ * with) passes `width` and `onResize` instead of leaving the width to the pane.
  */
 export function PaneHandle(props: {
   pane: Pane;
   min?: number;
   max?: number;
   testID?: string;
+  /** The caller's range for the width, in place of the pane's own. */
+  limits?: { min: number; max: number };
+  /** A width the caller keeps, read live; without it the pane keeps its own. */
+  width?: number;
+  /** Where a change of a caller-kept width goes. */
+  onResize?: (next: number) => void;
+  /** Told when a drag starts and ends, for what follows the width without animating. */
+  onDragChange?: (dragging: boolean) => void;
+  /** The edge the handle sits on. The pane's own (the sidebar's right, the others' left) unless set. */
+  edge?: "left" | "right";
+  /** What the handle resizes, for assistive technology; the pane's name unless set. */
+  label?: string;
 }) {
   const c = colors();
   const text = useText();
@@ -43,7 +58,7 @@ export function PaneHandle(props: {
   let handleRef: ViewRef | null = null;
   let start = 0;
   const limits = () => {
-    const base = paneLimits[props.pane];
+    const base = props.limits ?? paneLimits[props.pane];
     const min = Math.max(base.min, Math.round(props.min ?? base.min));
     const max = Math.max(
       min,
@@ -55,7 +70,19 @@ export function PaneHandle(props: {
     const { min, max } = limits();
     return Math.min(max, Math.max(min, width));
   };
-  const currentWidth = () => clampToLimits(paneWidth(props.pane));
+  const kept = () => props.width !== undefined;
+  const currentWidth = () =>
+    clampToLimits(kept() ? props.width! : paneWidth(props.pane));
+  const resize = (next: number) => {
+    const width = clampToLimits(next);
+    if (kept()) props.onResize?.(width);
+    else setPaneWidth(props.pane, width);
+  };
+  const dragEnded = () => {
+    dragging.set(false);
+    if (!kept()) savePaneWidth(props.pane);
+    props.onDragChange?.(false);
+  };
   const responder = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onPanResponderGrant: () => {
@@ -63,31 +90,30 @@ export function PaneHandle(props: {
       dragging.set(true);
       focused.set(true);
       handleRef?.focus();
+      props.onDragChange?.(true);
     },
     onPanResponderMove: (_, gesture) =>
-      setPaneWidth(
-        props.pane,
-        clampToLimits(draggedPaneWidth(props.pane, start, gesture.dx)),
+      resize(
+        props.edge === undefined
+          ? draggedPaneWidth(props.pane, start, gesture.dx)
+          : props.edge === "right"
+            ? start + gesture.dx
+            : start - gesture.dx,
       ),
-    onPanResponderRelease: () => {
-      dragging.set(false);
-      savePaneWidth(props.pane);
-    },
-    onPanResponderTerminate: () => {
-      dragging.set(false);
-      savePaneWidth(props.pane);
-    },
+    onPanResponderRelease: dragEnded,
+    onPanResponderTerminate: dragEnded,
   });
   const adjustable = createAdjustable({
     min: () => limits().min,
     max: () => limits().max,
     value: currentWidth,
     onChange: (next) => {
-      setPaneWidth(props.pane, clampToLimits(next));
-      savePaneWidth(props.pane);
+      resize(next);
+      if (!kept()) savePaneWidth(props.pane);
     },
   });
-  const edge = () => (props.pane === "sidebar" ? "right" : "left");
+  const edge = () =>
+    props.edge ?? (props.pane === "sidebar" ? "right" : "left");
   const sendKey = (key: string, shift = false) => {
     adjustable.onKeyDown({
       key,
@@ -137,7 +163,7 @@ export function PaneHandle(props: {
       onKeyDown={(event) => {
         adjustable.onKeyDown(event);
       }}
-      accessibilityLabel={text(labels[props.pane])}
+      accessibilityLabel={props.label ?? text(labels[props.pane])}
       accessibilityValue={adjustable.accessibilityValue()}
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{

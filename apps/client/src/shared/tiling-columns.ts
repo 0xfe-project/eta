@@ -1,4 +1,5 @@
 import type { ConversationSummary } from "@eta/client-contracts";
+import { clampPaneWidth, paneLimits } from "../app/pane-width";
 
 /**
  * The Scrollable Tiling strip's columns. The left sidebar is the strip's tab bar, so a column
@@ -7,6 +8,54 @@ import type { ConversationSummary } from "@eta/client-contracts";
 
 /** Captain's column in the list of open columns (its conversation may not be known yet). */
 export const captainTile = "@captain";
+
+/** A column's two widths: its chat, and its right panel once that was dragged. */
+export interface TileSize {
+  chat: number;
+  panel?: number;
+}
+
+/** How narrow and how wide a column's chat can be dragged: narrow enough to sit beside the
+ * widest panel in a laptop window, wide enough to read a long line across a desktop. */
+export const tileChatLimits = { min: 360, max: 1280 } as const;
+
+/** A chat width rounded and held to the column's range. */
+export function clampTileChatWidth(width: number): number {
+  if (!Number.isFinite(width)) return tileChatLimits.min;
+  return Math.min(
+    tileChatLimits.max,
+    Math.max(tileChatLimits.min, Math.round(width)),
+  );
+}
+
+/**
+ * The widest a column's panel can be dragged: the panel's own limit, or where its chat would be
+ * at its narrowest (the chat gives up width to the panel, never its last `min` points).
+ */
+export function tilePanelMax(chat: number, panel: number): number {
+  return Math.max(
+    paneLimits.nextPanel.min,
+    Math.min(paneLimits.nextPanel.max, panel + chat - tileChatLimits.min),
+  );
+}
+
+/**
+ * A column after its panel's edge is dragged to `next`: the column keeps its width, so the edge
+ * follows the pointer, and the chat gives up what the panel takes (or takes back what it gives).
+ */
+export function resizeTilePanel(
+  chat: number,
+  panel: number,
+  next: number,
+): { chat: number; panel: number } {
+  const total = chat + panel;
+  const target = clampPaneWidth("nextPanel", next);
+  const chatWidth = clampTileChatWidth(total - target);
+  return {
+    chat: chatWidth,
+    panel: clampPaneWidth("nextPanel", total - chatWidth),
+  };
+}
 
 const isGroupTile = (id: string) => id !== captainTile;
 
@@ -124,4 +173,45 @@ export function parseStoredTiles(
 /** Where the strip keeps its open columns for a host (conversation ids belong to one host). */
 export function storedTilesKey(origin: string | undefined): string {
   return `eta.next.tiling.open:${origin ?? "local"}`;
+}
+
+/** Where a host's columns keep the widths they were dragged to. */
+export function storedTileSizesKey(origin: string | undefined): string {
+  return `eta.next.tiling.sizes:${origin ?? "local"}`;
+}
+
+/**
+ * The widths kept for a host, by column; `undefined` when nothing usable is stored. A column
+ * written some other way is left out, and the widths are held to their ranges.
+ */
+export function parseStoredTileSizes(
+  raw: string | null | undefined,
+): Record<string, TileSize> | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return undefined;
+    }
+    const sizes: Record<string, TileSize> = {};
+    for (const [id, value] of Object.entries(parsed)) {
+      if (id === "" || typeof value !== "object" || value === null) continue;
+      const { chat, panel } = value as Record<string, unknown>;
+      if (typeof chat !== "number" || !Number.isFinite(chat)) continue;
+      sizes[id] = {
+        chat: clampTileChatWidth(chat),
+        ...(typeof panel === "number" && Number.isFinite(panel)
+          ? { panel: clampPaneWidth("nextPanel", panel) }
+          : {}),
+      };
+    }
+    return sizes;
+  } catch {
+    // Widths written by something else: start over.
+  }
+  return undefined;
 }

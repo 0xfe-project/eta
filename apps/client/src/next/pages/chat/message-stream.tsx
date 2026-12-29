@@ -2448,6 +2448,8 @@ export function NextMessageStream(props: {
   conversationId?: string;
   isCaptainConversation?: boolean;
   chatWidth?: ChatWidth;
+  /** The column's width is being dragged: the scroll indicator waits it out, as it cannot follow a width. */
+  resizing?: boolean;
   messages: MessageView[];
   members?: MemberView[];
   load?: LoadState;
@@ -3098,6 +3100,7 @@ export function NextMessageStream(props: {
         }}
         testID="next-chat-stream"
         style={{ flex: 1, minHeight: 0 }}
+        scrollbar={props.resizing ? false : undefined}
         each={streamModel().entries}
         keyExtractor={(entry) => entry.primary.id}
         initialScrollAtEnd

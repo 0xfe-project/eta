@@ -2,12 +2,18 @@ import type { ConversationSummary } from "@eta/client-contracts";
 import { describe, expect, test } from "nsh/test";
 import {
   captainTile,
+  clampTileChatWidth,
   closeTile,
   openTile,
   parseStoredTiles,
+  parseStoredTileSizes,
   reconcileTiles,
+  resizeTilePanel,
+  storedTileSizesKey,
   storedTilesKey,
+  tileChatLimits,
   tileOrder,
+  tilePanelMax,
 } from "../src/shared/tiling-columns";
 
 /** A group whose newest activity is `at` (a larger number is newer). */
@@ -234,5 +240,67 @@ describe("stored columns", () => {
       storedTilesKey("http://b.test"),
     );
     expect(storedTilesKey(undefined)).toBe(storedTilesKey(undefined));
+  });
+});
+
+describe("column widths", () => {
+  test("a chat is held to 360–1280 and rounded; what is not a width is the narrowest", () => {
+    expect(clampTileChatWidth(300)).toBe(tileChatLimits.min);
+    expect(clampTileChatWidth(900.4)).toBe(900);
+    expect(clampTileChatWidth(900.6)).toBe(901);
+    expect(clampTileChatWidth(9000)).toBe(tileChatLimits.max);
+    expect(clampTileChatWidth(Number.NaN)).toBe(tileChatLimits.min);
+  });
+
+  test("a panel grows only into the chat's width beyond its last 360 points", () => {
+    // 292 + 560 - 360
+    expect(tilePanelMax(560, 292)).toBe(492);
+    // A chat at its narrowest leaves the panel nowhere to go.
+    expect(tilePanelMax(360, 292)).toBe(292);
+    // The panel's own limit holds.
+    expect(tilePanelMax(1280, 292)).toBe(720);
+    // Never under the panel's own minimum.
+    expect(tilePanelMax(360, 260)).toBe(260);
+  });
+
+  test("a panel's edge keeps the column's width: the chat gives what the panel takes, and takes back", () => {
+    expect(resizeTilePanel(560, 292, 360)).toEqual({ chat: 492, panel: 360 });
+    expect(resizeTilePanel(492, 360, 352)).toEqual({ chat: 500, panel: 352 });
+    // The chat never goes under 360: the panel gets what is left over.
+    expect(resizeTilePanel(492, 360, 900)).toEqual({ chat: 360, panel: 492 });
+    // The panel never goes under 260: the chat gets what is left over.
+    expect(resizeTilePanel(560, 292, 100)).toEqual({ chat: 592, panel: 260 });
+  });
+
+  test("stored widths read back held to their ranges; anything else is left out", () => {
+    expect(
+      parseStoredTileSizes(
+        JSON.stringify({
+          eta: { chat: 500.4, panel: 300 },
+          design: { chat: "wide" },
+          notes: { chat: 9000 },
+          ops: null,
+          "": { chat: 500 },
+          captain: { chat: 500, panel: "narrow" },
+        }),
+      ),
+    ).toEqual({
+      eta: { chat: 500, panel: 300 },
+      notes: { chat: 1280 },
+      captain: { chat: 500 },
+    });
+    expect(parseStoredTileSizes(null)).toBeUndefined();
+    expect(parseStoredTileSizes("")).toBeUndefined();
+    expect(parseStoredTileSizes("not json")).toBeUndefined();
+    expect(parseStoredTileSizes(JSON.stringify(["eta"]))).toBeUndefined();
+  });
+
+  test("each host keeps its own widths, apart from its list of columns", () => {
+    expect(storedTileSizesKey("http://a.test")).not.toBe(
+      storedTileSizesKey("http://b.test"),
+    );
+    expect(storedTileSizesKey("http://a.test")).not.toBe(
+      storedTilesKey("http://a.test"),
+    );
   });
 });
