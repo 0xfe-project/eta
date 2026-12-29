@@ -93,6 +93,43 @@ function contentText(content: unknown): string {
     .join("");
 }
 
+const USER_MESSAGE_MAX_CHARS = 2000;
+
+/** What the harness writes as the user: memory and capability deltas (`memory.ts`, `esm.ts`). */
+const HARNESS_MESSAGE = /^(?:\[memory update\]|## Capability delta)\n/;
+
+/** What the user wrote in these messages, oldest first, each capped. */
+export function userTexts(messages: readonly AgentMessage[]): string[] {
+  return messages
+    .filter((message) => message.role === "user")
+    .map((message) => contentText(message.content))
+    .filter((text) => text.length > 0 && !HARNESS_MESSAGE.test(text))
+    .map((text) => truncateForSummary(text, USER_MESSAGE_MAX_CHARS));
+}
+
+/** The newest texts that fit the budget, oldest first. */
+export function newestWithin(
+  texts: readonly string[],
+  budgetTokens: number,
+): string[] {
+  let start = texts.length;
+  let chars = 0;
+  while (start > 0) {
+    chars += texts[start - 1]!.length;
+    if (chars > budgetTokens * 4) break;
+    start -= 1;
+  }
+  return texts.slice(start);
+}
+
+/** The block that keeps the user's own words beside the notes. */
+export function formatUserMessages(texts: readonly string[]): string {
+  if (texts.length === 0) return "";
+  return `\n\n<user-messages>\nWhat the user wrote, word for word, oldest first. For what is already done, go by the notes above.\n\n${texts
+    .map((text) => `[User]: ${text}`)
+    .join("\n\n")}\n</user-messages>`;
+}
+
 /** Serialize messages to plain text for a summarization prompt. */
 export function serializeConversation(
   messages: readonly AgentMessage[],

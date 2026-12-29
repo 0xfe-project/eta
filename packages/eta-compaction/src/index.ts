@@ -21,6 +21,9 @@
  *    already exist, the notes stand: asking for a rewrite costs a request and
  *    cannot change the answer.
  *
+ * What the user wrote is also kept word for word, newest first within a budget,
+ * beside the notes: a requirement should not depend on how it was paraphrased.
+ *
  * The kernel gives it the context and the model call; this package owns the
  * arithmetic, the prompts, and the entry kinds a compaction leaves behind.
  */
@@ -50,12 +53,18 @@ import {
   createFileOps,
   extractFileOpsFromMessage,
   formatFileOperations,
+  formatUserMessages,
+  newestWithin,
   serializeConversation,
   serializedTokens,
+  userTexts,
 } from "./serialize";
 
 /** Beyond this many pieces a fold is not worth what it costs; the rest is digested mechanically. */
 export const SUMMARY_FOLD_LIMIT = 12;
+
+/** The user's own words from before the cut may take this share of the recent budget, on top of it. */
+const USER_MESSAGE_SHARE = 0.25;
 
 /** The prepared inputs of one compaction: what to summarize, what to keep. */
 export interface CompactionPlan {
@@ -70,6 +79,8 @@ export interface CompactionPlan {
   /** The notes a previous compaction left, when this one replaces them. */
   previousSummary: string | undefined;
   fileOps: FileOperations;
+  /** The user's own words from before the cut, kept verbatim beside the notes. */
+  userMessages: string[];
 }
 
 const messageOf = (entry: Entry): AgentMessage | undefined =>
@@ -153,9 +164,14 @@ export function planCompaction(
   // Files the notes already mention carry forward: a second compaction keeps the
   // lists the first one wrote instead of forgetting them.
   const fileOps = createFileOps();
+  const userMessages: string[] = [];
   if (previousEntry !== undefined && previousEntry.type === "compaction") {
     const details = previousEntry.details as
-      | { readFiles?: unknown; modifiedFiles?: unknown }
+      | {
+          readFiles?: unknown;
+          modifiedFiles?: unknown;
+          userMessages?: unknown;
+        }
       | undefined;
     if (
       details !== undefined &&
@@ -171,10 +187,21 @@ export function planCompaction(
         for (const path of details.modifiedFiles)
           if (typeof path === "string") fileOps.edited.add(path);
       }
+      if (Array.isArray(details.userMessages)) {
+        for (const text of details.userMessages)
+          if (typeof text === "string") userMessages.push(text);
+        // Kept beside the notes, not in them: an update must not rewrite them.
+        const block = formatUserMessages(userMessages);
+        if (block.length > 0 && previousSummary?.endsWith(block))
+          previousSummary = previousSummary.slice(0, -block.length);
+      }
     }
   }
   for (const message of [...messagesToSummarize, ...turnPrefixMessages])
     extractFileOpsFromMessage(message, fileOps);
+  userMessages.push(
+    ...userTexts([...messagesToSummarize, ...turnPrefixMessages]),
+  );
 
   return {
     messagesToSummarize,
@@ -185,6 +212,10 @@ export function planCompaction(
     tokensBefore: request.estimatedTokens,
     previousSummary,
     fileOps,
+    userMessages: newestWithin(
+      userMessages,
+      Math.floor(settings.keepRecentTokens * USER_MESSAGE_SHARE),
+    ),
   };
 }
 
@@ -566,9 +597,13 @@ export function etaCompaction(): CompactionSummarizer {
       const detailFields: { [key: string]: JsonValue } = {};
       if (readFiles.length > 0) detailFields.readFiles = readFiles;
       if (modifiedFiles.length > 0) detailFields.modifiedFiles = modifiedFiles;
+      if (plan.userMessages.length > 0)
+        detailFields.userMessages = plan.userMessages;
       if (fallback !== undefined) detailFields.summarization = { ...fallback };
       return {
-        summary: text.length === 0 ? UNTRUSTED_SUMMARY_NOTE : text,
+        summary:
+          (text.length === 0 ? UNTRUSTED_SUMMARY_NOTE : text) +
+          formatUserMessages(plan.userMessages),
         retainedTail: plan.retainedTail,
         tokensBefore: plan.tokensBefore,
         usage,

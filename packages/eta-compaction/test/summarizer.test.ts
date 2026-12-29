@@ -500,7 +500,7 @@ describe("when the summarizer refuses", () => {
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).toContain("flagged tool output");
     expect(prompts[1]).not.toContain("flagged tool output");
-    expect(outcome?.summary).toBe("notes after retry");
+    expect(outcome?.summary).toMatch(/^notes after retry\n/);
     expect(
       (outcome?.details as { summarization?: unknown }).summarization,
     ).toEqual({
@@ -673,6 +673,91 @@ describe("what the summary carries", () => {
     expect(outcome?.details).toEqual({
       readFiles: ["/tmp/read-me.ts"],
       modifiedFiles: ["/tmp/edited.ts", "/tmp/written.ts"],
+    });
+  });
+
+  describe("the user's own words", () => {
+    const settings = {
+      enabled: true,
+      reserveTokens: 1_000,
+      keepRecentTokens: 400,
+    };
+    const tail = answer("z".repeat(2_000));
+    const compact = async (
+      messages: AgentMessage[],
+      previous: Entry[] = [],
+    ) => {
+      const { ask, calls } = asker(["notes", "notes"]);
+      const outcome = await etaCompaction().summarize(
+        request(messages, ask, {
+          entries: [...previous, ...entriesOf(messages)],
+          settings,
+        }),
+      );
+      return { outcome: outcome!, calls };
+    };
+
+    it("stand verbatim after the notes, without what the harness wrote as the user", async () => {
+      const { outcome } = await compact([
+        user("never touch the public API"),
+        answer("understood"),
+        user("[memory update]\n- a note"),
+        user("## Capability delta\n\nAdded capabilities:\n- x"),
+        user("now fix the login"),
+        tail,
+      ]);
+      expect(outcome.details).toMatchObject({
+        userMessages: ["never touch the public API", "now fix the login"],
+      });
+      expect(outcome.summary).toMatch(
+        /<user-messages>[\s\S]*never touch the public API[\s\S]*now fix the login\n<\/user-messages>$/,
+      );
+    });
+
+    it("carry over the next compaction once, outside the notes it updates", async () => {
+      const first = await compact([
+        user("never touch the public API"),
+        answer("understood"),
+        user("now fix the login"),
+        tail,
+      ]);
+      const second = await compact(
+        [user("and the logout"), tail],
+        [
+          {
+            id: "c0",
+            parentId: null,
+            seq: 0,
+            timestamp: 0,
+            type: "compaction",
+            ...first.outcome,
+          } as Entry,
+        ],
+      );
+      expect(second.outcome.details).toMatchObject({
+        userMessages: [
+          "never touch the public API",
+          "now fix the login",
+          "and the logout",
+        ],
+      });
+      expect(second.outcome.summary.split("<user-messages>")).toHaveLength(2);
+      expect(JSON.stringify(second.calls)).not.toContain("<user-messages>");
+    });
+
+    it("keep the newest within the budget, each capped", async () => {
+      // A quarter of keepRecentTokens: 100 tokens, 400 characters.
+      const { outcome } = await compact([
+        user(`oldest ${"a".repeat(300)}`),
+        answer("ok"),
+        user(`middle ${"b".repeat(200)}`),
+        answer("ok"),
+        user("newest"),
+        tail,
+      ]);
+      expect(outcome.details).toMatchObject({
+        userMessages: [`middle ${"b".repeat(200)}`, "newest"],
+      });
     });
   });
 
