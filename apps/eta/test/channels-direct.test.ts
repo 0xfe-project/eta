@@ -3,7 +3,10 @@ import type { ServerWebSocket } from "bun";
 import { Buffer } from "node:buffer";
 import { egressFor } from "@searxng-js/sex-egress";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { FeishuConnectionError } from "../src/channels/direct";
+import {
+  directConnectionError,
+  FeishuConnectionError,
+} from "../src/channels/direct";
 import { media } from "../src/channels/direct-files";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
@@ -683,6 +686,26 @@ it("preserves safe Feishu WebSocket failure reasons without credentials", () => 
   expect(error.message).not.toMatch(
     /wss?:\/\/|access_key|Authorization|Bearer|jwt-secret|secret|[?&]x=/i,
   );
+});
+
+it("preserves safe WebSocket reasons across direct platforms", () => {
+  const event = {
+    error: new Error(
+      "ECONNREFUSED wss://gateway.example.test/ws?access_key=secret&ticket=signed",
+    ),
+    message: "Authorization: Bearer token-secret",
+  };
+  for (const platform of ["QQ", "Slack", "DingTalk", "WeCom"]) {
+    const error = directConnectionError(
+      platform,
+      "connection interrupted",
+      event,
+    );
+    expect(error.message).toContain("ECONNREFUSED");
+    expect(error.message).not.toMatch(
+      /wss?:\/\/|access_key|ticket|Authorization|Bearer|token-secret|secret|[?&]x=/i,
+    );
+  }
 });
 
 it("reports Feishu resolution failures without credentials or signed URLs", async () => {

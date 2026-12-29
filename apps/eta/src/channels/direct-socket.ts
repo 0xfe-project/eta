@@ -5,6 +5,7 @@ import type { directInbox as Inbox, Route } from "./direct-inbox";
 import type { connectDirect } from "./direct-network";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
+import { directConnectionError } from "./direct";
 import { directInbox } from "./direct-inbox";
 
 interface Stream {
@@ -77,7 +78,7 @@ export async function openSocket<Frame>(
     failure =
       error instanceof ChannelAuthError
         ? error
-        : new Error(`${spec.name} connection interrupted`);
+        : directConnectionError(spec.name, "connection", error);
     ready.resolve();
     clearInterval(timer);
     input.signal?.removeEventListener("abort", fail);

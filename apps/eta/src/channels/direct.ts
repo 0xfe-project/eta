@@ -12,11 +12,16 @@ const feishuStages = {
   stream: "connection",
 } as const;
 
-function safeNetworkReason(error: unknown): string | undefined {
+export function safeNetworkReason(error: unknown): string | undefined {
   const event = error as { error?: unknown; message?: unknown } | undefined;
+  const messageOf = (value: unknown) =>
+    typeof value === "object" && value && "message" in value
+      ? (value as { message?: unknown }).message
+      : undefined;
   const messages = [
-    event?.error instanceof Error ? event.error.message : undefined,
+    messageOf(event?.error),
     typeof event?.message === "string" ? event.message : undefined,
+    messageOf(error),
     error instanceof Error ? error.message : undefined,
   ].filter((message): message is string => !!message);
   if (!messages.length) return undefined;
@@ -28,10 +33,23 @@ function safeNetworkReason(error: unknown): string | undefined {
       "[credential redacted]",
     )
     .replace(/\bBearer\s+\S+/gi, "[credential redacted]")
-    .replace(/[?&][a-z][\w.-]*=[^\s&]+/g, "[query redacted]")
+    .replace(/[?&][a-z][\w.-]*=[^\s&]+/gi, "[query redacted]")
     .replace(/\s+/g, " ")
     .trim();
   return reason ? reason.slice(0, 240) : undefined;
+}
+
+export function directConnectionError(
+  platform: string,
+  stage: string,
+  cause?: unknown,
+) {
+  const reason = safeNetworkReason(cause);
+  return new Error(
+    `${platform} ${stage} failed${
+      reason ? `: ${reason}` : ". Check network access."
+    }`,
+  );
 }
 
 export class FeishuConnectionError extends Error {
