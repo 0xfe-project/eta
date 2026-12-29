@@ -206,6 +206,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const tiles = signal<TilingTiles>({
     captainOpen: false,
     captainFocused: false,
+    empty: true,
   });
 
   let wasPhone = isPhone();
@@ -340,10 +341,6 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     const hasGroups = all.some(
       (item) => item.kind === "group" && !item.archived,
     );
-    if (!conversation() && hasGroups) {
-      const first = all.find((item) => item.kind === "group" && !item.archived);
-      if (first) conversation.set(first.id);
-    }
     if (
       host.state().status === "open" &&
       (page() === "captain" || !hasGroups) &&
@@ -353,6 +350,17 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         openCaptain();
       });
     }
+  });
+
+  // A group is selected whenever there are groups, the chat page having one to show. Save in
+  // Scrollable Tiling once the reader closed every column: nothing is selected then (no group row
+  // is marked), and a strip that starts afresh selects on its own.
+  effect(() => {
+    if (conversation() || (tiling() && tiles().empty)) return;
+    const first = host
+      .conversations()
+      .find((item) => item.kind === "group" && !item.archived);
+    if (first) conversation.set(first.id);
   });
 
   function showCaptainInTiling() {
@@ -480,8 +488,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     } else {
       chatFocus.set(undefined);
     }
+    // No id selects nothing (the tiling strip closed down to no column): Captain's conversation
+    // is not it, though its id may not be known yet.
     const isCaptain =
-      id === resolvedCaptainId() || host.conversation(id)?.kind === "captain";
+      Boolean(id) &&
+      (id === resolvedCaptainId() || host.conversation(id)?.kind === "captain");
     if (isCaptain && tiling()) {
       showCaptainInTiling();
       return;

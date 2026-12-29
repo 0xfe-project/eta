@@ -140,9 +140,15 @@ test("the Captain card opens Captain as a column and the strip stays", async () 
   app.dispose();
 });
 
-test("a column closes from its header, the focus moves left, and one group column stays", async () => {
-  const app = await openTiling();
-  await app.waitFor("id:next-tiling-tile-design");
+test("a column closes from its header, the focus moves left, and the last one closes too: an empty strip", async () => {
+  // With its exit animation: the column leaves once it has faded.
+  const app = await openTiling({}, undefined, { reducedMotion: false });
+  const shown = (...ids: string[]) =>
+    app.waitUntil(
+      () => JSON.stringify(columns(app, all)) === JSON.stringify(ids),
+      { timeout: 3000 },
+    );
+  await shown("eta", "design");
   await app.press("id:next-conv-row-notes");
   await app.waitFor("id:next-tiling-tile-notes");
 
@@ -157,17 +163,45 @@ test("a column closes from its header, the focus moves left, and one group colum
   expect(app.shows("id:next-chat-tile-place-node-3")).toBe(true);
   expect(app.shows("id:next-chat-tile-place-node-4")).toBe(false);
   await app.press("id:next-chat-tile-close");
-  expect(columns(app, all)).toEqual(["eta", "design"]);
+  await shown("eta", "design");
   expect(app.accessibility("id:next-conv-row-design")!.selected).toBe(true);
   // Closing only closes the column: the group is still in the sidebar.
   expect(app.shows("id:next-conv-row-notes")).toBe(true);
 
   await closeColumnFromMenu(app, "eta");
-  expect(columns(app, all)).toEqual(["design"]);
+  await shown("design");
+  // Alone, the column keeps its menu for the close alone (no bridge: nowhere to move).
   expect(
     app.shows("id:next-tiling-tile-design >> id:next-chat-tile-menu"),
-  ).toBe(false);
+  ).toBe(true);
+  await app.press("id:next-tiling-tile-design >> id:next-chat-tile-menu");
+  await app.waitFor("id:next-chat-tile-close");
+  expect(app.shows("id:next-chat-tile-place")).toBe(false);
+  await app.press("id:next-chat-tile-close");
+  // The strip is empty: nothing is selected (no group row marked), nothing fills it back.
+  await shown();
+  expect(app.shows("id:next-tiling-workspace")).toBe(true);
+  for (const id of ["eta", "design", "notes", "ops"]) {
+    expect(app.accessibility(`id:next-conv-row-${id}`)!.selected).toBe(false);
+  }
+  await app.waitUntil(() => app.storage()[storedKey] === "[]");
+  await app.wait(400);
+  expect(columns(app, all)).toEqual([]);
+
+  // A group picked opens its column, alone.
+  await app.press("id:next-conv-row-ops");
+  await app.waitFor("id:next-tiling-tile-ops");
+  await shown("ops");
+  expect(app.accessibility("id:next-conv-row-ops")!.selected).toBe(true);
   app.dispose();
+
+  // After a reload the strip is empty still.
+  const again = await openTiling({ [storedKey]: "[]" });
+  await again.waitFor("id:next-tiling-workspace");
+  await again.wait(500);
+  expect(columns(again, all)).toEqual([]);
+  expect(again.accessibility("id:next-conv-row-eta")!.selected).toBe(false);
+  again.dispose();
 });
 
 test("Captain's column closes too, and the selected group keeps the focus", async () => {
@@ -178,6 +212,79 @@ test("Captain's column closes too, and the selected group keeps the focus", asyn
   await closeColumnFromMenu(app, "captain-chat");
   expect(columns(app, all)).toEqual(["eta", "design"]);
   expect(app.accessibility("id:next-conv-row-eta")!.selected).toBe(true);
+  app.dispose();
+});
+
+test("the last group column closes beside Captain's, which takes the focus and stays alone", async () => {
+  const app = await openTiling();
+  await app.waitFor("id:next-tiling-tile-design");
+  await app.press("id:next-captain-card");
+  await app.waitFor("id:next-tiling-tile-captain-chat");
+  await closeColumnFromMenu(app, "eta");
+  await closeColumnFromMenu(app, "design");
+  // Captain's column, all that is left: the focus is its, and no group is selected.
+  expect(columns(app, all)).toEqual(["captain-chat"]);
+  expect(app.accessibility("id:next-conv-row-eta")!.selected).toBe(false);
+  expect(app.accessibility("id:next-conv-row-design")!.selected).toBe(false);
+  // Alone, it keeps its menu for the close alone (no bridge: nowhere to move).
+  expect(
+    app.shows("id:next-tiling-tile-captain-chat >> id:next-chat-tile-menu"),
+  ).toBe(true);
+  await app.waitUntil(() => app.storage()[storedKey] === '["@captain"]');
+  // A group picked afterwards opens after Captain's column and takes the focus.
+  await app.press("id:next-conv-row-notes");
+  await app.waitFor("id:next-tiling-tile-notes");
+  expect(columns(app, all)).toEqual(["captain-chat", "notes"]);
+  expect(app.accessibility("id:next-conv-row-notes")!.selected).toBe(true);
+  app.dispose();
+
+  // After a reload the strip is Captain's column alone still: nothing fills it back.
+  const again = await openTiling({
+    [storedKey]: '["@captain"]',
+  });
+  await again.waitFor("id:next-tiling-tile-captain-chat");
+  await again.wait(300);
+  expect(columns(again, all)).toEqual(["captain-chat"]);
+  expect(again.accessibility("id:next-conv-row-eta")!.selected).toBe(false);
+  // Captain's column closes from there too: the strip is empty, no Captain card marked.
+  await closeColumnFromMenu(again, "captain-chat");
+  expect(columns(again, all)).toEqual([]);
+  expect(again.accessibility("id:next-conv-row-eta")!.selected).toBe(false);
+  expect(again.accessibility("id:next-captain-card")!.selected).toBe(false);
+  await again.waitUntil(() => again.storage()[storedKey] === "[]");
+  // The Captain card opens Captain's column again.
+  await again.press("id:next-captain-card");
+  await again.waitFor("id:next-tiling-tile-captain-chat");
+  expect(columns(again, all)).toEqual(["captain-chat"]);
+  expect(again.accessibility("id:next-captain-card")!.selected).toBe(true);
+  again.dispose();
+});
+
+test("Captain's column, alone, closes with its exit animation: the strip is empty, the card unmarked", async () => {
+  // With its exit animation, Captain's column is still in the open list while it fades: that
+  // must not read as picked again, nor bring the focus back to it.
+  const app = await openTiling({}, undefined, { reducedMotion: false });
+  const shown = (...ids: string[]) =>
+    app.waitUntil(
+      () => JSON.stringify(columns(app, all)) === JSON.stringify(ids),
+      { timeout: 3000 },
+    );
+  await shown("eta", "design");
+  await app.press("id:next-captain-card");
+  await shown("eta", "design", "captain-chat");
+  expect(app.accessibility("id:next-captain-card")!.selected).toBe(true);
+  await closeColumnFromMenu(app, "eta");
+  await shown("design", "captain-chat");
+  await closeColumnFromMenu(app, "design");
+  await shown("captain-chat");
+  expect(app.accessibility("id:next-captain-card")!.selected).toBe(true);
+  await closeColumnFromMenu(app, "captain-chat");
+  await shown();
+  expect(app.accessibility("id:next-captain-card")!.selected).toBe(false);
+  expect(app.accessibility("id:next-conv-row-eta")!.selected).toBe(false);
+  await app.waitUntil(() => app.storage()[storedKey] === "[]");
+  await app.wait(300);
+  expect(columns(app, all)).toEqual([]);
   app.dispose();
 });
 

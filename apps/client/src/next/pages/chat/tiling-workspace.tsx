@@ -89,6 +89,8 @@ export interface TilingTiles {
   captainOpen: boolean;
   /** Whether Captain's column holds the focus (the selected group's column does otherwise). */
   captainFocused: boolean;
+  /** Whether no column is open (one on its way out is not): nothing is selected then. */
+  empty: boolean;
 }
 
 export interface NextTilingWorkspaceProps {
@@ -230,15 +232,31 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     }, sizesSaveDelayMs);
   });
 
-  // Close the columns of groups that are gone or archived, and keep the selected group open.
+  // A column on its way out (see `closeColumn`) is still in the open list until it has gone.
+  const closing = signal<Record<string, { from: number; progress: number }>>(
+    {},
+  );
+  /** The columns still in the strip: the open ones but those on their way out. */
+  const liveIds = () => {
+    const gone = closing();
+    return openIds().filter((id) => gone[id] === undefined);
+  };
+
+  // Close the columns of groups that are gone or archived, and keep the selected group open, unless
+  // Captain holds the focus (the shell keeps a group selected while Captain's column alone is the
+  // strip; a group picked takes the focus, and opens then). A strip with no group column yet is
+  // filled once the kept columns are read back, and only if it never was.
   effect(() => {
     const list = groups();
+    const settled = restoreDone();
+    const focused = captainFocused();
     const pending = list.length > 0 ? restored() : undefined;
     const result = reconcileTiles({
       open: untracked(openIds),
       groups: list,
-      selected: props.selectedConversation,
+      selected: focused ? "" : props.selectedConversation,
       started,
+      settled,
       restored: pending,
     });
     if (pending) restored.set(undefined);
@@ -251,11 +269,17 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
       openIds.set(result.open);
     }
     if (result.select) props.onSelectConversation(result.select);
+    // Captain's column alone holds the focus: nothing else is there to hold it. (A column on its
+    // way out is not there: closing Captain's own must not read as picked again.)
+    const live = untracked(liveIds);
+    if (!focused && live.length > 0 && live.every((id) => id === captainTile))
+      captainFocused.set(true);
   });
 
   effect(() => {
     const ids = openIds();
-    if (!restoreDone() || restored() || ids.length === 0) return;
+    // A strip never filled yet is not kept as empty: it starts afresh next time.
+    if (!restoreDone() || restored() || (ids.length === 0 && !started)) return;
     void Storage.setItem(untracked(tilesKey), JSON.stringify(ids)).catch(
       () => {},
     );
@@ -280,6 +304,7 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     props.onTilesChange?.({
       captainOpen: captainOpen(),
       captainFocused: captainFocused() && captainShown(),
+      empty: liveIds().length === 0,
     }),
   );
 
@@ -364,8 +389,9 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     revealTile(captainTile);
   }
 
+  // Once the kept columns are in (Captain's opens at the end of them).
   effect(() => {
-    if (!props.captainWanted) return;
+    if (!props.captainWanted || !restoreDone()) return;
     untracked(() => {
       showCaptain();
       props.onCaptainShown();
@@ -390,19 +416,11 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   // A column closes the way a drawer does: it shrinks to nothing and fades while the columns
   // after it slide over, and only then does it leave. No transition glides a width the engine
   // lays out, so the column is moved frame by frame along the curve every exit takes.
-  const closing = signal<Record<string, { from: number; progress: number }>>(
-    {},
-  );
   const closeFrames = new Map<string, number>();
   const closeEase = easing(motion.close);
   cleanup(() => {
     for (const frame of closeFrames.values()) cancelAnimationFrame(frame);
   });
-  /** The columns still in the strip: the open ones but those on their way out. */
-  const liveIds = () => {
-    const gone = closing();
-    return openIds().filter((id) => gone[id] === undefined);
-  };
 
   /** A column on its way out that is wanted again: it stays, where it was. */
   function stopClose(slot: string) {
@@ -415,8 +433,10 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   }
 
   function removeColumn(slot: string) {
-    stopClose(slot);
+    // Out of the open list first, then of the ones on their way out: in between it would count as
+    // open again for a moment (`liveIds`), and an emptied strip would look filled for an instant.
     openIds.set(openIds().filter((id) => id !== slot));
+    stopClose(slot);
     if (untracked(archivedOpen).includes(slot)) {
       archivedOpen.set(untracked(archivedOpen).filter((id) => id !== slot));
     }
@@ -431,9 +451,24 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     const result = closeTile(liveIds(), slot);
     if (!result) return;
     // The focus leaves at once, so the reader sees where it went while the column is still fading.
-    if (slot === captainTile) captainFocused.set(false);
-    else if (props.selectedConversation === slot && result.next) {
-      props.onSelectConversation(result.next);
+    if (result.open.length === 0) {
+      // The last column: nothing is left to focus or to select. Told before the selection goes, so
+      // that the shell (which keeps a group selected whenever one is left to show) lets it go.
+      captainFocused.set(false);
+      props.onTilesChange?.({
+        captainOpen: false,
+        captainFocused: false,
+        empty: true,
+      });
+      props.onSelectConversation("");
+    } else if (slot === captainTile) captainFocused.set(false);
+    else if (result.next) {
+      if (props.selectedConversation === slot)
+        props.onSelectConversation(result.next);
+    } else {
+      // The last group column: Captain's column, all that is left, takes the focus. The group stays
+      // the shell's selection, and opens nothing while Captain holds the focus.
+      captainFocused.set(true);
     }
     const tileId = slot === captainTile ? props.captainId : slot;
     const from = tileId ? tileWidths[tileId] : undefined;
@@ -453,9 +488,10 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
         );
         return;
       }
-      // Picked again on its way out: it stays.
+      // Picked again on its way out: it stays. (The last group column closed stays the selection
+      // while Captain holds the focus: that is no pick, and a pick takes the focus from Captain.)
       if (
-        props.selectedConversation === slot ||
+        (!captainFocused() && props.selectedConversation === slot) ||
         (slot === captainTile && captainFocused())
       ) {
         stopClose(slot);
