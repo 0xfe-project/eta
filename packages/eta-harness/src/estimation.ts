@@ -284,12 +284,10 @@ export function findCutPoint(
     if (entry.type !== "message") continue;
     accumulatedTokens += estimateTokens((entry as MessageEntry).message);
     if (accumulatedTokens < keepRecentTokens) continue;
-    for (const candidate of cutPoints) {
-      if (candidate >= index) {
-        cutIndex = candidate;
-        break;
-      }
-    }
+    // Trailing tool results past the budget on their own stay with the call
+    // that made them; there is no cut point after them.
+    cutIndex =
+      cutPoints.find((candidate) => candidate >= index) ?? cutPoints.at(-1)!;
     break;
   }
 

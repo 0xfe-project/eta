@@ -65,7 +65,7 @@ export interface CompactionHost {
  * What the kernel asks of compaction, and all it knows about it.
  *
  * The runner calls `attach` once, before the first run, then awaits
- * `threshold()` before its first request of every run and `overflow()` when a
+ * `threshold()` before every request and `overflow()` when a
  * request came back too large. A missing driver means no compaction at all —
  * the runner has no fallback arithmetic and no opinion about history size.
  *
@@ -76,7 +76,7 @@ export interface CompactionHost {
 export interface CompactionDriver {
   /** The runner hands over the context it owns, once, before the first run. */
   attach: (host: CompactionHost) => void;
-  /** Compact when the history no longer fits. Awaited before the first request. */
+  /** Compact when the history no longer fits. Awaited before every request. */
   threshold: () => Promise<boolean>;
   /** Recover from an overflowed request. At most once per run. */
   overflow: () => Promise<boolean>;

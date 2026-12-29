@@ -222,6 +222,73 @@ describe("compactionService signals", () => {
     s.dispose();
   });
 
+  it("checks again between the turns of one run, after the tools have answered", async () => {
+    const { summarizer, requests } = fakeSummarizer(({ messages }) => ({
+      summary: "read the big file",
+      retainedTail: messages.slice(-2) as AgentMessage[],
+    }));
+    const s = session(
+      [
+        assistantMessage({
+          content: [
+            { type: "toolCall", id: "c1", name: "read", arguments: {} },
+          ],
+          stopReason: "toolUse",
+        }),
+        assistantMessage({ content: [{ type: "text", text: "done" }] }),
+      ],
+      { summarizer },
+    );
+    // One result past the 64K ceiling, in a run that began far below it.
+    s.kernel.tools.register({
+      name: "read",
+      execute: async () => "x".repeat(400_000),
+    });
+    s.kernel.inject(userMsg("go"));
+    const result = await s.runner.run();
+
+    expect(result.status).toBe("completed");
+    expect(requests.map((request) => request.reason)).toEqual(["threshold"]);
+    // The journal the cut is taken on already holds the batch's result.
+    expect(requests[0]!.entries.at(-1)).toMatchObject({
+      message: { role: "toolResult", toolCallId: "c1" },
+    });
+    expect(s.fake.calls).toHaveLength(2);
+    expect(JSON.stringify(s.fake.calls[1]!.context.messages)).toContain(
+      "read the big file",
+    );
+    s.dispose();
+  });
+
+  it("a summarizer that keeps failing is not asked again before every request", async () => {
+    let asked = 0;
+    const s = session(
+      [
+        assistantMessage({
+          content: [
+            { type: "toolCall", id: "c1", name: "noop", arguments: {} },
+          ],
+          stopReason: "toolUse",
+        }),
+        assistantMessage({ content: [{ type: "text", text: "done" }] }),
+      ],
+      {
+        summarizer: {
+          summarize: async () => {
+            asked += 1;
+            throw new Error("no notes");
+          },
+        },
+        initialTranscript: [userMsg("b".repeat(400_000))],
+      },
+    );
+    s.kernel.tools.register({ name: "noop", execute: async () => "ok" });
+    s.kernel.inject(userMsg("go"));
+    expect((await s.runner.run()).status).toBe("completed");
+    expect(asked).toBe(1);
+    s.dispose();
+  });
+
   it("manual() compacts even when the history fits", async () => {
     const { summarizer, requests } = fakeSummarizer(() => ({
       summary: "asked for it",
