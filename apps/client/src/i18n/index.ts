@@ -202,6 +202,7 @@ const messages = {
   nextTaskTitlePlaceholder: ["Task title", "任务标题"],
   nextTaskDescriptionPlaceholder: ["Task details…", "任务详情…"],
   nextAttach: ["Attach file", "添加附件"],
+  nextPickPhotos: ["Choose photos", "选择照片"],
   nextRemoveAttachment: ["Remove attachment", "移除附件"],
   nextProject: ["Project", "项目"],
   nextNoProjects: [

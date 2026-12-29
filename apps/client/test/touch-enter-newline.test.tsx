@@ -89,6 +89,12 @@ const touchCases = [
     height: 844,
   },
   {
+    name: "android tablet",
+    platform: "android" as const,
+    width: 1024,
+    height: 768,
+  },
+  {
     name: "coarse-pointer web tablet",
     platform: "web" as const,
     width: 1024,
@@ -124,7 +130,7 @@ for (const ui of ["next", "legacy"] as const) {
           "conversation-composer",
         );
         expect(composerNode).toBeDefined();
-        // Only the + attach icon should render inside the tablet composer (no return icon on Send).
+        // Only the single + attach icon renders inside the tablet composer (mobile opens a menu on press).
         expect(countByType(composerNode!.children, "image")).toBe(1);
       }
 
@@ -252,6 +258,71 @@ for (const ui of ["next", "legacy"] as const) {
       Boolean(lastRecord(app, "SENT_CHAT:")?.text?.includes("@Ada")),
     );
   });
+}
+
+const commentPhotoCases = [
+  { name: "ios phone", platform: "ios" as const, width: 390, height: 844 },
+  {
+    name: "android phone",
+    platform: "android" as const,
+    width: 390,
+    height: 844,
+  },
+  { name: "ios tablet", platform: "ios" as const, width: 1024, height: 768 },
+  {
+    name: "android tablet",
+    platform: "android" as const,
+    width: 1024,
+    height: 768,
+  },
+  {
+    name: "desktop",
+    platform: "macos" as const,
+    width: 1280,
+    height: 800,
+  },
+  { name: "web phone", platform: "web" as const, width: 390, height: 844 },
+  { name: "web tablet", platform: "web" as const, width: 1024, height: 768 },
+];
+
+for (const ui of ["next", "legacy"] as const) {
+  for (const tc of commentPhotoCases) {
+    test(`${ui} task comment + attach menu offers photos only on native mobile`, async () => {
+      const app = await openFixture({
+        ui,
+        platform: tc.platform,
+        width: tc.width,
+        height: tc.height,
+        mode: "comment",
+      });
+      const trigger =
+        ui === "next"
+          ? "id:next-task-comment-attach-btn"
+          : "label:Attach files";
+      const input =
+        ui === "next" ? "id:next-task-detail-comment-input" : "id:eta-editor";
+      await app.waitFor(input);
+      const isNativeMobile = tc.platform === "ios" || tc.platform === "android";
+      if (isNativeMobile) {
+        app.onPick(() => [
+          {
+            name: "task-library.jpg",
+            type: "image/jpeg",
+            data: Uint8Array.of(1, 2, 3),
+          },
+        ]);
+        await app.press(trigger);
+        await app.waitFor("label:Choose photos");
+        await app.press("label:Choose photos");
+        await app.waitFor("text:task-library.jpg");
+      } else {
+        app.onPick(() => []);
+        await app.press(trigger);
+        await app.waitUntil(() => app.picks().length === 1);
+        expect(app.shows("label:Choose photos")).toBe(false);
+      }
+    }, 120_000);
+  }
 }
 
 const desktopCases = [

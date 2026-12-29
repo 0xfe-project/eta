@@ -107,9 +107,15 @@ test("iOS NextComposer mounts InputAccessoryView with 44px touch targets and wor
   await app.press("id:next-composer-send-btn");
   await app.waitFor("text:/SENT_CHAT:.*\\/deploy-check/");
 
-  // Attach invokes native file picker.
+  // Attach opens the mobile menu with Photos and Files; each invokes its native picker.
   await app.press("id:next-composer-accessory-attach");
+  await app.waitFor("id:next-composer-attach-menu");
+  await app.press("id:next-composer-attach-menu-photos");
   await app.waitUntil(() => app.picks().length === 1);
+  await app.press("id:next-composer-accessory-attach");
+  await app.waitFor("id:next-composer-attach-menu");
+  await app.press("id:next-composer-attach-menu-files");
+  await app.waitUntil(() => app.picks().length === 2);
 
   // Dismiss button blurs editor and invokes native Keyboard.dismiss().
   await app.press("id:next-composer-accessory-dismiss");
@@ -145,6 +151,14 @@ test("iOS blocked NextComposer disables quick actions while keeping dismiss enab
   expect(app.accessibility("id:next-composer-accessory-dismiss")?.label).toBe(
     "收起键盘",
   );
+
+  await app.press("id:next-composer-accessory-attach");
+  await app.waitFor("id:next-composer-attach-menu");
+  expect(app.accessibility("id:next-composer-attach-menu-photos")?.label).toBe(
+    "选择照片",
+  );
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:next-composer-attach-menu"));
 
   await app.press("id:toggle-blocked");
   await app.waitUntil(
@@ -230,7 +244,13 @@ test("iPadOS dual-mounted NextComposer and NextTaskCommentBox instances wire dis
   await app.waitFor("text:/SENT_COMMENT:.*#42.*\\/review-pr/");
 
   await app.press("id:next-task-comment-accessory-attach");
+  await app.waitFor("id:next-task-comment-attach-menu");
+  await app.press("id:next-task-comment-attach-menu-photos");
   await app.waitUntil(() => app.picks().length === 1);
+  await app.press("id:next-task-comment-accessory-attach");
+  await app.waitFor("id:next-task-comment-attach-menu");
+  await app.press("id:next-task-comment-attach-menu-files");
+  await app.waitUntil(() => app.picks().length === 2);
 
   // Hiding attach when tasks.attach capability is revoked
   await app.press("id:toggle-task-attach");

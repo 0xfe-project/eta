@@ -15,6 +15,7 @@ import folderIcon from "kubai-icons/duotone/icons/folder";
 import folderPlusIcon from "kubai-icons/duotone/icons/folder-plus";
 import gitBranchIcon from "kubai-icons/duotone/icons/git-branch";
 import globeIcon from "kubai-icons/duotone/icons/globe";
+import imageIcon from "kubai-icons/duotone/icons/image";
 import infoIcon from "kubai-icons/duotone/icons/info";
 import linkIcon from "kubai-icons/duotone/icons/link";
 import listChecksIcon from "kubai-icons/duotone/icons/list-checks";
@@ -64,6 +65,7 @@ import folderLineIcon from "kubai-icons/line/icons/folder";
 import folderPlusLineIcon from "kubai-icons/line/icons/folder-plus";
 import gitBranchLineIcon from "kubai-icons/line/icons/git-branch";
 import globeLineIcon from "kubai-icons/line/icons/globe";
+import imageLineIcon from "kubai-icons/line/icons/image";
 import infoLineIcon from "kubai-icons/line/icons/info";
 import linkLineIcon from "kubai-icons/line/icons/link";
 import listChecksLineIcon from "kubai-icons/line/icons/list-checks";
@@ -382,6 +384,12 @@ const KUBAI_SPECS = {
     data: infoIcon as KubaiIconData,
     lineData: infoLineIcon as KubaiIconData,
     hue: { token: "blue" },
+  },
+  image: {
+    kind: "duo",
+    data: imageIcon as KubaiIconData,
+    lineData: imageLineIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
   },
   zoomIn: {
     kind: "duo",

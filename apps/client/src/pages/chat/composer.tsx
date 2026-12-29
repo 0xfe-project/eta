@@ -1,21 +1,13 @@
 import type { MemberView, MessageView } from "@eta/client-contracts";
 import { keyboardFrame, View, windowSize } from "nsh";
 import { ChatInputField, createChatInput } from "../../app/chat-input";
-import {
-  Button,
-  colors,
-  focusRing,
-  Icon,
-  Label,
-  row,
-  textFaces,
-} from "../../components";
+import { Button, colors, Label, row, textFaces } from "../../components";
 import { pickerTarget } from "../../components/element-picker";
-import { canHover } from "../../components/menu";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { filterRegularMembers } from "../../shared/member-status";
+import { AttachTrigger } from "../../ui";
 import { openComposerDraft, retryOutgoing } from "./composer-draft";
 import { ComposerRecipients } from "./composer-recipients";
 import { HeldMessages } from "./held-messages";
@@ -254,35 +246,12 @@ function ComposerBody(
               gap: props.phone ? space[4] : space[12],
             }}
           >
-            <View
-              role="button"
-              accessibilityLabel={uiText("attachFiles")}
-              accessibilityState={{ disabled: input.attachDisabled() }}
-              onPress={input.pickFiles}
-              hitSlop={
-                props.phone ? (control.touch - control.lg) / 2 : undefined
-              }
-              hoverStyle={
-                canHover && !input.attachDisabled()
-                  ? { opacity: opacity.muted }
-                  : undefined
-              }
-              activeStyle={
-                input.attachDisabled() ? undefined : { opacity: opacity.muted }
-              }
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                justifyContent: "center",
-                width: props.phone ? control.lg : icon.md,
-                height: props.phone ? control.lg : icon.md,
-                flexShrink: 0,
-                opacity: input.attachDisabled() ? opacity.disabled : 1,
-                cursor: input.attachDisabled() ? "default" : "pointer",
-              }}
-            >
-              <Icon name="plus" size={icon.md} tone="muted" />
-            </View>
+            <AttachTrigger
+              phone={Boolean(props.phone)}
+              disabled={input.attachDisabled()}
+              onPickFiles={input.pickFiles}
+              onPickPhotos={input.pickPhotos}
+            />
             <View style={{ flex: props.phone ? 0 : 1 }} />
             <Button
               label={uiText("send")}
