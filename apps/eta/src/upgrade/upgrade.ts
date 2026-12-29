@@ -66,9 +66,19 @@ interface UpgradeTiming {
   upMs: number;
   /** How long it then has to go on answering, from one process. */
   holdMs: number;
+  /**
+   * How long `/up` may go unanswered during the hold window while the same
+   * process stays alive (e.g. post-startup journal replay or heavy GC).
+   */
+  holdGraceMs: number;
 }
 
-const TIMING: UpgradeTiming = { pollMs: 1000, upMs: 120_000, holdMs: 5000 };
+const TIMING: UpgradeTiming = {
+  pollMs: 1000,
+  upMs: 120_000,
+  holdMs: 5000,
+  holdGraceMs: 30_000,
+};
 /** How often download progress is reported to disk / terminal. */
 const PROGRESS_MS = 250;
 
@@ -210,7 +220,7 @@ async function watch(
   service: HostService,
   migrations: readonly string[] | undefined,
   dataDir: string,
-  { pollMs, upMs, holdMs }: UpgradeTiming,
+  { pollMs, upMs, holdMs, holdGraceMs }: UpgradeTiming,
 ): Promise<void> {
   const deadline = Date.now() + upMs;
   let pid: number;
@@ -225,12 +235,22 @@ async function watch(
       throw new Error(`/up did not answer in ${upMs / 1000}s`);
     await sleep(pollMs);
   }
-  for (const until = Date.now() + holdMs; Date.now() < until; ) {
+  const holdUntil = Date.now() + holdMs;
+  let lastUpAt = Date.now();
+  let answered = true;
+  while (Date.now() < holdUntil || !answered) {
     await sleep(pollMs);
     const status = await service.status();
     if (!status.running || status.pid !== pid)
       throw new Error("it exited after coming up");
-    if (!(await service.up())) throw new Error("/up stopped answering");
+    if (await service.up()) {
+      lastUpAt = Date.now();
+      answered = true;
+    } else {
+      answered = false;
+      if (Date.now() - lastUpAt >= holdGraceMs)
+        throw new Error("/up stopped answering");
+    }
   }
   const applied = new Set(appliedMigrations(dataDir));
   const missing = migrations?.filter((id) => !applied.has(id)) ?? [];

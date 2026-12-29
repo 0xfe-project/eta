@@ -653,6 +653,55 @@ describe("eta-host upgrade", () => {
       expect(stored()).toEqual({ value: "kept" });
     });
 
+    it("tolerates a brief /up stall during hold while the same process stays alive", async () => {
+      github.publish("1.1.0", { body: next });
+      const fake = fakeService(exe, dataDir);
+      const up = fake.service.up;
+      let calls = 0;
+      fake.service.up = async () => {
+        if (fake.runs() === next) {
+          calls += 1;
+          // Answer once to enter hold, then stall briefly (e.g. post-startup journal replay), then recover.
+          if (calls >= 2 && calls <= 4) return false;
+        }
+        return await up();
+      };
+      await upgrade({
+        service: fake.service,
+        timing: { pollMs: 5, upMs: 100, holdMs: 15, holdGraceMs: 200 },
+      });
+      expect(fake.calls).toEqual(["stop", "start"]);
+      expect(fake.runs()).toBe(next);
+      expect(calls).toBeGreaterThanOrEqual(5);
+    });
+
+    it("goes back when /up stays unanswered past holdGraceMs", async () => {
+      github.publish("1.1.0", { body: next });
+      const fake = fakeService(exe, dataDir);
+      const up = fake.service.up;
+      let calls = 0;
+      fake.service.up = async () => {
+        if (fake.runs() === next) {
+          calls += 1;
+          if (calls >= 2) return false;
+        }
+        return await up();
+      };
+      await expect(
+        upgrade({
+          service: fake.service,
+          timing: { pollMs: 5, upMs: 100, holdMs: 20, holdGraceMs: 25 },
+        }),
+      ).rejects.toMatchObject({
+        state: "rolled-back",
+        message: expect.stringMatching(
+          /1\.1\.0 did not hold \(\/up stopped answering\).*back on 1\.0\.0/,
+        ),
+      });
+      expect(fake.runs()).toBe(build("1.0.0"));
+      expect(stored()).toEqual({ value: "kept" });
+    });
+
     it("goes back when a migration of the new build is not in the database", async () => {
       github.publish("1.1.0", {
         body: build("1.1.0", ["0001-a", "0002-b", "0009-z"]),
