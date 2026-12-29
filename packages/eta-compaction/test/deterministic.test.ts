@@ -3,16 +3,13 @@
  * test/eta/compaction-eta.test.ts).
  *
  * No model is asked anything here: these are the rules that decide what gets
- * dropped, what gets truncated, and what gets labeled untrusted.
+ * truncated, and what gets labeled untrusted.
  */
 import type { AgentMessage } from "@eta/core";
 import { describe, expect, it } from "vitest";
 import {
   digestContext,
-  dropToolPairs,
   maxMinFairAllocations,
-  TOOL_MESSAGE_DROP_THRESHOLD,
-  toolResultShare,
   truncateFairly,
   untrustedFallback,
 } from "../src/deterministic";
@@ -24,61 +21,6 @@ const user = (text: string, timestamp = 0): AgentMessage =>
     content: [{ type: "text", text }],
     timestamp,
   }) as AgentMessage;
-
-const call = (id: string, name = "bash"): AgentMessage =>
-  ({
-    role: "assistant",
-    content: [{ type: "toolCall", id, name, arguments: { command: "ls" } }],
-    stopReason: "toolUse",
-    timestamp: 0,
-  }) as unknown as AgentMessage;
-
-const result = (id: string, text = "output"): AgentMessage =>
-  ({
-    role: "toolResult",
-    toolCallId: id,
-    toolName: "bash",
-    content: [{ type: "text", text }],
-    isError: false,
-    timestamp: 0,
-  }) as unknown as AgentMessage;
-
-describe("tool noise", () => {
-  it("counts the tool-result share, and drops nothing below the threshold", () => {
-    // One tool result in five messages is 20%, under the 25% threshold.
-    const messages = [
-      user("a"),
-      call("c1"),
-      result("c1"),
-      user("b"),
-      user("c"),
-    ];
-    expect(toolResultShare(messages)).toBe(20);
-    expect(toolResultShare(messages)).toBeLessThan(TOOL_MESSAGE_DROP_THRESHOLD);
-    expect(dropToolPairs(messages)).toEqual(messages);
-  });
-
-  it("never splits a pair across the cut", () => {
-    // c2's result is missing from this prefix, so the assistant half stays: a
-    // call whose result is not here keeps the model's intent readable.
-    const messages = [call("c1"), result("c1"), call("c2")];
-    expect(toolResultShare(messages)).toBe(33);
-    const dropped = dropToolPairs(messages);
-    expect(dropped).toHaveLength(1);
-    expect((dropped[0] as { content: { id?: string }[] }).content[0]?.id).toBe(
-      "c2",
-    );
-  });
-
-  it("keeps assistant messages that made no tool calls", () => {
-    const plain = {
-      role: "assistant",
-      content: [{ type: "text", text: "thinking out loud" }],
-    } as unknown as AgentMessage;
-    const messages = [plain, result("c1"), result("c2"), result("c3")];
-    expect(dropToolPairs(messages)).toEqual([plain]);
-  });
-});
 
 describe("max-min-fair", () => {
   it("reallocates slack to the messages that can use it", () => {

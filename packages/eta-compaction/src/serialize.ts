@@ -2,7 +2,7 @@
  * Turning messages into the text a summary prompt reads, and the file lists a
  * summary ends with (ported from eta-agent's compaction/utils.ts).
  *
- * Serialization is lossy on purpose: tool output is capped, thinking is kept
+ * Serialization is lossy on purpose: tool arguments and output are capped, thinking is kept
  * labeled, and the shape stays plain text so a summary request needs no schema.
  */
 import type { AgentMessage } from "@eta/core";
@@ -68,7 +68,7 @@ export function formatFileOperations(
   return `\n\n${sections.join("\n\n")}`;
 }
 
-const TOOL_RESULT_MAX_CHARS = 2000;
+const TOOL_TEXT_MAX_CHARS = 2000;
 
 function safeJsonStringify(value: unknown): string {
   try {
@@ -121,7 +121,10 @@ export function serializeConversation(
           thinkingParts.push(block.thinking);
         else if (block.type === "toolCall") {
           const args = Object.entries(block.arguments ?? {})
-            .map(([key, value]) => `${key}=${safeJsonStringify(value)}`)
+            .map(
+              ([key, value]) =>
+                `${key}=${truncateForSummary(safeJsonStringify(value), TOOL_TEXT_MAX_CHARS)}`,
+            )
             .join(", ");
           toolCalls.push(`${block.name}(${args})`);
         } else if (block.type === "text") hasText = true;
@@ -137,7 +140,7 @@ export function serializeConversation(
       const content = contentText((message as { content?: unknown }).content);
       if (content)
         parts.push(
-          `[Tool result]: ${truncateForSummary(content, TOOL_RESULT_MAX_CHARS)}`,
+          `[Tool result]: ${truncateForSummary(content, TOOL_TEXT_MAX_CHARS)}`,
         );
     }
   }

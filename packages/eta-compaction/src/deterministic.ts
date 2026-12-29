@@ -2,10 +2,9 @@
  * Deterministic helpers (ported from eta-agent's compaction/eta-compaction.ts,
  * itself a port of the Rust core's compaction.rs).
  *
- * These are the paths that do not ask a model: dropping tool noise from a
- * prefix, and — when the summarizer cannot answer — digesting the context
- * mechanically, max-min-fair, so no single large message can crowd out every
- * other one.
+ * This is the path that does not ask a model: when the summarizer cannot
+ * answer, the context is digested mechanically, max-min-fair, so no single large
+ * message can crowd out every other one.
  *
  * `reducePromptBudget` was not ported: nothing in eta-agent called it except
  * its own test.
@@ -13,52 +12,7 @@
 import type { AgentMessage } from "@eta/core";
 import { UNTRUSTED_SUMMARY_NOTE } from "./prompts";
 
-/** Tool-message share (percent) at which tool noise is dropped from the prefix. */
-export const TOOL_MESSAGE_DROP_THRESHOLD = 25;
-
 const MIN_USEFUL_CHARS = 200;
-
-function toolResultIds(messages: readonly AgentMessage[]): Set<string> {
-  const ids = new Set<string>();
-  for (const message of messages) {
-    if (message.role === "toolResult")
-      ids.add((message as { toolCallId: string }).toolCallId);
-  }
-  return ids;
-}
-
-export function toolResultShare(messages: readonly AgentMessage[]): number {
-  if (messages.length === 0) return 0;
-  const tools = messages.filter(
-    (message) => message.role === "toolResult",
-  ).length;
-  return Math.floor((tools * 100) / messages.length);
-}
-
-/**
- * Drop tool results from the prefix when they make up at least the threshold
- * share — and only the assistant halves whose every tool call is answered in
- * the same prefix. A pair never lands on opposite sides of the cut.
- */
-export function dropToolPairs(
-  messages: readonly AgentMessage[],
-): AgentMessage[] {
-  if (
-    messages.length === 0 ||
-    toolResultShare(messages) < TOOL_MESSAGE_DROP_THRESHOLD
-  )
-    return [...messages];
-  const results = toolResultIds(messages);
-  return messages.filter((message) => {
-    if (message.role === "toolResult") return false;
-    if (message.role !== "assistant") return true;
-    const content = (message as { content: { type: string; id?: string }[] })
-      .content;
-    const calls = content.filter((block) => block.type === "toolCall");
-    if (calls.length === 0) return true;
-    return !calls.every((call) => results.has(call.id ?? ""));
-  });
-}
 
 /** Max-min-fair character allocations: small messages cap at their size, leftover redistributes upward. */
 export function maxMinFairAllocations(

@@ -15,10 +15,8 @@ import type {
 import type { Entry } from "@eta/core/session";
 import type { Usage } from "@eta/core/storage";
 import { describe, expect, it } from "vitest";
-import { toolResultShare } from "../src/deterministic";
 import {
   etaCompaction,
-  planCompaction,
   SUMMARIZATION_PROMPT,
   SUMMARIZATION_SYSTEM_PROMPT,
   SUMMARY_FOLD_LIMIT,
@@ -231,16 +229,32 @@ describe("the cut", () => {
     expect(kept.includes(toolResult)).toBe(kept.includes(toolCall));
   });
 
-  it("drops tool noise from the prefix, in whole pairs", () => {
-    // A prefix that is mostly tool results: fifty percent here.
-    const messages = [call("c1"), result("c1"), call("c2"), result("c2")];
-    expect(toolResultShare(messages)).toBe(50);
-    const plan = planCompaction({
-      entries: entriesOf(messages),
-      settings: { enabled: true, reserveTokens: 100, keepRecentTokens: 1 },
-      estimatedTokens: 100,
-    });
-    expect(plan.messagesToSummarize).toEqual([]);
+  it("shows the summarizer what tool-heavy work said and found", async () => {
+    const script = "s".repeat(10_000);
+    const step = call("c1", "esmrun", { code: script });
+    const said = { type: "text", text: "the expiry is in seconds, not ms" };
+    const messages = [
+      user("fix the login"),
+      { ...step, content: [said, ...(step as AssistantMessage).content] },
+      result("c1", "FAIL auth.test.ts:42"),
+      user("carry on"),
+      answer("ok"),
+    ] as AgentMessage[];
+    const { ask, calls } = asker(["notes"]);
+    await etaCompaction().summarize(
+      request(messages, ask, {
+        settings: { enabled: true, reserveTokens: 100, keepRecentTokens: 3 },
+      }),
+    );
+
+    expect(calls).toHaveLength(1);
+    const prompt = JSON.stringify(calls[0]!.messages);
+    expect(prompt).toContain("the expiry is in seconds, not ms");
+    expect(prompt).toContain("FAIL auth.test.ts:42");
+    // A script is capped the way a tool result is.
+    expect(prompt).toContain("esmrun(code=");
+    expect(prompt).toContain("more characters truncated");
+    expect(prompt).not.toContain("s".repeat(2_001));
   });
 });
 
@@ -582,13 +596,49 @@ describe("a split turn", () => {
     expect(outcome?.summary).toContain("prefix notes");
     expect(outcome?.retainedTail.length).toBeGreaterThan(0);
   });
+
+  it("keeps the previous notes when the turn began right after them", async () => {
+    // The turn's opening was kept by the last compaction, so nothing but the
+    // notes stands for what came before it.
+    const messages: AgentMessage[] = [user("a very long turn")];
+    for (let step = 0; step < 8; step += 1) {
+      messages.push(
+        call(`c${step}`),
+        result(`c${step}`, `out ${step} ${"z".repeat(200)}`),
+      );
+    }
+    const { ask } = asker(["prefix notes"]);
+    const outcome = await etaCompaction().summarize(
+      request(messages, ask, {
+        entries: [
+          {
+            id: "c0",
+            parentId: null,
+            seq: 0,
+            timestamp: 0,
+            type: "compaction",
+            summary: "earlier notes",
+            retainedTail: [],
+            tokensBefore: 10_000,
+          },
+          ...entriesOf(messages),
+        ],
+        settings: {
+          enabled: true,
+          reserveTokens: 1_000,
+          keepRecentTokens: 300,
+        },
+      }),
+    );
+
+    expect(outcome?.summary).toContain("earlier notes");
+    expect(outcome?.summary).toContain("prefix notes");
+  });
 });
 
 describe("what the summary carries", () => {
   it("appends the files the history touched", async () => {
-    // The tool turns are spaced out with plain text, so the summary-to-be keeps
-    // its tool pairs (dropping them is for a prefix that is mostly tool noise)
-    // and the recent turn is a plain question, where the cut lands.
+    // The recent turn is a plain question, where the cut lands.
     const messages: AgentMessage[] = [
       user("first, some groundwork"),
       answer("groundwork done"),

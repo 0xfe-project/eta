@@ -7,8 +7,8 @@
  * 1. **Cut.** Find the turn boundary that keeps `keepRecentTokens` of recent
  *    history, keeping tool pairs whole. Everything before it gets summarized;
  *    everything after it is retained verbatim.
- * 2. **Drop tool noise.** Past a quarter of the prefix, tool results are dropped
- *    in whole pairs — an assistant call never loses the result it is paired with.
+ * 2. **Cap tool text.** Each tool argument and result is shortened, never left
+ *    out: in tool-heavy work they are where the findings are.
  * 3. **Fold.** Summarize the prefix against what earlier pieces already
  *    concluded. A history that grew under a larger model does not fit the
  *    window of a smaller one, so a single request would overflow the very
@@ -37,7 +37,7 @@ import type { Usage } from "@eta/core/storage";
 import type { FileOperations } from "./serialize";
 import { addUsage, emptyUsage } from "@eta/core/storage";
 import { findCutPoint, fitCompactionSettings } from "@eta/harness";
-import { digestContext, dropToolPairs } from "./deterministic";
+import { digestContext } from "./deterministic";
 import {
   SUMMARIZATION_PROMPT,
   SUMMARIZATION_SYSTEM_PROMPT,
@@ -59,7 +59,7 @@ export const SUMMARY_FOLD_LIMIT = 12;
 
 /** The prepared inputs of one compaction: what to summarize, what to keep. */
 export interface CompactionPlan {
-  /** History before the cut, tool noise dropped. */
+  /** History before the cut. */
   messagesToSummarize: AgentMessage[];
   /** The early half of a split turn, summarized on its own terms. */
   turnPrefixMessages: AgentMessage[];
@@ -126,12 +126,11 @@ export function planCompaction(
     ? cut.turnStartIndex
     : cut.firstKeptEntryIndex;
 
-  const history: AgentMessage[] = [];
+  const messagesToSummarize: AgentMessage[] = [];
   for (let index = 0; index < historyEnd; index += 1) {
     const message = messageOf(compactable[index]!);
-    if (message !== undefined) history.push(message);
+    if (message !== undefined) messagesToSummarize.push(message);
   }
-  const messagesToSummarize = dropToolPairs(history);
 
   const turnPrefixMessages: AgentMessage[] = [];
   if (cut.isSplitTurn) {
@@ -526,7 +525,7 @@ export function etaCompaction(): CompactionSummarizer {
         summary = plan.previousSummary;
         usage = emptyUsage();
       } else if (plan.isSplitTurn && plan.turnPrefixMessages.length > 0) {
-        let historyText = "No prior history.";
+        let historyText = plan.previousSummary ?? "No prior history.";
         let historyUsage: Usage | undefined;
         let historyFallback: SummaryFallback | undefined;
         if (plan.messagesToSummarize.length > 0) {
