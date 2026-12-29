@@ -12,6 +12,7 @@ import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   hostGithubToken,
+  partialCiFailureGuidance,
   probeGithubPr,
   probeHttp,
   WATCH_RESULT_CAP,
@@ -639,5 +640,123 @@ describe("http", () => {
       ok: false,
       error: expect.stringMatching(/^not an address to GET/),
     });
+  });
+});
+
+describe("partialCiFailureGuidance", () => {
+  const prResult = (
+    fail: number,
+    pending: number,
+    checks: Array<{
+      name: string;
+      workflow: string | null;
+      bucket: "pass" | "fail" | "pending" | "skipping" | "cancel";
+      state: string;
+      url: string | null;
+    }> = [],
+  ) => ({
+    ok: true,
+    adapter: "github_pr",
+    via: "api",
+    truncated: false,
+    elapsedMs: 10,
+    data: {
+      repo: "o/r",
+      number: 42,
+      title: "Fix thing",
+      state: "open",
+      draft: false,
+      mergeable: true,
+      mergeableState: "unstable",
+      headSha: "abc123",
+      url: "https://github.com/o/r/pull/42",
+      summary: {
+        pass: 2,
+        fail,
+        pending,
+        skipping: 0,
+        cancel: 0,
+        total: 2 + fail + pending,
+      },
+      checks,
+    },
+  });
+
+  it("guides the act-now vs wait-for-full-run choice when fail > 0 and pending > 0", () => {
+    const note = partialCiFailureGuidance(
+      prResult(1, 2, [
+        {
+          name: "upgrade (windows-latest)",
+          workflow: "Host upgrade E2E",
+          bucket: "fail",
+          state: "FAILURE",
+          url: null,
+        },
+        {
+          name: "macOS",
+          workflow: "CI",
+          bucket: "pending",
+          state: "IN_PROGRESS",
+          url: null,
+        },
+        {
+          name: "check",
+          workflow: null,
+          bucket: "pending",
+          state: "QUEUED",
+          url: null,
+        },
+      ]),
+      "wait_for",
+    );
+    expect(note).toBeDefined();
+    expect(note).toContain("## CI failure while checks are still running");
+    expect(note).toContain(
+      "1 check failed (Host upgrade E2E / upgrade (windows-latest))",
+    );
+    expect(note).toContain("2 checks are still pending (CI / macOS, check)");
+    expect(note).toContain("Handle now");
+    expect(note).toContain("Wait for the full run");
+    expect(note).toContain("`wait_for`");
+    expect(note).toContain("data.summary.pending == 0");
+  });
+
+  it("names wait_external for task watches and truncates > 5 check names", () => {
+    const checks = Array.from({ length: 6 }, (_, i) => ({
+      name: `job-${i + 1}`,
+      workflow: "CI",
+      bucket: "fail" as const,
+      state: "FAILURE",
+      url: null,
+    }));
+    const note = partialCiFailureGuidance(
+      prResult(6, 1, checks),
+      "wait_external",
+    );
+    expect(note).toContain("6 checks failed");
+    expect(note).toContain("+1 more");
+    expect(note).toContain("`wait_external`");
+  });
+
+  it("returns undefined when all checks finished, none failed, or adapter is not github_pr", () => {
+    expect(
+      partialCiFailureGuidance(prResult(1, 0), "wait_for"),
+    ).toBeUndefined();
+    expect(
+      partialCiFailureGuidance(prResult(0, 2), "wait_for"),
+    ).toBeUndefined();
+    expect(
+      partialCiFailureGuidance(
+        { ok: false, adapter: "github_pr", data: null },
+        "wait_for",
+      ),
+    ).toBeUndefined();
+    expect(
+      partialCiFailureGuidance(
+        { ok: true, adapter: "http", data: { status: 500 } },
+        "wait_for",
+      ),
+    ).toBeUndefined();
+    expect(partialCiFailureGuidance(null, "wait_for")).toBeUndefined();
   });
 });

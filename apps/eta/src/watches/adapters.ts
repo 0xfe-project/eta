@@ -721,3 +721,67 @@ async function readCapped(
   const text = cutBytes(all.toString("utf8"), WATCH_RESULT_CAP);
   return { text, cut };
 }
+
+/**
+ * When a `github_pr` watch wakes with at least one failing check while other checks are still
+ * pending, surface the failing and pending checks explicitly and guide the choice between acting
+ * now vs. waiting for the full CI run to finish (using `pending === 0` so a follow-up watch does
+ * not immediately re-trigger on the existing failure).
+ */
+export function partialCiFailureGuidance(
+  result: unknown,
+  toolName: "wait_for" | "wait_external",
+): string | undefined {
+  if (!result || typeof result !== "object") return undefined;
+  const r = result as Record<string, unknown>;
+  if (r.ok === false || r.adapter !== "github_pr") return undefined;
+  const data = r.data;
+  if (!data || typeof data !== "object") return undefined;
+  const d = data as Record<string, unknown>;
+  const summary = d.summary;
+  if (!summary || typeof summary !== "object") return undefined;
+  const s = summary as Record<string, unknown>;
+  const fail = typeof s.fail === "number" ? s.fail : 0;
+  const pending = typeof s.pending === "number" ? s.pending : 0;
+  if (fail <= 0 || pending <= 0) return undefined;
+
+  const checks = Array.isArray(d.checks) ? d.checks : [];
+  const namesOf = (bucket: "fail" | "pending"): string[] => {
+    const names: string[] = [];
+    for (const entry of checks) {
+      if (!entry || typeof entry !== "object") continue;
+      const c = entry as Record<string, unknown>;
+      if (c.bucket !== bucket || typeof c.name !== "string") continue;
+      const wf =
+        typeof c.workflow === "string" && c.workflow.trim() !== ""
+          ? `${c.workflow} / `
+          : "";
+      names.push(`${wf}${c.name}`);
+    }
+    return names;
+  };
+  const fmtNames = (names: string[], total: number): string => {
+    if (names.length === 0) return "";
+    const shown = names.slice(0, 5).join(", ");
+    const extra = total > 5 ? `, +${total - 5} more` : "";
+    return ` (${shown}${extra})`;
+  };
+
+  const failedNames = namesOf("fail");
+  const pendingNames = namesOf("pending");
+  const failLabel = fail === 1 ? "1 check failed" : `${fail} checks failed`;
+  const pendingLabel =
+    pending === 1
+      ? "1 check is still pending"
+      : `${pending} checks are still pending`;
+
+  return [
+    "## CI failure while checks are still running",
+    "",
+    `${failLabel}${fmtNames(failedNames, fail)}, while ${pendingLabel}${fmtNames(pendingNames, pending)}.`,
+    "",
+    "Choose how to proceed:",
+    "- **Handle now**: inspect the failed job logs and fix or rerun immediately (best for clear lint/typecheck/code errors or known transient runner failures).",
+    `- **Wait for the full run**: if remaining jobs may report additional failures to fix together, call \`${toolName}\` again waiting on \`data.summary.pending == 0\` (do **not** reuse \`data.summary.fail > 0\` alone or the new watch will wake immediately).`,
+  ].join("\n");
+}

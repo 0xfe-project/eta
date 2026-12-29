@@ -115,6 +115,7 @@ import {
   buildTaskProgressLog,
 } from "../captain/budget-checkpoint";
 import { mentionKey, sessionKeyOf, taskKey } from "../session-owner";
+import { partialCiFailureGuidance } from "../watches/adapters";
 import {
   checkEventWatch,
   EVENT_WAITING,
@@ -426,6 +427,9 @@ function wakeMessageOf(
     `## What you waited on\n\n${watch.summary}`,
     `## State trail\n\n${trailOf(watch, initial)}`,
     `## What the last check saw\n\n${seenOf(watch)}`,
+    end === "woken"
+      ? partialCiFailureGuidance(watch.lastResult, "wait_external")
+      : undefined,
     held.length === 0
       ? undefined
       : `## Also said on the task while you waited\n\n${held.join("\n\n")}`,
