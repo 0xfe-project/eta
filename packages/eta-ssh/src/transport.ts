@@ -222,33 +222,36 @@ export class SshCommandTransport implements SshTransport {
       transport.controlDirectory = await mkdtemp(join(tmpdir(), "eta-ssh-"));
       transport.controlPath = join(transport.controlDirectory, "control");
     }
-    const fingerprint = await transport.readFingerprint();
-    if (fingerprint !== undefined) {
-      if (
-        transport.expectedFingerprint !== undefined &&
-        fingerprint !== transport.expectedFingerprint
-      ) {
-        await transport.close();
-        throw new Error(
-          `host key for ${transport.target.host} changed: expected ${transport.expectedFingerprint}, got ${fingerprint}`,
+    try {
+      const fingerprint = await transport.readFingerprint();
+      if (fingerprint !== undefined) {
+        if (
+          transport.expectedFingerprint !== undefined &&
+          fingerprint !== transport.expectedFingerprint.trim()
+        ) {
+          throw new Error(
+            `host key for ${transport.target.host} changed: expected ${transport.expectedFingerprint}, got ${fingerprint}`,
+          );
+        }
+        transport.expectedFingerprint = fingerprint;
+        transport.warn(
+          `[eta-ssh] ${transport.target.host}: accepted host key ${fingerprint}`,
         );
       }
-      transport.expectedFingerprint = fingerprint;
-      transport.warn(
-        `[eta-ssh] ${transport.target.host}: accepted host key ${fingerprint}`,
-      );
-    }
-    const home = await transport.run('printf %s "$HOME"');
-    if (home.code !== 0 || home.stdout.length === 0) {
+      const home = await transport.run('printf %s "$HOME"');
+      if (home.code !== 0 || home.stdout.length === 0) {
+        throw new Error(
+          home.stderr.trim() ||
+            `could not determine the home directory on ${transport.target.host}; run ssh ${transport.target.host} in a terminal to check the key and authentication`,
+        );
+      }
+      // The far side is asked for the bare path (`printf %s`), so a trailing
+      // newline here is something a wrapper added: trim it either way.
+      return Object.assign(transport, { home: home.stdout.trim() });
+    } catch (error) {
       await transport.close();
-      throw new Error(
-        home.stderr.trim() ||
-          `could not determine the home directory on ${transport.target.host}; run ssh ${transport.target.host} in a terminal to check the key and authentication`,
-      );
+      throw error;
     }
-    // The far side is asked for the bare path (`printf %s`), so a trailing
-    // newline here is something a wrapper added: trim it either way.
-    return Object.assign(transport, { home: home.stdout.trim() });
   }
 
   /** The discovered fingerprint, once trust has been settled. */
@@ -260,6 +263,7 @@ export class SshCommandTransport implements SshTransport {
     let attempt = 0;
     for (;;) {
       const result = await this.once(script, options);
+      if (result.timedOut === true || result.aborted === true) return result;
       if (result.code !== SSH_TRANSPORT_EXIT || attempt >= this.retryBudget) {
         if (result.code === SSH_TRANSPORT_EXIT) {
           this.warn(
@@ -275,9 +279,15 @@ export class SshCommandTransport implements SshTransport {
       // A dead multiplex master is the usual cause: drop the socket so the next
       // attempt dials in again instead of reusing a corpse.
       await this.reconnect();
-      await new Promise((resolve) =>
-        setTimeout(resolve, this.retryDelayMs * attempt),
-      );
+      await sleepWithSignal(this.retryDelayMs * attempt, options.signal);
+      if (options.signal?.aborted) {
+        return {
+          code: SSH_TRANSPORT_EXIT,
+          stdout: "",
+          stderr: "aborted",
+          aborted: true,
+        };
+      }
     }
   }
 
@@ -336,6 +346,15 @@ export class SshCommandTransport implements SshTransport {
   /** One attempt, no retries: the script in `sh -c`, stdin as given. */
   private once(script: string, options: SshRunOptions): Promise<SshResult> {
     return new Promise<SshResult>((resolve) => {
+      if (options.signal?.aborted) {
+        resolve({
+          code: SSH_TRANSPORT_EXIT,
+          stdout: "",
+          stderr: "aborted",
+          aborted: true,
+        });
+        return;
+      }
       const control =
         this.controlPath === undefined
           ? undefined
@@ -435,7 +454,7 @@ export class SshCommandTransport implements SshTransport {
       const acceptedFile = join(directory, "accepted");
       const helper = join(directory, "askpass");
       const expectedFile = join(directory, "expected");
-      await writeFile(expectedFile, this.expectedFingerprint ?? "", {
+      await writeFile(expectedFile, (this.expectedFingerprint ?? "").trim(), {
         mode: 0o600,
       });
       // The helper writes the prompt down, and answers "yes" only when it matches
@@ -451,7 +470,9 @@ printf '%s' "$1" > ${shellQuote(promptFile)}
 ${
   this.expectedFingerprint === undefined
     ? "exit 1"
-    : `cmp -s ${shellQuote(promptFile)} ${shellQuote(expectedFile)} || exit 1
+    : `fp=$(printf '%s\\n' "$1" | sed -n -e 's/^[A-Z0-9-][A-Z0-9-]* key fingerprint is: \\(SHA256:[A-Za-z0-9+/][A-Za-z0-9+/]*\\)$/\\1/p' -e 's/^[A-Z0-9-][A-Z0-9-]* key fingerprint is: \\(SHA256:[A-Za-z0-9+/][A-Za-z0-9+/]*\\)[.[:space:]].*/\\1/p' -e 's/^[A-Z0-9-][A-Z0-9-]* key fingerprint is \\(SHA256:[A-Za-z0-9+/][A-Za-z0-9+/]*\\)$/\\1/p' -e 's/^[A-Z0-9-][A-Z0-9-]* key fingerprint is \\(SHA256:[A-Za-z0-9+/][A-Za-z0-9+/]*\\)[.[:space:]].*/\\1/p')
+expected=$(cat ${shellQuote(expectedFile)})
+[ -n "$fp" ] && [ "$fp" = "$expected" ] || exit 1
 printf yes > ${shellQuote(acceptedFile)}
 printf 'yes\\n'`
 }
@@ -463,7 +484,6 @@ printf 'yes\\n'`
           ? undefined
           : { path: `${this.controlPath}-key`, persist: false };
       const args = [
-        ...sshArgs(this.target, control),
         "-o",
         "BatchMode=no",
         "-o",
@@ -476,6 +496,7 @@ printf 'yes\\n'`
         "VerifyHostKeyDNS=no",
         "-o",
         "UpdateHostKeys=no",
+        ...sshArgs(this.target, control),
         "--",
         this.target.host,
         "true",
@@ -507,11 +528,10 @@ printf 'yes\\n'`
         await readFile(promptFile, "utf8").catch(() => "")
       ).trim();
       const fingerprint = hostKeyFingerprint(captured)?.fingerprint;
-      if (fingerprint === undefined) return undefined;
-      if (this.expectedFingerprint !== undefined) {
+      if (this.expectedFingerprint !== undefined && captured.length > 0) {
         const accepted = await readFile(acceptedFile, "utf8").catch(() => "");
         if (
-          captured.trim() !== this.expectedFingerprint.trim() ||
+          fingerprint !== this.expectedFingerprint.trim() ||
           accepted.trim() !== "yes"
         ) {
           throw new Error(
@@ -519,11 +539,28 @@ printf 'yes\\n'`
           );
         }
       }
+      if (fingerprint === undefined) return undefined;
       return fingerprint;
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
   }
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      resolve();
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /** The fingerprint out of OpenSSH's own first-connection prompt. */
