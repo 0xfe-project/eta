@@ -642,6 +642,7 @@ it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", 
   onTestFinished(() => {
     resolve.mockRestore();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
   await network.connectDirect(
     "feishu",
@@ -649,11 +650,17 @@ it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", 
     { Authorization: "Bearer fixture" },
     input,
   );
-  expect(resolve).toHaveBeenCalledOnce();
+  expect(resolve.mock.calls.at(-1)?.[0]).toBeInstanceOf(URL);
+  expect((resolve.mock.calls.at(-1)?.[0] as URL).href).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect(resolve.mock.calls.at(-1)?.[1]).toBe(false);
   expect(sockets[0]?.url).toBe(
     "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
   );
   expect(sockets[0]?.headers).toEqual({ Authorization: "Bearer fixture" });
+  expect(sockets[0]?.options).not.toHaveProperty("Host");
+  expect(sockets[0]?.options).not.toHaveProperty("tls");
   vi.stubEnv("HTTPS_PROXY", "http://proxy.example.test:8080");
   vi.stubEnv("NO_PROXY", "");
   await network.connectDirect(
@@ -668,6 +675,26 @@ it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", 
   expect((sockets[1]?.options as { proxy?: string }).proxy).toBe(
     "http://proxy.example.test:8080",
   );
+  expect(resolve.mock.calls.at(-1)?.[0]).toBeInstanceOf(URL);
+  expect((resolve.mock.calls.at(-1)?.[0] as URL).href).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect(resolve.mock.calls.at(-1)?.[1]).toBe(true);
+  vi.stubEnv("NO_PROXY", "msg-frontier.feishu.cn");
+  await network.connectDirect(
+    "feishu",
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+    {},
+    input,
+  );
+  expect(sockets[2]?.options).not.toHaveProperty("proxy");
+  expect(sockets[2]?.options).not.toHaveProperty("Host");
+  expect(sockets[2]?.options).not.toHaveProperty("tls");
+  expect(resolve.mock.calls.at(-1)?.[0]).toBeInstanceOf(URL);
+  expect((resolve.mock.calls.at(-1)?.[0] as URL).href).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect(resolve.mock.calls.at(-1)?.[1]).toBe(false);
   await expect(
     network.connectDirect(
       "feishu",
@@ -758,7 +785,7 @@ it("preserves safe Feishu WebSocket failure reasons without credentials", () => 
   });
   expect(error.message).toContain("ECONNREFUSED");
   expect(error.message).not.toMatch(
-    /wss?:\/\/|access_key|Authorization|Bearer|jwt-secret|secret|[?&]x=/i,
+    /wss?:\/\/|access_key|Authorization|Bearer|jwt-secret|basic-secret|json-secret|token|secret|[?&]x=/i,
   );
 });
 
@@ -777,7 +804,7 @@ it("preserves safe WebSocket reasons across direct platforms", () => {
     );
     expect(error.message).toContain("ECONNREFUSED");
     expect(error.message).not.toMatch(
-      /wss?:\/\/|access_key|ticket|Authorization|Bearer|token-secret|secret|[?&]x=/i,
+      /wss?:\/\/|access_key|ticket|Authorization|Bearer|token-secret|basic-secret|json-secret|token|secret|[?&]x=/i,
     );
   }
 });
