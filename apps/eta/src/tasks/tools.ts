@@ -55,6 +55,7 @@ import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
 import { resolveNamed } from "../conversations/routing";
 import { heldIn, taskOf } from "../session-owner";
+import { partialCiFailureGuidance } from "../watches/adapters";
 import { taskWatchSchema, watchFormatHint } from "../watches/schema";
 import { ARCHIVED_RULE, archivedNote, archivedSaid } from "./archived";
 import { resolveTaskBranch } from "./branch";
@@ -1689,6 +1690,10 @@ function waitResult(outcome: ParkOutcome, watch?: unknown): ToolResult {
             ? undefined
             : `Moves: ${decision.moves.map((move) => `${move.from} → ${move.to}`).join(", ")}`,
           `What it saw:\n${JSON.stringify(seen, null, 2)}`,
+          partialCiFailureGuidance(
+            "result" in dryRun ? dryRun.result : undefined,
+            "wait_external",
+          ),
           warnings.length === 0
             ? undefined
             : `Warnings: ${warnings.join("; ")}`,

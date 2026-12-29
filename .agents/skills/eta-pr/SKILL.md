@@ -225,6 +225,8 @@ When working in an environment without `wait_for` or `wait_external`, start CI w
 
 When woken by `wait_for` / `wait_external` or notified by the background watch job that checks failed (or hit a merge conflict), inspect the status and failed logs:
 
+- **Partial failure (`summary.fail > 0` while `summary.pending > 0`)**: decide whether to **handle now** (clear lint/typecheck/unit-test errors or known transient runner cancellations worth rerunning immediately) or **wait for the full run** (to collect failures across remaining platforms and fix them in one push). If you choose to wait for the full run, start the follow-up watch waiting on `eq(data.summary.pending, 0)` — do **not** reuse `gt(data.summary.fail, 0)` alone or the new watch will wake immediately.
+
 ```bash
 gh pr checks <number> -R 0xfe-project/eta
 gh run list -R 0xfe-project/eta --branch "$(git branch --show-current)" --limit 5

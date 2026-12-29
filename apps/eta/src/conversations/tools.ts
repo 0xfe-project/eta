@@ -21,6 +21,7 @@ import {
   routineScheduleSchema,
   routineTriggerSchema,
 } from "../routines/cards";
+import { partialCiFailureGuidance } from "../watches/adapters";
 import { conversationWatchSchema, watchFormatHint } from "../watches/schema";
 
 export function conversationTools(
@@ -665,6 +666,10 @@ function conversationWaitResult(
             ? undefined
             : `Moves: ${decision.moves.map((move) => `${move.from} → ${move.to}`).join(", ")}`,
           `What it saw:\n${JSON.stringify(seen, null, 2)}`,
+          partialCiFailureGuidance(
+            "result" in dryRun ? dryRun.result : undefined,
+            "wait_for",
+          ),
           warnings.length === 0
             ? undefined
             : `Warnings: ${warnings.join("; ")}`,

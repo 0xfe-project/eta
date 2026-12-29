@@ -29,6 +29,7 @@ import type { WatchRecord, WatchStore } from "./store";
 import type { TimerWatchIssue } from "./timer";
 import type { WatchDryRun } from "./tree";
 import { CAPTAIN_KIND } from "../captain/policy";
+import { partialCiFailureGuidance } from "./adapters";
 import {
   checkEventWatch,
   EVENT_WAITING,
@@ -151,6 +152,9 @@ function conversationWakeMessageOf(
     `Your non-blocking external wait "${watch.summary}" (watch ${watch.id}) is over: ${why}.`,
     `## State trail\n\n${trailOf(watch, initial)}`,
     `## What the last check saw\n\n${seenOf(watch)}`,
+    end === "woken"
+      ? partialCiFailureGuidance(watch.lastResult, "wait_for")
+      : undefined,
     watch.handoff.trim() === ""
       ? undefined
       : `## Your handoff\n\n${watch.handoff.trim()}`,
