@@ -163,7 +163,7 @@ jobs:
       # nsh 0.9 builds the nshms' web glue with the wasm-bindgen CLI it names: install that one.
       - uses: ./.github/actions/setup-nsh
         with:
-          wasm-bindgen: 0.2.129
+          wasm-bindgen: 0.2.131
       # nsh-directories is compiled to wasm for the page. zstd-sys under it compiles C for wasm,
       # which takes LLVM's clang and llvm-ar: Apple's clang has no wasm backend, and Ubuntu 24.04
       # names llvm-ar by version.

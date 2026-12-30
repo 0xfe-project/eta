@@ -78,7 +78,8 @@ for (const scheme of ["light", "dark"] as const) {
       for (const hollowId of ["u-e-status-1", "u-e-nudge"]) {
         const dotStyle = app.viewStyle(`id:${prefix}dot-${hollowId}`);
         expect(isTransparent(dotStyle?.backgroundColor)).toBe(true);
-        expect(dotStyle?.borderWidths).toEqual([1.5, 1.5, 1.5, 1.5]);
+        // NSH 0.11 snaps CSS border widths to physical pixels: 1.5pt -> 1pt at 1x headless DPR.
+        expect(dotStyle?.borderWidths).toEqual([1, 1, 1, 1]);
         expect(dotStyle?.borderColors).toEqual([
           rgbaHex(pal.muted),
           rgbaHex(pal.muted),
