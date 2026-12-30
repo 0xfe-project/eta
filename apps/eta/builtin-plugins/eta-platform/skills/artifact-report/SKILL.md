@@ -5,14 +5,16 @@ description: Create or revise HTML reports for publication as Eta Artifacts. Hel
 
 # HTML Artifact reports
 
-Open with the purpose, what changed or was learned, and the strongest verified result. Show the most useful screenshot, diagram, or measured result alongside the opening summary and tell readers what to look for at a glance. Place decisions and verification gaps that could change acceptance next to the affected result.
+Design the explanation around one question the reader needs to answer to accept the work. Find the relationship that answers it in the evidence. Make that relationship the first thing a reader can see, with a concise answer as the heading. Use the opening space for the comparison itself. Keep the first visual and its short annotations together on a laptop. Identify the source, scope and any uncertainty that changes the decision right there.
 
-Choose the format and sections that fit the work.
+Choose a visual that does actual explanatory work. Keep it legible with ordinary HTML and CSS or inline SVG and visible labels. Examples of useful transformations:
 
-- For UI or interaction changes, show the same state, viewport, and data before and after where possible. Caption what to look for. Use a short recording or interactive preview when the behavior matters more than a still image.
-- For architecture changes, show the previous and current responsibilities, boundaries, or data flow side by side or in a small labeled diagram. Explain the practical effect.
-- For fixes and performance work, show the reproducible scenario and observed outcome. Compare measurements under equivalent conditions and name the setup.
-- For investigations and design choices, lead with the finding or recommendation. Show the evidence, the tradeoffs that affect the decision, and what remains uncertain.
+- For architecture, trace one concrete input across the old and proposed paths in a paired, aligned flow diagram. Mark the precise failure point, who owns the changed operation, the commit boundary and what runs outside it. Show how the new path addresses the failure. If there is an observation before and after a boundary, show which state becomes visible at each point. Visually separate what was demonstrated from what is still a design.
+- For decisions, show the benefit and its cost together. Compare alternatives on the same workload, with aligned values and visual marks for direction and magnitude. Give counterevidence as much prominence as the headline gain. Label the condition that prevents a rollout.
+- For distributions, draw the entire distribution on a common scale, including empty categories and an explicit denominator. Label the concentration and what the data exclude. Let readers reach the underlying rows from the chart.
+- For UI, compare matching views of the same action. Point directly to the behavior that changes. For an incident, trace the specific failure and recovery with observations at each branch.
+
+Check the first visual and its captions in isolation. Could someone explain what changed, why it matters and what remains unverified without reading the rest? Replace generic titles, rows of unrelated totals or a prose checklist with a clearer visual if they leave the connection for readers to reconstruct. Keep the complete criterion-by-criterion evidence below the explanation. Preserve all requested detail.
 
 Group acceptance evidence by criterion. For each criterion, give the status, the observed result, and the evidence a reader can use to verify it. Keep PASS, ISSUES, GAP, and WARN distinct, and mark missing verification as GAP. Pair important claims with a caption or link that identifies the evidence. Label proposals, illustrations, and expectations as such. When intended behavior and observed outcomes appear together, say which key paths the evidence covers and which were not verified separately, especially distinct success and failure branches. Never invent screenshots, measurements, test results, or conclusions unsupported by the evidence. Put supporting code, diffs, commands, logs, and detailed test output in an expandable section or link to the source.
 
