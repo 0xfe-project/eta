@@ -146,3 +146,50 @@ it("budgets both JSON layers in UTF-8, including speaker and repeated Markdown",
     { tag: "md", text: dense },
   ]);
 });
+
+it("uses GFM structure for references, nested emphasis and literal punctuation", () => {
+  for (const text of [
+    "报告\n===",
+    "[设计稿][docs]\n\n[docs]: https://example.com/a",
+    "**结果有 *变化***",
+  ]) {
+    expect(feishuPost(text)?.zh_cn.content[0]).toEqual([{ tag: "md", text }]);
+  }
+  for (const text of [
+    "请输出一个 ` 字符",
+    "\\*literal\\*",
+    "a | b\n--- | --- | ---",
+  ]) {
+    expect(feishuPost(text)).toBeUndefined();
+  }
+  expect(feishuPost("**甲**\n\n普通文本 **乙**")?.zh_cn.content).toEqual([
+    [{ tag: "text", text: "甲", style: ["bold"] }],
+    [],
+    [
+      { tag: "text", text: "普通文本 " },
+      { tag: "text", text: "乙", style: ["bold"] },
+    ],
+  ]);
+});
+
+it("keeps nested links and multi-backtick code spans whole across pages", () => {
+  const first = "文".repeat(2996);
+  for (const value of [
+    "[设计 [v2]](https://example.com/a_(b_(c)))",
+    "``代码 `a` 与 `b` 结束``",
+  ]) {
+    expect(pieces(first + value, "")).toEqual([first, value]);
+  }
+});
+
+it("labels cells from source spans without interpreting table syntax inside code", () => {
+  const example = "示例\n\n    | A | B |\n    |---|---|\n    | 1 | 2 |";
+  const row = "| **A\\|B** | [图 [2]](https://example.com/p_(1)) |";
+  const text = [example, `${header}\n${row}`].join("\n\n");
+  expect(pieces(text)).toEqual([text]);
+  expect(feishuFallback(text)).toBe(
+    `${
+      example
+    }\n\n项目： **A\\|B**\n资料： [图 [2]](https://example.com/p_(1))`,
+  );
+});
