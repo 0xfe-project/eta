@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { shortAgentModelLabel } from "../src/shared/agent-filters";
+import { palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/agent-filters.tsx";
 
@@ -156,6 +157,39 @@ for (const [mode, width] of [
     await app.waitFor(planner);
     expect(app.shows(editor)).toBe(false);
     expect(app.shows(`text:${shortPrefix}6`)).toBe(true);
+  });
+
+  test(`${mode}: the dark runtime menu matches the model menu`, async () => {
+    const app = await open(fixture, {
+      platform: "linux",
+      width,
+      height: 844,
+      colorScheme: "dark",
+      locale: "en-US",
+      urlScheme: `eta://fixture/${mode}?longModels`,
+    });
+    const runtime = "label:Filter by runtime";
+    const allRuntimes = "label:All runtimes";
+    const allModels = "label:All models";
+    const eta = "role:option[eta (built-in)]";
+
+    await app.press(runtime);
+    await app.waitFor(eta);
+    const bounds = app.layout(allRuntimes)!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    const ink = `${palette("dark").ink}ff`;
+    expect(app.spanStyle("text:All runtimes").color).toBe(ink);
+    expect(app.spanStyle("text:eta (built-in)").color).toBe(ink);
+    await app.press(eta);
+    await app.press(runtime);
+    await app.waitFor(eta);
+    expect(app.accessibility(eta)?.selected).toBe(true);
+    await app.press(allRuntimes);
+
+    await app.press("label:Filter by model");
+    await app.waitFor(allModels);
+    expect(app.layout(allModels)!.width).toBe(bounds.width);
   });
 }
 

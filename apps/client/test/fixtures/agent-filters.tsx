@@ -1,5 +1,5 @@
 import type { AgentView } from "@eta/client-contracts";
-import { mount, UrlScheme, View } from "nsh";
+import { colorScheme, mount, UrlScheme, View } from "nsh";
 import { Screen } from "../../src/components";
 import { AgentsSection } from "../../src/next/pages/settings/crud-agents";
 import { AgentSettingsList } from "../../src/pages/settings/agents/list";
@@ -75,7 +75,7 @@ function Fixture() {
     },
   }));
   return (
-    <Palette.Provider value={() => palette("light")}>
+    <Palette.Provider value={() => palette(colorScheme())}>
       <Host.Provider value={host}>
         <View style={{ flex: 1, maxWidth: longModels ? 768 : undefined }}>
           {mode === "/minimalist" ? (
