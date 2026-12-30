@@ -6,6 +6,8 @@ import { proxyFor } from "../web/egress";
 import { ChannelAuthError } from "./adapter";
 import { KookConnectionError } from "./direct";
 
+export class FeishuContentError extends Error {}
+
 const domains = { feishu: "feishu.cn", kook: "kookapp.cn" };
 const kookApi = (host: string) => host.endsWith(`.${domains.kook}`);
 const streams: Record<
@@ -228,6 +230,16 @@ export function directHttp(
       fail(error);
       throw error;
     }
+    // Only a definite content rejection allows a second send in another format.
+    if (
+      platform === "feishu" &&
+      response.status === 400 &&
+      (data.code === 230025 ||
+        data.code === 230099 ||
+        data.code === 230054 ||
+        (data.code === 230001 && /content/i.test(data.msg)))
+    )
+      throw new FeishuContentError("Feishu rejected the message content.");
     if (
       response.status < 200 ||
       response.status >= 300 ||

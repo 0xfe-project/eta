@@ -18,6 +18,8 @@ import { ChannelAuthError } from "./adapter";
 import { KookConnectionError } from "./direct";
 import { formFor, media } from "./direct-files";
 import { escapeMarkup } from "./direct-inbox";
+import { FeishuContentError } from "./direct-network";
+import { feishuFallback, feishuPost, feishuText } from "./feishu-markdown";
 
 import { qqEvent, qqHeartbeat, qqReply } from "./qq";
 import { slackEvents } from "./slack";
@@ -300,22 +302,17 @@ export function feishuStream({
     }
     return {
       available: () => true,
-      rich: (text) =>
-        post("post", {
-          zh_cn: {
-            content: text.split("\n").map((line) =>
-              line
-                .split(/(\*\*[^*]+\*\*)/)
-                .filter(Boolean)
-                .map((part) =>
-                  part.startsWith("**")
-                    ? { tag: "text", text: part.slice(2, -2), style: ["bold"] }
-                    : { tag: "text", text: part },
-                ),
-            ),
-          },
-        }),
-      send: (text) => post("text", { text }),
+      async send(raw) {
+        const text = feishuText(raw);
+        const body = feishuPost(text);
+        if (!body) return post("text", { text });
+        try {
+          await post("post", body);
+        } catch (error) {
+          if (!(error instanceof FeishuContentError)) throw error;
+          await post("text", { text: feishuFallback(text) });
+        }
+      },
       card: (text, buttons) =>
         post("interactive", {
           elements: [
@@ -339,7 +336,7 @@ export function feishuStream({
           data: { image_key?: string; file_key?: string };
         }>(image ? "/im/v1/images" : "/im/v1/files", form);
         await post(image ? "image" : "file", result.data);
-        if (caption) await post("text", { text: caption });
+        if (caption) await post("text", { text: feishuText(caption) });
       },
     };
   }

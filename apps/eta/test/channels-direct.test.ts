@@ -55,6 +55,7 @@ it.each(cases)("embedded reader %s", async (scenario) => {
   const requests: string[] = [];
   let acks = 0;
   let rejectRich = false;
+  const richResponses: Response[] = [];
   const server = Bun.serve<string>({
     port: 0,
     hostname: "127.0.0.1",
@@ -117,8 +118,18 @@ it.each(cases)("embedded reader %s", async (scenario) => {
           authorization,
         });
         const last = sent.at(-1)!.body;
-        if (rejectRich && (last.msg_type === "post" || Number(last.type) === 9))
+        if (
+          ["post", "interactive"].includes(last.msg_type!) &&
+          richResponses.length
+        )
+          return richResponses.shift()!;
+        if (rejectRich && Number(last.type) === 9)
           return Response.json({ code: 400 }, { status: 400 });
+        if (rejectRich && last.msg_type === "post")
+          return Response.json(
+            { code: 230001, msg: "invalid content" },
+            { status: 400 },
+          );
         return ok({ message_id: "sent" });
       }
       return new Response(null, { status: 404 });
@@ -296,6 +307,8 @@ it.each(cases)("embedded reader %s", async (scenario) => {
             ? "321"
             : "123";
         if (scenario === "feishu") {
+          expect(card.elements[0].text.tag).toBe("plain_text");
+          expect(card.elements[1].actions[0].tag).toBe("button");
           const value = card.elements[1].actions[0].value;
           sockets.get("cli_test")!.send(
             frame({
@@ -349,6 +362,22 @@ it.each(cases)("embedded reader %s", async (scenario) => {
     kook(account, "same", "duplicate");
     kook(account, "cmd", "/help");
   }
+  const table = [
+    "| 项目 | 资料 | 说明 |",
+    "| --- | --- | --- |",
+    "| 搜索 | [设计稿](https://example.com/a) | 移动端需要核对长单元格自动换行后能否继续看到末尾的验收编号，尤其要检查横向滚动时能否对应到正确项目。编号 A17 |",
+    "| 导出 | [说明](https://example.com/b) | 保留中文和空格 |",
+  ].join("\n");
+  const direct = { channelId: f, senderId: "ou_ann" };
+  await channels.push(target, direct, table);
+  expect(sent.at(-1)!.path).toContain("receive_id_type=open_id");
+  expect(sent.at(-1)!.body).toEqual({
+    receive_id: "ou_ann",
+    msg_type: "post",
+    content: JSON.stringify({
+      zh_cn: { content: [[{ tag: "md", text: table }]] },
+    }),
+  });
   feishu("self", "ignore", "ou_self");
   feishu("group", "ignore", "ou_ann", "group");
   feishu("blocked", "/help", "ou_other");
@@ -396,6 +425,88 @@ it.each(cases)("embedded reader %s", async (scenario) => {
     ["Bot fixture-42", { chat_code: "dm42", type: 1, content: "plain <text>" }],
   ]);
   expect(replies[0]?.path).toContain("receive_id_type=chat_id");
+  const recipient = { channelId: f, senderId: "ou_ann", chat: "same" };
+  for (const title of ["", "**日报**\n"]) {
+    await channels.reply(target, recipient, `${title}${table}\n结束`);
+    const expected = [title.trim(), table, "结束"].filter(Boolean).join("\n\n");
+    const body = sent.at(-1)!.body;
+    expect(body.msg_type).toBe("post");
+    expect(JSON.parse(body.content!)).toEqual({
+      zh_cn: {
+        content: [[{ tag: "md", text: expected }]],
+      },
+    });
+  }
+  const mention = '<at user_id="all"></at>';
+  for (const message of [mention, `${table}\n${mention}`]) {
+    await channels.reply(target, recipient, message);
+    expect(sent.at(-1)!.body.content).not.toContain("<at");
+  }
+  const refusal = (code: number, status = 400) =>
+    Response.json({ code, msg: "private" }, { status });
+  const prompt = () => ({
+    text: table,
+    buttons: [[{ label: "OK", data: "ok" }]],
+  });
+  let before = sent.length;
+  await channels.announce(target, prompt, recipient);
+  expect(sent.slice(before).map((r) => r.body.msg_type)).toEqual([
+    "interactive",
+  ]);
+  expect(JSON.parse(sent.at(-1)!.body.content!).elements[0].text.content).toBe(
+    table,
+  );
+  richResponses.push(refusal(230099));
+  before = sent.length;
+  await channels.announce(target, prompt, recipient);
+  expect(sent.slice(before).map((r) => r.body.msg_type)).toEqual([
+    "interactive",
+    "post",
+  ]);
+  richResponses.push(refusal(1, 504));
+  before = sent.length;
+  await channels.announce(target, prompt, recipient);
+  expect(sent.slice(before).map((r) => r.body.msg_type)).toEqual([
+    "interactive",
+  ]);
+  richResponses.push(refusal(230025));
+  before = sent.length;
+  expect((await channels.reply(target, recipient, table)).sent).toBe(true);
+  expect(sent.slice(before).map((r) => r.body.msg_type)).toEqual([
+    "post",
+    "text",
+  ]);
+  const fallback = JSON.parse(sent.at(-1)!.body.content!).text;
+  expect(fallback).toContain("项目： 搜索");
+  expect(fallback).toContain("资料： [设计稿](https://example.com/a)");
+  expect(fallback).toContain("A17");
+  for (const response of [
+    refusal(230027),
+    refusal(230028),
+    refusal(230049),
+    refusal(1, 429),
+    refusal(1, 503),
+  ]) {
+    richResponses.push(response);
+    before = sent.length;
+    const result = await channels.reply(target, recipient, table);
+    expect(result.sent).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("private");
+    expect(sent.slice(before).map((r) => r.body.msg_type)).toEqual(["post"]);
+  }
+  richResponses.push(
+    Response.json({ code: 0, data: { message_id: "first" } }),
+    refusal(1, 504),
+  );
+  before = sent.length;
+  const long = `${table}\n${"| 搜索 | 文件 | 说明 |\n".repeat(700)}`;
+  expect((await channels.reply(target, recipient, long)).sent).toBe(false);
+  expect(sent.slice(before).map((r) => r.body.msg_type)).toEqual([
+    "post",
+    "post",
+  ]);
+  expect(sent.at(-2)!.body.content).toContain("A17");
+  expect(sent.at(-1)!.body.content).not.toContain("A17");
   for (const [id, sender] of [
     [f, "ou_ann"],
     [k, "123"],
@@ -535,6 +646,10 @@ it.each(cases)("embedded reader %s", async (scenario) => {
   expect(
     sent.slice(-2).map((r) => r.body.receive_id ?? r.body.chat_code),
   ).toEqual(["oc_chat", "dm42"]);
+  richResponses.push(refusal(1, 401));
+  before = sent.length;
+  expect((await restored.reply(target, recipient, table)).sent).toBe(false);
+  expect(sent.slice(before).map((r) => r.body.msg_type)).toEqual(["post"]);
   await restored.stop();
 });
 
