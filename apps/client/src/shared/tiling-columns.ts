@@ -3,7 +3,8 @@ import { clampPaneWidth, paneLimits } from "../app/pane-width";
 
 /**
  * The Scrollable Tiling strip's columns. The left sidebar is the strip's tab bar, so a column
- * keeps the place it was opened at: a new one goes to the end, and activity never moves one.
+ * keeps the place it was opened at: a new one goes to the end, and activity never moves one. The
+ * reader moves one by dragging its title (`draggedTilePlace`, `tileDragGeometry`, `moveTile`).
  */
 
 /** Captain's column in the list of open columns (its conversation may not be known yet). */
@@ -76,9 +77,9 @@ export function openTile(open: readonly string[], id: string): string[] {
 }
 
 /**
- * Closes `id`, or returns `undefined` when it may not close: one group column always stays (it
- * holds the selected group), and the strip never goes empty. `next` is the group column that takes
- * the focus if the closed one had it: the nearest to its left, else the first to its right.
+ * Closes `id`, the last column too (the strip may be left empty). `next` is the group column that
+ * takes the focus if the closed one had it: the nearest to its left, else the first to its right,
+ * else none — Captain's column takes the focus then, or nothing is left and nothing is selected.
  */
 export function closeTile(
   open: readonly string[],
@@ -87,8 +88,6 @@ export function closeTile(
   const index = open.indexOf(id);
   if (index < 0) return undefined;
   const rest = open.filter((item) => item !== id);
-  if (rest.length === 0) return undefined;
-  if (isGroupTile(id) && !rest.some(isGroupTile)) return undefined;
   const left = open.slice(0, index).filter(isGroupTile).at(-1);
   const right = open.slice(index + 1).find(isGroupTile);
   return { open: rest, next: left ?? right };
@@ -106,10 +105,88 @@ export function tileOrder(
 }
 
 /**
+ * Where a column carried `dx` points along the strip from place `from` lands: its place among the
+ * other columns once it is let go, past the middle of every one it has crossed (they stand where
+ * they were laid out).
+ */
+export function draggedTilePlace(params: {
+  from: number;
+  dx: number;
+  /** Each column's laid-out width, in order. */
+  widths: readonly number[];
+  gap: number;
+}): number {
+  const { from, dx, widths, gap } = params;
+  const centers: number[] = [];
+  let carried = 0;
+  let at = 0;
+  for (const [index, width] of widths.entries()) {
+    if (index === from) carried = at + width / 2 + dx;
+    else centers.push(at + width / 2);
+    at += width + gap;
+  }
+  let place = 0;
+  for (const center of centers) if (carried > center) place += 1;
+  return place;
+}
+
+/** How the strip is drawn while a column is dragged: every column off its laid-out place. */
+export interface TileDragGeometry {
+  /** How far each column is drawn from where it is laid out (the dragged one's is 0). */
+  shifts: readonly number[];
+  /** How far the dragged column is drawn where it lands (0 when it does not move). */
+  landing: number;
+}
+
+/**
+ * The drag's drawing: the column from `from` landing at `to` (its place among the others), the
+ * ones it crosses drawn a column's width and a gap out of its way.
+ */
+export function tileDragGeometry(params: {
+  from: number;
+  to: number;
+  widths: readonly number[];
+  gap: number;
+}): TileDragGeometry {
+  const { from, to, widths, gap } = params;
+  const others = widths.filter((_, index) => index !== from);
+  let laidOutAt = 0;
+  for (let index = 0; index < from; index += 1)
+    laidOutAt += widths[index]! + gap;
+  let landingAt = 0;
+  for (let index = 0; index < to; index += 1) landingAt += others[index]! + gap;
+  const step = widths[from]! + gap;
+  return {
+    shifts: widths.map((_, index) => {
+      if (index === from) return 0;
+      const among = index < from ? index : index - 1;
+      const place = among < to ? among : among + 1;
+      return place === index ? 0 : place > index ? step : -step;
+    }),
+    landing: landingAt - laidOutAt,
+  };
+}
+
+/** The columns with the one at `from` moved to `to` (its place among the others). */
+export function moveTile<T>(
+  order: readonly T[],
+  from: number,
+  to: number,
+): T[] {
+  const moved = order[from];
+  if (moved === undefined) return [...order];
+  const rest = order.filter((_, index) => index !== from);
+  rest.splice(to, 0, moved);
+  return rest;
+}
+
+/**
  * The open columns after the groups or the selection changed. Columns of groups that are gone
- * or archived close; the selected group opens at the end when it is not open. A strip with no
- * group column yet starts with the selected group and the newest other one (the first two groups
- * when nothing is selected, `select` then naming the group to select).
+ * or archived close; the selected group opens at the end when it is not open (not while the strip
+ * is kept as Captain's column alone: that comes back so, whatever is selected). A strip never
+ * filled yet starts with the selected group and the newest other one (the first two groups when
+ * nothing is selected, `select` then naming the group to select), once the kept columns are read
+ * back; one the reader emptied since (Captain's column alone) stays as it is.
  */
 export function reconcileTiles(params: {
   open: readonly string[];
@@ -118,17 +195,25 @@ export function reconcileTiles(params: {
   selected: string;
   /** Whether the strip has been filled once: only the first fill adds a neighbor. */
   started: boolean;
-  /** Columns kept from the last visit: they replace the open ones when any of them still exist. */
+  /** Whether the kept columns have been read back: a strip with no group column is filled only once they have. */
+  settled?: boolean;
+  /** Columns kept from the last visit: they replace the open ones when any of them still exist; an empty list is a strip the reader emptied, which comes back empty. */
   restored?: readonly string[];
 }): { open: string[]; started: boolean; select?: string } {
   const valid = new Set(params.groups.map((g) => g.id));
   const keep = (id: string) => !isGroupTile(id) || valid.has(id);
   let open = params.open.filter(keep);
   let started = params.started;
-  const restored = params.restored?.filter(keep) ?? [];
-  if (restored.length > 0) {
-    open = restored;
+  const kept = params.restored?.filter(keep);
+  // Columns kept from the last visit replace the open ones — an empty list too (the reader closed
+  // every column); kept ones that all disappeared leave the strip to be filled afresh.
+  if (kept && (kept.length > 0 || params.restored?.length === 0)) {
+    open = kept;
     started = true;
+    // Kept as Captain's column alone: it comes back so, whatever is selected (the shell keeps a
+    // group selected); a group picked opens its column then.
+    if (kept.length > 0 && kept.every((id) => !isGroupTile(id)))
+      return { open, started };
   }
   const selected = valid.has(params.selected) ? params.selected : "";
   if (selected) open = openTile(open, selected);
@@ -136,6 +221,9 @@ export function reconcileTiles(params: {
   if (params.groups.length === 0) return { open, started };
   const recent = newestFirst(params.groups);
   if (groupCount === 0) {
+    // Filled once before (the reader may have closed every group column since), or not yet known
+    // to be new: it stays as it is.
+    if (started || params.settled === false) return { open, started };
     const first = recent.slice(0, 2).map((g) => g.id);
     return {
       open: [...open, ...first],
