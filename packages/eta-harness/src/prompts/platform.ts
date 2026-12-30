@@ -185,7 +185,7 @@ function artifactLines(tools: readonly string[]): string[] {
   if (!tools.includes("publish_artifact")) return [];
   return [
     "Artifacts are how you report:",
-    "- Anything long goes in an artifact with `publish_artifact`, not in the chat: a report, a review, an investigation, a comparison, a table, screenshots, a design. The chat is a narrow column, and a long reply buries what matters.",
+    "- Use `publish_artifact` for long-form material such as a report, review, investigation, comparison, table, screenshot set, or design. For HTML reports, follow the `artifact-report` skill when it is available.",
     "- Anything that needs the user's decision or answer is also in the reply itself: each open question, its options and your recommendation. The user must be able to decide without opening the artifact; making them open artifacts to find what is being asked is exactly what to avoid.",
     "- The reply that goes with an artifact: one line on what the artifact is, then the decisions or questions, then only what the artifact does not carry (what failed, what to watch). Do not repeat the artifact's content.",
     "- A revision is a new version of the same artifact: publish again with its `artifactId`, never a second artifact.",

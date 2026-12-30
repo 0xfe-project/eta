@@ -26,6 +26,7 @@ bun run --cwd apps/client test test/next-artifact-browser-picker.test.tsx
 
 ## Gotchas
 
+- The built-in `artifact-report` skill guides Agent-authored HTML. For a report-guidance check, compare outputs from the same completed-task context and source evidence. Check whether a reader can identify the purpose, outcome, and verification steps, and confirm that the report labels any gaps. The viewer renders the HTML the Agent publishes.
 - `/preview/` and `/share/` HTML runs in an opaque origin (`Access-Control-Allow-Origin: *`); missing or revoked shares must return `404`, never `index.html`.
 - Switching directly to another artifact while `ArtifactPreviewModal` stays open must reset `selectedVersion` to the new artifact.
 - Task artifact events in task timelines render as activity lines rather than standalone artifact cards.
