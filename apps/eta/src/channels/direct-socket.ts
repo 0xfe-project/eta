@@ -5,6 +5,7 @@ import type { directInbox as Inbox, Route } from "./direct-inbox";
 import type { connectDirect } from "./direct-network";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
+import { directConnectionError } from "./direct";
 import { directInbox } from "./direct-inbox";
 
 interface Stream {
@@ -37,7 +38,12 @@ export async function openSocket<Frame>(
   },
 ): Promise<ChannelSession> {
   const spec = DIRECT_PLATFORMS[platform];
-  const socket = await connect(platform, url, {}, input);
+  let socket: WebSocket;
+  try {
+    socket = await connect(platform, url, {}, input);
+  } catch (error) {
+    throw directConnectionError(spec.name, "connection failed", error);
+  }
   const ready = Promise.withResolvers<void>();
   let failure: Error | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -77,7 +83,7 @@ export async function openSocket<Frame>(
     failure =
       error instanceof ChannelAuthError
         ? error
-        : new Error(`${spec.name} connection interrupted`);
+        : directConnectionError(spec.name, "connection failed", error);
     ready.resolve();
     clearInterval(timer);
     input.signal?.removeEventListener("abort", fail);

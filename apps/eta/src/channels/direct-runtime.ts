@@ -5,7 +5,11 @@ import type { DirectInput } from "./direct";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { Context, Universal } from "@koishijs/core";
 import { ChannelAuthError, ChannelTimeoutError } from "./adapter";
-import { KookConnectionError } from "./direct";
+import {
+  directConnectionError,
+  FeishuConnectionError,
+  KookConnectionError,
+} from "./direct";
 import {
   lineEndpoint,
   openCallback,
@@ -78,7 +82,8 @@ function streamReader(
       if (failure || closed) return;
       if (
         error instanceof ChannelAuthError ||
-        error instanceof KookConnectionError
+        error instanceof KookConnectionError ||
+        error instanceof FeishuConnectionError
       )
         failure = error;
       else if (platform === "kook")
@@ -86,7 +91,14 @@ function streamReader(
           stage,
           error instanceof ChannelTimeoutError,
         );
-      else failure = new Error(`${spec.name} connection interrupted`);
+      else if (platform === "feishu")
+        failure = new FeishuConnectionError(stage, error);
+      else
+        failure = directConnectionError(
+          spec.name,
+          stage === "stream" ? "connection interrupted" : "connection failed",
+          error,
+        );
       ready.resolve();
     }
     ctx.set("http", directHttp(platform, input, ws, fail));

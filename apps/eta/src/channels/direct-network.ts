@@ -4,7 +4,7 @@ import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { egressFor, pinToAddress } from "@searxng-js/sex-egress";
 import { proxyFor } from "../web/egress";
 import { ChannelAuthError } from "./adapter";
-import { KookConnectionError } from "./direct";
+import { FeishuConnectionError, KookConnectionError } from "./direct";
 
 export class FeishuContentError extends Error {}
 
@@ -57,9 +57,16 @@ export async function connectDirect(
     .resolve(url, !!proxy)
     .catch((error) => {
       if (platform === "kook") throw new KookConnectionError("resolution");
+      if (platform === "feishu")
+        throw new FeishuConnectionError("resolution", error);
       throw error;
     });
-  const pinned = address && !proxy ? pinToAddress(url, address) : undefined;
+  const pinned =
+    platform === "feishu"
+      ? undefined
+      : address && !proxy
+        ? pinToAddress(url, address)
+        : undefined;
   const target = pinned?.url ?? url;
   target.protocol = "wss:";
   input.signal?.throwIfAborted();

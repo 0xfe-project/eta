@@ -4,6 +4,79 @@ import { directPlatform, directPlatforms } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
 import { feishuPieces } from "./feishu-markdown";
 
+const feishuStages = {
+  gateway: "gateway request",
+  resolution: "gateway resolution",
+  handshake: "WebSocket handshake",
+  hello: "connection",
+  identity: "bot identity",
+  stream: "connection",
+} as const;
+
+function safeNetworkReason(error: unknown): string | undefined {
+  const event =
+    typeof error === "object" && error
+      ? (error as { error?: unknown; message?: unknown })
+      : undefined;
+  const messageOf = (value: unknown) =>
+    typeof value === "object" && value && "message" in value
+      ? (value as { message?: unknown }).message
+      : undefined;
+  const messages = [
+    messageOf(event?.error),
+    event?.message,
+    messageOf(error),
+    error instanceof Error ? error.message : undefined,
+  ].filter(
+    (message): message is string =>
+      typeof message === "string" && Boolean(message),
+  );
+  const unique = [...new Set(messages)];
+  if (!unique.length) return undefined;
+  const reason = unique
+    .join(" ")
+    .replace(/\b(?:https?|wss?):\/\/[^\s<>"\x27]+/gi, "[address]")
+    .replace(
+      /(?:authorization|access[_-]?token|access[_-]?key|app[_-]?secret|tenant[_-]?access[_-]?token|token|secret|signature|sig|ticket)\s*[:=]\s*(?:(?:Basic|Bearer)\s+)?[^,\s}]+/gi,
+      "[credential redacted]",
+    )
+    .replace(/\b(?:Bearer|Basic)\s+\S+/gi, "[credential redacted]")
+    .replace(
+      /"(?:token|access[_-]?key|access[_-]?token|secret|signature|sig|ticket)"\s*:\s*"[^"]*"/gi,
+      "[credential redacted]",
+    )
+    .replace(/[?&][a-z][\w.-]*=[^\s&]+/gi, "[query redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return reason ? reason.slice(0, 240) : undefined;
+}
+
+class DirectConnectionError extends Error {
+  constructor(platform: string, stage: string, cause?: unknown) {
+    const reason = safeNetworkReason(cause);
+    super(
+      `${platform} ${stage}${reason ? `: ${reason}` : ". Check network access."}`,
+    );
+    this.name = "DirectConnectionError";
+  }
+}
+
+export function directConnectionError(
+  platform: string,
+  stage: string,
+  cause?: unknown,
+) {
+  return new DirectConnectionError(platform, stage, cause);
+}
+
+export class FeishuConnectionError extends Error {
+  constructor(stage: keyof typeof feishuStages, cause?: unknown) {
+    const reason = safeNetworkReason(cause);
+    super(`Feishu ${feishuStages[stage]} failed${reason ? `: ${reason}` : ""}`);
+    this.name = "FeishuConnectionError";
+  }
+}
+
 // Only fixed, local diagnostics may cross the adapter boundary. Never expose a gateway URL or SDK error.
 const kookFailures = {
   gateway: "gateway request failed. Check HTTPS access and WebSocket mode.",
@@ -69,7 +142,9 @@ export const directAdapters = directPlatforms.map(
         } catch (error) {
           if (
             error instanceof ChannelAuthError ||
-            error instanceof KookConnectionError
+            error instanceof KookConnectionError ||
+            error instanceof FeishuConnectionError ||
+            error instanceof DirectConnectionError
           )
             throw error;
           throw new Error(

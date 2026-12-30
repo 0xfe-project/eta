@@ -1,9 +1,17 @@
 import type { ChannelView } from "@eta/client-contracts";
 import type { ServerWebSocket } from "bun";
 import { Buffer } from "node:buffer";
+import { egressFor } from "@searxng-js/sex-egress";
 import { expect, it, onTestFinished, vi } from "vitest";
+import {
+  directAdapters,
+  directConnectionError,
+  FeishuConnectionError,
+} from "../src/channels/direct";
 import { media } from "../src/channels/direct-files";
 import * as network from "../src/channels/direct-network";
+import * as runtime from "../src/channels/direct-runtime";
+import { openSocket } from "../src/channels/direct-socket";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { checkChoice, choiceModel } from "./support/im-decisions";
@@ -726,4 +734,224 @@ it("keeps QQ, WeCom, Slack and DingTalk sockets on their own secure gateways", a
       ).rejects.toThrow("Unexpected");
     }
   }
+});
+
+it("keeps Feishu on its hostname while resolving and rejects unsafe addresses", async () => {
+  const input = { token: "fixture", http: vi.fn(), warn: vi.fn() };
+  const resolve = vi
+    .spyOn(egressFor(false), "resolve")
+    .mockResolvedValue(["192.0.2.25"]);
+  const sockets: {
+    url: string;
+    headers: Record<string, string>;
+    options: unknown;
+  }[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      constructor(url: string, options: { headers: Record<string, string> }) {
+        sockets.push({ url, headers: options.headers, options });
+      }
+    },
+  );
+  onTestFinished(() => {
+    resolve.mockRestore();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+  await network.connectDirect(
+    "feishu",
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+    { Authorization: "Bearer fixture" },
+    input,
+  );
+  expect(resolve.mock.calls.at(-1)?.[0]).toBeInstanceOf(URL);
+  expect((resolve.mock.calls.at(-1)?.[0] as URL).href).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect(resolve.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(sockets[0]?.url).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect(sockets[0]?.headers).toEqual({ Authorization: "Bearer fixture" });
+  expect(sockets[0]?.headers).not.toHaveProperty("Host");
+  expect(sockets[0]?.options).not.toHaveProperty("tls");
+  vi.stubEnv("HTTPS_PROXY", "http://proxy.example.test:8080");
+  vi.stubEnv("NO_PROXY", "");
+  await network.connectDirect(
+    "feishu",
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+    {},
+    input,
+  );
+  expect(sockets[1]?.url).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect((sockets[1]?.options as { proxy?: string }).proxy).toBe(
+    "http://proxy.example.test:8080",
+  );
+  expect(sockets[1]?.headers).not.toHaveProperty("Host");
+  expect(sockets[1]?.options).not.toHaveProperty("tls");
+  expect(resolve.mock.calls.at(-1)?.[0]).toBeInstanceOf(URL);
+  expect((resolve.mock.calls.at(-1)?.[0] as URL).href).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect(resolve.mock.calls.at(-1)?.[1]).toBe(true);
+  vi.stubEnv("NO_PROXY", "msg-frontier.feishu.cn");
+  await network.connectDirect(
+    "feishu",
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+    {},
+    input,
+  );
+  expect(sockets[2]?.options).not.toHaveProperty("proxy");
+  expect(sockets[2]?.headers).not.toHaveProperty("Host");
+  expect(sockets[2]?.options).not.toHaveProperty("tls");
+  expect(resolve.mock.calls.at(-1)?.[0]).toBeInstanceOf(URL);
+  expect((resolve.mock.calls.at(-1)?.[0] as URL).href).toBe(
+    "wss://msg-frontier.feishu.cn/ws/v2?ticket=private",
+  );
+  expect(resolve.mock.calls.at(-1)?.[1]).toBe(false);
+  await expect(
+    network.connectDirect(
+      "feishu",
+      "wss://msg-frontier.feishu.cn:8443/",
+      {},
+      input,
+    ),
+  ).rejects.toThrow("Unexpected event address");
+});
+
+it.each(["qq", "slack", "dingtalk", "wecom"] as const)(
+  "keeps %s direct connection diagnostics through adapter.open",
+  async (platform) => {
+    const adapter = directAdapters.find(
+      (entry) => entry.platform === platform,
+    )!;
+    const open = vi
+      .spyOn(runtime, "openDirect")
+      .mockRejectedValue(
+        directConnectionError(
+          adapter.name,
+          "connection failed",
+          new Error("ECONNREFUSED wss://gateway.example/ws?access_key=secret"),
+        ),
+      );
+    try {
+      await expect(
+        adapter.open({
+          accountId: "fixture",
+          token: "fixture-secret",
+          http: vi.fn(),
+          warn: vi.fn(),
+        }),
+      ).rejects.toThrow(/ECONNREFUSED/);
+    } finally {
+      open.mockRestore();
+    }
+  },
+);
+
+it("preserves WeCom socket ErrorEvent reasons through openSocket", async () => {
+  const input = {
+    accountId: "fixture",
+    token: "secret",
+    http: vi.fn(),
+    warn: vi.fn(),
+  };
+  const connect = vi.fn(async () => {
+    throw new ErrorEvent("error", {
+      message: "ECONNREFUSED wss://openws.work.weixin.qq.com/?ticket=secret",
+      error: new Error(
+        "access_key=private Authorization: Bearer bearer-secret",
+      ),
+    });
+  });
+  await expect(
+    openSocket(
+      "wecom",
+      input,
+      connect,
+      "wss://openws.work.weixin.qq.com",
+      () => ({
+        message: () => {},
+      }),
+    ),
+  ).rejects.toThrow(/ECONNREFUSED/);
+  await expect(
+    openSocket(
+      "wecom",
+      input,
+      connect,
+      "wss://openws.work.weixin.qq.com",
+      () => ({
+        message: () => {},
+      }),
+    ),
+  ).rejects.not.toThrow(
+    /wss?:\/\/|ticket|access_key|Authorization|bearer-secret|secret/i,
+  );
+});
+
+it("preserves safe Feishu WebSocket failure reasons without credentials", () => {
+  const error = new FeishuConnectionError("handshake", {
+    error: new Error(
+      "ECONNREFUSED wss://msg-frontier.feishu.cn/ws?access_key=secret&x=private",
+    ),
+    message:
+      'WebSocket failed Authorization: Bearer jwt-secret Authorization: Basic basic-secret {"token":"json-secret"}',
+  });
+  expect(error.message).toContain("ECONNREFUSED");
+  expect(error.message).not.toMatch(
+    /wss?:\/\/|access_key|Authorization|Bearer|jwt-secret|basic-secret|json-secret|token|secret|[?&]x=/i,
+  );
+});
+
+it("preserves safe WebSocket reasons across direct platforms", () => {
+  const event = {
+    error: new Error(
+      "ECONNREFUSED wss://gateway.example.test/ws?access_key=secret&ticket=signed",
+    ),
+    message:
+      'Authorization: Bearer token-secret Authorization: Basic basic-secret {"token":"json-secret"}',
+  };
+  for (const platform of ["QQ", "Slack", "DingTalk", "WeCom"]) {
+    const error = directConnectionError(
+      platform,
+      "connection interrupted",
+      event,
+    );
+    expect(error.message).toContain("ECONNREFUSED");
+    expect(error.message).not.toMatch(
+      /wss?:\/\/|access_key|ticket|Authorization|Bearer|token-secret|basic-secret|json-secret|token|secret|[?&]x=/i,
+    );
+  }
+});
+
+it("reports Feishu resolution failures without credentials or signed URLs", async () => {
+  const input = { token: "secret-token", http: vi.fn(), warn: vi.fn() };
+  const resolve = vi
+    .spyOn(egressFor(false), "resolve")
+    .mockRejectedValue(
+      new Error(
+        "TLS failed for https://msg-frontier.feishu.cn/ws?ticket=secret&sig=private",
+      ),
+    );
+  onTestFinished(() => resolve.mockRestore());
+  await expect(
+    network.connectDirect(
+      "feishu",
+      "wss://msg-frontier.feishu.cn/ws?v=secret",
+      {},
+      input,
+    ),
+  ).rejects.toThrow("Feishu gateway resolution failed");
+  await expect(
+    network.connectDirect(
+      "feishu",
+      "wss://msg-frontier.feishu.cn/ws?v=secret",
+      {},
+      input,
+    ),
+  ).rejects.not.toThrow(/secret|ticket|sig|https?:\/\//i);
 });
