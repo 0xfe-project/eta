@@ -20,7 +20,6 @@ import { KubaiIcon, nextHintTooltip, NextSelect } from "../ui";
 
 const searchMinWidth = 140;
 const pillMaxWidth = 156;
-const filterPopupMinWidth = 208;
 
 export function NextAgentFilterBar(props: {
   filters: ReturnType<typeof createAgentFilters>;
@@ -98,8 +97,8 @@ export function NextAgentFilterBar(props: {
           active={Boolean(props.filters.runtime())}
           compact
           maxWidth={pillMaxWidth}
-          popupMinWidth={filterPopupMinWidth}
           align="end"
+          wrapOptions
           options={props.filters.runtimeOptions()}
           onChange={props.filters.runtime.set}
         />

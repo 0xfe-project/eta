@@ -16,8 +16,7 @@ import { LayoutSelect } from "./select";
 
 const searchMinWidth = 140;
 const pillMaxWidth = 156;
-const runtimeMenuWidth = 220;
-const modelMenuWidth = 336;
+const filterMenuMaxWidth = 336;
 
 function FilterSelect<T extends string>(props: {
   label: string;
@@ -27,15 +26,11 @@ function FilterSelect<T extends string>(props: {
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
   phone: boolean;
-  wrapOptions?: boolean;
 }) {
   const c = colors();
   const barHeight = () => (props.phone ? control.lg : control.md);
-  const modelPopupWidth = () =>
-    Math.min(
-      modelMenuWidth,
-      Math.max(runtimeMenuWidth, windowSize().width - space[32]),
-    );
+  const popupWidth = () =>
+    Math.min(filterMenuMaxWidth, windowSize().width - space[32]);
 
   return (
     <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
@@ -48,13 +43,11 @@ function FilterSelect<T extends string>(props: {
         }))}
         align="end"
         cover={false}
-        wrapOptions={props.wrapOptions}
+        wrapOptions
         offset={space[2]}
-        menuWidth={props.wrapOptions ? modelPopupWidth() : runtimeMenuWidth}
+        menuWidth={popupWidth()}
         popupStyle={{
-          ...(props.wrapOptions
-            ? { width: modelPopupWidth() }
-            : { minWidth: runtimeMenuWidth }),
+          width: popupWidth(),
           backgroundColor: c().canvas,
           borderWidth: border.hair,
           borderColor: c().strong,
@@ -154,7 +147,6 @@ export function AgentFilterBar(props: {
           options={props.filters.modelOptions()}
           onChange={props.filters.model.set}
           phone={props.phone}
-          wrapOptions
         />
         <If when={props.filters.active()}>
           <Button
