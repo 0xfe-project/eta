@@ -134,7 +134,7 @@ jobs:
       - uses: ./.github/actions/setup-nsh
         if: steps.builds.outputs.cache-hit != 'true'
         with:
-          wasm-bindgen: 0.2.129
+          wasm-bindgen: 0.2.131
 
       # nsh-directories is compiled to wasm for the page. zstd-sys under it compiles C for wasm,
       # which takes LLVM's clang and llvm-ar: Apple's clang has no wasm backend, and Ubuntu 24.04

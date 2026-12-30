@@ -245,10 +245,14 @@ for (const ui of ["next", "legacy"] as const) {
     await app.waitUntil(() => !app.shows("role:listbox"));
     expect(lastRecord(app, "SENT_CHAT:")?.text).not.toContain("@Ada");
 
-    // Composing guard blocks both Enter and Mod-Enter until composition commits.
+    // Composing guard blocks both Mod-Enter and Enter from sending while composing.
+    // Check Mod-Enter before Enter because NSH 0.11's Enter commits the active IME composition.
     await app.compose(chatInput, "ni");
-    await app.keyboard.press("enter");
     await app.keyboard.press("mod+enter");
+    expect(app.texts().find((t) => t.startsWith("SENT_CHAT:"))).not.toContain(
+      "@Ada",
+    );
+    await app.keyboard.press("enter");
     expect(app.texts().find((t) => t.startsWith("SENT_CHAT:"))).not.toContain(
       "@Ada",
     );
