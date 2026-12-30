@@ -9,7 +9,12 @@
 
 import type { SshTarget } from "../src/transport";
 import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { writeFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import process from "node:process";
 import { describe, expect, it } from "vitest";
 import {
   hostKeyFingerprint,
@@ -169,6 +174,148 @@ describe("host keys", () => {
       /could not determine the home directory|Host key verification failed/,
     );
   });
+
+  it("places askpass overrides before BatchMode=yes and StrictHostKeyChecking=yes", async () => {
+    const { spawnFn, seen } = scriptedSpawn([
+      { result: { code: 0, stdout: "" } },
+      { result: { code: 0, stdout: "/home/eta\n" } },
+    ]);
+    const transport = await SshCommandTransport.connect({
+      target,
+      expectedFingerprint: "SHA256:AbCdEf1234567890abcdef",
+      reuseConnection: false,
+      spawnFn,
+    });
+    const keyArgs = seen[0]!.args;
+    expect(keyArgs.indexOf("BatchMode=no")).toBeGreaterThan(-1);
+    expect(keyArgs.indexOf("BatchMode=no")).toBeLessThan(
+      keyArgs.indexOf("BatchMode=yes"),
+    );
+    expect(keyArgs.indexOf("StrictHostKeyChecking=ask")).toBeGreaterThan(-1);
+    expect(keyArgs.indexOf("StrictHostKeyChecking=ask")).toBeLessThan(
+      keyArgs.indexOf("StrictHostKeyChecking=yes"),
+    );
+    await transport.close();
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "accepts a matching multi-line OpenSSH prompt via the real askpass helper",
+    async () => {
+      const fingerprint = "SHA256:AbCdEf1234567890abcdef";
+      const prompt =
+        "The authenticity of host 'build-box (10.0.0.2)' can't be established.\n" +
+        `ED25519 key fingerprint is ${fingerprint}.\n` +
+        "This key is not known by any other names.\n" +
+        "Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
+      let askpassOutput = "";
+      const { spawnFn } = scriptedSpawn([
+        {
+          onSpawn: (_args, env) => {
+            askpassOutput = execFileSync(env!.SSH_ASKPASS!, [prompt], {
+              encoding: "utf8",
+            });
+          },
+          result: { code: 0, stdout: "" },
+        },
+        { result: { code: 0, stdout: "/home/eta\n" } },
+      ]);
+      const transport = await SshCommandTransport.connect({
+        target,
+        expectedFingerprint: `  ${fingerprint}  `,
+        reuseConnection: true,
+        spawnFn,
+      });
+      expect(askpassOutput).toBe("yes\n");
+      expect(transport.fingerprint).toBe(fingerprint);
+      expect(transport.home).toBe("/home/eta");
+      await transport.close();
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "rejects mismatched, suffixed, or multi-fingerprint prompts and cleans up controlDirectory",
+    async () => {
+      const expected = "SHA256:AbCdEf1234567890abcdef";
+      const cases = [
+        "The authenticity of host 'build-box (10.0.0.2)' can't be established.\n" +
+          "ED25519 key fingerprint is SHA256:DifferentFingerprint12345.\n" +
+          "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+        "The authenticity of host 'build-box (10.0.0.2)' can't be established.\n" +
+          `ED25519 key fingerprint is ${expected}EXTRA.\n` +
+          "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+        "The authenticity of host 'build-box (10.0.0.2)' can't be established.\n" +
+          `ED25519 key fingerprint is ${expected}!evil\n` +
+          "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+        "The authenticity of host 'build-box (10.0.0.2)' can't be established.\n" +
+          `ED25519 key fingerprint is ${expected}.\n` +
+          "RSA key fingerprint is SHA256:SecondKeyInSamePrompt.\n" +
+          "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+      ];
+
+      for (const prompt of cases) {
+        let askpassExit = 0;
+        const { spawnFn, seen } = scriptedSpawn([
+          {
+            onSpawn: (_args, env) => {
+              try {
+                execFileSync(env!.SSH_ASKPASS!, [prompt], { encoding: "utf8" });
+                askpassExit = 0;
+              } catch (error) {
+                askpassExit = (error as { status?: number }).status ?? 1;
+              }
+            },
+            result: { code: 255, stderr: "Host key verification failed." },
+          },
+          { result: { code: 0 } },
+        ]);
+        await expect(
+          SshCommandTransport.connect({
+            target,
+            expectedFingerprint: expected,
+            reuseConnection: true,
+            spawnFn,
+          }),
+        ).rejects.toThrow(/did not match the expected fingerprint/);
+        expect(askpassExit).not.toBe(0);
+        const controlArg = seen[0]!.args.find((arg) =>
+          arg.startsWith("ControlPath="),
+        );
+        const controlDir = dirname(controlArg!.slice("ControlPath=".length));
+        await expect(stat(controlDir)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      }
+    },
+  );
+
+  it("cleans up controlDirectory when host-key verification throws", async () => {
+    const prompt =
+      "The authenticity of host 'build-box (10.0.0.2)' can't be established.\n" +
+      "ED25519 key fingerprint is SHA256:DifferentFingerprint12345.\n" +
+      "Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
+    const { spawnFn, seen } = scriptedSpawn([
+      {
+        onSpawn: (_args, env) => {
+          writeFileSync(join(dirname(env!.SSH_ASKPASS!), "prompt"), prompt);
+        },
+        result: { code: 255, stderr: "Host key verification failed." },
+      },
+      { result: { code: 0 } },
+    ]);
+    await expect(
+      SshCommandTransport.connect({
+        target,
+        expectedFingerprint: "SHA256:AbCdEf1234567890abcdef",
+        reuseConnection: true,
+        spawnFn,
+      }),
+    ).rejects.toThrow(/did not match the expected fingerprint/);
+    const controlArg = seen[0]!.args.find((arg) =>
+      arg.startsWith("ControlPath="),
+    );
+    const controlDir = dirname(controlArg!.slice("ControlPath=".length));
+    await expect(stat(controlDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
 });
 
 describe("a dropped connection", () => {
@@ -249,6 +396,154 @@ describe("a dropped connection", () => {
       (call) => call.args.includes("exit") && call.args.includes("-O"),
     );
     expect(exitCall?.args.join(" ")).toContain("ControlPath=");
+    await transport.close();
+  });
+});
+
+describe("timeouts and aborts", () => {
+  function hangingTransport(retryDelayMs = 10) {
+    const calls: string[][] = [];
+    const warnings: string[] = [];
+    const spawnFn = (_command: string, args: string[]) => {
+      calls.push(args);
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: EventEmitter;
+        stderr: EventEmitter;
+        stdin: { end: () => void; write: () => void };
+        kill: () => void;
+        pid: number;
+      };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.stdin = { end: () => undefined, write: () => undefined };
+      child.kill = () => undefined;
+      child.pid = 1;
+
+      const isKeyCheck = args.includes("PreferredAuthentications=none");
+      const isExit = args.includes("-O") && args.includes("exit");
+      const isHome = args.some((arg) => arg.includes('printf %s "$HOME"'));
+      if (isKeyCheck || isExit) {
+        setTimeout(() => child.emit("close", 0), 0);
+      } else if (isHome) {
+        setTimeout(() => {
+          child.stdout.emit("data", Buffer.from("/home/eta"));
+          child.emit("close", 0);
+        }, 0);
+      }
+      return child;
+    };
+    return {
+      calls,
+      warnings,
+      connect: () =>
+        SshCommandTransport.connect({
+          target,
+          reuseConnection: true,
+          retryBudget: 2,
+          retryDelayMs,
+          spawnFn,
+          warn: (message) => warnings.push(message),
+        }),
+    };
+  }
+
+  it("does not retry or tear down ControlMaster when a command times out", async () => {
+    const harness = hangingTransport();
+    const transport = await harness.connect();
+    harness.calls.length = 0;
+    harness.warnings.length = 0;
+
+    const result = await transport.run("sleep 60", { timeoutMs: 15 });
+    expect(result.timedOut).toBe(true);
+    expect(
+      harness.calls.filter((args) =>
+        args.some((arg) => arg.includes("sleep 60")),
+      ),
+    ).toHaveLength(1);
+    expect(
+      harness.calls.filter(
+        (args) => args.includes("-O") && args.includes("exit"),
+      ),
+    ).toHaveLength(0);
+    expect(harness.warnings).toEqual([]);
+    await transport.close();
+  });
+
+  it("does not spawn ssh or tear down ControlMaster for a pre-aborted signal", async () => {
+    const harness = hangingTransport();
+    const transport = await harness.connect();
+    harness.calls.length = 0;
+    harness.warnings.length = 0;
+
+    const controller = new AbortController();
+    controller.abort();
+    const result = await transport.run("echo never", {
+      signal: controller.signal,
+    });
+    expect(result.aborted).toBe(true);
+    expect(harness.calls).toHaveLength(0);
+    expect(harness.warnings).toEqual([]);
+    await transport.close();
+  });
+
+  it("does not retry or tear down ControlMaster when aborted while running", async () => {
+    const harness = hangingTransport();
+    const transport = await harness.connect();
+    harness.calls.length = 0;
+    harness.warnings.length = 0;
+
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 10);
+    const result = await transport.run("sleep 60", {
+      signal: controller.signal,
+    });
+    expect(result.aborted).toBe(true);
+    expect(
+      harness.calls.filter((args) =>
+        args.some((arg) => arg.includes("sleep 60")),
+      ),
+    ).toHaveLength(1);
+    expect(
+      harness.calls.filter(
+        (args) => args.includes("-O") && args.includes("exit"),
+      ),
+    ).toHaveLength(0);
+    expect(harness.warnings).toEqual([]);
+    await transport.close();
+  });
+
+  it("cancels immediately during retry backoff without spawning another attempt", async () => {
+    const controller = new AbortController();
+    const { spawnFn, seen } = scriptedSpawn([
+      { result: { code: 0 } },
+      { result: { code: 0, stdout: "/home/eta" } },
+      { result: { code: 255, stderr: "connection reset" } },
+      {
+        onSpawn: () => {
+          setTimeout(() => controller.abort(), 5);
+        },
+        result: { code: 0 },
+      },
+      { result: { code: 0, stdout: "should-not-run" } },
+    ]);
+    const transport = await SshCommandTransport.connect({
+      target,
+      reuseConnection: true,
+      retryBudget: 2,
+      retryDelayMs: 5000,
+      spawnFn,
+    });
+    const before = seen.length;
+    const started = Date.now();
+    const result = await transport.run("echo retry", {
+      signal: controller.signal,
+    });
+    expect(result.aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(1000);
+    const commandCalls = seen
+      .slice(before)
+      .filter((call) => call.args.some((arg) => arg.includes("echo retry")));
+    expect(commandCalls).toHaveLength(1);
     await transport.close();
   });
 });
