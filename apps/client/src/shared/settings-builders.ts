@@ -1,5 +1,6 @@
 import type {
   AcpAgentView,
+  AcpDraft,
   AcpMachineList,
   AgentFields,
   AgentRuntime,
@@ -17,6 +18,13 @@ import type {
 } from "@eta/client-contracts";
 import type { HeaderDraft } from "./provider-connection";
 import { isExternalRuntime } from "@eta/client-contracts";
+
+export const ompAcpPreset = {
+  id: "omp",
+  label: "Oh My Pi",
+  command: "omp",
+  args: "acp",
+} satisfies Omit<AcpDraft, "env">;
 
 /** Primary and daemon machines ordered with primary first, then alphabetically. */
 export function acpMachines(machines: readonly MachineView[]): MachineView[] {

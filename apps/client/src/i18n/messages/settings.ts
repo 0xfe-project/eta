@@ -462,6 +462,11 @@ export const settingsMessages = {
   ],
   acpAddAgent: ["Add agent", "添加智能体"],
   acpAddTitle: ["Add external agent", "添加外部智能体"],
+  acpUseOmpPreset: ["Use Oh My Pi preset", "使用 Oh My Pi 预设"],
+  acpOmpCommandHint: [
+    "Install and sign in to Oh My Pi on the selected machine. Use Test to check that it starts. If omp is outside the Host's PATH, enter its absolute path above.",
+    "请在所选机器上安装并登录 Oh My Pi。点击「测试」检查能否启动。如果 Host 的 PATH 中找不到 omp，请在上方填写其绝对路径。",
+  ],
   acpEditTitle: ["Edit {{label}}", "编辑 {{label}}"],
   acpEditAgent: ["Edit agent", "编辑智能体"],
   acpPrimarySuffix: [" (primary)", "（主机）"],

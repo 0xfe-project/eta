@@ -240,6 +240,21 @@ test("External agents modal accepts multiline arguments (one per line) on Enter"
   );
 });
 
+test("the Oh My Pi preset submits through the external agent form", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    locale: "en-US",
+  });
+  await app.press("id:next-settings-nav-external");
+  await app.press("id:next-acp-add-btn");
+  await app.press("label:Use Oh My Pi preset");
+  await app.press("id:next-acp-modal-save");
+  await app.waitFor(
+    'text:acp.save {"machineId":"mac-1","agent":{"id":"omp","label":"Oh My Pi","command":"omp","args":["acp"],"env":{}}}',
+  );
+});
+
 test("an MCP file that could not be read is not shown as one without servers", async () => {
   const app = await open("./fixtures/next-settings.tsx", {
     width: 1280,
