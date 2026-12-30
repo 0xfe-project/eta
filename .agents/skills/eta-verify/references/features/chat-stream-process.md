@@ -9,6 +9,7 @@ Chat header, message stream, decision cards, jump bar, and live/historical execu
 - `reply-face`: the sender's face thinks, works or writes with the newest step of a reply in flight (`replyFaceState`), then celebrates or melts once when it ends; replies opened later are at rest.
 - `decision-cards`: inline `ask_user`, Captain proposals (keeping `captain_proposal` `create_routine` read-compat), `task_draft` confirm/discard, `routine_draft` / `routine_card` with compact Dry-Run `<PipelineSpine />` and Edit (`RuleConfigView` / `RoutineEditor` `draftConfirm`) / Confirm / Discard, and `NextPendingJumpBar` (`rd:<id>`).
 - `rich-cards`: inline artifact cards/trays, grouped `send_file` image galleries and lightboxes, on-demand video previews for user and agent attachments, native Markdown UI blocks (`plot`, `diff`, `metrics`/`cards` with `onDraft`, `:::tabs` / `:::tab[Label]`), `show_html` WebView escape hatch (with historical `show_widget` compatibility), clickable `routine_report` delivery rows (`next-routine-report-row` / `legacy-routine-report-row` deep-linking `/automations/<routineId>?run=<runId>`), and centered system notices.
+- `process-timeline` (Minimalist): a reply's steps are lines of the page (`ProcessTimeline`): finished reads and searches in a row fold into one, a step opens to its diff, command and output, or plan, and the running one opens by itself. Once over, the process folds to one row that opens in place. Replies at work at the same time fold to one line each (`process-status`: the step the agent is on), and open one by one. Brief keeps the `process-window`.
 - `process-modal`: live process window plus `NextProcessModal` (`next-process-timing` bar, continuous trajectory steps, tool outputs).
 
 ## How to get to it (user POV)
@@ -30,6 +31,7 @@ bun run --cwd apps/client test test/next-colorful-typography.test.tsx
 bun run --cwd apps/client test test/active-watches.test.ts test/next-reply-watches.test.tsx test/legacy-reply-watches.test.tsx
 bun run --cwd apps/client test test/next-chat-automations-presence.test.tsx test/legacy-chat-automations-presence.test.tsx test/system-notices.test.tsx
 bun run --cwd apps/client test test/next-process.test.tsx
+bun run --cwd apps/client test test/process-timeline.test.tsx
 bun run --cwd apps/client test test/lightbox.test.tsx
 bun run --cwd apps/client test test/agent-attachments.test.tsx
 bun run --cwd apps/client test test/next-media-gallery.test.tsx

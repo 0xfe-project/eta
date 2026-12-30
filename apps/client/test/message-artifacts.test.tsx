@@ -26,9 +26,9 @@ test("renders artifact cards and widgets for esmrun/esmrunandkeep without inflat
 
   // Nested realm calls inside esmrun must not inflate the process step count
   // (1 step each for 3 esmrun + 1 direct + 1 historical = 5 finished; active uses "Process · 1 step").
-  expect(stepCounts(app, "1 step")).toBe(5);
-  expect(stepCounts(app, "2 steps")).toBe(0);
-  expect(stepCounts(app, "3 steps")).toBe(0);
+  expect(stepCounts(app, "Thinking process · 1 step")).toBe(5);
+  expect(stepCounts(app, "Thinking process · 2 steps")).toBe(0);
+  expect(stepCounts(app, "Thinking process · 3 steps")).toBe(0);
 
   // Direct publish_artifact with details and historical Antigravity call_mcp_tool fallback both render.
   expect(app.shows("label:Direct Site · Version 1")).toBe(true);

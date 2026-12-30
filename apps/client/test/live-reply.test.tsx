@@ -1,19 +1,10 @@
-import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
-
-/** A caption is drawn in capitals (on a phone after a dot): the words at its end, whatever their case. */
-const reads = (app: App, words: string) =>
-  app
-    .texts()
-    .some(
-      (text) => text.toLowerCase().replace(/^· /, "") === words.toLowerCase(),
-    );
 
 const note = "I'll check config.json first.";
 const answer = "The baseUrl is missing /v1.";
 
 for (const width of [1440, 390]) {
-  test(`a reply at work is all in its window, words too; once over its words are the answer (${width}px)`, async () => {
+  test(`a reply at work is all in the page, words too; once over its words are the answer (${width}px)`, async () => {
     const app = await open("./fixtures/live-reply.tsx", {
       reducedMotion: true,
       width,
@@ -21,30 +12,29 @@ for (const width of [1440, 390]) {
     });
     // At work: the thought, the note, the call and the words written after it are all steps. Nobody
     // can tell yet whether those last words are the answer.
-    expect(app.shows("id:process-window")).toBe(true);
+    expect(app.shows("id:process-status")).toBe(true);
     expect(app.shows("Process · 4 steps")).toBe(true);
     expect(app.enabled("Stop")).toBe(true);
-    expect(app.count("label:Note")).toBe(2);
     expect(app.shows(note)).toBe(true);
     expect(app.shows(answer)).toBe(true);
     expect(app.shows("id:reply-answer")).toBe(false);
     expect(app.shows("label:Thinking")).toBe(true);
     // A thought starts folded; its words open on a press.
     expect(app.shows("Look at the provider config.")).toBe(false);
-    // Completed tool step renders check icon instead of text badge.
-    expect(app.shows("id:step-check")).toBe(true);
+    expect(app.shows("label:Read config.json")).toBe(true);
 
-    // Collapsing the live process window hides every step, the words too, and keeps Stop.
+    // Folding the steps leaves one line, and keeps Stop.
     await app.press("label:Thinking process");
     expect(app.shows(note)).toBe(false);
-    expect(app.shows(answer)).toBe(false);
+    // The line left is the newest step.
+    expect(app.count(`text:${answer}`)).toBe(1);
     expect(app.enabled("Stop")).toBe(true);
 
     await app.press("Finish");
-    // Over: the window folds to one row and the words at the end are the answer.
-    expect(app.shows("id:process-window")).toBe(false);
+    // Over: the steps fold to one row and the words at the end are the answer.
+    expect(app.shows("id:process-status")).toBe(false);
     expect(app.shows("label:Thinking process")).toBe(true);
-    expect(reads(app, "3 steps")).toBe(true);
+    expect(app.shows("Thinking process · 3 steps")).toBe(true);
     expect(app.shows("id:reply-answer")).toBe(true);
     expect(app.count(`text:${answer}`)).toBe(1);
     expect(app.shows(note)).toBe(false);
@@ -58,19 +48,18 @@ for (const width of [1440, 390]) {
   });
 }
 
-test("running tool step shows spinner turning into check when completed", async () => {
+test("a call says what it is doing, then what it did", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
     reducedMotion: true,
     width: 1440,
     height: 900,
   });
   await app.press("Running tool");
-  expect(app.shows("id:step-spinner")).toBe(true);
-  expect(app.shows("id:step-check")).toBe(false);
+  expect(app.shows("label:Reading config.json")).toBe(true);
 
   await app.press("Complete tool");
-  expect(app.shows("id:step-spinner")).toBe(false);
-  expect(app.shows("id:step-check")).toBe(true);
+  expect(app.shows("label:Reading config.json")).toBe(false);
+  expect(app.shows("label:Read config.json")).toBe(true);
 });
 
 test("Copy and Retry actions work on completed and failed replies", async () => {
@@ -93,7 +82,7 @@ test("Copy and Retry actions work on completed and failed replies", async () => 
   expect(app.texts()).toContain("Retried: 2");
 });
 
-test("an insert leaves a trace in the window", async () => {
+test("an insert leaves a trace in the steps", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
     reducedMotion: true,
     width: 1440,
@@ -103,24 +92,24 @@ test("an insert leaves a trace in the window", async () => {
   expect(app.shows("Also check the key.")).toBe(false);
 });
 
-test("a reply that only writes is in its window while it writes, and a plain message once over", async () => {
+test("a reply that only writes is a step while it writes, and a plain message once over", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
     reducedMotion: true,
     width: 1440,
     height: 900,
   });
   await app.press("Start waiting");
-  expect(app.shows("id:process-window")).toBe(true);
+  expect(app.shows("id:process-status")).toBe(true);
   expect(app.shows("Working…")).toBe(true);
   await app.press("Write without tools");
-  expect(app.shows("id:process-window")).toBe(true);
+  expect(app.shows("id:process-status")).toBe(true);
   expect(app.shows("Process · 1 step")).toBe(true);
   expect(app.shows("Nothing to look up: the answer is 42.")).toBe(true);
   expect(app.shows("id:reply-answer")).toBe(false);
   expect(app.enabled("Stop")).toBe(true);
   await app.press("Finish");
-  // Over: no window and no process row, its words alone.
-  expect(app.shows("id:process-window")).toBe(false);
+  // Over: no steps and no process row, its words alone.
+  expect(app.shows("id:process-status")).toBe(false);
   expect(app.shows("label:Thinking process")).toBe(false);
   expect(app.shows("id:reply-answer")).toBe(true);
   expect(app.count("text:Nothing to look up: the answer is 42.")).toBe(1);
@@ -133,7 +122,7 @@ test("words written before a call stay where they are when the call comes", asyn
     height: 900,
   });
   await app.press("Write a note");
-  expect(app.shows("id:process-window")).toBe(true);
+  expect(app.shows("id:process-status")).toBe(true);
   expect(app.shows("Process · 1 step")).toBe(true);
   expect(app.shows(note)).toBe(true);
   expect(app.shows("id:reply-answer")).toBe(false);
@@ -153,7 +142,7 @@ test("a reply stopped while it writes keeps the words it wrote as its answer", a
   });
   await app.press("Write without tools");
   await app.press("End stopped mid-words");
-  expect(app.shows("id:process-window")).toBe(false);
+  expect(app.shows("id:process-status")).toBe(false);
   expect(app.shows("label:Thinking process")).toBe(false);
   expect(app.shows("id:reply-answer")).toBe(true);
   expect(app.shows("Nothing to look up")).toBe(true);
@@ -171,9 +160,9 @@ for (const [ending, status] of [
       height: 900,
     });
     await app.press(ending);
-    expect(app.shows("id:process-window")).toBe(false);
+    expect(app.shows("id:process-status")).toBe(false);
     expect(app.shows("label:Thinking process")).toBe(true);
-    expect(reads(app, "3 steps")).toBe(true);
+    expect(app.shows("Thinking process · 3 steps")).toBe(true);
     expect(app.texts().some((text) => text.includes(status))).toBe(true);
     expect(app.shows("id:reply-answer")).toBe(false);
     expect(app.shows(note)).toBe(false);
@@ -200,7 +189,7 @@ for (const [width, height] of [
     await app.press("Write more");
     await app.press("label:View more");
     expect(app.shows(panel)).toBe(true);
-    // The window under it is as it was: nothing opened in place.
+    // The reply under it is as it was: nothing opened in place.
     expect(app.shows("Process · 4 steps")).toBe(true);
     // The panel's timing strip and the whole process.
     expect(app.shows("label:Generation")).toBe(true);
@@ -220,6 +209,7 @@ for (const [width, height] of [
     });
     await app.press("Finish");
     await app.press("label:Thinking process");
+    await app.press("label:View more");
     expect(app.shows(panel)).toBe(true);
     // Its process and its answer, timed from the session.
     expect(app.shows("label:Generation")).toBe(true);
@@ -232,7 +222,8 @@ for (const [width, height] of [
     // The panel goes out before it is gone.
     await app.waitUntil(() => !app.shows(panel));
     await app.press("Reload");
-    await app.press("label:Thinking process");
+    // The steps stay unfolded, as the reader left them.
+    await app.press("label:View more");
     expect(app.shows(panel)).toBe(true);
     // No session in view: what the row kept, without a timing strip.
     expect(app.shows("label:Generation")).toBe(false);
@@ -241,7 +232,7 @@ for (const [width, height] of [
   });
 }
 
-test("an insert leaves a trace in the window, and is not lost in the panel", async () => {
+test("an insert leaves a trace in the steps, and is not lost in the panel", async () => {
   const app = await open("./fixtures/live-reply.tsx", {
     reducedMotion: true,
     width: 1440,
@@ -253,7 +244,7 @@ test("an insert leaves a trace in the window, and is not lost in the panel", asy
 });
 
 for (const width of [1440, 1024, 390]) {
-  test(`the process window Stop button stops the reply, also with the window folded (${width}px)`, async () => {
+  test(`Stop stops the reply, also with its steps folded (${width}px)`, async () => {
     const app = await open("./fixtures/live-reply.tsx", {
       reducedMotion: true,
       width,
@@ -261,7 +252,7 @@ for (const width of [1440, 1024, 390]) {
       platform: width < 600 ? "ios" : "macos",
     });
     expect(app.shows("label:Stop")).toBe(true);
-    // Folded to its header, the window keeps its Stop.
+    // Folded to one line, the reply keeps its Stop.
     await app.press("label:Thinking process");
     expect(app.shows("label:Stop")).toBe(true);
     await app.press("label:Stop");

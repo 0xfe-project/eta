@@ -9,8 +9,16 @@ import type {
   TimelineSection,
 } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
-import { mount, signal, Text, UrlScheme, View, windowSize } from "nsh";
-import { Button } from "../../src/components";
+import {
+  colorScheme,
+  mount,
+  signal,
+  Text,
+  UrlScheme,
+  View,
+  windowSize,
+} from "nsh";
+import { Button, palette, Palette } from "../../src/components";
 import { Conversation } from "../../src/pages/chat/conversation";
 import { createHost, Host } from "../../src/services/host";
 import { ProcessDetails } from "../../src/services/process-detail";
@@ -56,6 +64,99 @@ const message = (
   updatedAt: 0,
   data: {},
 });
+
+/** What each of three agents is on, answering at once. */
+const crowd = [
+  {
+    id: "Ada",
+    calls: [
+      ["read", { path: "src/config.ts" }],
+      ["read", { path: "src/provider.ts" }],
+      [
+        "edit",
+        {
+          path: "src/provider.ts",
+          old_string: "const base = url;",
+          // eslint-disable-next-line no-template-curly-in-string
+          new_string: "const base = `${url}/v1`;",
+        },
+      ],
+    ],
+  },
+  { id: "Bob", calls: [["bash", { command: "bun test provider" }]] },
+  {
+    id: "Cleo",
+    calls: [
+      ["grep", { pattern: "baseUrl" }],
+      ["read", { path: "docs/models.md" }],
+      ["bash", { command: "git log --oneline -20 -- docs/models.md" }],
+    ],
+  },
+] as const;
+
+function crowdedTimeline(): TimelineSection {
+  return {
+    messages: [
+      message(1, "user", "Why does the model return 401?"),
+      ...crowd.map(
+        ({ id }, index): MessageView => ({
+          ...message(index + 2, "agent", ""),
+          agentId: id,
+          status: "working",
+          rootMessageId: "m1",
+          replyToId: "m1",
+          data: { runFrom: 0 },
+        }),
+      ),
+    ],
+    hasMore: false,
+    held: [],
+  };
+}
+
+/** Each one's session: every call but its last is over. */
+const crowdSessions = () =>
+  Object.fromEntries(
+    crowd.map(({ id, calls }) => [
+      `sessions.s-${id}`,
+      {
+        sections: {
+          core: { session: `s-${id}`, running: true },
+          transcript: {
+            messages: calls.flatMap(([name, args], index) => {
+              const call = `${id}-${index}`;
+              const row = (seq: number, content: Record<string, unknown>) => ({
+                entryId: `${call}-${seq}`,
+                seq,
+                at: seq,
+                message: { timestamp: seq, ...content },
+              });
+              return [
+                row(index * 2 + 1, {
+                  role: "assistant",
+                  content: [
+                    { type: "toolCall", id: call, name, arguments: args },
+                  ],
+                }),
+                ...(index < calls.length - 1
+                  ? [
+                      row(index * 2 + 2, {
+                        role: "toolResult",
+                        toolCallId: call,
+                        content: [{ type: "text", text: "ok" }],
+                        isError: false,
+                      }),
+                    ]
+                  : []),
+              ];
+            }),
+          },
+        },
+        revisions: {},
+        version: 0,
+      },
+    ]),
+  );
 
 /** Ada answering "ping", "Queued words" waiting for her, and its reply row. */
 function heldTimeline(delivered: boolean): TimelineSection {
@@ -256,7 +357,7 @@ function captainHeldTimeline(): TimelineSection {
  * eta://fixture/loading (no timeline yet), /empty, /short, /long (40 messages, for the rail), /offline (a phone
  * that lost the host before any message arrived), /held (Ada busy, one message
  * waiting for her, with the reply the host queued for it; "Deliver" hands it
- * to her lane as the host does), /captain-review (Captain replying to a
+ * to her lane as the host does), /pair (the same with Bob in the group too), /crowded (three agents at work at once), /captain-review (Captain replying to a
  * Supervisor review card, ready for inline Insert), /captain-held (Captain busy, its two
  * notices, a channel's message and the user's waiting for it), /captain-assigned (Ada busy, a
  * message Captain sent her and the user's waiting for her; "Deliver" hands Captain's to her lane).
@@ -292,8 +393,10 @@ function Fixture() {
               hasMore: false,
               held: [],
             }
-          : scenario === "held"
-            ? heldTimeline(false)
+          : scenario === "held" || scenario === "pair" || scenario === "crowded"
+            ? scenario === "crowded"
+              ? crowdedTimeline()
+              : heldTimeline(false)
             : scenario === "captain-review"
               ? captainReviewTimeline()
               : scenario === "captain-held"
@@ -416,8 +519,43 @@ function Fixture() {
             },
           }
         : {}),
+      ...(scenario === "crowded"
+        ? {
+            ...crowdSessions(),
+            agents: {
+              sections: {
+                list: crowd.map(({ id }) => ({ id, name: id })),
+              },
+              revisions: {},
+              version: 0,
+            },
+          }
+        : {}),
       conversations: {
-        sections: { list: [summary, captainSummary] },
+        sections: {
+          list: [
+            scenario === "pair"
+              ? {
+                  ...summary,
+                  participants: [
+                    ...summary.participants,
+                    { ...summary.participants[0]!, agentId: "Bob" },
+                  ],
+                }
+              : scenario === "crowded"
+                ? {
+                    ...summary,
+                    participants: crowd.map(({ id }) => ({
+                      ...summary.participants[0]!,
+                      agentId: id,
+                      sessionId: `s-${id}`,
+                      status: "working" as const,
+                    })),
+                  }
+                : summary,
+            captainSummary,
+          ],
+        },
         revisions: {},
         version: 0,
       },
@@ -557,6 +695,32 @@ function Fixture() {
       nobody: false,
     } as T;
   };
+  /** All but Ada end their replies. */
+  const othersFinish = () =>
+    host.state.update((s) => {
+      const target = s.targets[`conversations.${conversationId}`]!;
+      const current = target.sections!.timeline as TimelineSection;
+      return {
+        ...s,
+        targets: {
+          ...s.targets,
+          [`conversations.${conversationId}`]: {
+            ...target,
+            sections: {
+              ...target.sections,
+              timeline: {
+                ...current,
+                messages: current.messages.map((item) =>
+                  item.status === "working" && item.agentId !== "Ada"
+                    ? { ...item, status: "done" as const, text: "Done." }
+                    : item,
+                ),
+              },
+            },
+          },
+        },
+      };
+    });
   const layout = (): Layout =>
     windowSize().width < 600
       ? "phone"
@@ -566,48 +730,55 @@ function Fixture() {
   const noop = () => {};
   return (
     <Host.Provider value={host}>
-      <View style={{ flex: 1 }}>
-        <If when={scenario === "held" || scenario === "captain-assigned"}>
-          <Button label="Deliver" onPress={deliver} />
-        </If>
-        <If when={followsReply}>
-          <Button
-            label="Start reply"
-            onPress={() => updateReply("Reply begins.")}
-          />
-          <Button
-            label="Stream more"
-            onPress={() =>
-              updateReply("\n\nThe reply keeps growing.".repeat(4))
-            }
-          />
-        </If>
-        <ProcessDetails.Provider
-          value={{
-            detail: () => (followsReply ? "brief" : "standard"),
-            set: noop,
-          }}
+      <Palette.Provider value={() => palette(colorScheme())}>
+        <View
+          style={{ flex: 1, backgroundColor: palette(colorScheme()).canvas }}
         >
-          <Conversation
-            id={conversationId}
-            captain={captain}
-            rail={scenario === "short" || scenario === "long"}
-            layout={layout()}
-            taskId={phonePanel ? openedTask() || undefined : undefined}
-            onTask={phonePanel ? (id) => openedTask.set(id) : noop}
-            onRelatedTask={noop}
-            onAccessLost={noop}
-            onRoutines={noop}
-            onCloseTask={phonePanel ? () => openedTask.set("") : noop}
-          />
-        </ProcessDetails.Provider>
-        <If when={lastSend()}>
-          <Text>{lastSend()}</Text>
-        </If>
-        <If when={openedTask()}>
-          <Text>{`opened-task:${openedTask()}`}</Text>
-        </If>
-      </View>
+          <If when={scenario === "held" || scenario === "captain-assigned"}>
+            <Button label="Deliver" onPress={deliver} />
+          </If>
+          <If when={scenario === "crowded"}>
+            <Button label="Others finish" onPress={othersFinish} />
+          </If>
+          <If when={followsReply}>
+            <Button
+              label="Start reply"
+              onPress={() => updateReply("Reply begins.")}
+            />
+            <Button
+              label="Stream more"
+              onPress={() =>
+                updateReply("\n\nThe reply keeps growing.".repeat(4))
+              }
+            />
+          </If>
+          <ProcessDetails.Provider
+            value={{
+              detail: () => (followsReply ? "brief" : "standard"),
+              set: noop,
+            }}
+          >
+            <Conversation
+              id={conversationId}
+              captain={captain}
+              rail={scenario === "short" || scenario === "long"}
+              layout={layout()}
+              taskId={phonePanel ? openedTask() || undefined : undefined}
+              onTask={phonePanel ? (id) => openedTask.set(id) : noop}
+              onRelatedTask={noop}
+              onAccessLost={noop}
+              onRoutines={noop}
+              onCloseTask={phonePanel ? () => openedTask.set("") : noop}
+            />
+          </ProcessDetails.Provider>
+          <If when={lastSend()}>
+            <Text>{lastSend()}</Text>
+          </If>
+          <If when={openedTask()}>
+            <Text>{`opened-task:${openedTask()}`}</Text>
+          </If>
+        </View>
+      </Palette.Provider>
     </Host.Provider>
   );
 }

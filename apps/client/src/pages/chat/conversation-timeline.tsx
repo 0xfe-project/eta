@@ -44,6 +44,7 @@ import {
 } from "../../shared/chat-timeline";
 import { RoutineEditor } from "../routines/editor";
 import { channelMarkOf, ChannelMessage } from "./channel-message";
+import { activeReply } from "./member-status";
 import { Message } from "./message";
 import { createQuoteSelection, QuoteSelectionOverlay } from "./quote-selection";
 import { SystemNotice } from "./system-notice";
@@ -160,6 +161,13 @@ export function ConversationTimeline(props: {
   });
   const entryMatches = (entry: GroupedTimelineRow, id: string) =>
     entry.primary.id === id || entry.mediaMessages.some((m) => m.id === id);
+  /** Several replies are being written at once. */
+  const crowded = computed(
+    () =>
+      props.rows.filter(
+        (row) => activeReply(row.status) && row.status !== "queued",
+      ).length > 1,
+  );
   const sameFailures = computed(() => sameFailureAsNext(rawRows()));
   const watchesByTurnId = computed(() => {
     const active =
@@ -584,6 +592,7 @@ export function ConversationTimeline(props: {
                       phone={phone()}
                       compact={props.compact}
                       captain={props.captain}
+                      crowded={crowded()}
                       members={props.members}
                       onTask={props.onTask}
                       onOpenRoutine={props.onOpenRoutine}

@@ -54,6 +54,7 @@ import {
 } from "../../components/eta-editor";
 import { PictureCards, PictureChip } from "../../components/picture-cards";
 import { Lightbox } from "../../components/picture-viewer";
+import { Spinner } from "../../components/spinner";
 import { showToast } from "../../components/toast";
 import {
   avatar,
@@ -100,7 +101,14 @@ import { cardOpen, setCardOpen } from "./card-folds";
 import { DeliveryLine } from "./composer-delivery";
 import { activeReply } from "./member-status";
 import { messageTime } from "./message-time";
-import { ProcessStep, ProcessTally, ProcessWindow } from "./process-step";
+import { ProcessStep, ProcessTally } from "./process-step";
+import {
+  CurrentStep,
+  foldUnlessChosen,
+  ProcessTimeline,
+  setStepOpen,
+  stepOpen,
+} from "./process-timeline";
 import { ReplyWatches } from "./reply-watches";
 import { MemberRun } from "./run/member-run";
 import { RunPanel } from "./run/run-panel";
@@ -112,7 +120,6 @@ import { Widget, widgetFrom } from "./widgets/widget";
 export const replyBlockGap = 8;
 
 /** A reply at work keeps this height, however much it writes. */
-const processWindowHeight = 176;
 /** How wide your message's bubble runs, and on phones the least room a task draft's title keeps. A
  * draft's card has no width of its own: like a task's card it fills the column, whose width is
  * the appearance setting's. */
@@ -285,6 +292,9 @@ export function Message(props: {
   phone: boolean;
   compact?: boolean;
   captain?: boolean;
+  /** Several replies are at work at once: this one folds to the step it is on,
+   * one line of one height, so that they do not push each other about. */
+  crowded?: boolean;
   members: MemberView[];
   onArtifact: (artifact: ArtifactView, version: number) => void;
   onWidgetDraft: (text: string) => void;
@@ -314,7 +324,6 @@ export function Message(props: {
   /** The reply's whole run is open in the run panel. */
   const process = signal(false);
   /** The live process window can be collapsed by the reader. */
-  const processCollapsed = signal(false);
   const openedMedia = signal<number | undefined>(undefined);
   const mediaCache = new Map<string, ShownPicture>();
   const ofFile = useAttachmentPictures();
@@ -349,7 +358,6 @@ export function Message(props: {
     const id = item().id;
     if (id !== previousId) {
       process.set(false);
-      processCollapsed.set(false);
       openedMedia.set(undefined);
       mediaCache.clear();
     }
@@ -386,9 +394,7 @@ export function Message(props: {
    * in the window (nobody can tell yet which are the answer), so without them Brief would show
    * nothing written until the end.
    */
-  const shownSteps = () => shownProcessSteps(steps(), brief());
-  const stepsShown = () =>
-    brief() ? shownSteps().length > 0 : !processCollapsed();
+  const shownSteps = () => shownProcessSteps(steps(), true);
   /** The steps a count says: a trace of an insert is not one. */
   const stepCount = () => processStepCount(steps());
   const liveCount = () =>
@@ -400,6 +406,39 @@ export function Message(props: {
       stepCount() === 1 ? "oneProcessStep" : "processStepCount",
       { count: stepCount() },
     )}`;
+  /** The steps are lines of the page. Brief keeps its count row alone. */
+  const inline = () => !brief();
+  const processKey = () => `${item().id}:process`;
+  const unfolded = () => stepOpen(processKey(), false);
+  const liveKey = () => `${item().id}:live`;
+  const liveOpen = () => stepOpen(liveKey(), true);
+  // Folded for good, not while the others work: it does not open again by
+  // itself when they end.
+  effect(() => {
+    if (props.crowded && active()) foldUnlessChosen(liveKey());
+  });
+  const progress = () =>
+    stepCount()
+      ? liveCount()
+      : item().status === "queued"
+        ? uiText("queued")
+        : item().status === "stopping"
+          ? uiText("stopping")
+          : uiText("working");
+  const viewMore = () => (
+    <View
+      role="button"
+      accessibilityLabel={uiText("processViewMore")}
+      onPress={stepCount() ? () => process.set(true) : undefined}
+      hoverStyle={{ opacity: opacity.muted }}
+      focusVisibleStyle={focusRing(c())}
+      style={{ cursor: stepCount() ? "pointer" : undefined }}
+    >
+      <Label variant="caption" tone="muted">
+        {uiText("processViewMore")}
+      </Label>
+    </View>
+  );
   /** The answer: the reply's text once it is over, nothing while it works (it is in the window). */
   const answer = () => {
     if (props.mediaOnly || active() || item().status === "failed") {
@@ -1433,10 +1472,117 @@ export function Message(props: {
             </If>
           </View>
         </If>
+        <If when={inline() && (active() || stepCount())}>
+          <If when={!active()}>
+            <View
+              role="button"
+              accessibilityLabel={uiText("thinkingProcess")}
+              accessibilityState={{ expanded: unfolded() }}
+              onPress={() => setStepOpen(processKey(), !unfolded())}
+              hoverStyle={{ opacity: opacity.muted }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                minHeight: control.sm,
+                gap: space[8],
+                alignSelf: "flex-start",
+                cursor: "pointer",
+              }}
+            >
+              <Label variant="small" tone="muted">
+                {`${uiText("thinkingProcess")} · ${uiText(
+                  stepCount() === 1 ? "oneProcessStep" : "processStepCount",
+                  { count: stepCount() },
+                )}`}
+              </Label>
+              <Icon
+                name={unfolded() ? "down" : "right"}
+                size={icon.sm}
+                tone="faint"
+              />
+            </View>
+          </If>
+          <If when={active() ? liveOpen() : unfolded()}>
+            <View testID="process-timeline">
+              <ProcessTimeline id={item().id} steps={steps()} live={active()} />
+              <If when={!active()}>
+                <View style={{ ...row, paddingLeft: space[24] }}>
+                  {viewMore()}
+                </View>
+              </If>
+            </View>
+          </If>
+          <If when={active()}>
+            {/* Where it is, after the steps: the newest end of the page, where
+             * the reader looks, also holds the way to stop it. */}
+            <View
+              testID="process-status"
+              style={{ ...row, gap: space[8], height: control.sm }}
+            >
+              <View
+                role="button"
+                accessibilityLabel={uiText("thinkingProcess")}
+                accessibilityState={{ expanded: liveOpen() }}
+                onPress={() => setStepOpen(liveKey(), !liveOpen())}
+                hoverStyle={{ opacity: opacity.muted }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[8],
+                  flexShrink: 1,
+                  minWidth: 0,
+                  cursor: "pointer",
+                }}
+              >
+                <Spinner size={icon.md} tone="muted" />
+                <If when={!liveOpen() && stepCount()}>
+                  <CurrentStep steps={steps()} />
+                </If>
+                <Label
+                  variant="caption"
+                  tone="muted"
+                  mono
+                  lines={1}
+                  style={{ flexShrink: 0 }}
+                >
+                  {!liveOpen() && stepCount()
+                    ? uiText(
+                        stepCount() === 1
+                          ? "oneProcessStep"
+                          : "processStepCount",
+                        { count: stepCount() },
+                      )
+                    : progress()}
+                </Label>
+                <Icon
+                  name={liveOpen() ? "down" : "right"}
+                  size={icon.sm}
+                  tone="faint"
+                />
+              </View>
+              <Button
+                label={uiText("stop")}
+                size={control.sm}
+                labelVariant="caption"
+                labelWeight={weight.strong}
+                style={{ paddingHorizontal: space[8], flexShrink: 0 }}
+                disabled={item().status === "stopping"}
+                busy={stopReply.asked() && item().status !== "stopping"}
+                onPress={() =>
+                  stopReply.stop({
+                    conversationId: item().conversationId,
+                    messageId: item().id,
+                  })
+                }
+              />
+              <If when={liveOpen() && stepCount()}>{viewMore()}</If>
+            </View>
+          </If>
+        </If>
         <If
-          when={active()}
+          when={active() && !inline()}
           else={
-            <If when={stepCount()}>
+            <If when={stepCount() && !inline()}>
               <View
                 role="button"
                 accessibilityLabel={uiText("thinkingProcess")}
@@ -1462,38 +1608,23 @@ export function Message(props: {
                   text={uiText("thinkingProcess")}
                   style={{ color: c().faint }}
                 />
-                <If
-                  when={brief()}
-                  else={
-                    <>
-                      <View style={{ flex: 1 }} />
-                      <Caption
-                        mono
-                        style={{ color: c().faint }}
-                        text={finishedCount()}
-                      />
-                    </>
-                  }
-                >
-                  <ProcessTally
-                    count={finishedCount()}
-                    steps={steps()}
-                    align="flex-end"
-                    // Tool names read as their step rows write them: not in capitals.
-                    line={(text) => (
-                      <Label variant="caption" tone="faint" mono lines={1}>
-                        {text}
-                      </Label>
-                    )}
-                  />
-                </If>
+                <ProcessTally
+                  count={finishedCount()}
+                  steps={steps()}
+                  align="flex-end"
+                  // Tool names read as their step rows write them: not in capitals.
+                  line={(text) => (
+                    <Label variant="caption" tone="faint" mono lines={1}>
+                      {text}
+                    </Label>
+                  )}
+                />
               </View>
             </If>
           }
         >
-          {/* The reply at work: the whole run in a collapsible window, words included, with the
-           * member's Stop. Its 176px body is kept from the start (unless collapsed; Brief lists only the words, at their height), so what comes
-           * in moves nothing below it. */}
+          {/* Brief, at work: how many steps, with the member's Stop, over the
+           * words alone. */}
           <View
             testID="process-window"
             style={{ borderWidth: 1, borderColor: c().border }}
@@ -1505,48 +1636,19 @@ export function Message(props: {
                 height: space[24],
                 paddingLeft: space[12],
                 justifyContent: "space-between",
-                borderBottomWidth: stepsShown() ? 1 : 0,
+                borderBottomWidth: shownSteps().length ? 1 : 0,
                 borderColor: c().border,
               }}
             >
               <View
-                role={brief() ? undefined : "button"}
                 accessibilityLabel={uiText("thinkingProcess")}
-                accessibilityState={
-                  brief() ? undefined : { expanded: !processCollapsed() }
-                }
-                onPress={
-                  brief()
-                    ? undefined
-                    : () => processCollapsed.set(!processCollapsed())
-                }
-                style={{
-                  ...row,
-                  gap: space[4],
-                  paddingRight: space[8],
-                  flex: 1,
-                  minWidth: 0,
-                  cursor: brief() ? undefined : "pointer",
-                }}
+                style={{ ...row, paddingRight: space[8], flex: 1, minWidth: 0 }}
               >
-                <If when={!brief()}>
-                  <Icon
-                    name={processCollapsed() ? "right" : "down"}
-                    size={icon.sm}
-                    tone="muted"
-                  />
-                </If>
                 <If
-                  when={brief() && stepCount()}
+                  when={stepCount()}
                   else={
                     <Label variant="caption" tone="muted" mono lines={1}>
-                      {stepCount()
-                        ? liveCount()
-                        : item().status === "queued"
-                          ? uiText("queued")
-                          : item().status === "stopping"
-                            ? uiText("stopping")
-                            : uiText("working")}
+                      {progress()}
                     </Label>
                   }
                 >
@@ -1586,23 +1688,10 @@ export function Message(props: {
                 }
               />
             </View>
-            <If
-              when={brief()}
-              else={
-                <If when={stepsShown()}>
-                  <ProcessWindow height={processWindowHeight}>
-                    <Each of={steps()} key={(step) => step.id}>
-                      {(step) => <ProcessStep value={step()} />}
-                    </Each>
-                  </ProcessWindow>
-                </If>
-              }
-            >
-              {/* Brief: the words as they come, at their own height. */}
-              <Each of={shownSteps()} key={(step) => step.id}>
-                {(step) => <ProcessStep value={step()} />}
-              </Each>
-            </If>
+            {/* Brief: the words as they come, at their own height. */}
+            <Each of={shownSteps()} key={(step) => step.id}>
+              {(step) => <ProcessStep value={step()} />}
+            </Each>
           </View>
           {/* The whole run, in the panel a task run is read in. Before the
            * first step there is nothing more to see: kept, so the first step
@@ -1615,18 +1704,7 @@ export function Message(props: {
               opacity: stepCount() ? 1 : 0,
             }}
           >
-            <View
-              role="button"
-              accessibilityLabel={uiText("processViewMore")}
-              onPress={stepCount() ? () => process.set(true) : undefined}
-              hoverStyle={{ opacity: opacity.muted }}
-              focusVisibleStyle={focusRing(c())}
-              style={{ cursor: stepCount() ? "pointer" : undefined }}
-            >
-              <Label variant="caption" tone="muted">
-                {uiText("processViewMore")}
-              </Label>
-            </View>
+            {viewMore()}
           </View>
         </If>
         <If when={item().status === "failed" && !review()}>
