@@ -80,7 +80,7 @@ export class JsonlStorage implements StorageService {
   private journalBytes = 0;
   private needsNewline = false;
   private pendingRepair = {
-    keptBytes: 0,
+    truncateBytes: 0,
     brokenBytes: 0,
     brokenRecords: 0,
     trailingOnly: true,
@@ -119,11 +119,11 @@ export class JsonlStorage implements StorageService {
         `[eta-journal] ${path}: skipped ${count} write(s) this kernel does not use (${what})`,
       );
     }
-    const keptBytes = Math.min(parsed.keptBytes, size);
+    const truncateBytes = Math.min(parsed.truncateAt, size);
     storage.journalBytes = size;
     storage.needsNewline = raw.length > 0 && !raw.endsWith("\n");
     storage.pendingRepair = {
-      keptBytes,
+      truncateBytes,
       brokenBytes: parsed.brokenBytes,
       brokenRecords: parsed.badLineIndexes.size,
       trailingOnly: parsed.trailingOnly,
@@ -150,8 +150,7 @@ export class JsonlStorage implements StorageService {
 
   /** Apply one atomic batch: assign seqs, append one line, fsync. */
   async commit(writes: StorageWrite[]): Promise<CommitResult> {
-    this.assertOpen();
-    const write = this.writeTail.then(async () => {
+    return this.enqueueWrite(async () => {
       const handle = await this.appendHandle();
       const result = this.state.commit(writes);
       const line = `${JSON.stringify({ w: writes, t: result.timestamp } satisfies JournalLine)}\n`;
@@ -170,13 +169,6 @@ export class JsonlStorage implements StorageService {
       this.journalBytes += new TextEncoder().encode(append).length;
       return result;
     });
-    this.writeTail = write.catch(() => undefined);
-    this.pendingWrites.add(write);
-    try {
-      return await write;
-    } finally {
-      this.pendingWrites.delete(write);
-    }
   }
 
   async getEntries(ids: string[]): Promise<Map<string, Entry>> {
@@ -214,59 +206,60 @@ export class JsonlStorage implements StorageService {
    * a repair that never reaches disk fails the next open the same way.
    */
   async repairTornTail(): Promise<RepairResult> {
-    this.assertOpen();
-    const { keptBytes, brokenBytes, brokenRecords, trailingOnly } =
-      this.pendingRepair;
-    if (brokenRecords === 0)
-      return { droppedBytes: 0, droppedRecords: 0, trailingOnly: true };
+    return this.enqueueWrite(async () => {
+      const { truncateBytes, brokenBytes, brokenRecords, trailingOnly } =
+        this.pendingRepair;
+      if (brokenRecords === 0)
+        return { droppedBytes: 0, droppedRecords: 0, trailingOnly: true };
 
-    // Another writer may have appended since open, even if we also committed.
-    const currentSize = await stat(this.path).then(
-      (stats) => stats.size,
-      () => -1,
-    );
-    if (currentSize !== this.journalBytes) {
-      this.options.warn?.(
-        `[eta-journal] ${this.path}: unreadable journal and a concurrent writer, leaving it alone`,
+      // Another writer may have appended since open, even if we also committed.
+      const currentSize = await stat(this.path).then(
+        (stats) => stats.size,
+        () => -1,
       );
-      return { droppedBytes: 0, droppedRecords: 0, trailingOnly };
-    }
-    if (trailingOnly) {
-      await this.closeHandle();
-      const handle = await open(this.path, "r+");
-      try {
-        await handle.truncate(keptBytes);
-        await handle.sync();
-      } finally {
-        await handle.close();
+      if (currentSize !== this.journalBytes) {
+        this.options.warn?.(
+          `[eta-journal] ${this.path}: unreadable journal and a concurrent writer, leaving it alone`,
+        );
+        return { droppedBytes: 0, droppedRecords: 0, trailingOnly };
       }
-      this.journalBytes = keptBytes;
-      this.needsNewline = false;
+      if (trailingOnly) {
+        await this.closeHandle();
+        const handle = await open(this.path, "r+");
+        try {
+          await handle.truncate(truncateBytes);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        this.journalBytes = truncateBytes;
+        this.needsNewline = false;
+        this.pendingRepair = {
+          truncateBytes,
+          brokenBytes: 0,
+          brokenRecords: 0,
+          trailingOnly: true,
+        };
+        return {
+          droppedBytes: brokenBytes,
+          droppedRecords: brokenRecords,
+          trailingOnly: true,
+        };
+      }
+
+      const compacted = await this.compactJournalUnlocked();
       this.pendingRepair = {
-        keptBytes,
+        truncateBytes: compacted.afterBytes,
         brokenBytes: 0,
         brokenRecords: 0,
-        trailingOnly: true,
+        trailingOnly: false,
       };
       return {
         droppedBytes: brokenBytes,
         droppedRecords: brokenRecords,
-        trailingOnly: true,
+        trailingOnly: false,
       };
-    }
-
-    const compacted = await this.compactJournal();
-    this.pendingRepair = {
-      keptBytes: compacted.afterBytes,
-      brokenBytes: 0,
-      brokenRecords: 0,
-      trailingOnly: false,
-    };
-    return {
-      droppedBytes: brokenBytes,
-      droppedRecords: brokenRecords,
-      trailingOnly: false,
-    };
+    });
   }
 
   /**
@@ -275,7 +268,10 @@ export class JsonlStorage implements StorageService {
    * alive. Everything superseded has nothing left to say.
    */
   async compactJournal(): Promise<CompactResult> {
-    this.assertOpen();
+    return this.enqueueWrite(() => this.compactJournalUnlocked());
+  }
+
+  private async compactJournalUnlocked(): Promise<CompactResult> {
     const beforeBytes = this.journalBytes;
     const writes = this.state.currentWrites();
     if (writes.length === 0 && beforeBytes === 0) {
@@ -292,6 +288,12 @@ export class JsonlStorage implements StorageService {
         : `${JSON.stringify({ w: writes, t: Date.now() } satisfies JournalLine)}\n`;
     const afterBytes = new TextEncoder().encode(content).length;
     await this.writeAtomic(content);
+    this.pendingRepair = {
+      truncateBytes: afterBytes,
+      brokenBytes: 0,
+      brokenRecords: 0,
+      trailingOnly: true,
+    };
     return { rewritten: true, beforeBytes, afterBytes };
   }
 
@@ -365,6 +367,21 @@ export class JsonlStorage implements StorageService {
     }
   }
 
+  private async enqueueWrite<T>(work: () => Promise<T>): Promise<T> {
+    this.assertOpen();
+    const task = this.writeTail.then(async () => {
+      this.assertOpen();
+      return work();
+    });
+    this.writeTail = task.catch(() => undefined);
+    this.pendingWrites.add(task);
+    try {
+      return await task;
+    } finally {
+      this.pendingWrites.delete(task);
+    }
+  }
+
   private assertOpen(): void {
     if (this.closed) throw new Error("JsonlStorage: closed");
   }
@@ -375,7 +392,7 @@ interface ParsedJournal {
   badLineIndexes: Set<number>;
   /** Writes present in the file but not part of a kernel session. */
   skipped: Record<string, number>;
-  keptBytes: number;
+  truncateAt: number;
   brokenBytes: number;
   trailingOnly: boolean;
 }
@@ -386,32 +403,35 @@ function parseLines(raw: string): ParsedJournal {
   const lines: ParsedLine[] = [];
   const badLineIndexes = new Set<number>();
   const skipped: Record<string, number> = {};
-  let keptBytes = 0;
+  let offset = 0;
+  let truncateAt = 0;
   let brokenBytes = 0;
   let lastGoodLine = -1;
-  let lastBrokenLine = -1;
+  let firstBrokenLine = -1;
   const split = raw.split("\n");
   for (let index = 0; index < split.length; index += 1) {
     const line = split[index]!;
-    const trimmed = line.trim();
-    if (trimmed.length === 0) continue;
     // Counted with the newline that ended it; the file's last line has none.
     const lineBytes =
       encoder.encode(line).length + (index === split.length - 1 ? 0 : 1);
+    const lineEnd = offset + lineBytes;
+    offset = lineEnd;
+    const trimmed = line.trim();
+    if (trimmed.length === 0) continue;
     let parsedLine: unknown;
     try {
       parsedLine = JSON.parse(trimmed);
     } catch {
       badLineIndexes.add(index);
       brokenBytes += lineBytes;
-      lastBrokenLine = index;
+      if (firstBrokenLine === -1) firstBrokenLine = index;
       continue;
     }
     const parsedLineSplit = splitLine(parsedLine);
     if (parsedLineSplit === undefined) {
       badLineIndexes.add(index);
       brokenBytes += lineBytes;
-      lastBrokenLine = index;
+      if (firstBrokenLine === -1) firstBrokenLine = index;
       continue;
     }
     for (const [what, count] of Object.entries(parsedLineSplit.skipped)) {
@@ -419,15 +439,15 @@ function parseLines(raw: string): ParsedJournal {
     }
     lastGoodLine = index;
     lines.push(parsedLineSplit.line);
-    keptBytes += lineBytes;
+    truncateAt = lineEnd;
   }
   return {
     lines,
     badLineIndexes,
     skipped,
-    keptBytes,
+    truncateAt,
     brokenBytes,
-    trailingOnly: lastBrokenLine > lastGoodLine,
+    trailingOnly: firstBrokenLine === -1 || firstBrokenLine > lastGoodLine,
   };
 }
 

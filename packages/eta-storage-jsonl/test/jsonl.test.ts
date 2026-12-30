@@ -335,6 +335,57 @@ describe("jsonlStorage — torn tail repair", () => {
     expect(await readText(path)).toBe("");
     await handle.dispose();
   });
+
+  it("rebuilds instead of truncating when damage precedes a valid commit and a torn tail", async () => {
+    const path = nextPath("bad-good-torn");
+    const badStart = `{{{corrupt-earlier-line-${"x".repeat(120)}`;
+    const good = JSON.stringify({
+      w: [{ kind: "entry", entry: messageEntry("good", "important commit") }],
+      t: 1,
+    });
+    const torn = `{"w":[{"kind":"entry","entry":{"id":"half"`;
+    await writeFile(path, `${badStart}\n${good}\n${torn}`, "utf8");
+
+    const handle = await openStorage(path);
+    const repaired = await handle.storage.repairTornTail();
+    expect(repaired.trailingOnly).toBe(false);
+    expect(repaired.droppedRecords).toBe(2);
+    await handle.dispose();
+
+    const again = await handle.reopen();
+    expect(
+      (await again.storage.scanEntries({})).map((entry) => entry.id),
+    ).toEqual(["good"]);
+    expect((await again.storage.repairTornTail()).droppedRecords).toBe(0);
+    await again.dispose();
+  });
+
+  it("truncates to the exact byte offset after leading blank lines and a torn tail", async () => {
+    const path = nextPath("blanks-good-torn");
+    const good = JSON.stringify({
+      w: [{ kind: "entry", entry: messageEntry("good", "after blanks") }],
+      t: 2,
+    });
+    const torn = `{"w":[{"kind":"entry","entry":{"id":"torn"`;
+    await writeFile(path, `\n\n   \n${good}\n${torn}`, "utf8");
+
+    const handle = await openStorage(path);
+    const repaired = await handle.storage.repairTornTail();
+    expect(repaired).toEqual({
+      droppedBytes: torn.length,
+      droppedRecords: 1,
+      trailingOnly: true,
+    });
+    expect(await readText(path)).toBe(`\n\n   \n${good}\n`);
+    await handle.dispose();
+
+    const again = await handle.reopen();
+    expect(
+      (await again.storage.scanEntries({})).map((entry) => entry.id),
+    ).toEqual(["good"]);
+    expect((await again.storage.repairTornTail()).droppedRecords).toBe(0);
+    await again.dispose();
+  });
 });
 
 describe("jsonlStorage — compaction", () => {
@@ -489,6 +540,84 @@ describe("jsonlStorage — compaction", () => {
     expect(result.rewritten).toBe(false);
     expect(result.reason).toBe("empty journal");
     await handle.dispose();
+  });
+
+  it("serializes compactJournal with concurrent and subsequent commits without losing writes", async () => {
+    const path = nextPath("compact-concurrent-commit");
+    const handle = await openStorage(path);
+    await handle.storage.commit([
+      { kind: "entry", entry: messageEntry("A", "x".repeat(64 * 1024)) },
+    ]);
+
+    const [compactResult] = await Promise.all([
+      handle.storage.compactJournal(),
+      handle.storage.commit([
+        { kind: "entry", entry: messageEntry("B", "during compact", "A") },
+      ]),
+    ]);
+    expect(compactResult.rewritten).toBe(true);
+
+    await handle.storage.commit([
+      { kind: "entry", entry: messageEntry("C", "after compact", "B") },
+    ]);
+    await handle.dispose();
+
+    const again = await handle.reopen();
+    expect(
+      (await again.storage.scanEntries({})).map((entry) => entry.id),
+    ).toEqual(["A", "B", "C"]);
+    await again.dispose();
+  });
+
+  it("serializes repairTornTail with concurrent commits without losing writes", async () => {
+    const path = nextPath("repair-concurrent-commit");
+    const good = JSON.stringify({
+      w: [{ kind: "entry", entry: messageEntry("A", "existing") }],
+      t: 1,
+    });
+    await writeFile(path, `${good}\n{"w":[`, "utf8");
+
+    const handle = await openStorage(path);
+    const [repaired] = await Promise.all([
+      handle.storage.repairTornTail(),
+      handle.storage.commit([
+        { kind: "entry", entry: messageEntry("B", "concurrent", "A") },
+      ]),
+    ]);
+    expect(repaired.droppedRecords).toBe(1);
+    await handle.storage.commit([
+      { kind: "entry", entry: messageEntry("C", "after repair", "B") },
+    ]);
+    await handle.dispose();
+
+    const again = await handle.reopen();
+    expect(
+      (await again.storage.scanEntries({})).map((entry) => entry.id),
+    ).toEqual(["A", "B", "C"]);
+    expect((await again.storage.repairTornTail()).droppedRecords).toBe(0);
+    await again.dispose();
+  });
+
+  it("clears pending torn-tail state after direct compaction", async () => {
+    const path = nextPath("compact-clears-repair");
+    const good = JSON.stringify({
+      w: [{ kind: "entry", entry: messageEntry("A", "existing") }],
+      t: 1,
+    });
+    await writeFile(path, `${good}\n{"w":[`, "utf8");
+
+    const handle = await openStorage(path);
+    const compacted = await handle.storage.compactJournal();
+    expect(compacted.rewritten).toBe(true);
+    const repaired = await handle.storage.repairTornTail();
+    expect(repaired.droppedRecords).toBe(0);
+    await handle.dispose();
+
+    const again = await handle.reopen();
+    expect(
+      (await again.storage.scanEntries({})).map((entry) => entry.id),
+    ).toEqual(["A"]);
+    await again.dispose();
   });
 });
 
