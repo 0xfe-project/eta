@@ -647,3 +647,38 @@ describe("native Markdown UI blocks guidance", () => {
     expect(showHtmlOnly).not.toContain("publish_artifact");
   });
 });
+
+describe("group mention guidance", () => {
+  const eta = { ...base, memoryExists: true };
+  const runtime = { configPath: base.configPath };
+
+  it("explains in both eta and external-runtime prompts that plain-text @Name does not wake anyone and to call mention", () => {
+    for (const text of [
+      renderPlatformBlock({ ...eta, tools: ["mention", "draft_task"] }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["mention", "draft_task"],
+      }),
+    ]) {
+      expect(text).toContain(
+        "Writing `@Name` in plain reply text does not wake anyone",
+      );
+      expect(text).toContain("`mention`");
+      expect(text).toContain('{ agents: ["Name"], message }');
+    }
+
+    const runtimeOnly = renderRuntimePlatformBlock({ tools: ["mention"] });
+    expect(runtimeOnly.startsWith("<platform>")).toBe(true);
+    expect(runtimeOnly).toContain("mcp__eta__mention");
+    expect(runtimeOnly).toContain("lazy-loaded");
+  });
+
+  it("omits mention guidance in external-runtime sessions that do not have the mention tool", () => {
+    const taskSession = renderRuntimePlatformBlock({
+      ...runtime,
+      tools: ["comment_task", "finish_task"],
+    });
+    expect(taskSession).not.toContain("Waking other group members");
+    expect(taskSession).not.toContain("mcp__eta__mention");
+  });
+});

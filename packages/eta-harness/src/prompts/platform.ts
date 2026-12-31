@@ -321,7 +321,7 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
     "- `conversation_info` says who is here and which project directory this conversation works in. Settled project and team decisions live in layered memory (`memory_read`, `memory_search`, `memory_write`).",
   );
   lines.push(
-    "- `mention` wakes the members you name and posts your message where they see it. You do not wait for them; they answer in the conversation. Wake-ups are limited: mention someone only when they have to act or know something, and say exactly what (the file, the decision, the question).",
+    '- `mention` wakes the members you name and posts your message where they see it. Writing `@Name` in plain reply text does not wake anyone — to wake or hand off to another member, call `mention` (`{ agents: ["Name"], message }`). You do not wait for them; they answer in the conversation. Wake-ups are limited: mention someone only when they have to act or know something, and say exactly what (the file, the decision, the question).',
   );
   lines.push(
     "- Do not do work assigned to another member, and do not redo a review someone else owns. If you disagree with a decision, say so once with the reason, then follow what was decided.",
@@ -375,6 +375,13 @@ export function renderRuntimePlatformBlock(
             : []),
         ]
       : [];
+  const collaboration = info.tools.includes("mention")
+    ? [
+        "Waking other group members (`mention`):",
+        '- Writing `@Name` in plain reply text does not wake anyone. To wake or hand off to another member in this group, call eta\'s `mention` tool (`{ agents: ["Name"], message }`; possibly prefixed like `mcp__eta__mention` or lazy-loaded).',
+        "- You do not wait for them after calling `mention`; they answer asynchronously in the conversation. Wake-ups per thread are limited, so call `mention` only when someone else must act or know something specific.",
+      ]
+    : [];
   const artifacts = artifactLines(info.tools);
   const wait = waitLines(info.tools);
   const etaPlatform = etaPlatformLines(info.etaPlatform, info.tools);
@@ -392,6 +399,7 @@ export function renderRuntimePlatformBlock(
   const hasContent =
     paths.length > 0 ||
     board.length > 0 ||
+    collaboration.length > 0 ||
     artifacts.length > 0 ||
     wait.length > 0 ||
     etaPlatform.length > 0 ||
@@ -406,6 +414,7 @@ export function renderRuntimePlatformBlock(
       ? []
       : ["", "Its own files are readable:", "", ...paths]),
     ...(board.length === 0 ? [] : ["", ...board]),
+    ...(collaboration.length === 0 ? [] : ["", ...collaboration]),
     ...(artifacts.length === 0 ? [] : ["", ...artifacts]),
     "",
     ...markdownBlocks,
