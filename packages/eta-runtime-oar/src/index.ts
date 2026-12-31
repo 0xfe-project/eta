@@ -27,6 +27,7 @@ import {
   createMiniMaxCodeRuntime,
   createMorphRuntime,
   createOiRuntime,
+  createOmpRuntime,
   createVibeRuntime,
 } from "@botiverse/oar/community";
 import { isRuntimeId, RuntimeCatalog } from "./catalog";
@@ -124,6 +125,7 @@ export function createDefaultOarRegistry(): RuntimeRegistry {
     createFxRuntime(),
     createMorphRuntime(),
     createOiRuntime(),
+    createOmpRuntime(),
     createVibeRuntime(),
   ]);
 }

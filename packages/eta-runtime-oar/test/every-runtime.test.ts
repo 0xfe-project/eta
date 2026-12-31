@@ -34,6 +34,7 @@ import {
   createMiniMaxCodeRuntime,
   createMorphRuntime,
   createOiRuntime,
+  createOmpRuntime,
   createVibeRuntime,
 } from "@botiverse/oar/community";
 import { scriptedRuntime } from "@botiverse/oar/testing";
@@ -347,14 +348,16 @@ function asReal(id: string, scripted: Runtime): Runtime {
       },
     };
   }
-  if (id === "cybion" || id === "morph") {
+  if (id === "cybion" || id === "morph" || id === "omp") {
     const real =
       id === "cybion"
         ? createCybionRuntime({
             baseUrl: "https://cybion.example",
             apiKey: "cyb_test",
           })
-        : createMorphRuntime();
+        : id === "morph"
+          ? createMorphRuntime()
+          : createOmpRuntime();
     return {
       ...scripted,
       refusedSessionOptions: real.refusedSessionOptions,
@@ -424,6 +427,7 @@ const REFUSES_APPEND = new Set([
   "dim",
   "morph",
   "oi",
+  "omp",
   "vibe",
 ]);
 const KEEPS_APPEND = new Set(["grok", "factory", "fx"]);
@@ -437,15 +441,15 @@ const BRIDGES_MCP = new Set([
   "oi",
   "vibe",
 ]);
-const NO_MCP = new Set(["bottega", "morph", "cybion"]);
+const NO_MCP = new Set(["bottega", "morph", "cybion", "omp"]);
 
 describe("defaultRuntimes alignment", () => {
-  it("exposes all 23 runtimes via createDefaultOarRegistry, excluding cursor and pi-durable", () => {
+  it("exposes all 24 runtimes via createDefaultOarRegistry, excluding cursor and pi-durable", () => {
     const registryIds = createDefaultOarRegistry()
       .list()
       .map((runtime) => runtime.id)
       .sort();
-    expect(registryIds).toHaveLength(23);
+    expect(registryIds).toHaveLength(24);
     expect(registryIds).not.toContain("cursor");
     expect(registryIds).not.toContain("pi-durable");
     expect([...RUNTIME_IDS].sort()).toEqual(registryIds);

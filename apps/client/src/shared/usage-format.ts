@@ -77,6 +77,7 @@ const RUNTIME_LABELS: Readonly<Record<string, string>> = {
   fx: "fx",
   morph: "Mister Morph",
   oi: "oi",
+  omp: "Oh My Pi",
   vibe: "Mistral Vibe",
   gemini: "Gemini",
 };

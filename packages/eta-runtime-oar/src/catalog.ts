@@ -39,6 +39,7 @@ export const RUNTIME_IDS = [
   "fx",
   "morph",
   "oi",
+  "omp",
   "vibe",
 ] as const;
 
@@ -67,6 +68,7 @@ const LABELS: Record<RuntimeId, string> = {
   fx: "fx",
   morph: "Mister Morph",
   oi: "oi",
+  omp: "Oh My Pi",
   vibe: "Mistral Vibe",
 };
 

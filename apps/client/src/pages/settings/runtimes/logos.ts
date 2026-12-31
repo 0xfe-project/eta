@@ -77,6 +77,7 @@ const LOGOS: Readonly<Record<string, string>> = {
   morph:
     '<svg fill="currentColor" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><path d="M256 42C374.189 42 470 137.811 470 256C470 374.189 374.189 470 256 470C137.811 470 42 374.189 42 256C42 137.811 137.811 42 256 42ZM256 56C145.543 56 56 145.543 56 256C56 366.457 145.543 456 256 456C366.457 456 456 366.457 456 256C456 145.543 366.457 56 256 56Z"/><path d="M256 96C344.366 96 416 167.634 416 256C416 344.366 344.366 416 256 416C167.634 416 96 344.366 96 256C96 167.634 167.634 96 256 96ZM256 116C178.68 116 116 178.68 116 256C116 333.32 178.68 396 256 396C333.32 396 396 333.32 396 256C396 178.68 333.32 116 256 116Z"/><path d="M264 466H248V412H264V466ZM132 355.188L95.3662 381.321L86.0742 368.296L122.708 342.162L132 355.188ZM427.279 368.134L417.987 381.159L381.354 355.025L390.646 342L427.279 368.134ZM428.926 151.025L392.292 177.159L383 164.134L419.634 138L428.926 151.025ZM129.279 161.134L119.987 174.159L83.3545 148.025L92.6465 135L129.279 161.134ZM264 97H248V51H264V97Z"/><circle cx="318" cy="255" r="19.5"/><circle cx="191" cy="255" r="19.5"/><path d="M233.5 282.5C235.333 287.167 242.4 296.5 256 296.5C269.6 296.5 276.333 287.167 278 282.5" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round"/></svg>',
   oi: '<svg fill="currentColor" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><g transform="translate(10 -8) scale(0.31)"><circle cx="50" cy="150" r="36" fill="none" stroke="currentColor" stroke-width="28"></circle><rect x="114" y="100" width="28" height="100"></rect><circle cx="128" cy="72" r="14"></circle></g></svg>',
+  omp: '<svg fill="currentColor" viewBox="0 0 120 90" xmlns="http://www.w3.org/2000/svg"><rect x="10" y="8" width="100" height="12" rx="2"></rect><rect x="25" y="20" width="12" height="62" rx="2"></rect><rect x="75" y="20" width="12" height="35" rx="2"></rect><path fill-rule="evenodd" clip-rule="evenodd" d="M74 55h14a3 3 0 013 3v10a3 3 0 01-3 3H74a3 3 0 01-3-3V58a3 3 0 013-3zm2 4v8h3v-8h-3zm6 0v8h3v-8h-3z"></path></svg>',
   vibe: '<svg fill="currentColor" fill-rule="evenodd" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path clip-rule="evenodd" d="M3.428 3.4h3.429v3.428h3.429v3.429h-.002 3.431V6.828h3.427V3.4h3.43v13.714H24v3.429H13.714v-3.428h-3.428v-3.429h-3.43v3.428h3.43v3.429H0v-3.429h3.428V3.4zm10.286 13.715h3.428v-3.429h-3.427v3.429z"></path></svg>',
 };
 
@@ -115,6 +116,7 @@ const MATCHES: readonly (readonly [RegExp, string])[] = [
   [/\bbub\b/, "bub"],
   [/\bfx\b/, "fx"],
   [/\boi\b/, "oi"],
+  [/\bomp\b|oh[\s-]?my[\s-]?pi/, "omp"],
   [/\bpi\b/, "pi"],
 ];
 
