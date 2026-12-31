@@ -23,7 +23,6 @@ import {
   acpMachines,
   acpWritable,
   groupAcpByMachine,
-  ompAcpPreset,
 } from "../../../shared/settings-builders";
 import { colors, row } from "../../../shared/theme";
 import { radius, space, weight } from "../../../shared/tokens";
@@ -144,13 +143,6 @@ export function ExternalAgentsSection() {
       idTouched = false;
     }
     modalOpen.set(true);
-  }
-
-  function useOmpPreset() {
-    idTouched = true;
-    draft.update((current) => ({ ...current, ...ompAcpPreset }));
-    problems.update(({ env }) => ({ env }));
-    banner.set(undefined);
   }
 
   function change(key: keyof AcpDraft, value: string) {
@@ -484,16 +476,6 @@ export function ExternalAgentsSection() {
               />
             </SetFormField>
 
-            <If when={!editing()}>
-              <View style={{ alignItems: "flex-start" }}>
-                <SetButton
-                  label={uiText("acpUseOmpPreset")}
-                  disabled={testing() || busy()}
-                  onPress={useOmpPreset}
-                />
-              </View>
-            </If>
-
             <View style={{ ...row, gap: space[12], alignItems: "flex-start" }}>
               <SetFormField
                 label={uiText("acpName")}
@@ -529,11 +511,6 @@ export function ExternalAgentsSection() {
             <SetFormField
               label={uiText("externalAgentCommand")}
               error={fieldError("command")}
-              hint={
-                draft().id.trim() === ompAcpPreset.id
-                  ? uiText("acpOmpCommandHint")
-                  : undefined
-              }
             >
               <SetInput
                 testID="next-acp-command-input"

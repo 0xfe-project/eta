@@ -60,35 +60,6 @@ for (const [width, height] of sizes) {
   });
 }
 
-test("the Oh My Pi preset can be saved once per machine", async () => {
-  const app = await settings(1440, 900);
-  await app.press("label:Add agent");
-  await app.press("label:Use Oh My Pi preset");
-  expect(app.value("label:Name")).toBe("Oh My Pi");
-  expect(app.value("label:ID")).toBe("omp");
-  expect(app.value("label:Command")).toBe("omp");
-  expect(app.value("label:Arguments")).toBe("acp");
-  await app.press("label:Cancel");
-  expect(app.texts()).not.toContain("Oh My Pi");
-
-  await app.press("label:Add agent");
-  await app.press("label:Use Oh My Pi preset");
-  await app.clear("label:Command");
-  await app.type("label:Command", "/opt/bin/omp");
-  await app.press("label:Add");
-  await app.waitUntil(() => !app.shows("label:Add external agent"));
-  expect(app.texts()).toContain("/opt/bin/omp acp");
-
-  await app.press("label:Add agent");
-  await app.press("label:Use Oh My Pi preset");
-  await app.press("label:Add");
-  expect(app.texts()).toContain(
-    "Another external agent on this machine already has this ID.",
-  );
-  await app.press("label:Cancel");
-  expect(app.texts()).toContain("/opt/bin/omp acp");
-});
-
 test("an edit can change the id, and the open detail follows it", async () => {
   const app = await settings(1440, 900);
   await app.press("label:Fake Agent >> nth=0");

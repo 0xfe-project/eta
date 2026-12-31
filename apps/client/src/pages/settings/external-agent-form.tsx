@@ -40,7 +40,6 @@ import {
   acpMachines,
   acpReachable,
   acpWritable,
-  ompAcpPreset,
 } from "../../shared/settings-builders";
 import { acpStatus } from "./external-agent";
 
@@ -135,13 +134,6 @@ export function ExternalAgentForm(props: {
     });
     // What was tested or refused was another draft.
     if (outcome() && outcome()?.kind !== "testing") outcome.set(undefined);
-  }
-
-  function useOmpPreset() {
-    idTouched = true;
-    draft.update((current) => ({ ...current, ...ompAcpPreset }));
-    problems.update(({ env }) => ({ env }));
-    outcome.set(undefined);
   }
 
   function chooseMachine(next: string) {
@@ -412,15 +404,6 @@ export function ExternalAgentForm(props: {
   const fields = () => (
     <View style={{ gap: space[12] }}>
       {machineField()}
-      <If when={!editing}>
-        <Button
-          label={uiText("acpUseOmpPreset")}
-          size={props.phone ? control.touch : control.md}
-          style={{ alignSelf: "flex-start", paddingHorizontal: space[8] }}
-          disabled={saving() || testing()}
-          onPress={useOmpPreset}
-        />
-      </If>
       {field({
         name: "label",
         title: uiText("acpName"),
@@ -438,9 +421,6 @@ export function ExternalAgentForm(props: {
         title: uiText("externalAgentCommand"),
         placeholder: "npx",
       })}
-      <If when={draft().id.trim() === ompAcpPreset.id}>
-        {hint(uiText("acpOmpCommandHint"))}
-      </If>
       {field({
         name: "args",
         title: uiText("acpArgs"),
