@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import { agentHome } from "../src/agents/store";
 import { GroupConflictError } from "../src/captain/propose-group";
 import { Timeline } from "../src/conversations/timeline";
+import { MachineStore } from "../src/machines/store";
 import { until } from "./support/client";
 import { approve, startDaemon } from "./support/daemon";
 import { tempDir } from "./support/host";
@@ -116,8 +117,24 @@ const cardOf = (w: World, conversationId: string) =>
 const outcomeOf = (w: World, conversationId: string) =>
   w.rows(conversationId).find(isCaptainOutcome);
 
-describe("propose_group is Captain's", () => {
-  it("reaches a Captain session that an older build opened and pinned", async () => {
+describe("group tools are Captain's", () => {
+  it("does not offer or execute list_machines for a group member", async () => {
+    const { models, requests } = scriptedModels(({ lastRole }) =>
+      lastRole === "toolResult" ? say("Done.") : call("list_machines", {}),
+    );
+    const { w, ada } = await setup(models);
+    const group = await w.group((await w.project()).id, [ada.id]);
+    await w.watch(group.id);
+    const sent = await w.send(group.id, "List machines.");
+    await w.settled(group.id, sent.replies[0]!.id);
+    const turns = requests.filter((request) => request.agent === "Ada");
+    expect(turns[0]!.tools).not.toContain("list_machines");
+    expect(
+      turns.find((turn) => turn.lastRole === "toolResult")?.last,
+    ).toContain("unknown tool: list_machines");
+  });
+
+  it("restores both tools in a Captain session that an older build opened and pinned", async () => {
     const dataDir = await tempDir();
     const sessionOf = (w: World, captain: string) =>
       one<{ id: string }>(
@@ -132,12 +149,13 @@ describe("propose_group is Captain's", () => {
     const sent = await before.send(captain, "Hi");
     await before.settled(captain, sent.replies[0]!.id);
     const sessionId = sessionOf(before, captain);
-    // What a build without the tool left in the journal: a pin that does not name it.
+    // Simulate a journal from a build that did not have these tools.
     const managed = (await before.host.server.sessions.session(sessionId))!;
     const pinned = managed.session.kernel.config.read("activeToolNames");
-    expect(pinned).toContain("propose_group");
+    const groupTools = ["propose_group", "list_machines"];
+    expect(pinned).toEqual(expect.arrayContaining(groupTools));
     managed.session.kernel.config.update({
-      activeToolNames: pinned.filter((name) => name !== "propose_group"),
+      activeToolNames: pinned.filter((name) => !groupTools.includes(name)),
     });
     await before.host.close();
 
@@ -147,7 +165,7 @@ describe("propose_group is Captain's", () => {
     const again = await after.send(captain, "Still there?");
     await after.settled(captain, again.replies[0]!.id);
     expect(sessionOf(after, captain)).toBe(sessionId);
-    expect(requests.at(-1)!.tools).toContain("propose_group");
+    expect(requests.at(-1)!.tools).toEqual(expect.arrayContaining(groupTools));
   });
 });
 
@@ -482,8 +500,21 @@ describe("a new directory", () => {
     }
   });
 
-  it("is checked on the machine it is on", async () => {
-    const { w, propose } = await setup();
+  it("can be proposed on a machine found by name before it has any projects or agents", async () => {
+    let proposal: GroupProposalInput;
+    let machines: { id: string; name: string }[] = [];
+    const { models, requests } = scriptedModels(({ last, lastRole }) => {
+      if (lastRole === "toolResult" && machines.length === 0) {
+        machines = JSON.parse(last);
+        const target = machines.find((machine) => machine.name === "gpu-box");
+        if (!target) return say("Machine not found.");
+        return call("propose_group", { ...proposal, machineId: target.id });
+      }
+      if (last.includes("make a group")) return call("list_machines", {});
+      return say("Done.");
+    });
+    const { w, ada, captain, propose } = await setup(models);
+    const primary = new MachineStore(w.host.db).primary()!;
     const daemon = await startDaemon(w.host, w.client, { name: "gpu-box" });
     await approve(w.client, daemon);
     const machineId = daemon.machineId;
@@ -495,8 +526,26 @@ describe("a new directory", () => {
     await expect(
       propose({ path: there, machineId: "no-such" }),
     ).rejects.toThrow(/no such machine/);
-    const { operation } = await propose({ path: there, machineId });
-    const decided = await decide(w, operation.id, "approve");
+    const start = counts(w);
+    proposal = { name: "Clone", path: there, memberIds: [ada.id] };
+    const sent = await w.send(captain, "Please make a group on gpu-box.");
+    await w.settled(captain, sent.replies[0]!.id);
+    expect(
+      requests.find((request) => request.agent === "Captain")!.tools,
+    ).toContain("list_machines");
+    expect(machines).toEqual([
+      { id: primary.id, name: primary.name, primary: true, status: "online" },
+      { id: machineId, name: "gpu-box", primary: false, status: "online" },
+    ]);
+    expect(counts(w)).toEqual(start);
+    const card = cardOf(w, captain)!;
+    expect(card.proposal).toMatchObject({
+      machineId,
+      path: there,
+      projectId: null,
+    });
+    const decided = await decide(w, card.operationId, "approve");
+    expect(decided.status).toBe("applied");
     expect(
       projectRow(w, (decided.result as { projectId: string }).projectId),
     ).toMatchObject({ machineId, path: there });
