@@ -8,7 +8,12 @@ import type { ViewRef } from "nsh";
 import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
 import type { TaskPanelSort } from "../../../shared/panel-sort";
 import type { TreeRow } from "../../../shared/panel-tree";
-import { openUrl, signal, View } from "nsh";
+import type { PlanLayoutSpec } from "../../../shared/task-plan";
+import type {
+  WhiteboardSvgArrow,
+  WhiteboardSvgBox,
+} from "../../../shared/task-whiteboard";
+import { effect, Image, openUrl, signal, View } from "nsh";
 import { useMutation } from "tanstack-query-nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useTransport } from "../../../api/transport";
@@ -49,6 +54,7 @@ import {
   isWatchActive,
   taskBlockReason,
 } from "../../../shared/task-facts";
+import { buildPlanGraph, computePlanGeometry } from "../../../shared/task-plan";
 import {
   confirmNextTaskMove,
   confirmNextTaskRerun,
@@ -59,6 +65,10 @@ import {
   tasksRunningUnder,
 } from "../../../shared/task-runs";
 import {
+  buildWhiteboardSvgUri,
+  parseTaskWhiteboard,
+} from "../../../shared/task-whiteboard";
+import {
   colors,
   focusRing,
   grow,
@@ -66,6 +76,7 @@ import {
   row,
 } from "../../../shared/theme";
 import {
+  border,
   control,
   opacity,
   radius,
@@ -84,6 +95,7 @@ import {
   NextScroll,
   NextStatusBanner,
   NextText,
+  SegControl,
   TaskGlyph,
   WinkfoldAvatar,
 } from "../../ui";
@@ -105,6 +117,7 @@ import {
 import { NextTaskSourceButton } from "../tasks/task-source-button";
 import { NextTaskStatusPicker } from "../tasks/task-status-picker";
 import { NextTaskTimeline } from "../tasks/task-thread";
+import { TaskWhiteboardView } from "../tasks/task-whiteboard-view";
 import { NextProcessModal } from "./process-modal";
 
 const rowAvatarSize = 16;
@@ -116,6 +129,311 @@ const chevronButtonSize = 18;
 // design-value: Legacy PanelTask TaskTopBar height 40px and 600-char goal preview
 const dockedTopBarHeight = 40;
 const goalPreview = 600;
+// design-value: right-sidebar responsive breakpoint for multi-task whiteboard overview
+const wideWhiteboardWidth = 480;
+const defaultPanelWidth = 292;
+const whiteboardDagLayout: PlanLayoutSpec = {
+  left: space[12],
+  cardsTop: space[12],
+  cardWidth: 196,
+  cardHeight: 60,
+  columnGap: space[32],
+  rowGap: space[12],
+  tileHeight: 0,
+};
+
+type NarrowStatusFilter = "all" | "needs" | "active" | "waiting";
+
+function unfinishedDeps(task: BoardTaskView): TaskDependencyView[] {
+  return (task.dependsOn ?? []).filter(
+    (dep) =>
+      dep.status !== "done" &&
+      dep.status !== "in_review" &&
+      dep.status !== "cancelled",
+  );
+}
+
+function MultiTaskWhiteboardOverview(props: {
+  tasks: BoardTaskView[];
+  onSelectTask: (taskId: string) => void;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
+
+  const needsYouTasks = () =>
+    props.tasks.filter(
+      (t) => t.status === "in_review" || t.status === "blocked",
+    );
+
+  const dagTasks = () => {
+    const open = props.tasks.filter(
+      (t) => t.status !== "done" && t.status !== "cancelled",
+    );
+    return open.length > 0 ? open : props.tasks;
+  };
+
+  const graph = () => buildPlanGraph(dagTasks());
+  const geom = () => computePlanGeometry(graph(), whiteboardDagLayout);
+
+  const boardBg = () => (el().isDark ? el().popover : el().recessed);
+  const gridColor = () => (el().isDark ? el().cardBorder : c().border);
+
+  const statusSketchTone = (status: BoardTaskStatus) => {
+    switch (status) {
+      case "in_review":
+        return { stroke: c().warning, fill: c().warningFill };
+      case "blocked":
+        return { stroke: c().red, fill: c().redFill };
+      case "in_progress":
+        return { stroke: c().blue, fill: c().blueFill };
+      case "done":
+        return { stroke: c().green, fill: c().greenFill };
+      default:
+        return { stroke: c().strong, fill: el().card };
+    }
+  };
+
+  const svgUri = () => {
+    const g = geom();
+    const boxes: WhiteboardSvgBox[] = g.nodes.map((node, idx) => {
+      const tone = statusSketchTone(node.task.status);
+      return {
+        x: node.x,
+        y: node.y,
+        w: node.width,
+        h: node.height,
+        fill: tone.fill,
+        fillOpacity: el().isDark ? 0.85 : 0.92,
+        stroke: tone.stroke,
+        strokeWidth: node.critical ? 2 : 1.4,
+        seed: node.task.number * 7 + idx + 3,
+      };
+    });
+    const arrows: WhiteboardSvgArrow[] = g.edges.map((edge, idx) => ({
+      x1: edge.sx + 2,
+      y1: edge.sy,
+      x2: edge.tx - 3,
+      y2: edge.ty,
+      stroke: edge.critical
+        ? c().ink
+        : edge.fromStatus === "done" || edge.fromStatus === "in_review"
+          ? c().green
+          : c().muted,
+      strokeWidth: edge.critical ? 1.8 : 1.4,
+      opacity: edge.critical ? opacity.hover : opacity.muted,
+      seed: idx * 17 + 11,
+    }));
+
+    return buildWhiteboardSvgUri({
+      width: g.width,
+      height: g.height + space[12],
+      background: boardBg(),
+      grid: {
+        color: gridColor(),
+        spacing: space[20],
+        opacity: opacity.disabled,
+      },
+      boxes,
+      arrows,
+    });
+  };
+
+  return (
+    <View
+      testID="next-tasks-whiteboard-overview"
+      style={{
+        gap: space[12],
+        padding: space[12],
+        borderRadius: radius.lg,
+        borderWidth: border.hair,
+        borderColor: el().isDark ? el().popoverBorder : c().border,
+        backgroundColor: boardBg(),
+      }}
+    >
+      {/* Top dashed "Needs You" zone */}
+      <If when={needsYouTasks().length > 0}>
+        <View
+          testID="next-tasks-whiteboard-needs-you"
+          style={{
+            gap: space[8],
+            padding: space[8],
+            borderRadius: radius.lg,
+            borderWidth: border.hair,
+            borderStyle: "dashed",
+            borderColor: c().warningLine,
+            backgroundColor: c().warningFill,
+          }}
+        >
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              gap: space[4],
+            }}
+          >
+            <NextText
+              variant="caption"
+              tone="warningInk"
+              weight={weight.strong}
+            >
+              {uiText("taskWhiteboardNeedsYou")}
+            </NextText>
+            <NextText variant="caption" tone="warningInk" mono>
+              {String(needsYouTasks().length)}
+            </NextText>
+          </View>
+          <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
+            <Each of={needsYouTasks()} key={(t) => t.id}>
+              {(task) => (
+                <View
+                  testID={`next-tasks-whiteboard-needs-${task().id}`}
+                  role="button"
+                  accessibilityLabel={`#${task().number} ${task().title}`}
+                  onPress={() => props.onSelectTask(task().id)}
+                  hoverStyle={{ backgroundColor: el().cardHover }}
+                  activeStyle={{ opacity: opacity.hover }}
+                  focusVisibleStyle={focusRing(c(), "inset")}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    ...el().cardStyle,
+                    cursor: "pointer",
+                    maxWidth: "100%",
+                  }}
+                >
+                  <TaskGlyph status={task().status} />
+                  <NextText variant="caption" tone="faint" mono>
+                    {`#${task().number}`}
+                  </NextText>
+                  <NextText
+                    variant="caption"
+                    tone="ink"
+                    weight={weight.medium}
+                    lines={1}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
+                    {task().title}
+                  </NextText>
+                </View>
+              )}
+            </Each>
+          </View>
+        </View>
+      </If>
+
+      {/* Hand-drawn task cards connected by curved dependency arrows */}
+      <NextScroll horizontal scrollbar={false}>
+        <View
+          style={{
+            position: "relative",
+            width: geom().width,
+            height: geom().height + space[12],
+          }}
+        >
+          <Image
+            src={svgUri()}
+            fadeDuration={0}
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              width: geom().width,
+              height: geom().height + space[12],
+              pointerEvents: "none",
+            }}
+          />
+
+          <Each of={geom().nodes} key={(node) => node.task.id}>
+            {(node) => {
+              const deps = () => unfinishedDeps(node().task);
+              const badge = () => taskRunBadge(node().task);
+              return (
+                <View
+                  testID={`next-tasks-whiteboard-node-${node().task.id}`}
+                  role="button"
+                  accessibilityLabel={`#${node().task.number} ${node().task.title}`}
+                  onPress={() => props.onSelectTask(node().task.id)}
+                  hoverStyle={{ backgroundColor: c().overlay }}
+                  activeStyle={{ opacity: opacity.hover }}
+                  focusVisibleStyle={focusRing(c(), "inset")}
+                  style={{
+                    position: "absolute",
+                    left: node().x,
+                    top: node().y,
+                    width: node().width,
+                    height: node().height,
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    justifyContent: "center",
+                    gap: space[2],
+                    borderRadius: radius.md,
+                    cursor: "pointer",
+                  }}
+                >
+                  <View
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[4],
+                    }}
+                  >
+                    <View
+                      style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}
+                    >
+                      <TaskGlyph status={node().task.status} />
+                      <NextText variant="caption" tone="faint" mono>
+                        {`#${node().task.number}`}
+                      </NextText>
+                    </View>
+                    <If when={badge()}>
+                      {(b) => (
+                        <NextText
+                          variant="caption"
+                          tone={b().live ? "green" : "warningInk"}
+                          mono
+                        >
+                          {b().label}
+                        </NextText>
+                      )}
+                    </If>
+                  </View>
+                  <NextText
+                    variant="caption"
+                    tone="ink"
+                    weight={weight.medium}
+                    lines={1}
+                  >
+                    {node().task.title}
+                  </NextText>
+                  <If when={deps().length > 0}>
+                    <NextText
+                      variant="caption"
+                      tone="warningInk"
+                      mono
+                      lines={1}
+                    >
+                      {deps().length === 1
+                        ? uiText("taskWhiteboardWaitsShort", {
+                            number: deps()[0]!.number,
+                          })
+                        : uiText("taskWhiteboardWaitsMore", {
+                            number: deps()[0]!.number,
+                            more: deps().length - 1,
+                          })}
+                    </NextText>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </NextScroll>
+    </View>
+  );
+}
 
 function DockedEdgeSection(props: {
   label: string;
@@ -171,6 +489,7 @@ function DockedEdgeSection(props: {
 
 function DockedTaskDetail(props: {
   taskId: string;
+  panelWidth: number;
   onBack: () => void;
   onSelectTask: (taskId: string) => void;
   onOpenArtifact?: (artifact: ArtifactPreviewTarget, version?: number) => void;
@@ -183,6 +502,12 @@ function DockedTaskDetail(props: {
   const canShare = useShareAvailable();
   let shareBtnRef: ViewRef | undefined;
   const fullGoal = signal(false);
+  const goalViewOverride = signal<"whiteboard" | "raw" | null>(null);
+  effect(() => {
+    void props.taskId;
+    goalViewOverride.set(null);
+    fullGoal.set(false);
+  });
   const actionsOpen = signal(false);
   const editingOpen = signal(false);
   const returning = signal(false);
@@ -378,6 +703,16 @@ function DockedTaskDetail(props: {
         };
         const activeRuns = () => item().runs.filter(activeTaskRun);
         const description = () => item().description ?? "";
+        const whiteboardModel = () =>
+          parseTaskWhiteboard({
+            title: item().title,
+            description: description(),
+            status: item().status,
+          });
+        const goalViewMode = (): "whiteboard" | "raw" => {
+          if (!whiteboardModel().hasStructuredContent) return "raw";
+          return goalViewOverride() ?? "whiteboard";
+        };
         const longGoal = () => description().length > goalPreview;
         const goalText = () =>
           fullGoal() || !longGoal()
@@ -791,7 +1126,7 @@ function DockedTaskDetail(props: {
                 />
               </View>
 
-              {/* The ONE focal elevated surface in Region B: Goal card */}
+              {/* The ONE focal elevated surface in Region B: Goal card with [Whiteboard | Raw] toggle */}
               <If when={description()}>
                 <View
                   testID="next-docked-goal"
@@ -800,33 +1135,87 @@ function DockedTaskDetail(props: {
                     borderRadius: radius.lg,
                     paddingVertical: space[8],
                     paddingHorizontal: space[12],
-                    gap: space[4],
+                    gap: space[8],
                   }}
                 >
-                  <NextMarkdown
-                    text={{ text: goalText() }}
-                    variant="small"
-                    selectable
-                  />
-                  <If when={longGoal()}>
+                  <If when={whiteboardModel().hasStructuredContent}>
                     <View
-                      testID="next-docked-goal-toggle"
-                      role="button"
-                      onPress={() => fullGoal.set(!fullGoal())}
-                      hoverStyle={{ opacity: opacity.hover }}
-                      activeStyle={{ opacity: opacity.muted }}
-                      style={{ cursor: "pointer", alignSelf: "flex-start" }}
+                      style={{
+                        ...row,
+                        justifyContent: "space-between",
+                        gap: space[8],
+                      }}
                     >
                       <NextText
                         variant="caption"
-                        tone="blue"
+                        tone="muted"
                         weight={weight.medium}
                       >
-                        {fullGoal()
-                          ? uiText("collapseFullText")
-                          : uiText("expandFullText")}
+                        {uiText("taskWhiteboardStepsCount", {
+                          count: whiteboardModel().steps.length,
+                        })}
                       </NextText>
+                      <SegControl
+                        testID="next-docked-goal-mode-toggle"
+                        accessibilityLabel={uiText("taskWhiteboardViewMode")}
+                        value={goalViewMode()}
+                        options={[
+                          {
+                            value: "whiteboard" as const,
+                            label: uiText("taskViewWhiteboard"),
+                          },
+                          {
+                            value: "raw" as const,
+                            label: uiText("taskViewRaw"),
+                          },
+                        ]}
+                        onChange={(v) => goalViewOverride.set(v)}
+                      />
                     </View>
+                  </If>
+
+                  <If
+                    when={goalViewMode() === "whiteboard"}
+                    else={
+                      <View style={{ gap: space[4] }}>
+                        <NextMarkdown
+                          text={{ text: goalText() }}
+                          variant="small"
+                          selectable
+                        />
+                        <If when={longGoal()}>
+                          <View
+                            testID="next-docked-goal-toggle"
+                            role="button"
+                            onPress={() => fullGoal.set(!fullGoal())}
+                            hoverStyle={{ opacity: opacity.hover }}
+                            activeStyle={{ opacity: opacity.muted }}
+                            style={{
+                              cursor: "pointer",
+                              alignSelf: "flex-start",
+                            }}
+                          >
+                            <NextText
+                              variant="caption"
+                              tone="blue"
+                              weight={weight.medium}
+                            >
+                              {fullGoal()
+                                ? uiText("collapseFullText")
+                                : uiText("expandFullText")}
+                            </NextText>
+                          </View>
+                        </If>
+                      </View>
+                    }
+                  >
+                    <TaskWhiteboardView
+                      model={whiteboardModel()}
+                      panelWidth={props.panelWidth}
+                      dependsOn={item().dependsOn}
+                      dependents={item().dependents}
+                      onSelectTask={props.onSelectTask}
+                    />
                   </If>
                 </View>
               </If>
@@ -1275,6 +1664,7 @@ function TaskTreeRow(props: {
     props.entry.parent && !props.entry.open
       ? needingYou(t(), props.allTasks)
       : 0;
+  const waitingDeps = () => unfinishedDeps(t());
   const isChild = () => props.entry.depth > 0;
 
   return (
@@ -1410,6 +1800,34 @@ function TaskTreeRow(props: {
             </View>
           )}
         </If>
+        <If when={waitingDeps().length > 0}>
+          <View
+            testID={`next-task-row-waits-${t().id}`}
+            style={{
+              paddingVertical: space[1],
+              paddingHorizontal: space[4],
+              borderRadius: radius.sm,
+              backgroundColor: c().warningFill,
+              flexShrink: 0,
+            }}
+          >
+            <NextText
+              variant="caption"
+              tone="warningInk"
+              weight={weight.medium}
+              mono
+            >
+              {waitingDeps().length === 1
+                ? uiText("taskWhiteboardWaitsShort", {
+                    number: waitingDeps()[0]!.number,
+                  })
+                : uiText("taskWhiteboardWaitsMore", {
+                    number: waitingDeps()[0]!.number,
+                    more: waitingDeps().length - 1,
+                  })}
+            </NextText>
+          </View>
+        </If>
         <If when={needingCount() > 0}>
           <NextText
             variant="caption"
@@ -1478,6 +1896,7 @@ function TaskTreeRow(props: {
 export function NextTasksTab(props: {
   tasks: BoardTaskView[];
   dockedTaskId: string;
+  panelWidth?: number;
   onSelectTask: (taskId: string) => void;
   onCreateTask: () => void;
   onOpenArtifact?: (artifact: ArtifactPreviewTarget, version?: number) => void;
@@ -1490,13 +1909,47 @@ export function NextTasksTab(props: {
   const sortOpen = signal(false);
   const openFolded = signal<BoardTaskStatus[]>([]);
   const listLoad = useLoadState({ targets: () => ["tasks"] });
+  const statusFilter = signal<NarrowStatusFilter>("all");
+  const viewModeOverride = signal<"list" | "whiteboard" | null>(null);
+
+  const panelWidth = () => props.panelWidth ?? defaultPanelWidth;
+  const isWide = () => panelWidth() >= wideWhiteboardWidth;
+  let lastWide = isWide();
+  effect(() => {
+    const nextWide = isWide();
+    if (nextWide !== lastWide) {
+      lastWide = nextWide;
+      viewModeOverride.set(null);
+    }
+  });
+  const effectiveViewMode = (): "list" | "whiteboard" =>
+    viewModeOverride() ?? (isWide() ? "whiteboard" : "list");
 
   const sortLabel = (sort: TaskPanelSort) =>
     sort === "needs" ? uiText("tasksSortNeedsYou") : uiText("tasksSortUpdated");
 
   const visibleTasks = () => props.tasks.filter((t) => !t.archivedAt);
+  const filteredTasks = () => {
+    const mode = statusFilter();
+    const list = visibleTasks();
+    if (mode === "all") return list;
+    if (mode === "needs") {
+      return list.filter(
+        (t) => t.status === "in_review" || t.status === "blocked",
+      );
+    }
+    if (mode === "active") {
+      return list.filter((t) => t.status === "in_progress");
+    }
+    return list.filter(
+      (t) =>
+        t.status === "todo" ||
+        t.status === "backlog" ||
+        unfinishedDeps(t).length > 0,
+    );
+  };
   const allTasks = () => (host.tasks().length ? host.tasks() : props.tasks);
-  const tree = () => taskRoots(visibleTasks(), allTasks());
+  const tree = () => taskRoots(filteredTasks(), allTasks());
   const roots = () => sortTaskRoots(tree().roots, allTasks());
   const openUpdatedRows = () =>
     treeRows(
@@ -1631,6 +2084,25 @@ export function NextTasksTab(props: {
                 </View>
               </NextPopover>
 
+              <If when={isWide() && visibleTasks().length > 0}>
+                <SegControl
+                  testID="next-tasks-view-toggle"
+                  accessibilityLabel={uiText("taskWhiteboardViewMode")}
+                  value={effectiveViewMode()}
+                  options={[
+                    {
+                      value: "list" as const,
+                      label: uiText("taskViewList"),
+                    },
+                    {
+                      value: "whiteboard" as const,
+                      label: uiText("taskViewWhiteboard"),
+                    },
+                  ]}
+                  onChange={(v) => viewModeOverride.set(v)}
+                />
+              </If>
+
               <View
                 testID="next-tasks-new-btn"
                 role="button"
@@ -1688,168 +2160,269 @@ export function NextTasksTab(props: {
                 />
               }
             >
-              <If when={taskPanelSort() === "updated"}>
-                <View
-                  testID="next-tasks-updated-card"
-                  style={{
-                    backgroundColor: el().card,
-                    boxShadow: [...el().shadow.btn],
-                    borderRadius: radius.lg,
-                    gap: space[1],
-                    overflow: "hidden",
-                  }}
-                >
-                  <Each of={openUpdatedRows()} key={(entry) => entry.task.id}>
-                    {(entry) => (
-                      <TaskTreeRow
-                        entry={entry()}
-                        allTasks={allTasks()}
-                        timeFirst
-                        onSelectTask={props.onSelectTask}
-                      />
-                    )}
-                  </Each>
-                </View>
-              </If>
+              <If
+                when={effectiveViewMode() === "whiteboard"}
+                else={
+                  <>
+                    {/* Compact status filter pills in narrow list mode */}
+                    <View
+                      testID="next-tasks-status-filters"
+                      style={{ ...row, flexWrap: "wrap", gap: space[4] }}
+                    >
+                      <Each
+                        of={
+                          [
+                            {
+                              id: "all" as const,
+                              label: uiText("taskWhiteboardAllTasks"),
+                            },
+                            {
+                              id: "needs" as const,
+                              label: uiText("taskWhiteboardFilterNeeds"),
+                            },
+                            {
+                              id: "active" as const,
+                              label: uiText("taskWhiteboardFilterActive"),
+                            },
+                            {
+                              id: "waiting" as const,
+                              label: uiText("taskWhiteboardFilterWaiting"),
+                            },
+                          ] as const
+                        }
+                        key={(f) => f.id}
+                      >
+                        {(flt) => {
+                          const active = () => statusFilter() === flt().id;
+                          return (
+                            <View
+                              testID={`next-tasks-filter-${flt().id}`}
+                              role="button"
+                              accessibilityState={{ selected: active() }}
+                              onPress={() => statusFilter.set(flt().id)}
+                              hoverStyle={{
+                                backgroundColor: active()
+                                  ? el().cardActive
+                                  : c().selectedSoft,
+                              }}
+                              focusVisibleStyle={focusRing(c(), "inset")}
+                              style={{
+                                height: control.sm,
+                                paddingHorizontal: space[8],
+                                borderRadius: radius.md,
+                                justifyContent: "center",
+                                ...(active()
+                                  ? el().cardStyle
+                                  : el().cardGhostStyle),
+                                cursor: "pointer",
+                              }}
+                            >
+                              <NextText
+                                variant="caption"
+                                tone={active() ? "ink" : "muted"}
+                                weight={
+                                  active() ? weight.strong : weight.medium
+                                }
+                              >
+                                {flt().label}
+                              </NextText>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
 
-              <Each of={taskPanelSort() === "needs" ? taskPanelSections : []}>
-                {(section) => {
-                  const sectionItems = () =>
-                    roots().filter((t) =>
-                      (section()[1] as readonly BoardTaskStatus[]).includes(
-                        t.status,
-                      ),
-                    );
-                  const rows = () =>
-                    treeRows(sectionItems(), tree().revealed, allTasks());
-                  return (
-                    <If when={sectionItems().length > 0}>
-                      <View style={{ gap: space[2] }}>
-                        <View
-                          testID={`next-tasks-section-${section()[0]}`}
-                          style={{
-                            ...row,
-                            justifyContent: "space-between",
-                            paddingTop: space[4],
-                            paddingBottom: space[2],
-                          }}
+                    <If when={taskPanelSort() === "updated"}>
+                      <View
+                        testID="next-tasks-updated-card"
+                        style={{
+                          backgroundColor: el().card,
+                          boxShadow: [...el().shadow.btn],
+                          borderRadius: radius.lg,
+                          gap: space[1],
+                          overflow: "hidden",
+                        }}
+                      >
+                        <Each
+                          of={openUpdatedRows()}
+                          key={(entry) => entry.task.id}
                         >
-                          <NextText
-                            variant="caption"
-                            tone="muted"
-                            weight={weight.medium}
-                          >
-                            {uiText(section()[0])}
-                          </NextText>
-                          <NextText variant="caption" tone="faint" mono>
-                            {String(sectionItems().length)}
-                          </NextText>
-                        </View>
-                        <View
-                          testID={`next-tasks-section-${section()[0]}-card`}
-                          style={{
-                            backgroundColor: el().card,
-                            boxShadow: [...el().shadow.btn],
-                            borderRadius: radius.lg,
-                            gap: space[1],
-                            overflow: "hidden",
-                          }}
-                        >
-                          <Each of={rows()} key={(entry) => entry.task.id}>
-                            {(entry) => (
-                              <TaskTreeRow
-                                entry={entry()}
-                                allTasks={allTasks()}
-                                onSelectTask={props.onSelectTask}
-                              />
-                            )}
-                          </Each>
-                        </View>
+                          {(entry) => (
+                            <TaskTreeRow
+                              entry={entry()}
+                              allTasks={allTasks()}
+                              timeFirst
+                              onSelectTask={props.onSelectTask}
+                            />
+                          )}
+                        </Each>
                       </View>
                     </If>
-                  );
-                }}
-              </Each>
 
-              <Each of={taskPanelFolded}>
-                {(group) => {
-                  const items = () =>
-                    roots().filter((t) => t.status === group()[0]);
-                  const expanded = () => openFolded().includes(group()[0]);
-                  const rows = () =>
-                    expanded()
-                      ? treeRows(items(), tree().revealed, allTasks())
-                      : [];
-                  return (
-                    <If when={items().length > 0}>
-                      <View style={{ gap: space[2] }}>
-                        <View
-                          testID={`next-tasks-${group()[0]}-toggle`}
-                          role="button"
-                          accessibilityState={{ expanded: expanded() }}
-                          onPress={() =>
-                            openFolded.set(
-                              expanded()
-                                ? openFolded().filter((s) => s !== group()[0])
-                                : [...openFolded(), group()[0]],
-                            )
-                          }
-                          hoverStyle={{ backgroundColor: el().cardHover }}
-                          activeStyle={{
-                            backgroundColor: el().cardHover,
-                            opacity: opacity.hover,
-                          }}
-                          focusVisibleStyle={focusRing(c(), "inset")}
-                          style={{
-                            ...row,
-                            gap: space[4],
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[8],
-                            borderRadius: radius.lg,
-                            cursor: "pointer",
-                          }}
-                        >
-                          <KubaiIcon name={expanded() ? "down" : "right"} sm />
-                          <TaskGlyph status={group()[0]} />
-                          <NextText
-                            variant="caption"
-                            tone="muted"
-                            tabular
-                            weight={weight.medium}
-                          >
-                            {uiText(group()[1], { count: items().length })}
-                          </NextText>
-                        </View>
+                    <Each
+                      of={taskPanelSort() === "needs" ? taskPanelSections : []}
+                    >
+                      {(section) => {
+                        const sectionItems = () =>
+                          roots().filter((t) =>
+                            (
+                              section()[1] as readonly BoardTaskStatus[]
+                            ).includes(t.status),
+                          );
+                        const rows = () =>
+                          treeRows(sectionItems(), tree().revealed, allTasks());
+                        return (
+                          <If when={sectionItems().length > 0}>
+                            <View style={{ gap: space[2] }}>
+                              <View
+                                testID={`next-tasks-section-${section()[0]}`}
+                                style={{
+                                  ...row,
+                                  justifyContent: "space-between",
+                                  paddingTop: space[4],
+                                  paddingBottom: space[2],
+                                }}
+                              >
+                                <NextText
+                                  variant="caption"
+                                  tone="muted"
+                                  weight={weight.medium}
+                                >
+                                  {uiText(section()[0])}
+                                </NextText>
+                                <NextText variant="caption" tone="faint" mono>
+                                  {String(sectionItems().length)}
+                                </NextText>
+                              </View>
+                              <View
+                                testID={`next-tasks-section-${section()[0]}-card`}
+                                style={{
+                                  backgroundColor: el().card,
+                                  boxShadow: [...el().shadow.btn],
+                                  borderRadius: radius.lg,
+                                  gap: space[1],
+                                  overflow: "hidden",
+                                }}
+                              >
+                                <Each
+                                  of={rows()}
+                                  key={(entry) => entry.task.id}
+                                >
+                                  {(entry) => (
+                                    <TaskTreeRow
+                                      entry={entry()}
+                                      allTasks={allTasks()}
+                                      onSelectTask={props.onSelectTask}
+                                    />
+                                  )}
+                                </Each>
+                              </View>
+                            </View>
+                          </If>
+                        );
+                      }}
+                    </Each>
 
-                        <If when={expanded()}>
-                          <View
-                            testID={`next-tasks-${group()[0]}-card`}
-                            style={{
-                              backgroundColor: el().card,
-                              boxShadow: [...el().shadow.btn],
-                              borderRadius: radius.lg,
-                              gap: space[1],
-                              overflow: "hidden",
-                            }}
-                          >
-                            <Each of={rows()} key={(entry) => entry.task.id}>
-                              {(entry) => (
-                                <TaskTreeRow
-                                  entry={entry()}
-                                  allTasks={allTasks()}
-                                  timeFirst={taskPanelSort() === "updated"}
-                                  muted
-                                  onSelectTask={props.onSelectTask}
+                    <Each of={taskPanelFolded}>
+                      {(group) => {
+                        const items = () =>
+                          roots().filter((t) => t.status === group()[0]);
+                        const expanded = () =>
+                          openFolded().includes(group()[0]);
+                        const rows = () =>
+                          expanded()
+                            ? treeRows(items(), tree().revealed, allTasks())
+                            : [];
+                        return (
+                          <If when={items().length > 0}>
+                            <View style={{ gap: space[2] }}>
+                              <View
+                                testID={`next-tasks-${group()[0]}-toggle`}
+                                role="button"
+                                accessibilityState={{ expanded: expanded() }}
+                                onPress={() =>
+                                  openFolded.set(
+                                    expanded()
+                                      ? openFolded().filter(
+                                          (s) => s !== group()[0],
+                                        )
+                                      : [...openFolded(), group()[0]],
+                                  )
+                                }
+                                hoverStyle={{ backgroundColor: el().cardHover }}
+                                activeStyle={{
+                                  backgroundColor: el().cardHover,
+                                  opacity: opacity.hover,
+                                }}
+                                focusVisibleStyle={focusRing(c(), "inset")}
+                                style={{
+                                  ...row,
+                                  gap: space[4],
+                                  paddingVertical: space[4],
+                                  paddingHorizontal: space[8],
+                                  borderRadius: radius.lg,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <KubaiIcon
+                                  name={expanded() ? "down" : "right"}
+                                  sm
                                 />
-                              )}
-                            </Each>
-                          </View>
-                        </If>
-                      </View>
-                    </If>
-                  );
-                }}
-              </Each>
+                                <TaskGlyph status={group()[0]} />
+                                <NextText
+                                  variant="caption"
+                                  tone="muted"
+                                  tabular
+                                  weight={weight.medium}
+                                >
+                                  {uiText(group()[1], {
+                                    count: items().length,
+                                  })}
+                                </NextText>
+                              </View>
+
+                              <If when={expanded()}>
+                                <View
+                                  testID={`next-tasks-${group()[0]}-card`}
+                                  style={{
+                                    backgroundColor: el().card,
+                                    boxShadow: [...el().shadow.btn],
+                                    borderRadius: radius.lg,
+                                    gap: space[1],
+                                    overflow: "hidden",
+                                  }}
+                                >
+                                  <Each
+                                    of={rows()}
+                                    key={(entry) => entry.task.id}
+                                  >
+                                    {(entry) => (
+                                      <TaskTreeRow
+                                        entry={entry()}
+                                        allTasks={allTasks()}
+                                        timeFirst={
+                                          taskPanelSort() === "updated"
+                                        }
+                                        muted
+                                        onSelectTask={props.onSelectTask}
+                                      />
+                                    )}
+                                  </Each>
+                                </View>
+                              </If>
+                            </View>
+                          </If>
+                        );
+                      }}
+                    </Each>
+                  </>
+                }
+              >
+                <MultiTaskWhiteboardOverview
+                  tasks={visibleTasks()}
+                  onSelectTask={props.onSelectTask}
+                />
+              </If>
             </If>
           </>
         }
@@ -1857,6 +2430,7 @@ export function NextTasksTab(props: {
         {(id) => (
           <DockedTaskDetail
             taskId={id()}
+            panelWidth={panelWidth()}
             onBack={() => props.onSelectTask("")}
             onSelectTask={props.onSelectTask}
             onOpenArtifact={props.onOpenArtifact}
