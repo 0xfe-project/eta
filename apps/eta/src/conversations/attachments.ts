@@ -38,7 +38,7 @@ import {
 import { DEFAULT_IMAGE_LIMITS } from "@eta/harness";
 import { shellQuote } from "@eta/ssh";
 import { fitImage } from "../images/fit";
-import { serveLocalFileWithRange } from "../media";
+import { serveLocalFile } from "../media";
 
 interface Row {
   id: string;
@@ -652,7 +652,7 @@ export function createAttachmentRoutes(
     }
 
     const picture = IMAGE_TYPES.has(record.contentType);
-    const response = await serveLocalFileWithRange(request, filePath, {
+    const response = await serveLocalFile(request, filePath, {
       "content-type": picture ? record.contentType : "application/octet-stream",
       ...(picture
         ? {}

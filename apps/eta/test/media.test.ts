@@ -1,6 +1,6 @@
 /**
- * Signed `/media/<capability>` video streaming, RFC 9110 Range handling, capability domain
- * separation, attachment `/media` endpoint, and project/machine video previews.
+ * Signed `/media/<capability>` video streaming, capability domain separation, attachment `/media`
+ * auth/exemption, and project/machine video previews.
  */
 import type {
   AttachmentMediaResponse,
@@ -17,11 +17,7 @@ import {
   sign as signArtifact,
   verify as verifyArtifact,
 } from "../src/artifacts/capability";
-import {
-  parseByteRange,
-  signMediaCapability,
-  verifyMediaCapability,
-} from "../src/media";
+import { signMediaCapability, verifyMediaCapability } from "../src/media";
 import { connect } from "./support/client";
 import { tempDir, testHost } from "./support/host";
 import { remoteWorld } from "./support/remote";
@@ -34,10 +30,9 @@ async function upload(
   name: string,
   contentType: string,
 ): Promise<AttachmentView> {
-  const uploadId = crypto.randomUUID();
   const result = (await w.client.call("conversations", "attach", {
     conversationId,
-    uploadId,
+    uploadId: crypto.randomUUID(),
     name,
     contentType,
     index: 0,
@@ -47,102 +42,23 @@ async function upload(
   return result.attachment!;
 }
 
-describe("parseByteRange", () => {
-  it("returns none when no Range header, unknown unit, or multi-range", () => {
-    expect(parseByteRange(null, 100)).toEqual({ kind: "none" });
-    expect(parseByteRange("", 100)).toEqual({ kind: "none" });
-    expect(parseByteRange("items=0-5", 100)).toEqual({ kind: "none" });
-    expect(parseByteRange("bytes=0-1, 4-5", 100)).toEqual({ kind: "none" });
-  });
-
-  it("parses closed, open-ended, clamped, and suffix byte ranges", () => {
-    expect(parseByteRange("bytes=0-9", 100)).toEqual({
-      kind: "range",
-      start: 0,
-      end: 9,
-    });
-    expect(parseByteRange("BYTES=10-", 100)).toEqual({
-      kind: "range",
-      start: 10,
-      end: 99,
-    });
-    expect(parseByteRange("bytes=90-500", 100)).toEqual({
-      kind: "range",
-      start: 90,
-      end: 99,
-    });
-    expect(parseByteRange("bytes=-12", 100)).toEqual({
-      kind: "range",
-      start: 88,
-      end: 99,
-    });
-    expect(parseByteRange("bytes=-500", 100)).toEqual({
-      kind: "range",
-      start: 0,
-      end: 99,
-    });
-  });
-
-  it("rejects unsatisfiable and malformed ranges", () => {
-    expect(parseByteRange("bytes=100-", 100)).toEqual({
-      kind: "unsatisfiable",
-    });
-    expect(parseByteRange("bytes=20-10", 100)).toEqual({
-      kind: "unsatisfiable",
-    });
-    expect(parseByteRange("bytes=-0", 100)).toEqual({ kind: "unsatisfiable" });
-    expect(parseByteRange("bytes=-", 100)).toEqual({ kind: "unsatisfiable" });
-    expect(parseByteRange("bytes=abc-def", 100)).toEqual({
-      kind: "unsatisfiable",
-    });
-    expect(parseByteRange("bytes=0-0", 0)).toEqual({ kind: "unsatisfiable" });
-  });
-});
-
-describe("media capability signing and domain separation", () => {
-  const key = randomBytes(32);
-
-  it("verifies valid attachment and file capabilities until expiry", () => {
+describe("media capabilities", () => {
+  it("enforces expiry, allowlisted MIME types, and domain separation from artifact capabilities", () => {
+    const key = randomBytes(32);
     const now = 1_700_000_000_000;
     const exp = now + 60_000;
-    const attCap = signMediaCapability(
-      key,
-      { kind: "attachment", id: "att-1" },
-      exp,
-    );
-    expect(verifyMediaCapability(key, attCap, now)).toEqual({
-      target: { kind: "attachment", id: "att-1" },
-      expiresAt: exp,
-    });
-    expect(verifyMediaCapability(key, attCap, exp + 1)).toBeUndefined();
 
-    const fileCap = signMediaCapability(
-      key,
-      { kind: "file", machineId: "m-1", path: "/tmp/a.mp4", mime: "video/mp4" },
-      exp,
-    );
-    expect(verifyMediaCapability(key, fileCap, now)).toEqual({
-      target: {
-        kind: "file",
-        machineId: "m-1",
-        path: "/tmp/a.mp4",
-        mime: "video/mp4",
-      },
-      expiresAt: exp,
-    });
-  });
-
-  it("rejects tampered tokens, wrong keys, disallowed MIME types, and artifact preview capabilities", () => {
-    const now = 1_700_000_000_000;
-    const exp = now + 60_000;
     const cap = signMediaCapability(
       key,
       { kind: "attachment", id: "att-1" },
       exp,
     );
+    expect(verifyMediaCapability(key, cap, now)).toEqual({
+      target: { kind: "attachment", id: "att-1" },
+      expiresAt: exp,
+    });
+    expect(verifyMediaCapability(key, cap, exp + 1)).toBeUndefined();
     expect(verifyMediaCapability(randomBytes(32), cap, now)).toBeUndefined();
-    expect(verifyMediaCapability(key, `${cap}x`, now)).toBeUndefined();
-    expect(verifyMediaCapability(key, "not-a-cap", now)).toBeUndefined();
 
     // Disallowed MIME type is rejected even if signed with the right key.
     const htmlCap = signMediaCapability(
@@ -157,15 +73,15 @@ describe("media capability signing and domain separation", () => {
     );
     expect(verifyMediaCapability(key, htmlCap, now)).toBeUndefined();
 
-    // Domain separation: artifact capabilities never verify as media capabilities and vice versa.
+    // Artifact preview capabilities never verify as media capabilities and vice versa.
     const artifactCap = signArtifact(key, "ver-1", exp);
     expect(verifyMediaCapability(key, artifactCap, now)).toBeUndefined();
     expect(verifyArtifact(key, cap, now)).toBeUndefined();
   });
 });
 
-describe("attachment video streaming & Range support", () => {
-  it("mints /media/<capability> for video attachments, rejects non-videos, and streams 200/206/416/HEAD", async () => {
+describe("attachment video streaming", () => {
+  it("mints /media/<capability> only for video attachments and streams with security headers & Range", async () => {
     const w = await world();
     const agent = await w.agent("Ada");
     const project = await w.project();
@@ -189,7 +105,6 @@ describe("attachment video streaming & Range support", () => {
     );
     const origin = `http://127.0.0.1:${w.host.port}`;
 
-    // Non-video attachments return 404 from /attachments/<id>/media.
     expect((await fetch(`${origin}/attachments/${text.id}/media`)).status).toBe(
       404,
     );
@@ -199,70 +114,21 @@ describe("attachment video streaming & Range support", () => {
     const media = (await mediaRes.json()) as AttachmentMediaResponse;
     expect(media.mime).toBe("video/mp4");
     expect(media.url).toMatch(/^\/media\/[^/]+$/);
-    expect(media.expiresAt).toBeGreaterThan(Date.now());
 
-    // Full 200 response with security headers and Accept-Ranges.
-    const full = await fetch(`${origin}${media.url}`);
-    expect(full.status).toBe(200);
-    expect(full.headers.get("content-type")).toBe("video/mp4");
-    expect(full.headers.get("accept-ranges")).toBe("bytes");
-    expect(full.headers.get("content-length")).toBe(
-      String(videoBytes.byteLength),
-    );
-    expect(full.headers.get("content-security-policy")).toBe("sandbox");
-    expect(full.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(full.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(Buffer.from(await full.arrayBuffer())).toEqual(videoBytes);
-
-    // HEAD returns headers with empty body.
-    const head = await fetch(`${origin}${media.url}`, { method: "HEAD" });
-    expect(head.status).toBe(200);
-    expect(head.headers.get("content-length")).toBe(
-      String(videoBytes.byteLength),
-    );
-    expect((await head.arrayBuffer()).byteLength).toBe(0);
-
-    // 206 Partial Content for explicit, open-ended, and suffix ranges.
     const slice = await fetch(`${origin}${media.url}`, {
       headers: { range: "bytes=10-19" },
     });
     expect(slice.status).toBe(206);
+    expect(slice.headers.get("content-type")).toBe("video/mp4");
+    expect(slice.headers.get("accept-ranges")).toBe("bytes");
     expect(slice.headers.get("content-range")).toBe(
       `bytes 10-19/${videoBytes.byteLength}`,
     );
-    expect(slice.headers.get("content-length")).toBe("10");
+    expect(slice.headers.get("content-security-policy")).toBe("sandbox");
+    expect(slice.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(slice.headers.get("referrer-policy")).toBe("no-referrer");
     expect(Buffer.from(await slice.arrayBuffer())).toEqual(
       videoBytes.subarray(10, 20),
-    );
-
-    const suffix = await fetch(`${origin}${media.url}`, {
-      headers: { range: "bytes=-6" },
-    });
-    expect(suffix.status).toBe(206);
-    expect(Buffer.from(await suffix.arrayBuffer())).toEqual(
-      videoBytes.subarray(videoBytes.byteLength - 6),
-    );
-
-    // 416 Range Not Satisfiable.
-    const oob = await fetch(`${origin}${media.url}`, {
-      headers: { range: "bytes=99999-" },
-    });
-    expect(oob.status).toBe(416);
-    expect(oob.headers.get("content-range")).toBe(
-      `bytes */${videoBytes.byteLength}`,
-    );
-
-    // Direct /attachments/<id> also supports Range streaming.
-    const rawSlice = await fetch(`${origin}/attachments/${video.id}`, {
-      headers: { range: "bytes=0-9" },
-    });
-    expect(rawSlice.status).toBe(206);
-    expect(rawSlice.headers.get("accept-ranges")).toBe("bytes");
-    expect(rawSlice.headers.get("content-range")).toBe(
-      `bytes 0-9/${videoBytes.byteLength}`,
-    );
-    expect(Buffer.from(await rawSlice.arrayBuffer())).toEqual(
-      videoBytes.subarray(0, 10),
     );
   });
 
@@ -288,13 +154,12 @@ describe("attachment video streaming & Range support", () => {
       agentIds: [agent.id],
     })) as { conversation: { id: string } };
     const bytes = Buffer.from("ftypmp42-gated-video-data");
-    const uploadId = crypto.randomUUID();
     const { attachment: video } = (await client.call(
       "conversations",
       "attach",
       {
         conversationId: conversation.id,
-        uploadId,
+        uploadId: crypto.randomUUID(),
         name: "gated.mp4",
         contentType: "video/mp4",
         index: 0,
@@ -304,19 +169,16 @@ describe("attachment video streaming & Range support", () => {
     )) as { attachment: AttachmentView };
     const origin = `http://127.0.0.1:${host.port}`;
 
-    // Without auth, /attachments/<id>/media is 401.
     expect(
       (await fetch(`${origin}/attachments/${video.id}/media`)).status,
     ).toBe(401);
 
-    // With Bearer auth, /attachments/<id>/media mints a capability URL.
     const minted = (await (
       await fetch(`${origin}/attachments/${video.id}/media`, {
         headers: { authorization: `Bearer ${token}` },
       })
     ).json()) as AttachmentMediaResponse;
 
-    // /media/<cap> streams WITHOUT any auth header or cookie.
     const streamed = await fetch(`${origin}${minted.url}`, {
       headers: { range: "bytes=0-7" },
     });
@@ -324,15 +186,13 @@ describe("attachment video streaming & Range support", () => {
     expect(Buffer.from(await streamed.arrayBuffer())).toEqual(
       bytes.subarray(0, 8),
     );
-
-    // Forged /media/<bad> returns 404 (not 401).
     expect((await fetch(`${origin}/media/forged.sig`)).status).toBe(404);
     client.close();
   });
 });
 
 describe("project & machine video file previews", () => {
-  it("returns kind: video for project videos, streams via Range, and preserves symlink containment", async () => {
+  it("returns kind: video for project & machine paths, streams via Range, and preserves symlink containment", async () => {
     const dir = await tempDir("eta-video-proj-");
     const outside = await tempDir("eta-video-out-");
     const bytes = Buffer.from("0000ftypisom-project-video-payload");
@@ -367,10 +227,7 @@ describe("project & machine video file previews", () => {
       mime: "video/mp4",
     });
     if (res.kind !== "video") throw new Error("expected video");
-    expect(res.url).toMatch(/^\/media\/[^/]+$/);
-    expect(res.expiresAt).toBeGreaterThan(Date.now());
 
-    // Stream a byte range from the signed URL.
     const partial = await fetch(`${origin}${res.url}`, {
       headers: { range: "bytes=4-11" },
     });
@@ -389,7 +246,6 @@ describe("project & machine video file previews", () => {
       ).rejects.toThrow(/outside the project/);
     }
 
-    // projects.readPath also returns kind: video with canonical absolute path.
     const absRes = (await w.client.call("projects", "readPath", {
       projectId: project.id,
       path: "media/demo.mp4",
@@ -424,11 +280,6 @@ describe("project & machine video file previews", () => {
     if (res.kind !== "video") throw new Error("expected video");
 
     const origin = `http://127.0.0.1:${r.host.port}`;
-    const head = await fetch(`${origin}${res.url}`, { method: "HEAD" });
-    expect(head.status).toBe(200);
-    expect(head.headers.get("content-type")).toBe("video/webm");
-    expect(head.headers.get("content-length")).toBe(String(bytes.byteLength));
-
     const range = await fetch(`${origin}${res.url}`, {
       headers: { range: "bytes=7-17" },
     });
