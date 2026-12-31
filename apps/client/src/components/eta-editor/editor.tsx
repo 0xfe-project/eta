@@ -4,6 +4,7 @@ import type {
 } from "@eta/client-contracts/composer-doc";
 import type { ViewProps, ViewStyle } from "nsh";
 import type { RichEditorFile, RichEditorSession, RichNodeJSON } from "nsh/base";
+import type { light } from "../theme";
 import type { NodeViewRenderer } from "./node-view";
 import type { TextPlugin } from "./plugin";
 import { MAX_ATTACHMENT_BYTES } from "@eta/client-contracts";
@@ -20,7 +21,8 @@ import {
 } from "nsh/base";
 import { uiText } from "../../i18n";
 import { nameOfUri, readUri } from "../../shared/local-file";
-import { colors, densityDefaults } from "../theme";
+import { colors, densityDefaults, nextElevation } from "../theme";
+import { appleEditingKeysExtension } from "./editing-keys";
 import { baseText, editorLook, useTextTheme } from "./look";
 import { asRich, markdownToDoc } from "./markdown";
 import { NodeViews } from "./node-view";
@@ -145,6 +147,14 @@ function fileOf(file: RichEditorFile): File {
   return new File([file.data], file.name, { type: file.mime });
 }
 
+/** Selection fill with clear contrast on both light and dark composer surfaces. */
+export function editorSelectionColor(c: typeof light): string {
+  const isDark = nextElevation(c).isDark;
+  return /^#[0-9a-f]{6}$/i.test(c.blue)
+    ? `${c.blue}${isDark ? "44" : "33"}`
+    : c.blueFill;
+}
+
 export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
   const plugins = profile.plugins;
   const takesFiles = plugins.some((plugin) => plugin.editor?.files);
@@ -192,6 +202,10 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
   const session = createRichEditor({
     extensions: [
       ...extensions,
+      ...appleEditingKeysExtension({
+        getSession: () => self.handle?.session,
+        composing,
+      }),
       defineExtension({
         name: "etaPaste",
         priority: 900,
@@ -463,7 +477,7 @@ export function EtaEditor(props: {
               },
               placeholder: { color: c().muted },
               caret: { backgroundColor: c().ink },
-              selection: { backgroundColor: c().selected },
+              selection: { backgroundColor: editorSelectionColor(c()) },
               composition: { textDecorationLine: "underline" },
             }}
           />
