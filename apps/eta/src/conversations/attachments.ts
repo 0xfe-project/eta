@@ -9,10 +9,14 @@
  * is handed each as a file it can open (`deliver`): a path on this machine for a session here, a
  * copy written on the daemon's machine through the link for a session there.
  */
-import type { AttachmentView } from "@eta/client-contracts";
+import type {
+  AttachmentMediaResponse,
+  AttachmentView,
+} from "@eta/client-contracts";
 import type { ImageLimits } from "@eta/harness";
 import type { SshTransport } from "@eta/ssh";
 import type { Database } from "bun:sqlite";
+import type { MediaService } from "../media";
 import { Buffer } from "node:buffer";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import {
@@ -27,12 +31,14 @@ import {
 import { join } from "node:path";
 import {
   ATTACH_CHUNK_BYTES,
+  attachmentVideoType,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
 } from "@eta/client-contracts";
 import { DEFAULT_IMAGE_LIMITS } from "@eta/harness";
 import { shellQuote } from "@eta/ssh";
 import { fitImage } from "../images/fit";
+import { serveLocalFileWithRange } from "../media";
 
 interface Row {
   id: string;
@@ -582,18 +588,25 @@ export class AttachmentStore {
 }
 
 /**
- * `GET /attachments/<id>`: an attached file's bytes, behind the normal access. A picture in the
- * image formats a browser draws comes as itself, for the page that shows it; any other file (an
- * SVG, a page, a PDF) comes as opaque bytes to save (`application/octet-stream`, `attachment`),
- * never as something a browser would show, since served from this origin it could run as the
- * app. It never changes, so it is kept.
+ * `GET /attachments/<id>`: an attached file's bytes, behind the normal access, streamed via
+ * `Bun.file` with HTTP Range support. A picture in the image formats a browser draws comes as
+ * itself, for the page that shows it; any other file (an SVG, a page, a PDF) comes as opaque bytes
+ * to save (`application/octet-stream`, `attachment`), never as something a browser would show,
+ * since served from this origin it could run as the app. It never changes, so it is kept.
+ *
+ * `GET /attachments/<id>/media`: authenticated route that mints a short-lived signed
+ * `/media/<capability>` URL for allowlisted video attachments (`404` for non-video or missing).
  */
 export function createAttachmentRoutes(
   attachments: AttachmentStore,
+  media?: Pick<MediaService, "signAttachment">,
 ): (request: Request) => Promise<Response | undefined> {
   return async (request) => {
     const parts = new URL(request.url).pathname.split("/");
-    if (parts[1] !== "attachments" || parts.length !== 3) return undefined;
+    if (parts[1] !== "attachments") return undefined;
+    const isBytes = parts.length === 3;
+    const isMedia = parts.length === 4 && parts[3] === "media";
+    if (!isBytes && !isMedia) return undefined;
     if (request.method !== "GET" && request.method !== "HEAD")
       return new Response("method not allowed", {
         status: 405,
@@ -601,31 +614,61 @@ export function createAttachmentRoutes(
       });
     const id = parts[2] ?? "";
     const record = UPLOAD_ID.test(id) ? attachments.get(id) : undefined;
-    const bytes =
-      record === undefined
-        ? undefined
-        : await readFile(attachments.pathOf(record)).catch(() => undefined);
-    if (record === undefined || bytes === undefined)
+    if (record === undefined)
       return new Response("not found", {
         status: 404,
         headers: { "cache-control": "no-store" },
       });
+    const filePath = attachments.pathOf(record);
+
+    if (isMedia) {
+      if (media === undefined)
+        return new Response("not found", {
+          status: 404,
+          headers: { "cache-control": "no-store" },
+        });
+      const mime = attachmentVideoType(record.name, record.contentType);
+      const info =
+        mime === undefined
+          ? undefined
+          : await stat(filePath).catch(() => undefined);
+      if (mime === undefined || info === undefined || !info.isFile())
+        return new Response("not found", {
+          status: 404,
+          headers: { "cache-control": "no-store" },
+        });
+      const { url, expiresAt } = media.signAttachment(record.id);
+      const payload: AttachmentMediaResponse = { url, mime, expiresAt };
+      return new Response(
+        request.method === "HEAD" ? null : JSON.stringify(payload),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+          },
+        },
+      );
+    }
+
     const picture = IMAGE_TYPES.has(record.contentType);
-    return new Response(request.method === "HEAD" ? null : bytes, {
-      headers: {
-        "content-type": picture
-          ? record.contentType
-          : "application/octet-stream",
-        ...(picture
-          ? {}
-          : {
-              "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(record.name)}`,
-            }),
-        "content-length": String(bytes.byteLength),
-        "cache-control": "private, max-age=31536000, immutable",
-        "content-security-policy": "sandbox",
-        "x-content-type-options": "nosniff",
-      },
+    const response = await serveLocalFileWithRange(request, filePath, {
+      "content-type": picture ? record.contentType : "application/octet-stream",
+      ...(picture
+        ? {}
+        : {
+            "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(record.name)}`,
+          }),
+      "cache-control": "private, max-age=31536000, immutable",
+      "content-security-policy": "sandbox",
+      "x-content-type-options": "nosniff",
     });
+    return (
+      response ??
+      new Response("not found", {
+        status: 404,
+        headers: { "cache-control": "no-store" },
+      })
+    );
   };
 }

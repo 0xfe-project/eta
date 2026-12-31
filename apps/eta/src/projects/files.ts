@@ -18,7 +18,7 @@ import type {
 } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
 import { Buffer } from "node:buffer";
-import { projectImageMime } from "@eta/client-contracts";
+import { projectImageMime, projectVideoMime } from "@eta/client-contracts";
 import { shellQuote } from "@eta/ssh";
 
 /** Directories whose contents are never what a person is pointing at. */
@@ -135,6 +135,48 @@ function directoryScript(projectPath: string, relPath: string): string {
     "    printf 'f\\t%s\\n' \"$e\"",
     "  fi",
     "done",
+  );
+  return lines.join("\n");
+}
+
+function statProjectFileScript(
+  projectPath: string,
+  parentDir: string,
+  fileName: string,
+): string {
+  const lines = [
+    `cd -P -- ${shellQuote(projectPath)} 2>/dev/null || exit 2`,
+    "root_real=$(pwd -P) || exit 2",
+    'dir_real="$root_real"',
+  ];
+  if (parentDir !== "") {
+    lines.push(
+      `cd -P -- ${shellQuote(parentDir)} 2>/dev/null || exit 2`,
+      "dir_real=$(pwd -P) || exit 2",
+      insideRootGuard("dir_real"),
+    );
+  }
+  lines.push(
+    `file=${shellQuote(fileName)}`,
+    '[ -e "$file" ] || exit 2',
+    '[ -f "$file" ] || exit 3',
+    'if [ -L "$file" ]; then',
+    "  if command -v realpath >/dev/null 2>&1; then",
+    '    file_real=$(realpath "$file" 2>/dev/null) || exit 4',
+    "  elif command -v readlink >/dev/null 2>&1; then",
+    '    file_real=$(readlink -f "$file" 2>/dev/null) || exit 4',
+    "  else",
+    "    exit 4",
+    "  fi",
+    insideRootGuard("file_real"),
+    "else",
+    // eslint-disable-next-line no-template-curly-in-string -- shell parameter expansion
+    "  dir_clean=${dir_real%/}",
+    '  file_real="$dir_clean/$file"',
+    "fi",
+    'size=$(stat -c \'%s\' "$file" 2>/dev/null || stat -f \'%z\' "$file" 2>/dev/null || wc -c < "$file") || exit 5',
+    "size=$(printf '%s' \"$size\" | tr -d '[:space:]')",
+    'printf \'%s\\t%s\\n\' "$size" "$file_real"',
   );
   return lines.join("\n");
 }
@@ -294,15 +336,54 @@ export async function listProjectDirectory(
   };
 }
 
+export type SignProjectVideo = (input: { path: string; mime: string }) => {
+  url: string;
+  expiresAt: number;
+};
+
 export async function readProjectFile(
   transport: SshTransport,
   projectPath: string,
   rawRelPath: string,
+  signVideo?: SignProjectVideo,
 ): Promise<ProjectFileContent> {
   const relPath = normalizeRelativePath(rawRelPath, false);
   const slash = relPath.lastIndexOf("/");
   const parentDir = slash < 0 ? "" : relPath.slice(0, slash);
   const fileName = slash < 0 ? relPath : relPath.slice(slash + 1);
+  const videoMime = projectVideoMime(relPath);
+  if (videoMime !== undefined && signVideo !== undefined) {
+    const result = await transport.run(
+      statProjectFileScript(projectPath, parentDir, fileName),
+      { timeoutMs: TIMEOUT_MS },
+    );
+    if (result.timedOut === true)
+      throw new Error("reading the file took too long");
+    if (result.code === 2) throw new Error(`no such file: ${relPath}`);
+    if (result.code === 3) throw new Error(`not a regular file: ${relPath}`);
+    if (result.code === 4)
+      throw new Error(`path is outside the project: ${relPath}`);
+    if (result.code !== 0)
+      throw new Error(result.stderr.trim() || "could not read the file");
+    const line = (result.stdout.split("\n")[0] ?? "").replace(/\r$/, "");
+    const tab = line.indexOf("\t");
+    const size = Number.parseInt(tab < 0 ? "" : line.slice(0, tab).trim(), 10);
+    const canonicalPath = tab < 0 ? "" : line.slice(tab + 1);
+    if (!Number.isFinite(size) || size < 0 || canonicalPath === "")
+      throw new Error(`could not determine file size: ${relPath}`);
+    const { url, expiresAt } = signVideo({
+      path: canonicalPath,
+      mime: videoMime,
+    });
+    return {
+      kind: "video",
+      path: relPath,
+      size,
+      mime: videoMime,
+      url,
+      expiresAt,
+    };
+  }
   const result = await transport.run(
     readFileScript(projectPath, parentDir, fileName),
     { timeoutMs: TIMEOUT_MS },
@@ -388,8 +469,13 @@ function locateLines(place: MachinePathPlace, raw: string): string[] {
 
 /** After `locateLines`: a directory is `d\t<abs>` then `d|f\t<name>` per entry; a file is
  * `f\t<size>\t<abs>` then its bytes as base64url: the preview window of a text, or the whole of an
- * image no larger than `MAX_PATH_IMAGE_BYTES` (nothing past the header when it is larger). */
-function pathScript(place: MachinePathPlace, raw: string, image: boolean) {
+ * image no larger than `MAX_PATH_IMAGE_BYTES` (nothing past the header when it is larger or when
+ * the file is a streamable video). */
+function pathScript(
+  place: MachinePathPlace,
+  raw: string,
+  mode: "text" | "image" | "video",
+) {
   return [
     // Git's sh on Windows: `pwd -W` is the directory as Windows names it (`C:/x`, not `/c/x`).
     place.windows === true
@@ -424,8 +510,14 @@ function pathScript(place: MachinePathPlace, raw: string, image: boolean) {
     // eslint-disable-next-line no-template-curly-in-string -- shell parameter expansion
     "here=${here%/}",
     'printf \'f\\t%s\\t%s\\n\' "$size" "$here/$name"',
-    image ? `[ "$size" -le ${MAX_PATH_IMAGE_BYTES} ] || exit 0` : ":",
-    `head -c ${image ? MAX_PATH_IMAGE_BYTES : MAX_PREVIEW_BYTES} "$name" | base64 | tr -d '\\r\\n' | tr '+/' '-_'`,
+    ...(mode === "video"
+      ? ["exit 0"]
+      : [
+          mode === "image"
+            ? `[ "$size" -le ${MAX_PATH_IMAGE_BYTES} ] || exit 0`
+            : ":",
+          `head -c ${mode === "image" ? MAX_PATH_IMAGE_BYTES : MAX_PREVIEW_BYTES} "$name" | base64 | tr -d '\\r\\n' | tr '+/' '-_'`,
+        ]),
   ].join("\n");
 }
 
@@ -463,6 +555,7 @@ export async function readMachinePath(
   place: MachinePathPlace,
   raw: string,
   limit = DEFAULT_DIRECTORY_LIMIT,
+  signVideo?: SignProjectVideo,
 ): Promise<
   | {
       kind: "directory";
@@ -478,10 +571,16 @@ export async function readMachinePath(
       throw new Error(`not a path: ${JSON.stringify(raw)}`);
   }
   const mime = projectImageMime(raw);
-  const result = await transport.run(
-    pathScript(place, raw, mime !== undefined),
-    { timeoutMs: mime === undefined ? TIMEOUT_MS : 60_000 },
-  );
+  const videoMime = projectVideoMime(raw);
+  const scriptMode =
+    videoMime !== undefined && signVideo !== undefined
+      ? "video"
+      : mime !== undefined
+        ? "image"
+        : "text";
+  const result = await transport.run(pathScript(place, raw, scriptMode), {
+    timeoutMs: scriptMode === "image" ? 60_000 : TIMEOUT_MS,
+  });
   if (result.timedOut === true || result.code !== 0)
     throw pathFailure(place, raw, result);
   const newline = result.stdout.indexOf("\n");
@@ -524,6 +623,10 @@ export async function readMachinePath(
   const path = native(header.slice(2).join("\t"));
   if (header[0] !== "f" || !Number.isFinite(size) || size < 0 || path === "")
     throw new Error(`could not read ${raw} on ${place.machine}`);
+  if (videoMime !== undefined && signVideo !== undefined) {
+    const { url, expiresAt } = signVideo({ path, mime: videoMime });
+    return { kind: "video", path, size, mime: videoMime, url, expiresAt };
+  }
   const bytes = Buffer.from(rest.replace(/\s+/g, ""), "base64url");
   if (mime !== undefined)
     return size > MAX_PATH_IMAGE_BYTES
