@@ -531,22 +531,40 @@ jobs:
           fi
 
       # App Store profile: the IPA is not installed on devices from the GitHub release. Upload it
-      # and return; Apple finishes processing on its own. `--no-wait` so this job does not sit
-      # through that. Not submitted for App Review.
+      # here with `--no-wait` so the macOS runner and GitHub Release publishing are not blocked on
+      # Apple processing; the downstream `verify-ios-testflight` job polls App Store Connect for
+      # processing completion and TestFlight availability. Not submitted for App Review.
       - name: Upload to TestFlight
+        id: testflight-upload
         if: matrix.target == 'ios'
         env:
           APP_ID: ${{ secrets.NSH_APP_STORE_APP_ID }}
           ISSUER_ID: ${{ secrets.NSH_APP_STORE_ISSUER_ID }}
           KEY_ID: ${{ secrets.NSH_APP_STORE_KEY_ID }}
           PRIVATE_KEY: ${{ secrets.NSH_APP_STORE_PRIVATE_KEY }}
+          ETA_CLIENT_BUILD: ${{ github.run_number }}
         run: |
-          if [[ -z ${IOS_IDENTITY:-} || -z $APP_ID || -z $ISSUER_ID || -z $KEY_ID || -z $PRIVATE_KEY ]]; then
-            echo "::warning::iOS signing or the App Store Connect API key is missing; the IPA is on the GitHub release only."
+          missing=()
+          if [[ -z ${IOS_IDENTITY:-} ]]; then missing+=("ETA_IOS_SIGN_IDENTITY"); fi
+          if [[ -z $APP_ID ]]; then missing+=("NSH_APP_STORE_APP_ID"); fi
+          if [[ -z $ISSUER_ID ]]; then missing+=("NSH_APP_STORE_ISSUER_ID"); fi
+          if [[ -z $KEY_ID ]]; then missing+=("NSH_APP_STORE_KEY_ID"); fi
+          if [[ -z $PRIVATE_KEY ]]; then missing+=("NSH_APP_STORE_PRIVATE_KEY"); fi
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            missing_csv=$(IFS=,; printf '%s' "${missing[*]}")
+            echo "::warning::iOS signing or the App Store Connect API key is missing (${missing_csv}); the IPA is on the GitHub release only."
+            bun scripts/ios-testflight-verify.ts record-upload \
+              --output "$RUNNER_TEMP/ios-upload-state.json" \
+              --status not_uploaded \
+              --reason missing_secrets \
+              --missing-secrets "$missing_csv" \
+              --tag-version "$ETA_DESKTOP_VERSION" \
+              --build-number "$ETA_CLIENT_BUILD"
             exit 0
           fi
           # nsh treats NSH_APP_STORE_PRIVATE_KEY as a file path, and the secret holds the .p8 text.
           key="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$key"' EXIT
           printf '%s\n' "$PRIVATE_KEY" > "$key"
           chmod 600 "$key"
           nsh publish ios "$RUNNER_TEMP/try/$DESKTOP" \
@@ -557,6 +575,47 @@ jobs:
             --entry "$GITHUB_WORKSPACE/apps/client" \
             --testflight-only \
             --no-wait
+          bun scripts/ios-testflight-verify.ts record-upload \
+            --output "$RUNNER_TEMP/ios-upload-state.json" \
+            --status uploaded \
+            --tag-version "$ETA_DESKTOP_VERSION" \
+            --build-number "$ETA_CLIENT_BUILD"
+
+      - name: Record iOS upload state on failure or cancellation
+        if: (failure() || cancelled()) && matrix.target == 'ios'
+        env:
+          ETA_CLIENT_BUILD: ${{ github.run_number }}
+          JOB_STATUS: ${{ job.status }}
+          UPLOAD_OUTCOME: ${{ steps.testflight-upload.outcome }}
+        run: |
+          if [[ -f "$RUNNER_TEMP/ios-upload-state.json" ]]; then
+            exit 0
+          fi
+          if [[ "$JOB_STATUS" == "cancelled" ]]; then
+            status="cancelled"
+            reason="The iOS build job was cancelled before TestFlight upload completed."
+          elif [[ "$UPLOAD_OUTCOME" == "failure" ]]; then
+            status="failed"
+            reason="nsh publish ios failed while uploading the IPA to App Store Connect."
+          else
+            status="failed"
+            reason="The iOS build job failed before TestFlight upload."
+          fi
+          bun scripts/ios-testflight-verify.ts record-upload \
+            --output "$RUNNER_TEMP/ios-upload-state.json" \
+            --status "$status" \
+            --reason "$reason" \
+            --tag-version "$ETA_DESKTOP_VERSION" \
+            --build-number "$ETA_CLIENT_BUILD"
+
+      - name: Upload iOS TestFlight state
+        if: always() && matrix.target == 'ios'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-testflight-upload-state
+          path: ${{ runner.temp }}/ios-upload-state.json
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Show sccache stats
         if: always() && steps.sccache.outcome == 'success'
@@ -663,3 +722,43 @@ jobs:
             gh release upload "$release" "$RUNNER_TEMP/manifest/latest.json.sig" --clobber
             echo "$channel: $VERSION"
           done
+
+  # Poll App Store Connect on a lightweight Linux runner so GitHub Release publishing is not
+  # delayed by Apple processing, while still reporting exact iOS / TestFlight status and failing
+  # when processing fails, export compliance blocks distribution, or the build never becomes ready.
+  verify-ios-testflight:
+    name: Verify iOS TestFlight
+    needs: [prepare, build]
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Download iOS upload state
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: ios-testflight-upload-state
+          path: ${{ runner.temp }}/ios-testflight-state
+
+      - name: Verify App Store Connect processing and TestFlight availability
+        env:
+          PREPARE_JOB_RESULT: ${{ needs.prepare.result }}
+          BUILD_JOB_RESULT: ${{ needs.build.result }}
+          ETA_DESKTOP_VERSION: ${{ needs.prepare.outputs.version }}
+          ETA_CLIENT_BUILD: ${{ github.run_number }}
+          IOS_UPLOAD_STATE_FILE: ${{ runner.temp }}/ios-testflight-state/ios-upload-state.json
+          NSH_APP_STORE_APP_ID: ${{ secrets.NSH_APP_STORE_APP_ID }}
+          NSH_APP_STORE_ISSUER_ID: ${{ secrets.NSH_APP_STORE_ISSUER_ID }}
+          NSH_APP_STORE_KEY_ID: ${{ secrets.NSH_APP_STORE_KEY_ID }}
+          NSH_APP_STORE_PRIVATE_KEY: ${{ secrets.NSH_APP_STORE_PRIVATE_KEY }}
+        run: bun scripts/ios-testflight-verify.ts verify
