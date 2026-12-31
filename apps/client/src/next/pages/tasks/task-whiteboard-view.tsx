@@ -574,16 +574,24 @@ function buildWidePanoramicSvg(params: {
   };
 }
 
-export function TaskWhiteboardView(props: {
+/** Host surface where the whiteboard is mounted (keeps chat-inline pluggable later). */
+export type WhiteboardSurface = "task-panel" | "chat-inline" | "detail-pane";
+
+export interface TaskWhiteboardViewProps {
   model: TaskWhiteboardModel;
   panelWidth: number;
+  surface?: WhiteboardSurface;
+  initialStepIndex?: number;
+  onStepChange?: (index: number, step: WhiteboardStep) => void;
   dependsOn?: readonly TaskDependencyView[];
   dependents?: readonly TaskDependencyView[];
   onSelectTask?: (taskId: string) => void;
-}) {
+}
+
+export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
   const c = colors();
   const el = () => nextElevation(c());
-  const selectedIndex = signal(0);
+  const selectedIndex = signal(props.initialStepIndex ?? 0);
 
   effect(() => {
     const count = props.model.steps.length;
@@ -591,6 +599,12 @@ export function TaskWhiteboardView(props: {
       selectedIndex.set(0);
     }
   });
+
+  const selectStep = (idx: number) => {
+    selectedIndex.set(idx);
+    const step = props.model.steps[idx];
+    if (step) props.onStepChange?.(idx, step);
+  };
 
   const isWide = () => props.panelWidth >= wideThreshold;
   const steps = () => props.model.steps;
@@ -760,7 +774,7 @@ export function TaskWhiteboardView(props: {
                         testID={`next-whiteboard-step-${idx()}`}
                         role="button"
                         accessibilityState={{ selected: active() }}
-                        onPress={() => selectedIndex.set(idx())}
+                        onPress={() => selectStep(idx())}
                         hoverStyle={{
                           backgroundColor: active()
                             ? el().cardActive
@@ -882,7 +896,7 @@ export function TaskWhiteboardView(props: {
                     testID={`next-whiteboard-pill-${idx()}`}
                     role="button"
                     accessibilityState={{ selected: active() }}
-                    onPress={() => selectedIndex.set(idx())}
+                    onPress={() => selectStep(idx())}
                     hoverStyle={{ backgroundColor: el().cardHover }}
                     focusVisibleStyle={focusRing(c(), "inset")}
                     style={{

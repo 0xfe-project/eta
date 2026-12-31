@@ -1,7 +1,9 @@
 import { expect, test } from "nsh/test";
 import {
   buildWhiteboardSvgUri,
+  hasWhiteboardFence,
   parseTaskWhiteboard,
+  parseWhiteboardContent,
   sketchArrowPath,
   sketchBoxPath,
 } from "./task-whiteboard";
@@ -283,4 +285,26 @@ test("buildWhiteboardSvgUri produces valid nsh-compatible data URI and escapes X
   expect(decoded).toContain('stroke-dasharray="5 4"');
   expect(decoded).toContain("A &amp; B &lt;test&gt;");
   expect(decoded).not.toContain("<test>");
+});
+
+test("hasWhiteboardFence and parseWhiteboardContent support surface-agnostic chat integration", () => {
+  const plain = "Just a normal chat reply with no fence.";
+  expect(hasWhiteboardFence(plain)).toBe(false);
+
+  const fenced = [
+    "Here is the flow:",
+    "```whiteboard",
+    JSON.stringify({
+      steps: [
+        { title: "Step A", caption: "First step", nodes: ["Input", "Lock"] },
+      ],
+    }),
+    "```",
+  ].join("\n");
+
+  expect(hasWhiteboardFence(fenced)).toBe(true);
+  const model = parseWhiteboardContent({ markdown: fenced });
+  expect(model.hasStructuredContent).toBe(true);
+  expect(model.steps).toHaveLength(1);
+  expect(model.steps[0]?.flowNodes).toEqual(["Input", "Lock"]);
 });

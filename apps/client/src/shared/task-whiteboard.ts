@@ -57,6 +57,17 @@ export interface TaskWhiteboardInput {
   status?: string;
 }
 
+/**
+ * Surface-agnostic input for any host (task panel, chat message stream,
+ * artifact preview) that wants to render Markdown or a fenced `whiteboard`
+ * block with the shared whiteboard renderer.
+ */
+export interface WhiteboardContentInput {
+  markdown: string;
+  title?: string;
+  status?: string;
+}
+
 export interface TaskWhiteboardModel {
   title: string;
   status?: string;
@@ -1113,4 +1124,27 @@ export function buildWhiteboardSvgUri(spec: WhiteboardSvgSpec): string {
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${parts.join("")}</svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+/**
+ * Returns true if the given Markdown contains an explicit fenced `whiteboard`
+ * JSON block. Useful for chat message streams or artifact renderers that want
+ * to opt into inline whiteboard rendering without coupling to task models.
+ */
+export function hasWhiteboardFence(markdown: string): boolean {
+  return WHITEBOARD_FENCE_RE.test(markdown);
+}
+
+/**
+ * Surface-agnostic entry point for parsing either an explicit fenced
+ * `whiteboard` block or structured Markdown into a `TaskWhiteboardModel`.
+ */
+export function parseWhiteboardContent(
+  input: WhiteboardContentInput,
+): TaskWhiteboardModel {
+  return parseTaskWhiteboard({
+    title: input.title ?? "",
+    description: input.markdown,
+    status: input.status,
+  });
 }
