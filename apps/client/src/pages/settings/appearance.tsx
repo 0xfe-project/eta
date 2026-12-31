@@ -59,6 +59,10 @@ import {
   setPreferredBrowser,
   SYSTEM_BROWSER_ID,
 } from "../../shared/browsers";
+import {
+  autoCollapseLongReplies,
+  setAutoCollapseLongReplies,
+} from "../../shared/reply-collapse";
 import { validateFontName } from "../../shared/settings-builders";
 import {
   checkNativeFontsAvailable,
@@ -698,6 +702,13 @@ export function Appearance(
           text(mode === "compact" ? "picturesCompact" : "picturesExpanded")
         }
         set={pictures.set}
+      />
+      <ToggleRow
+        title={text("autoCollapseLongReplies")}
+        hint={text("autoCollapseLongRepliesHint")}
+        checked={autoCollapseLongReplies()}
+        phone={props.phone}
+        set={setAutoCollapseLongReplies}
       />
       <ChoiceRow
         title={text("processDetail")}

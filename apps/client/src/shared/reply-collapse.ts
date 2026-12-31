@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { signal, Storage } from "nsh";
 import { activeReply } from "./member-status";
 
 // design-value: ~11 lines of 22px desktop prose preview on 4px grid
@@ -107,7 +107,7 @@ export function estimateReplyVisualLines(text: string, phone: boolean): number {
 
 /**
  * True only for finished (or stopped) Agent replies long enough to warrant
- * default collapsing. Actively streaming/working and failed replies never collapse.
+ * an expand/collapse control. Actively streaming/working and failed replies never collapse.
  */
 export function isCollapsibleAgentReply(params: {
   text: string;
@@ -140,7 +140,26 @@ export function canvasFadeGradient(backgroundHex: string): string {
   return `linear-gradient(to bottom, transparent, ${backgroundHex} 92%)`;
 }
 
-const createFlag = () => signal(false);
+// Both skins share this device preference. A manual choice overrides it for one reply.
+const autoCollapseKey = "eta.messages.autoCollapseLongReplies";
+const autoCollapse = signal<boolean | undefined>(undefined);
+void Storage.getItem(autoCollapseKey)
+  .then((stored) => {
+    // Don't overwrite a choice made while the stored value was loading.
+    if (autoCollapse() === undefined) autoCollapse.set(stored === "true");
+  })
+  .catch(() => {});
+
+export function autoCollapseLongReplies(): boolean {
+  return autoCollapse() ?? false;
+}
+
+export function setAutoCollapseLongReplies(enabled: boolean): void {
+  autoCollapse.set(enabled);
+  void Storage.setItem(autoCollapseKey, String(enabled)).catch(() => {});
+}
+
+const createFlag = () => signal<boolean | undefined>(undefined);
 const replyChoices = new Map<string, ReturnType<typeof createFlag>>();
 
 function entryFor(messageId: string): ReturnType<typeof createFlag> {
@@ -156,9 +175,9 @@ function entryFor(messageId: string): ReturnType<typeof createFlag> {
   return state;
 }
 
-/** Whether a collapsible Agent reply is currently expanded (defaults to false). */
+/** Untouched replies follow the preference even if it loads after the first render. */
 export function replyExpanded(messageId: string): boolean {
-  return entryFor(messageId)();
+  return entryFor(messageId)() ?? !autoCollapseLongReplies();
 }
 
 /** Sets expand/collapse state for a single reply id without notifying sibling rows. */

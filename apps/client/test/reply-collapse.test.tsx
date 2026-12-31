@@ -13,6 +13,7 @@ import {
 } from "../src/shared/reply-collapse";
 
 const fixture = "./fixtures/reply-collapse.tsx";
+const key = "eta.messages.autoCollapseLongReplies";
 
 test("reply-collapse threshold, CJK width, streaming guard, and state helpers work deterministically", () => {
   resetReplyCollapses();
@@ -74,16 +75,57 @@ test("reply-collapse threshold, CJK width, streaming guard, and state helpers wo
     ).toBe(false);
   }
 
-  // Per-message reactive state helpers.
-  expect(replyExpanded("m-1")).toBe(false);
-  setReplyExpanded("m-1", true);
+  // The default is expanded. Manually folding one message leaves the others alone.
   expect(replyExpanded("m-1")).toBe(true);
-  expect(replyExpanded("m-2")).toBe(false);
-  expect(toggleReplyExpanded("m-1")).toBe(false);
+  setReplyExpanded("m-1", false);
   expect(replyExpanded("m-1")).toBe(false);
+  expect(replyExpanded("m-2")).toBe(true);
+  expect(toggleReplyExpanded("m-1")).toBe(true);
   resetReplyCollapses();
-  expect(replyExpanded("m-1")).toBe(false);
 });
+
+test("Appearance saves the opt-in locally and shares it between both skins", async () => {
+  const size = { width: 1280, height: 1500, locale: "en-US" };
+  const toggle = "label:Auto-collapse long replies";
+  const next = await open("./fixtures/next-settings.tsx", size);
+  await next.waitFor(toggle);
+  expect(next.accessibility(toggle)?.checked).toBe("false");
+  await next.press(toggle);
+  await next.waitUntil(() => next.storage()[key] === "true");
+  const saved = next.storage();
+  next.dispose();
+
+  const legacy = await open("./fixtures/desktop-settings-page.tsx", {
+    ...size,
+    storage: saved,
+  });
+  await legacy.press("label:Settings");
+  await legacy.press("label:Appearance");
+  await legacy.waitFor(toggle);
+  expect(legacy.accessibility(toggle)?.checked).toBe("true");
+  await legacy.press(toggle);
+  await legacy.waitUntil(() => legacy.storage()[key] === "false");
+});
+
+for (const skin of ["legacy", "next"] as const) {
+  test(`${skin} leaves long replies open by default and allows manual collapse`, async () => {
+    const app = await open(fixture, {
+      width: 1280,
+      height: 800,
+      locale: "en-US",
+      urlScheme: `eta://reply-collapse/${skin}`,
+    });
+    await app.waitFor("label:Collapse");
+    expect(app.shows("text:FINAL_SECTION_MARKER")).toBe(true);
+    await app.press("label:Collapse");
+    await app.waitFor("label:Expand");
+    await app.press("id:test-mode-streaming");
+    await app.press("id:test-finish-stream");
+    await app.waitFor("label:Collapse");
+    expect(app.shows("text:STREAM_END_MARKER")).toBe(true);
+    expect(app.storage()[key]).toBeUndefined();
+  });
+}
 
 for (const [locale, expandLabel, collapseLabel, saveNotesLabel] of [
   ["en-US", "Expand", "Collapse", "Save notes.txt · 1.0 KB"],
@@ -100,6 +142,7 @@ for (const [locale, expandLabel, collapseLabel, saveNotesLabel] of [
         height,
         locale,
         urlScheme: "eta://reply-collapse/next",
+        storage: { [key]: "true" },
         reducedMotion: true,
       });
 
@@ -144,7 +187,7 @@ for (const [locale, expandLabel, collapseLabel, saveNotesLabel] of [
         cap + 1,
       );
 
-      // Streaming long reply never shows collapse toggle; finishing collapses by default.
+      // Streaming long reply never shows collapse toggle; finishing respects the preference.
       await app.press("id:test-mode-streaming");
       await app.waitFor("id:next-process-window");
       expect(app.shows("id:next-reply-collapse-toggle")).toBe(false);
@@ -163,6 +206,7 @@ for (const [locale, expandLabel, collapseLabel, saveNotesLabel] of [
         height,
         locale,
         urlScheme: "eta://reply-collapse/legacy",
+        storage: { [key]: "true" },
         reducedMotion: true,
       });
 
@@ -203,7 +247,7 @@ for (const [locale, expandLabel, collapseLabel, saveNotesLabel] of [
       );
       expect(app.layout("id:reply-body")!.height).toBeLessThanOrEqual(cap + 1);
 
-      // Streaming long reply never shows collapse toggle; finishing collapses by default.
+      // Streaming long reply never shows collapse toggle; finishing respects the preference.
       await app.press("id:test-mode-streaming");
       await app.waitFor("id:process-window");
       expect(app.shows("id:reply-collapse-toggle")).toBe(false);
