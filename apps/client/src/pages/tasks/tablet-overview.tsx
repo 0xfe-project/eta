@@ -341,42 +341,55 @@ function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
                       </Label>
                     }
                   >
-                    <Label
-                      variant="caption"
-                      weight={weight.strong}
-                      style={{ flex: 1, minWidth: 0 }}
+                    {/* The run's button drops to its own line when both do not fit. */}
+                    <View
+                      style={{
+                        ...row,
+                        flex: 1,
+                        minWidth: 0,
+                        flexWrap: "wrap",
+                        columnGap: space[8],
+                      }}
                     >
-                      {field()[1]}
-                    </Label>
-                    <If
-                      when={field()[0] === uiText("taskRun") && canStartOver()}
-                    >
-                      <View
-                        role="button"
-                        accessibilityLabel={uiText("rerun")}
-                        accessibilityDescription={uiText("startOverHint")}
-                        onPress={async () => {
-                          // It forgets the old session: asked first (#790).
-                          if (!(await confirmRerun(host, item().id))) return;
-                          void rerun.run({ taskId: item().id });
-                        }}
-                        hoverStyle={{ backgroundColor: c().selected }}
-                        style={{
-                          ...row,
-                          height: rerunHeight,
-                          marginVertical: -space[2],
-                          paddingHorizontal: space[4],
-                          gap: space[4],
-                          flexShrink: 0,
-                          cursor: "pointer",
-                        }}
+                      <Label
+                        variant="caption"
+                        weight={weight.strong}
+                        style={{ flexShrink: 1, minWidth: 0 }}
                       >
-                        <Icon name="refresh" size={icon.sm} />
-                        <Label variant="caption" weight={weight.strong}>
-                          {uiText("rerun")}
-                        </Label>
-                      </View>
-                    </If>
+                        {field()[1]}
+                      </Label>
+                      <If
+                        when={
+                          field()[0] === uiText("taskRun") && canStartOver()
+                        }
+                      >
+                        <View
+                          role="button"
+                          accessibilityLabel={uiText("rerun")}
+                          accessibilityDescription={uiText("startOverHint")}
+                          onPress={async () => {
+                            // It forgets the old session: asked first (#790).
+                            if (!(await confirmRerun(host, item().id))) return;
+                            void rerun.run({ taskId: item().id });
+                          }}
+                          hoverStyle={{ backgroundColor: c().selected }}
+                          style={{
+                            ...row,
+                            height: rerunHeight,
+                            marginVertical: -space[2],
+                            paddingHorizontal: space[4],
+                            gap: space[4],
+                            flexShrink: 0,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <Icon name="refresh" size={icon.sm} />
+                          <Label variant="caption" weight={weight.strong}>
+                            {uiText("rerun")}
+                          </Label>
+                        </View>
+                      </If>
+                    </View>
                   </If>
                 </View>
               )}

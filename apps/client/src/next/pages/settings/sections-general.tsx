@@ -1912,7 +1912,10 @@ export function ArchivedSection() {
     return stored ? stored.archiveAfterDays : DEFAULT_TASK_ARCHIVE_DAYS;
   };
   const dayLabel = (value: number | null) => {
-    const label = value === null ? "Never" : `${value} days`;
+    const label =
+      value === null
+        ? uiText("autoArchiveNever")
+        : uiText("autoArchiveDays", { count: value });
     return value === DEFAULT_TASK_ARCHIVE_DAYS
       ? uiText("autoArchiveDefault", { label })
       : label;

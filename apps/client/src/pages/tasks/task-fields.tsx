@@ -469,8 +469,16 @@ export function TaskRail(detail: {
             : (item().workspace.path ?? uiText("taskProjectDirectory"))}
         </Label>
       </RailRow>
-      <RailRow label={uiText("taskRun")}>
-        <View style={{ ...row, gap: space[4] }}>
+      <RailRow label={uiText("taskRun")} top>
+        <View
+          style={{
+            ...row,
+            flex: 1,
+            minWidth: 0,
+            flexWrap: "wrap",
+            gap: space[4],
+          }}
+        >
           <If when={run()}>
             {(last) => (
               <If
@@ -487,7 +495,11 @@ export function TaskRail(detail: {
               </If>
             )}
           </If>
-          <Label variant="caption" weight={weight.strong}>
+          <Label
+            variant="caption"
+            weight={weight.strong}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
             {runText()}
           </Label>
           <If when={canStartOver()}>
@@ -502,7 +514,11 @@ export function TaskRail(detail: {
               labelWeight={weight.strong}
               busy={rerunning()}
               disabled={submitting() && !rerunning()}
-              style={{ paddingHorizontal: space[4], gap: space[4] }}
+              style={{
+                marginVertical: -space[2],
+                paddingHorizontal: space[4],
+                gap: space[4],
+              }}
               onPress={async () => {
                 if (rerunning()) return;
                 // It forgets the old session: asked first (#790).
@@ -624,7 +640,11 @@ export function TaskRail(detail: {
                 >
                   <View style={{ ...row, gap: space[4] }}>
                     <TaskGlyph status={edge().status} size={icon.sm} />
-                    <Label variant="caption" weight={weight.strong}>
+                    <Label
+                      variant="caption"
+                      weight={weight.strong}
+                      style={{ flex: 1, minWidth: 0 }}
+                    >
                       {`#${edge().number} ${edge().title}`}
                     </Label>
                   </View>

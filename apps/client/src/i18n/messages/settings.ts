@@ -608,6 +608,8 @@ export const settingsMessages = {
     "Discarded automatically: nobody decided in time.",
     "超时无人处理，已自动丢弃。",
   ],
+  autoArchiveNever: ["Never", "从不"],
+  autoArchiveDays: ["{{count}} days", "{{count}} 天"],
   autoArchiveDefault: ["{{label}} (default)", "{{label}}（默认）"],
   taskAsksMakerFirst: [
     "Let the task's maker answer first",
