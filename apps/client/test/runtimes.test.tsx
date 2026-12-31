@@ -205,6 +205,7 @@ test("a runtime that cannot run here is offered after the ones that can", async 
     "fx",
     "Mister Morph",
     "oi",
+    "Oh My Pi",
     "Mistral Vibe",
     "Codex",
     "Not signed in",
@@ -274,9 +275,9 @@ test("Antigravity uses agy acp --login and its one-colour mark", async () => {
   );
 });
 
-test("all 23 built-in and community OAR runtimes have labels, logos, and expected login commands", async () => {
+test("all 24 built-in and community OAR runtimes have labels, logos, and expected login commands", async () => {
   const oarIds = AGENT_RUNTIMES.filter((id) => id !== "eta");
-  expect(oarIds).toHaveLength(23);
+  expect(oarIds).toHaveLength(24);
   expect(oarIds).not.toContain("cursor");
   expect(oarIds).not.toContain("pi-durable");
   expect(Object.keys(BUILTIN_RUNTIME_LABELS).sort()).toEqual(
@@ -329,6 +330,9 @@ test("all 23 built-in and community OAR runtimes have labels, logos, and expecte
     runtimeLogo("morph", "Mister Morph"),
   );
   expect(runtimeLogo("acp.custom", "oi")).toBe(runtimeLogo("oi", "oi"));
+  expect(runtimeLogo("acp.omp", "Oh My Pi")).toBe(
+    runtimeLogo("omp", "Oh My Pi"),
+  );
   expect(runtimeLogo("acp.custom", "Mistral Vibe")).toBe(
     runtimeLogo("vibe", "Mistral Vibe"),
   );

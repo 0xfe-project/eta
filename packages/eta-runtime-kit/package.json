@@ -19,7 +19,7 @@
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint ."
   },
   "dependencies": {
-    "@botiverse/oar": "0.136.0",
+    "@botiverse/oar": "0.161.0",
     "@eta/core": "*"
   },
   "devDependencies": {

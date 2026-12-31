@@ -390,6 +390,7 @@ export const AGENT_RUNTIMES = [
   "fx",
   "morph",
   "oi",
+  "omp",
   "vibe",
 ] as const;
 /** The built-in runtimes: eta's own loop and the ones reached through oar. */

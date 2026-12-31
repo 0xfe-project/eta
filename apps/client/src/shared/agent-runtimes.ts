@@ -33,6 +33,7 @@ export const BUILTIN_RUNTIME_LABELS: Readonly<
   fx: "fx",
   morph: "Mister Morph",
   oi: "oi",
+  omp: "Oh My Pi",
   vibe: "Mistral Vibe",
 };
 

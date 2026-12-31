@@ -230,7 +230,7 @@ describe("an agent's runtime", () => {
     };
     // Every runtime eta knows is listed, whatever this machine has: none is hidden.
     expect([...AGENT_RUNTIMES]).toEqual(["eta", ...RUNTIME_IDS]);
-    expect(RUNTIME_IDS).toHaveLength(23);
+    expect(RUNTIME_IDS).toHaveLength(24);
     expect(runtimes.map((runtime) => runtime.id).sort()).toEqual(
       [...RUNTIME_IDS].sort(),
     );

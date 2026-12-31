@@ -108,6 +108,7 @@ describe("shared/agent-runtimes", () => {
     expect(list.indexOf("claude")).toBeLessThan(list.indexOf("pi"));
     expect(list).toContain("minimax-code");
     expect(list).toContain("muse");
+    expect(list).toContain("omp");
     expect(list).toContain("vibe");
     expect(runtimeReason(piMissing)).toBe("missing");
     expect(runtimeLabelFor("claude", [claudeWithModels], "Built-in")).toBe(
