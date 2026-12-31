@@ -91,22 +91,22 @@ const ACCEPTANCE_HEADING_RE =
   /^(?:acceptance(?:\s+criteria)?|verification|verify|checklist|done\s+when|definition\s+of\s+done|testing|tests?|验收标准|验收|检查清单|完成标准|测试)(?:[\s/·\-:：].*)?$/i;
 
 const NEGATIVE_GUARDRAIL_RE =
-  /(?:\b(?:do\s+not|don't|never|no\s+(?:push|audio|tts|external|breaking|direct|auto|network|changes?|edits?|voice|play)|forbid(?:den)?|prohibit(?:ed)?|avoid|must\s+not|cannot|can't|out\s+of\s+scope|exclude[ds]?|skip)\b|不要|不得|禁止|不可|不能|严禁|勿|不推|不改|不触碰|不引入|不做|无需|不包含|排除)/i;
+  /\b(?:do\s+not|don't|never|no\s+(?:push|audio|tts|external|breaking|direct|auto|network|changes?|edits?|voice|play)|forbid(?:den)?|prohibit(?:ed)?|avoid|must\s+not|cannot|can't|out\s+of\s+scope|exclude[ds]?|skip)\b|不要|不得|禁止|不可|不能|严禁|勿|不推|不改|不触碰|不引入|不做|无需|不包含|排除/i;
 
 const WARN_GUARDRAIL_RE =
-  /(?:\b(?:careful|caution|warn(?:ing)?|watch\s+out|caveat|only\s+if|unless|fallback|limit(?:ed)?|at\s+least|at\s+most|compatib(?:le|ility)|preserve|keep|must)\b|注意|谨慎|小心|兼容|保持|至少|最多|限制|前提|回退|降级|风险)/i;
+  /\b(?:careful|caution|warn(?:ing)?|watch\s+out|caveat|only\s+if|unless|fallback|limit(?:ed)?|at\s+least|at\s+most|compatib(?:le|ility)|preserve|keep|must)\b|注意|谨慎|小心|兼容|保持|至少|最多|限制|前提|回退|降级|风险/i;
 
 const FILE_PATH_RE =
-  /(?:^|[\s(`"'（【,;])((?:[A-Za-z0-9_@.-]+\/)*[A-Za-z0-9_.-]+\.(?:tsx?|jsx?|mjs|cjs|rs|json|md|html|css|scss|ya?ml|toml|sql|sh|py|go|swift|kt))(?=$|[\s)`"',.;:!?）】])/g;
+  /(?:^|[\s(`"'（【,;])((?:[\w@.-]+\/)*[\w.-]+\.(?:tsx?|jsx?|mjs|cjs|rs|json|md|html|css|scss|ya?ml|toml|sql|sh|py|go|swift|kt))(?=$|[\s)`"',.;:!?）】])/g;
 
-const ARROW_SPLIT_RE = /\s*(?:->|→|=>|➔|➜|⟶)\s*/;
+const ARROW_SPLIT_RE = /\s*(?:->|=>|[→➔➜⟶])\s*/;
 
-const CHECKLIST_RE = /^[-*+]\s+\[([ xX])\]\s+(.+)$/;
-const NUMBERED_CHECKLIST_RE = /^\d+[.)]\s+\[([ xX])\]\s+(.+)$/;
-const NUMBERED_ITEM_RE = /^\d+[.)]\s+(.+)$/;
-const BULLET_ITEM_RE = /^[-*+]\s+(.+)$/;
+const CHECKLIST_RE = /^[-*+]\s+\[([ x])\]\s+(\S.*)$/i;
+const NUMBERED_CHECKLIST_RE = /^\d+[.)]\s+\[([ x])\]\s+(\S.*)$/i;
+const NUMBERED_ITEM_RE = /^\d+[.)]\s+(\S.*)$/;
+const BULLET_ITEM_RE = /^[-*+]\s+(\S.*)$/;
 
-const WHITEBOARD_FENCE_RE = /```whiteboard\s*\r?\n([\s\S]*?)```/i;
+const WHITEBOARD_FENCE_RE = /```whiteboard[^\n]*\n([\s\S]*?)```/i;
 
 function isValidStepTone(value: unknown): value is WhiteboardStepTone {
   return (
@@ -117,7 +117,9 @@ function isValidStepTone(value: unknown): value is WhiteboardStepTone {
   );
 }
 
-function isValidGuardrailTone(value: unknown): value is WhiteboardGuardrailTone {
+function isValidGuardrailTone(
+  value: unknown,
+): value is WhiteboardGuardrailTone {
   return value === "ok" || value === "no" || value === "warn";
 }
 
@@ -157,7 +159,8 @@ function extractFiles(text: string): string[] {
     const candidate = match[1]?.trim() ?? "";
     const prefixStart = Math.max(0, match.index - 8);
     const prefix = text.slice(prefixStart, match.index + 1);
-    const isUrl = /https?:\/\/$/i.test(prefix) || /^https?:\/\//i.test(candidate);
+    const isUrl =
+      /https?:\/\/$/i.test(prefix) || /^https?:\/\//i.test(candidate);
     if (candidate && !isUrl && !seen.has(candidate)) {
       seen.add(candidate);
       out.push(candidate);
@@ -174,12 +177,14 @@ function extractFlowNodes(text: string): string[] {
     const line = rawLine.trim();
     if (!ARROW_SPLIT_RE.test(line)) continue;
     const strippedLine = line
-      .replace(/^[-*+]\s+(?:\[[ xX]\]\s+)?/, "")
-      .replace(/^\d+[.)]\s+(?:\[[ xX]\]\s+)?/, "");
+      .replace(/^[-*+]\s+(?:\[[ x]\]\s+)?/i, "")
+      .replace(/^\d+[.)]\s+(?:\[[ x]\]\s+)?/i, "");
     const parts = strippedLine
       .split(ARROW_SPLIT_RE)
       .map((part, index) => {
-        let cleaned = stripInlineMarkdown(part).replace(/[.,;。；]+$/, "").trim();
+        let cleaned = stripInlineMarkdown(part)
+          .replace(/[.,;。；]+$/, "")
+          .trim();
         if (index === 0) {
           const colonIdx = Math.max(
             cleaned.lastIndexOf(": "),
@@ -226,16 +231,21 @@ function summarizeStepTitle(text: string, fallback: string): string {
 }
 
 function parseMarkdownHeadingLine(line: string): string | null {
-  const hashMatch = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
-  if (hashMatch?.[1]) return hashMatch[1].trim();
+  const hashMatch = line.match(/^#{1,6}\s+(\S[^\n]*)$/);
+  if (hashMatch?.[1]) {
+    const cleaned = hashMatch[1].replace(/\s*#+$/, "").trim();
+    if (cleaned) return cleaned;
+  }
 
-  const boldColonMatch = line.match(/^\*\*([^*]{1,40})\*\*\s*[:：]?\s*$/);
+  const boldColonMatch = line.match(/^\*\*([^*]{1,40})\*\*\s*[:：]?$/);
   if (boldColonMatch?.[1]) {
     const candidate = boldColonMatch[1].trim();
     if (classifyHeading(candidate) !== "other") return candidate;
   }
 
-  const plainColonMatch = line.match(/^([A-Za-z\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff\s/·-]{0,32})[:：]\s*$/);
+  const plainColonMatch = line.match(
+    /^([a-z\u4E00-\u9FFF][a-z0-9\u4E00-\u9FFF\s/·-]{0,32})[:：]$/i,
+  );
   if (plainColonMatch?.[1]) {
     const candidate = plainColonMatch[1].trim();
     if (classifyHeading(candidate) !== "other") return candidate;
@@ -264,7 +274,9 @@ function splitIntoSections(markdown: string): ParsedSection[] {
         }
         current = {
           kind: classifyHeading(heading),
-          heading: stripInlineMarkdown(heading).replace(/[:：]+$/, "").trim(),
+          heading: stripInlineMarkdown(heading)
+            .replace(/[:：]+$/, "")
+            .trim(),
           lines: [],
         };
         continue;
@@ -366,7 +378,9 @@ function parseExplicitWhiteboardBlock(
       const caption =
         typeof candidate.caption === "string" ? candidate.caption.trim() : "";
       const title =
-        typeof candidate.title === "string" ? candidate.title.trim() : undefined;
+        typeof candidate.title === "string"
+          ? candidate.title.trim()
+          : undefined;
       if (!caption && !title) continue;
       const nodes = Array.isArray(candidate.nodes)
         ? (candidate.nodes as Array<string | WhiteboardExplicitNode>)
@@ -410,7 +424,9 @@ function parseExplicitWhiteboardBlock(
       ? (rawGuardrails as Array<string | WhiteboardGuardrail>)
       : undefined;
 
-    const remainingMarkdown = description.replace(WHITEBOARD_FENCE_RE, "").trim();
+    const remainingMarkdown = description
+      .replace(WHITEBOARD_FENCE_RE, "")
+      .trim();
     return {
       spec: { guardrails, steps: validSteps },
       remainingMarkdown,
@@ -448,7 +464,8 @@ function buildStepsFromSection(
     const joined = plainLines.join(" ").trim();
     if (!joined) return [];
     const caption = stripInlineMarkdown(joined);
-    const title = section.heading || summarizeStepTitle(caption, `Step ${startIndex + 1}`);
+    const title =
+      section.heading || summarizeStepTitle(caption, `Step ${startIndex + 1}`);
     return [
       {
         id: `step-${startIndex + 1}`,
@@ -483,7 +500,10 @@ function buildStepsFromSection(
         id: `step-${startIndex + 1}`,
         title,
         caption,
-        tone: section.kind === "acceptance" ? "green" : STEP_TONES[startIndex % STEP_TONES.length]!,
+        tone:
+          section.kind === "acceptance"
+            ? "green"
+            : STEP_TONES[startIndex % STEP_TONES.length]!,
         files: extractFiles(rawCombined),
         checks,
         flowNodes: extractFlowNodes(rawCombined),
@@ -893,7 +913,8 @@ export function sketchArrowPath(
   const ny = dx / dist;
 
   const bowDirection = rand() >= 0.5 ? 1 : -1;
-  const bowMagnitude = Math.min(14, Math.max(2, dist * 0.09)) * (0.6 + rand() * 0.4);
+  const bowMagnitude =
+    Math.min(14, Math.max(2, dist * 0.09)) * (0.6 + rand() * 0.4);
   const cx = (x1 + x2) / 2 + nx * bowDirection * bowMagnitude + jitter(1.2);
   const cy = (y1 + y2) / 2 + ny * bowDirection * bowMagnitude + jitter(1.2);
 
@@ -1013,7 +1034,9 @@ export function buildWhiteboardSvgUri(spec: WhiteboardSvgSpec): string {
     parts.push(
       `<defs><pattern id="wb-dots" width="${spacing}" height="${spacing}" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1" fill="${color}" fill-opacity="${opacity}"/></pattern></defs>`,
     );
-    parts.push(`<rect x="0" y="0" width="${w}" height="${h}" fill="url(#wb-dots)"/>`);
+    parts.push(
+      `<rect x="0" y="0" width="${w}" height="${h}" fill="url(#wb-dots)"/>`,
+    );
   }
 
   for (let i = 0; i < (spec.boxes?.length ?? 0); i++) {
@@ -1022,8 +1045,10 @@ export function buildWhiteboardSvgUri(spec: WhiteboardSvgSpec): string {
     const fill = box.fill ? escapeXml(box.fill) : "none";
     const fillOpacity =
       box.fillOpacity !== undefined ? ` fill-opacity="${box.fillOpacity}"` : "";
+    // design-value: 1.5px hand-drawn SVG sketch stroke matches task-plan connector line weight
     const strokeWidth = box.strokeWidth ?? 1.5;
-    const opacity = box.opacity !== undefined ? ` stroke-opacity="${box.opacity}"` : "";
+    const opacity =
+      box.opacity !== undefined ? ` stroke-opacity="${box.opacity}"` : "";
     const dash = box.dashed ? ' stroke-dasharray="5 4"' : "";
     parts.push(
       `<path d="${d}" fill="${fill}"${fillOpacity} stroke="${escapeXml(box.stroke)}" stroke-width="${strokeWidth}"${opacity} stroke-linecap="round" stroke-linejoin="round"${dash}/>`,
@@ -1040,6 +1065,7 @@ export function buildWhiteboardSvgUri(spec: WhiteboardSvgSpec): string {
       arrow.seed ?? i + 1,
     );
     const stroke = escapeXml(arrow.stroke);
+    // design-value: 1.5px hand-drawn SVG sketch arrow stroke matches task-plan connector line weight
     const strokeWidth = arrow.strokeWidth ?? 1.5;
     const opacity =
       arrow.opacity !== undefined ? ` stroke-opacity="${arrow.opacity}"` : "";
@@ -1071,7 +1097,9 @@ export function buildWhiteboardSvgUri(spec: WhiteboardSvgSpec): string {
 
   for (const label of spec.texts ?? []) {
     const fontSize = label.fontSize ?? 12;
-    const fontWeight = label.fontWeight ? ` font-weight="${escapeXml(String(label.fontWeight))}"` : "";
+    const fontWeight = label.fontWeight
+      ? ` font-weight="${escapeXml(String(label.fontWeight))}"`
+      : "";
     const fontFamily = label.fontFamily
       ? ` font-family="${escapeXml(label.fontFamily)}"`
       : ' font-family="ui-sans-serif, system-ui, -apple-system, sans-serif"';

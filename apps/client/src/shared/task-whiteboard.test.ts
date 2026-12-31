@@ -38,7 +38,10 @@ test("parseTaskWhiteboard parses a bilingual task with Goal, Decided, Acceptance
 
   // Guardrails tone classification
   expect(model.guardrails).toEqual([
-    { text: "Do not push directly to main or modify packages/core", tone: "no" },
+    {
+      text: "Do not push directly to main or modify packages/core",
+      tone: "no",
+    },
     { text: "禁止引入外部绘图库", tone: "no" },
     {
       text: "Careful: keep SVG data URIs compatible with nsh Image",
@@ -118,7 +121,8 @@ test("parseTaskWhiteboard parses an explicit fenced whiteboard JSON block", () =
           {
             id: "ingest",
             title: "Ingest Task",
-            caption: "Read Markdown from `task-whiteboard.ts` and split sections",
+            caption:
+              "Read Markdown from `task-whiteboard.ts` and split sections",
             tone: "blue",
             nodes: [
               { id: "md", label: "Markdown" },
@@ -184,7 +188,8 @@ test("parseTaskWhiteboard parses an explicit fenced whiteboard JSON block", () =
 test("parseTaskWhiteboard falls back gracefully on plain unstructured descriptions", () => {
   const plain = parseTaskWhiteboard({
     title: "Fix button spacing",
-    description: "Adjust the primary button padding on narrow screens so it aligns with the header.",
+    description:
+      "Adjust the primary button padding on narrow screens so it aligns with the header.",
   });
 
   expect(plain.hasStructuredContent).toBe(false);
@@ -227,11 +232,16 @@ test("sketchBoxPath and sketchArrowPath are deterministic and vary by seed", () 
 });
 
 test("buildWhiteboardSvgUri produces valid nsh-compatible data URI and escapes XML", () => {
+  const canvasW = 320;
+  const canvasH = 180;
+  const dotColor = "#ffffff";
+  const dotSpacing = 16;
+  const dotOpacity = 0.12;
   const uri = buildWhiteboardSvgUri({
-    width: 320,
-    height: 180,
+    width: canvasW,
+    height: canvasH,
     background: "#1b1b22",
-    grid: { color: "#ffffff", spacing: 16, opacity: 0.12 },
+    grid: { color: dotColor, spacing: dotSpacing, opacity: dotOpacity },
     boxes: [
       {
         x: 16,
@@ -266,7 +276,9 @@ test("buildWhiteboardSvgUri produces valid nsh-compatible data URI and escapes X
   });
 
   expect(uri.startsWith("data:image/svg+xml;utf8,")).toBe(true);
-  const decoded = decodeURIComponent(uri.slice("data:image/svg+xml;utf8,".length));
+  const decoded = decodeURIComponent(
+    uri.slice("data:image/svg+xml;utf8,".length),
+  );
   expect(decoded).toContain('viewBox="0 0 320 180"');
   expect(decoded).toContain('stroke-dasharray="5 4"');
   expect(decoded).toContain("A &amp; B &lt;test&gt;");
