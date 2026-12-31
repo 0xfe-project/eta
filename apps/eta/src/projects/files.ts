@@ -143,8 +143,11 @@ function statProjectFileScript(
   projectPath: string,
   parentDir: string,
   fileName: string,
+  windows: boolean,
 ): string {
   const lines = [
+    // Git's sh on Windows: `pwd -W` is the directory as Windows names it (`C:/x`, not `/c/x`).
+    windows ? "here() { pwd -W 2>/dev/null || pwd -P; }" : "here() { pwd -P; }",
     `cd -P -- ${shellQuote(projectPath)} 2>/dev/null || exit 2`,
     "root_real=$(pwd -P) || exit 2",
     'dir_real="$root_real"',
@@ -169,14 +172,24 @@ function statProjectFileScript(
     "    exit 4",
     "  fi",
     insideRootGuard("file_real"),
+    ...(windows
+      ? [
+          '  link_dir=$(dirname -- "$file_real") && link_base=$(basename -- "$file_real") || exit 4',
+          '  link_here=$(cd -P -- "$link_dir" 2>/dev/null && here) || exit 4',
+          // eslint-disable-next-line no-template-curly-in-string -- shell parameter expansion
+          "  link_here=${link_here%/}",
+          '  file_out="$link_here/$link_base"',
+        ]
+      : ['  file_out="$file_real"']),
     "else",
+    "  dir_here=$(here) || exit 2",
     // eslint-disable-next-line no-template-curly-in-string -- shell parameter expansion
-    "  dir_clean=${dir_real%/}",
-    '  file_real="$dir_clean/$file"',
+    "  dir_here=${dir_here%/}",
+    '  file_out="$dir_here/$file"',
     "fi",
     'size=$(stat -c \'%s\' "$file" 2>/dev/null || stat -f \'%z\' "$file" 2>/dev/null || wc -c < "$file") || exit 5',
     "size=$(printf '%s' \"$size\" | tr -d '[:space:]')",
-    'printf \'%s\\t%s\\n\' "$size" "$file_real"',
+    'printf \'%s\\t%s\\n\' "$size" "$file_out"',
   );
   return lines.join("\n");
 }
@@ -346,6 +359,7 @@ export async function readProjectFile(
   projectPath: string,
   rawRelPath: string,
   signVideo?: SignProjectVideo,
+  options?: { windows?: boolean },
 ): Promise<ProjectFileContent> {
   const relPath = normalizeRelativePath(rawRelPath, false);
   const slash = relPath.lastIndexOf("/");
@@ -354,7 +368,12 @@ export async function readProjectFile(
   const videoMime = projectVideoMime(relPath);
   if (videoMime !== undefined && signVideo !== undefined) {
     const result = await transport.run(
-      statProjectFileScript(projectPath, parentDir, fileName),
+      statProjectFileScript(
+        projectPath,
+        parentDir,
+        fileName,
+        options?.windows === true,
+      ),
       { timeoutMs: TIMEOUT_MS },
     );
     if (result.timedOut === true)
@@ -620,11 +639,15 @@ export async function readMachinePath(
   }
   const header = head.split("\t");
   const size = Number.parseInt(header[1] ?? "", 10);
-  const path = native(header.slice(2).join("\t"));
+  const rawCanonicalPath = header.slice(2).join("\t");
+  const path = native(rawCanonicalPath);
   if (header[0] !== "f" || !Number.isFinite(size) || size < 0 || path === "")
     throw new Error(`could not read ${raw} on ${place.machine}`);
   if (videoMime !== undefined && signVideo !== undefined) {
-    const { url, expiresAt } = signVideo({ path, mime: videoMime });
+    const { url, expiresAt } = signVideo({
+      path: rawCanonicalPath,
+      mime: videoMime,
+    });
     return { kind: "video", path, size, mime: videoMime, url, expiresAt };
   }
   const bytes = Buffer.from(rest.replace(/\s+/g, ""), "base64url");

@@ -366,6 +366,12 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
                 ? ({ path, mime }) =>
                     deps.media!.signFile({ machineId: machine.id, path, mime })
                 : undefined,
+              {
+                windows:
+                  machine.kind === "primary"
+                    ? process.platform === "win32"
+                    : machine.os === "win32",
+              },
             ),
           };
         }),
