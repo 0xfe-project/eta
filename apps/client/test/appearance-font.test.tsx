@@ -415,9 +415,12 @@ test("windows desktop: 320+ system fonts open in a non-native virtualized picker
   expect(app.shows("id:menu-scroll")).toBe(false);
   expect(app.shows("label:Font Family 320")).toBe(false);
 
-  // Scrolling the virtualized list brings later fonts into view.
-  await app.scroll("id:font-interface-list", 4000);
+  // Scrolling the virtualized list brings later fonts into view. The harness scrolls 10px a real
+  // frame: 800 (25 rows of 32) is enough, and a longer way outlasts the test on a slow machine.
+  expect(app.shows("label:Font Family 028")).toBe(false);
+  await app.scroll("id:font-interface-list", 800);
   await app.waitUntil(() => !app.shows("label:Font Family 001"));
+  expect(app.shows("label:Font Family 028")).toBe(true);
 
   // Filtering narrows the 320 fonts while keeping the default option pinned.
   await app.type("label:搜索字体", "280");

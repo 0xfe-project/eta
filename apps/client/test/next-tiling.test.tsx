@@ -41,15 +41,16 @@ async function openTiling(
 
 type App = Awaited<ReturnType<typeof openTiling>>;
 
-/** The strip's columns from left to right. */
+/** The strip's columns from left to right. Each is measured once: one on its way out may leave between two looks. */
 function columns(app: App, ids: string[]): string[] {
   return ids
     .filter((id) => app.shows(`id:next-tiling-tile-${id}`))
-    .sort(
-      (a, b) =>
-        app.layout(`id:next-tiling-tile-${a}`)!.x -
-        app.layout(`id:next-tiling-tile-${b}`)!.x,
-    );
+    .flatMap((id) => {
+      const box = app.layout(`id:next-tiling-tile-${id}`);
+      return box ? [{ id, x: box.x }] : [];
+    })
+    .sort((a, b) => a.x - b.x)
+    .map(({ id }) => id);
 }
 
 /** A column's chat width and its whole width (a border of 1px each side, an open panel included). */
