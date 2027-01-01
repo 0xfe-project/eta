@@ -70,6 +70,7 @@ const directories: Record<string, ProjectDirectoryListing> = {
     entries: [
       { name: "src", path: "src", kind: "directory" },
       { name: ".gitignore", path: ".gitignore", kind: "file", hidden: true },
+      { name: "demo.mp4", path: "demo.mp4", kind: "file" },
       { name: "logo.bin", path: "logo.bin", kind: "file" },
       { name: "README.md", path: "README.md", kind: "file" },
     ],
@@ -105,6 +106,14 @@ const files: Record<string, ProjectFileContent> = {
     text: "line 1\nline 2\n",
     size: 512 * 1024,
     truncated: true,
+  },
+  "demo.mp4": {
+    kind: "video",
+    path: "demo.mp4",
+    size: 2048,
+    mime: "video/mp4",
+    url: "/media/demo-cap",
+    expiresAt: Date.now() + 3_600_000,
   },
   "logo.bin": {
     kind: "binary",

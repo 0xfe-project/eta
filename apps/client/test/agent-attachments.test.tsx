@@ -42,7 +42,7 @@ test("an agent's file with no caption is a file chip that saves, not a picture",
 });
 
 for (const skin of ["legacy", "next"]) {
-  test(`${skin} video-only message and agent video load on press with auth and keep download on error`, async () => {
+  test(`${skin} video attachment streams via /attachments/<id>/media without downloading bytes`, async () => {
     const app = await open("./fixtures/agent-attachments.tsx", {
       platform: "linux",
       locale: "en-US",
@@ -50,7 +50,48 @@ for (const skin of ["legacy", "next"]) {
       height: 800,
       urlScheme: `eta://videos/${skin}`,
       network: {
+        "GET http://example.invalid/attachments/user/media": {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            url: "/media/signed-user-cap",
+            mime: "video/mp4",
+            expiresAt: Date.now() + 3_600_000,
+          }),
+        },
+      },
+    });
+    await app.waitFor("label:Open video recording.MP4 · 2.0 KB");
+    expect(attachmentRequests(app).length).toBe(0);
+    await app.press("label:Open video recording.MP4 · 2.0 KB");
+    await app.waitFor("id:attachment-video-player");
+    expect(app.shows("label:Download")).toBe(true);
+    expect(attachmentRequests(app).map((r) => r.url)).toEqual([
+      "http://example.invalid/attachments/user/media",
+    ]);
+    expect(attachmentRequests(app)[0]!.headers.authorization).toBe(
+      "Bearer secret",
+    );
+    await app.keyboard.press("escape");
+    await app.waitFor("id:attachment-video", { state: "gone" });
+  });
+
+  test(`${skin} video-only message and agent video fall back on 404 with auth and keep download on error`, async () => {
+    const app = await open("./fixtures/agent-attachments.tsx", {
+      platform: "linux",
+      locale: "en-US",
+      width: 1280,
+      height: 800,
+      urlScheme: `eta://videos/${skin}`,
+      network: {
+        "GET http://example.invalid/attachments/user/media": {
+          status: 404,
+          body: "not found",
+        },
         "GET http://example.invalid/attachments/user": {
+          status: 404,
+          body: "not found",
+        },
+        "GET http://example.invalid/attachments/reply/media": {
           status: 404,
           body: "not found",
         },
@@ -77,11 +118,11 @@ for (const skin of ["legacy", "next"]) {
       await app.keyboard.press("escape");
       await app.waitFor("id:attachment-video", { state: "gone" });
     }
-    expect(attachmentRequests(app).length).toBe(2);
+    expect(attachmentRequests(app).length).toBe(4);
   });
 }
 
-test("the native viewer removes its private copy on Android Back", async () => {
+test("the native viewer removes its private copy on Android Back (404 fallback)", async () => {
   const local = new Map<string, number[]>();
   const app = await open("./fixtures/agent-attachments.tsx", {
     platform: "android",
@@ -89,7 +130,13 @@ test("the native viewer removes its private copy on Android Back", async () => {
     width: 390,
     height: 844,
     urlScheme: "eta://videos/next/native",
-    network: { "GET http://example.invalid/attachments/user": { body: "mp4" } },
+    network: {
+      "GET http://example.invalid/attachments/user/media": {
+        status: 404,
+        body: "not found",
+      },
+      "GET http://example.invalid/attachments/user": { body: "mp4" },
+    },
     modules: {
       "fs/promises": {
         mkdir: () => undefined,

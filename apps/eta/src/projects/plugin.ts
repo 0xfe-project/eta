@@ -9,6 +9,7 @@ import type { ProjectView, PullRequestMetadata } from "@eta/client-contracts";
 import type { WindowsPtyLoader } from "@eta/daemon";
 import type { MachineHub } from "../machines/hub";
 import type { MachineRecord, MachineStore } from "../machines/store";
+import type { MediaService } from "../media";
 import type { MachinePlaces } from "../places/on-machine";
 import type { PlaceStore } from "../places/store";
 import type { MachinePathPlace } from "./files";
@@ -47,6 +48,8 @@ export interface ProjectsDeps {
     repo: string;
     number: number;
   }) => Promise<PullRequestMetadata | null>;
+  /** Signed media URL issuer for streaming video previews. */
+  media?: Pick<MediaService, "signFile"> | undefined;
 }
 
 /** Where a path named with a project (or none) is read: the project's machine and directory, or
@@ -335,6 +338,11 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
             transportOn(machine, deps.hub),
             place,
             args.string("path"),
+            DEFAULT_DIRECTORY_LIMIT,
+            deps.media
+              ? ({ path, mime }) =>
+                  deps.media!.signFile({ machineId: machine.id, path, mime })
+              : undefined,
           );
           return {
             result: {
@@ -354,6 +362,16 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
               transportOn(machine, deps.hub),
               project.path,
               args.string("path"),
+              deps.media
+                ? ({ path, mime }) =>
+                    deps.media!.signFile({ machineId: machine.id, path, mime })
+                : undefined,
+              {
+                windows:
+                  machine.kind === "primary"
+                    ? process.platform === "win32"
+                    : machine.os === "win32",
+              },
             ),
           };
         }),

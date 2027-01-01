@@ -162,6 +162,7 @@ import { MachineStore } from "./machines/store";
 import { createWindowsFirewall } from "./machines/windows-firewall";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
+import { MediaService } from "./media";
 import { memoryPlugin } from "./memory/plugin";
 import { memorySettings } from "./memory/settings";
 import { captainNotificationsOf } from "./notifications/notifications";
@@ -2420,16 +2421,23 @@ export function createProduct(options: {
 
   const limits = { ...DEFAULT_LIMITS, ...options.artifactLimits };
   const artifactsRoot = join(dataDir, "artifacts");
+  const previewKey = loadKey(join(artifactsRoot, ".preview-key"));
   const artifacts = new ArtifactService({
     store: artifactRows,
     root: artifactsRoot,
     limits,
     kinds: KINDS,
-    key: loadKey(join(artifactsRoot, ".preview-key")),
+    key: previewKey,
     changed: () => wire?.pushNow("artifacts"),
   });
+  const media = new MediaService({
+    key: previewKey,
+    attachments,
+    machines,
+    hub,
+  });
   const artifactRoutes = createArtifactRoutes(artifacts);
-  const attachmentRoutes = createAttachmentRoutes(attachments);
+  const attachmentRoutes = createAttachmentRoutes(attachments, media);
   const routineIdempotencySettings = new SettingStore(db);
   const MAX_IDEMPOTENCY_KEYS = 500;
   const idempotencyKeyOf = (routineId: string) =>
@@ -2864,6 +2872,7 @@ export function createProduct(options: {
         (await hub.route(request)) ??
         (await mcp.route(request)) ??
         (await artifactRoutes(request)) ??
+        (await media.route(request)) ??
         (await attachmentRoutes(request)) ??
         (await webhookTriggers.route(request)) ??
         (await channels.route(request)) ??
@@ -3225,6 +3234,7 @@ export function createProduct(options: {
             changed,
             windowsPty: windowsPty(dataDir),
             prMetadata,
+            media,
           },
           applied("projects"),
         ),
