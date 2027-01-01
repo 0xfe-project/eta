@@ -133,8 +133,6 @@ export {
   type RuntimeBackgroundTask,
   type RuntimeTaskStop,
   type StateEvents,
-  type StorageEvents,
-  type SubagentEvents,
   type TaskEvents,
   type ToolEvents,
   type TurnEvents,

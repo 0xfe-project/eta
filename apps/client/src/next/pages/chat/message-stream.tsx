@@ -78,6 +78,7 @@ import {
 } from "../../../shared/avatar-state";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { reviewItemsOf } from "../../../shared/captain-review";
+import { cardOpen, setCardOpen } from "../../../shared/card-folds";
 import {
   channelAccountName,
   channelMessageParts,
@@ -176,7 +177,6 @@ import {
   NextPictureLightbox,
 } from "../../ui/markdown-pictures";
 import { NextCaptainReview } from "./captain-review";
-import { cardOpen, setCardOpen } from "./card-folds";
 import {
   NextProposalCard,
   NextQuestionCard,

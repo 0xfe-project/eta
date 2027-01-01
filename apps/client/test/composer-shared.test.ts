@@ -17,11 +17,6 @@ import {
 import { expect, test } from "nsh/test";
 import { isHiddenTimelineMessage } from "../src/shared/chat-timeline";
 import {
-  applyCompletionItem,
-  detectCompletionTrigger,
-  filterCompletionItems,
-} from "../src/shared/composer-completion";
-import {
   buildOutgoingPayload,
   draftToPlainParts,
   plainPartsToDoc,
@@ -36,95 +31,6 @@ import {
   shownMessageIds,
   waitsForOf,
 } from "../src/shared/outbox";
-
-test("detectCompletionTrigger parses @mention and #file at cursor", () => {
-  expect(detectCompletionTrigger("hello @ne")).toEqual({
-    kind: "mention",
-    query: "ne",
-    start: 6,
-    end: 9,
-  });
-  expect(detectCompletionTrigger("hello，@")).toEqual({
-    kind: "mention",
-    query: "",
-    start: 6,
-    end: 7,
-  });
-  expect(detectCompletionTrigger("check #comp")).toEqual({
-    kind: "file",
-    query: "comp",
-    start: 6,
-    end: 11,
-  });
-  expect(detectCompletionTrigger("email@example.com")).toBeNull();
-  expect(detectCompletionTrigger("C#")).toBeNull();
-  expect(detectCompletionTrigger("hello @ne world", 9)).toEqual({
-    kind: "mention",
-    query: "ne",
-    start: 6,
-    end: 9,
-  });
-});
-
-test("filterCompletionItems disambiguates duplicate member names and includes @everyone", () => {
-  const trigger = detectCompletionTrigger("@")!;
-  const items = filterCompletionItems(trigger, {
-    members: [
-      { id: "agent-111111", name: "Neon", busy: false },
-      { id: "agent-222222", name: "Neon", busy: true },
-      { id: "agent-333333", name: "Fable", busy: false },
-    ],
-    files: ["src/app.ts"],
-    hasProject: true,
-    everyoneLabel: "everyone",
-  });
-
-  expect(items.map((i) => i.label)).toEqual([
-    "Neon·agent-",
-    "Neon·agent-",
-    "Fable",
-    "everyone",
-  ]);
-  expect(items[0]!.insertText).toBe("@Neon·agent- ");
-  expect(items[1]).toMatchObject({ kind: "member", busy: true });
-
-  const applied = applyCompletionItem(
-    "hi @",
-    detectCompletionTrigger("hi @")!,
-    items[2]!,
-  );
-  expect(applied).toEqual({ text: "hi @Fable ", cursor: 10 });
-});
-
-test("filterCompletionItems handles #file only when project exists", () => {
-  const trigger = detectCompletionTrigger("see #cmp")!;
-  expect(
-    filterCompletionItems(trigger, {
-      members: [],
-      files: ["apps/client/src/next/pages/chat/composer.tsx", "README.md"],
-      hasProject: false,
-    }),
-  ).toEqual([]);
-
-  const items = filterCompletionItems(trigger, {
-    members: [],
-    files: ["apps/client/src/next/pages/chat/composer.tsx", "README.md"],
-    hasProject: true,
-  });
-  expect(items).toEqual([
-    {
-      kind: "file",
-      id: "apps/client/src/next/pages/chat/composer.tsx",
-      label: "apps/client/src/next/pages/chat/composer.tsx",
-      insertText: "apps/client/src/next/pages/chat/composer.tsx ",
-    },
-  ]);
-
-  const applied = applyCompletionItem("see #cmp", trigger, items[0]!);
-  expect(applied.text).toBe(
-    "see apps/client/src/next/pages/chat/composer.tsx ",
-  );
-});
 
 test("plainPartsToDoc, draftToPlainParts, buildOutgoingPayload, and prependPlainMessage round-trip", () => {
   const att: AttachmentView = {

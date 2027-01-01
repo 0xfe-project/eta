@@ -29,38 +29,10 @@ export type DraftPart =
 export type Draft = DraftPart[];
 export type FilePart = Extract<DraftPart, { type: "file" }>;
 
-export const EMPTY_DRAFT: Draft = [];
-
 export function charCount(text: string) {
   let n = 0;
   for (const _ of text) n++;
   return n;
-}
-
-export function isLongPaste(text: string) {
-  return (
-    text.split("\n").length > LONG_PASTE.lines ||
-    charCount(text) > LONG_PASTE.chars
-  );
-}
-
-export function plainDraft(text: string): Draft {
-  return text ? [{ type: "text", text }] : [];
-}
-
-/**
- * Text put into the box from outside it (a held message pulled back, a widget's `sendPrompt`):
- * above what is there, a blank line between, so the half sentence someone was writing is kept.
- */
-export function withTextAbove(draft: Draft, text: string): Draft {
-  return draft.length === 0
-    ? [{ type: "text", text }]
-    : [{ type: "text", text }, { type: "text", text: "\n\n" }, ...draft];
-}
-
-/** The draft's text, blocks of pasted text included: what is sent. Files are not text. */
-export function draftText(draft: Draft) {
-  return draft.map((p) => (p.type === "file" ? "" : p.text)).join("");
 }
 
 /**
@@ -73,7 +45,7 @@ export function draftText(draft: Draft) {
 export type PasteRange = [start: number, end: number];
 
 /**
- * `draftText` with the place of every paste block in it, for the message's `data.blocks`.
+ * The draft's text with the place of every paste block in it, for the message's `data.blocks`.
  * The text comes out trimmed — the host trims what it stores, and the row is what a renderer
  * slices — so the ranges are cut from the leading whitespace with it and agree with the row
  * on every index. (Leading whitespace only exists when a typed part comes first, so no range
@@ -132,16 +104,6 @@ export function pasteBlocksOf(
 /** The files in a draft, in order. */
 export function draftFiles(draft: Draft): FilePart[] {
   return draft.filter((p): p is FilePart => p.type === "file");
-}
-
-/** Nothing to send: no words and no files. */
-export function isBlank(draft: Draft) {
-  return !draftFiles(draft).length && !draftText(draft).trim();
-}
-
-/** The text after a slash command's name. */
-export function afterCommand(text: string, name: string): string {
-  return text.slice(name.length).trim();
 }
 
 export function fileSize(bytes: number) {
