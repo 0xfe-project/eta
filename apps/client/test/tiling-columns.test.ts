@@ -9,6 +9,8 @@ import {
   openTile,
   parseStoredTiles,
   parseStoredTileSizes,
+  phoneTileAt,
+  phoneTileWidth,
   reconcileTiles,
   resizeTilePanel,
   storedTileSizesKey,
@@ -31,6 +33,25 @@ function group(id: string, at: number): ConversationSummary {
     participants: [],
   } as unknown as ConversationSummary;
 }
+
+describe("a phone's columns", () => {
+  test("each is a screen wide but for the gaps, and the next one's edge while there is one", () => {
+    const size = { view: 360, gap: 8, peek: 16 };
+    expect(phoneTileWidth({ ...size, columns: 1 })).toBe(344);
+    expect(phoneTileWidth({ ...size, columns: 2 })).toBe(328);
+    expect(phoneTileWidth({ ...size, view: 0, columns: 2 })).toBe(0);
+  });
+
+  test("the strip shows the column it is scrolled nearest to, the last one at its end too", () => {
+    expect(phoneTileAt(0, 336, 3)).toBe(0);
+    expect(phoneTileAt(167, 336, 3)).toBe(0);
+    expect(phoneTileAt(169, 336, 3)).toBe(1);
+    // The end of the strip: 16 short of the last column's own place.
+    expect(phoneTileAt(656, 336, 3)).toBe(2);
+    expect(phoneTileAt(5000, 336, 3)).toBe(2);
+    expect(phoneTileAt(100, 0, 3)).toBe(0);
+  });
+});
 
 describe("openTile", () => {
   test("a new column goes to the end", () => {

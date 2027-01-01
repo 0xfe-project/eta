@@ -14,6 +14,7 @@ import {
   Storage,
   untracked,
   View,
+  windowSize,
 } from "nsh";
 import { paneWidth } from "../../../app/pane-width";
 import { PaneHandle } from "../../../app/split-pane";
@@ -21,7 +22,7 @@ import { useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { easing, motion } from "../../../shared/motion";
 import { canHover } from "../../../shared/pointer";
-import { colors, grow, nextElevation, row } from "../../../shared/theme";
+import { colors, fill, grow, nextElevation, row } from "../../../shared/theme";
 import { archivedTiles } from "../../../shared/tiling-archived";
 import {
   captainTile,
@@ -32,6 +33,8 @@ import {
   openTile,
   parseStoredTiles,
   parseStoredTileSizes,
+  phoneTileAt,
+  phoneTileWidth,
   reconcileTiles,
   resizeTilePanel,
   storedTileSizesKey,
@@ -44,6 +47,7 @@ import {
 import { tileOnScreen } from "../../../shared/tiling-visibility";
 import { border, layer, radius, space } from "../../../shared/tokens";
 import { NextScroll } from "../../ui";
+import { NextChatHeader } from "./chat-header";
 import { NextChatPage } from "./chat-page";
 
 // design-value: tiling chat column widths harmonized with Appearance -> Chat content width
@@ -53,6 +57,8 @@ const tilingWidthByChatWidth: Record<ChatWidth, number> = {
   standard: 560,
   wide: 680,
 };
+/** How much of the next column shows at a phone's edge, so the reader sees there is one to swipe to. */
+const phonePeek = space[16];
 /** How long a column stays on screen before it counts as read (a scroll passing over it does not). */
 const readDwellMs = 800;
 /** A closing column shrinks and fades over this long, and leaves once it has. */
@@ -96,6 +102,10 @@ export interface TilingTiles {
 export interface NextTilingWorkspaceProps {
   selectedConversation: string;
   chatWidth: ChatWidth;
+  /** A phone's strip: a column a screen, the one swiped to taking the focus. */
+  phone?: boolean;
+  /** A phone's way back to the list of groups: from a column's header, and once the last column has closed. */
+  onBack?: () => void;
   dockedTaskId?: string;
   focusMessage?: ChatFocusTarget;
   /** Captain's conversation, once known: its column shows from then on. */
@@ -126,6 +136,10 @@ export interface NextTilingWorkspaceProps {
  * move it), close from their header, and are kept per host across reloads with the widths they
  * were dragged to: the edge between two columns resizes the one on its left, and a panel's edge
  * moves the line between the panel and the chat inside its column, the column keeping its width.
+ *
+ * On a phone the list of groups is the tab bar, and the strip is swiped a column at a time: each is
+ * a screen wide but for the next one's edge, and the one in view has the focus. A title does not
+ * drag its column there and no edge resizes one (both would take the swipe); the menu moves it.
  */
 export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   const host = useHost();
@@ -315,9 +329,24 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   }
 
   const tileChatBaseWidth = () => tilingWidthByChatWidth[props.chatWidth];
-  /** A column's chat width: the one it was dragged to, else the appearance's. */
+  /** What of the strip is in view: how far it is scrolled, and how wide it shows. */
+  const stripView = signal<TileSpan>({ x: 0, width: 0 });
+
+  /** A phone's column, its border included. */
+  const phoneWidth = () =>
+    phoneTileWidth({
+      view: stripView().width || windowSize().width,
+      columns: liveIds().length,
+      gap: space[8],
+      peek: phonePeek,
+    });
+  /** How far one phone column is from the next. */
+  const phoneStep = () => phoneWidth() + space[8];
+  /** A column's chat width: a phone's, else the one it was dragged to, else the appearance's. */
   const chatWidthOf = (id: string) =>
-    clampTileChatWidth(sizes()[id]?.chat ?? tileChatBaseWidth());
+    props.phone
+      ? phoneWidth() - 2 * border.hair
+      : clampTileChatWidth(sizes()[id]?.chat ?? tileChatBaseWidth());
   /** A column's panel width: the one it was dragged to, else the device's right panel width. */
   const panelWidthOf = (id: string) =>
     sizes()[id]?.panel ?? paneWidth("nextPanel");
@@ -338,10 +367,14 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
   const tileWidths: Record<string, number> = {};
   /** Each tile's laid-out frame in the strip, where its landing slot is drawn. */
   const tileFrames: Record<string, Bounds> = {};
-  /** What of the strip is in view: how far it is scrolled, and how wide it shows. */
-  const stripView = signal<TileSpan>({ x: 0, width: 0 });
 
   function scrollToTile(id: string) {
+    if (props.phone) {
+      // Among the columns that stay: one on its way out takes no room once it has gone.
+      const at = tileOrder(liveIds(), props.captainId).indexOf(id);
+      if (at >= 0) stripRef?.scrollTo({ x: at * phoneStep(), animated: true });
+      return;
+    }
     const ids = tileIds();
     const index = ids.indexOf(id);
     if (index < 0 || !stripRef) return;
@@ -470,6 +503,9 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
       // the shell's selection, and opens nothing while Captain holds the focus.
       captainFocused.set(true);
     }
+    // A phone shows one column: the one that has the focus now.
+    if (props.phone && result.open.length > 0)
+      setTimeout(() => revealTile(slotOf(focusedId())), 0);
     const tileId = slot === captainTile ? props.captainId : slot;
     const from = tileId ? tileWidths[tileId] : undefined;
     if (reduceMotion() || from === undefined) {
@@ -539,6 +575,42 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     if (props.selectedConversation !== tileId)
       props.onSelectConversation(tileId);
   }
+
+  /** A phone's strip came to rest: the column it shows takes the focus. */
+  function focusShown(x: number) {
+    // One moving, or on its way out, brings its own column into view.
+    if (!props.phone || drag() || Object.keys(closing()).length > 0) return;
+    const ids = tileIds();
+    const id = ids[phoneTileAt(x, phoneStep(), ids.length)];
+    if (id && id !== focusedId()) focusTile(id);
+  }
+
+  // A phone left with no column (the last one closed, its group archived) has nothing to show and
+  // no header to go back from: back to the list.
+  let filled = false;
+  effect(() => {
+    const count = liveIds().length;
+    if (count > 0) filled = true;
+    else if (filled) {
+      filled = false;
+      if (props.phone) untracked(() => props.onBack?.());
+    }
+  });
+
+  /** A phone loads a column's chat once it is next to the one in view, and keeps it from then on (what is typed in it too). */
+  const loaded = signal<Record<string, boolean>>({});
+  effect(() => {
+    if (!props.phone) return;
+    const ids = tileIds();
+    const at = ids.indexOf(focusedId());
+    const near = ids.filter((_, index) => Math.abs(index - at) <= 1);
+    const before = untracked(loaded);
+    if (near.every((id) => before[id])) return;
+    loaded.set({
+      ...before,
+      ...Object.fromEntries(near.map((id) => [id, true])),
+    });
+  });
 
   /** Each column's laid-out width (its border and an open panel included), in the strip's order. */
   const laidOutWidths = (ids: readonly string[]) =>
@@ -794,6 +866,10 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
     const widths = laidOutWidths(ids);
     const from = ids.indexOf(id);
     if (from < 0) return;
+    if (props.phone) {
+      stripRef.scrollTo({ x: current.place * phoneStep(), animated: true });
+      return;
+    }
     const { landing } = tileDragGeometry({
       from,
       to: current.place,
@@ -903,6 +979,15 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
         }}
         testID="next-tiling-strip"
         horizontal
+        {...(props.phone
+          ? {
+              scrollbar: false,
+              snapToInterval: phoneStep(),
+              disableIntervalMomentum: true,
+              decelerationRate: "fast" as const,
+            }
+          : {})}
+        onScrollEnd={(event) => focusShown(event.offset.x)}
         onLayout={({ bounds }) =>
           stripView.set({ ...untracked(stripView), width: bounds.size.width })
         }
@@ -995,6 +1080,15 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
                 testID={`next-tiling-tile-${tileId()}`}
                 onLayout={({ bounds }) => {
                   if (untracked(leaving) === undefined) {
+                    // A phone's columns follow its width (folded, turned): the one in view stays.
+                    const was = tileWidths[tileId()];
+                    if (
+                      props.phone &&
+                      was !== undefined &&
+                      was !== bounds.size.width &&
+                      tileId() === untracked(focusedId)
+                    )
+                      setTimeout(scrollToTile, 0, tileId());
                     const span = {
                       x: bounds.origin.x,
                       width: bounds.size.width,
@@ -1060,51 +1154,63 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
                       height: "100%",
                     }}
                   >
-                    <NextChatPage
-                      conversationId={tileId()}
-                      chatWidth={props.chatWidth}
-                      captainMode={isCaptain()}
-                      captainProblem={
-                        isCaptain() ? props.captainProblem : undefined
-                      }
-                      onRetryCaptain={props.onRetryCaptain}
-                      dockedTaskId={selected() ? props.dockedTaskId : undefined}
-                      focusMessage={selected() ? props.focusMessage : undefined}
-                      tilingTile
-                      tilingChatWidth={chatWidth()}
-                      tilingPanelWidth={panelWidth()}
-                      onTilingPanelResize={(next) =>
-                        resizePanel(tileId(), next)
-                      }
-                      tilingPanelMax={tilePanelMax(chatWidth(), panelWidth())}
-                      tilingHovered={hovered()}
-                      tilingResizing={resizing()}
-                      tilingDrag={
-                        leaving() === undefined && tileIds().length > 1
-                          ? dragHandlers
-                          : undefined
-                      }
-                      readActive={settled()[tileId()] ?? false}
-                      panelOpen={isTilePanelOpen(tileId())}
-                      onTogglePanel={() => toggleTilePanel(tileId())}
-                      onCloseTile={
-                        canClose() ? () => closeColumn(slot()) : undefined
-                      }
-                      tilePlace={tilePlace()}
-                      onDockedTaskChange={
-                        selected() ? props.onDockedTaskChange : undefined
-                      }
-                      onNavigateCaptain={showCaptain}
-                      onNewConversation={props.onNewConversation}
-                      onPending={props.onPending}
-                      onOpenRoutines={props.onOpenRoutines}
-                    />
+                    <If when={!props.phone || loaded()[tileId()]}>
+                      <NextChatPage
+                        conversationId={tileId()}
+                        chatWidth={props.chatWidth}
+                        phone={props.phone}
+                        onBack={props.phone ? props.onBack : undefined}
+                        captainMode={isCaptain()}
+                        captainProblem={
+                          isCaptain() ? props.captainProblem : undefined
+                        }
+                        onRetryCaptain={props.onRetryCaptain}
+                        dockedTaskId={
+                          selected() ? props.dockedTaskId : undefined
+                        }
+                        focusMessage={
+                          selected() ? props.focusMessage : undefined
+                        }
+                        tilingTile
+                        tilingChatWidth={chatWidth()}
+                        tilingPanelWidth={panelWidth()}
+                        onTilingPanelResize={(next) =>
+                          resizePanel(tileId(), next)
+                        }
+                        tilingPanelMax={tilePanelMax(chatWidth(), panelWidth())}
+                        tilingHovered={hovered()}
+                        tilingResizing={resizing()}
+                        tilingDrag={
+                          !props.phone &&
+                          leaving() === undefined &&
+                          tileIds().length > 1
+                            ? dragHandlers
+                            : undefined
+                        }
+                        readActive={settled()[tileId()] ?? false}
+                        panelOpen={isTilePanelOpen(tileId())}
+                        onTogglePanel={() => toggleTilePanel(tileId())}
+                        onCloseTile={
+                          canClose() ? () => closeColumn(slot()) : undefined
+                        }
+                        tilePlace={tilePlace()}
+                        onDockedTaskChange={
+                          selected() ? props.onDockedTaskChange : undefined
+                        }
+                        onNavigateCaptain={showCaptain}
+                        onNewConversation={props.onNewConversation}
+                        onPending={props.onPending}
+                        onOpenRoutines={props.onOpenRoutines}
+                      />
+                    </If>
                   </View>
                 </View>
                 {/* The edge between this column and the next one: dragging it resizes this chat. */}
                 <If
                   when={
-                    leaving() === undefined && index() < tileIds().length - 1
+                    !props.phone &&
+                    leaving() === undefined &&
+                    index() < tileIds().length - 1
                   }
                 >
                   <PaneHandle
@@ -1150,6 +1256,28 @@ export function NextTilingWorkspace(props: NextTilingWorkspaceProps) {
           )}
         </If>
       </NextScroll>
+      {/* Captain asked for before its conversation is known: a phone has no other way back. */}
+      <If when={props.phone && captainOpen() && tileIds().length === 0}>
+        <View
+          testID="next-tiling-captain-opening"
+          style={{ ...fill, backgroundColor: c().canvas }}
+        >
+          <NextChatHeader
+            title={text("captain")}
+            isCaptain
+            phone
+            onBack={props.onBack}
+          />
+          <NextChatPage
+            conversationId=""
+            captainMode
+            captainProblem={props.captainProblem}
+            onRetryCaptain={props.onRetryCaptain}
+            onNavigateCaptain={showCaptain}
+            phone
+          />
+        </View>
+      </If>
     </View>
   );
 }

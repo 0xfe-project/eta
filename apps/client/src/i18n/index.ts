@@ -137,8 +137,8 @@ const messages = {
   ],
   scrollableTiling: ["Scrollable tiling", "滚动式平铺布局"],
   scrollableTilingHint: [
-    "Tile conversations side by side on a horizontally scrollable strip. Pick one from the sidebar to open it as a column.",
-    "在横向滚动的平铺区并排查看多个对话；从侧栏选一个对话，它会作为一列打开。",
+    "Tile conversations side by side on a horizontally scrollable strip. Pick one from the list to open it as a column; on a phone, swipe between them.",
+    "在横向滚动的平铺区并排查看多个对话；从列表选一个对话，它会作为一列打开；手机上左右滑动切换。",
   ],
   closeTile: ["Close tile", "关闭此列"],
   uiVersion: ["Interface style", "界面风格"],
