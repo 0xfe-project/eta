@@ -33,11 +33,13 @@ const wideThreshold = 480;
 // design-value: whiteboard SVG canvas geometry in narrow and wide modes
 const narrowCanvasMinW = 240;
 const narrowCanvasMaxW = 420;
-const narrowCanvasHeight = 148;
-const narrowCanvasHeightWithGuardrails = 176;
+const narrowCanvasHeight = 168;
+const narrowCanvasHeightWithGuardrails = 200;
 const wideCanvasMinW = 440;
-const wideCanvasHeight = 188;
-const wideCanvasHeightWithGuardrails = 224;
+const wideCanvasHeight = 236;
+const wideCanvasHeightWithGuardrails = 280;
+// design-value: subtle 0.28 chalkboard dot grid visibility matching Round 6 whiteboard
+const whiteboardGridOpacity = 0.28;
 const stepIndexBadgeSize = 20;
 // design-value: 6px guardrail dot matches seg-control status dot
 const guardrailDotSize = 6;
@@ -169,58 +171,138 @@ function buildNarrowStepSvg(params: {
 
   if (flowNodes.length >= 2) {
     const count = flowNodes.length;
-    const gap = space[24];
-    const boxW = Math.max(
-      56,
-      Math.floor((width - pad * 2 - gap * (count - 1)) / count),
-    );
-    const boxH = Math.min(64, availH - 22);
-    const boxY = contentTop + Math.floor((availH - boxH) / 2) + 6;
-    const maxUnits = Math.max(6, Math.floor((boxW - 14) / 7));
-
     texts.push({
       x: pad,
       y: contentTop + 10,
-      text: `#${stepIndex + 1} ${truncateLabel(step.title, Math.floor((width - 40) / 7))}`,
-      fill: c.muted,
+      text: `Step ${stepIndex + 1}/${model.steps.length} · ${truncateLabel(step.title, Math.floor((width - 96) / 7))}`,
+      fill: palette.ink,
       fontSize: svgCaptionSize,
-      fontWeight: weight.strong,
+      fontWeight: weight.bold,
     });
 
-    flowNodes.forEach((label, idx) => {
-      const bx = pad + idx * (boxW + gap);
-      boxes.push({
-        x: bx,
-        y: boxY,
-        w: boxW,
-        h: boxH,
-        fill: palette.fill,
-        fillOpacity: isDark ? 0.85 : 0.92,
-        stroke: palette.stroke,
-        strokeWidth: idx === 0 ? 2 : 1.5,
-        seed: stepIndex * 19 + idx + 3,
-      });
-      texts.push({
-        x: bx + boxW / 2,
-        y: boxY + boxH / 2 + 4,
-        text: truncateLabel(label, maxUnits),
-        fill: c.ink,
-        fontSize: svgCaptionSize,
-        fontWeight: weight.strong,
-        anchor: "middle",
-      });
-      if (idx < count - 1) {
-        arrows.push({
-          x1: bx + boxW + 2,
-          y1: boxY + boxH / 2,
-          x2: bx + boxW + gap - 3,
-          y2: boxY + boxH / 2,
-          stroke: palette.stroke,
-          strokeWidth: 1.6,
-          seed: stepIndex * 23 + idx + 7,
+    if (count === 3) {
+      // Triangular flow matching Round 6 (r6-a): 2 boxes on top -> curved arrow down to 3rd result box
+      const gap = space[24];
+      const topBoxW = Math.max(88, Math.floor((width - pad * 2 - gap) / 2));
+      const topBoxH = 44;
+      const topY = contentTop + 20;
+      const topUnits = Math.max(6, Math.floor((topBoxW - 14) / 7));
+
+      for (let idx = 0; idx < 2; idx++) {
+        const bx = pad + idx * (topBoxW + gap);
+        boxes.push({
+          x: bx,
+          y: topY,
+          w: topBoxW,
+          h: topBoxH,
+          fill: idx === 1 ? c.warningFill : palette.fill,
+          fillOpacity: isDark ? 0.85 : 0.94,
+          stroke: idx === 1 ? c.warning : palette.stroke,
+          strokeWidth: 1.8,
+          dashed: idx === 1,
+          seed: stepIndex * 19 + idx + 3,
+        });
+        texts.push({
+          x: bx + topBoxW / 2,
+          y: topY + topBoxH / 2 + 4,
+          text: truncateLabel(flowNodes[idx]!, topUnits),
+          fill: c.ink,
+          fontSize: svgCaptionSize,
+          fontWeight: weight.strong,
+          anchor: "middle",
         });
       }
-    });
+
+      arrows.push({
+        x1: pad + topBoxW + 2,
+        y1: topY + topBoxH / 2,
+        x2: pad + topBoxW + gap - 3,
+        y2: topY + topBoxH / 2,
+        stroke: c.warning,
+        strokeWidth: 1.8,
+        seed: stepIndex * 23 + 7,
+      });
+
+      const botW = Math.min(width - pad * 2, Math.floor(width * 0.62));
+      const botH = 42;
+      const botX = Math.floor((width - botW) / 2);
+      const botY = topY + topBoxH + 22;
+
+      arrows.push({
+        x1: pad + topBoxW + gap + Math.floor(topBoxW / 2),
+        y1: topY + topBoxH + 2,
+        x2: botX + botW - 16,
+        y2: botY - 3,
+        stroke: c.green,
+        strokeWidth: 1.8,
+        seed: stepIndex * 29 + 11,
+      });
+
+      boxes.push({
+        x: botX,
+        y: botY,
+        w: botW,
+        h: botH,
+        fill: c.greenFill,
+        fillOpacity: isDark ? 0.85 : 0.94,
+        stroke: c.green,
+        strokeWidth: 1.8,
+        seed: stepIndex * 31 + 13,
+      });
+      texts.push({
+        x: botX + botW / 2,
+        y: botY + botH / 2 + 4,
+        text: `${truncateLabel(flowNodes[2]!, Math.max(8, Math.floor((botW - 20) / 7)))} ✓`,
+        fill: c.green,
+        fontSize: svgCaptionSize,
+        fontWeight: weight.bold,
+        anchor: "middle",
+      });
+    } else {
+      const gap = space[24];
+      const boxW = Math.max(
+        56,
+        Math.floor((width - pad * 2 - gap * (count - 1)) / count),
+      );
+      const boxH = Math.min(64, availH - 26);
+      const boxY = contentTop + Math.floor((availH - boxH) / 2) + 8;
+      const maxUnits = Math.max(6, Math.floor((boxW - 14) / 7));
+
+      flowNodes.forEach((label, idx) => {
+        const bx = pad + idx * (boxW + gap);
+        boxes.push({
+          x: bx,
+          y: boxY,
+          w: boxW,
+          h: boxH,
+          fill: palette.fill,
+          fillOpacity: isDark ? 0.85 : 0.92,
+          stroke: palette.stroke,
+          strokeWidth: idx === 0 ? 2 : 1.5,
+          seed: stepIndex * 19 + idx + 3,
+        });
+        texts.push({
+          x: bx + boxW / 2,
+          y: boxY + boxH / 2 + 4,
+          text: truncateLabel(label, maxUnits),
+          fill: c.ink,
+          fontSize: svgCaptionSize,
+          fontWeight: weight.strong,
+          anchor: "middle",
+        });
+        if (idx < count - 1) {
+          arrows.push({
+            x1: bx + boxW + 2,
+            y1: boxY + boxH / 2,
+            x2: bx + boxW + gap - 3,
+            y2: boxY + boxH / 2,
+            stroke: palette.stroke,
+            strokeWidth: 1.6,
+            seed: stepIndex * 23 + idx + 7,
+          });
+        }
+      });
+    }
   } else {
     const subItems =
       step.files.length > 0
@@ -352,7 +434,11 @@ function buildNarrowStepSvg(params: {
       width,
       height,
       background: boardBg,
-      grid: { color: gridColor, spacing: space[20], opacity: opacity.disabled },
+      grid: {
+        color: gridColor,
+        spacing: space[16],
+        opacity: whiteboardGridOpacity,
+      },
       boxes,
       arrows,
       texts,
@@ -383,7 +469,7 @@ function buildWidePanoramicSvg(params: {
   const pad = 16;
   let stepRowTop = 22;
 
-  // Top dashed guardrail fence
+  // Top amber dashed guardrail fence (matching Round 6 r6-b)
   if (hasGuardrails) {
     const fenceH = 34;
     boxes.push({
@@ -391,10 +477,10 @@ function buildWidePanoramicSvg(params: {
       y: 12,
       w: width - pad * 2,
       h: fenceH,
-      fill: el.card,
-      fillOpacity: 0.72,
-      stroke: c.strong,
-      strokeWidth: 1.3,
+      fill: c.warningFill,
+      fillOpacity: isDark ? 0.55 : 0.85,
+      stroke: c.warning,
+      strokeWidth: 1.5,
       dashed: true,
       seed: 101,
     });
@@ -408,134 +494,165 @@ function buildWidePanoramicSvg(params: {
         text: label,
         fill: guardrailToneColor(rail.tone, c),
         fontSize: svgCaptionSize,
-        fontWeight: weight.medium,
+        fontWeight: weight.strong,
       });
     });
-    stepRowTop = 62;
+    stepRowTop = 60;
   }
 
-  // Side-by-side step sketch boxes + convergence gate
+  // 2-column panoramic hand-drawn step frames + bottom convergence gate (Round 6 r6-b)
   const visibleSteps = model.steps.slice(0, 4);
+  const cols = visibleSteps.length === 1 ? 1 : 2;
+  const rows = Math.ceil(visibleSteps.length / cols);
   const showGate = visibleSteps.length >= 2;
-  const gateW = showGate ? 56 : 0;
-  const gap = space[24];
-  const totalGaps = gap * (visibleSteps.length - 1) + (showGate ? gap : 0);
-  const stepW = Math.max(
-    84,
-    Math.floor(
-      (width - pad * 2 - gateW - totalGaps) / Math.max(1, visibleSteps.length),
-    ),
+  const gateH = showGate ? 32 : 0;
+  const gateGap = showGate ? 24 : 0;
+  const colGap = space[16];
+  const rowGap = space[12];
+  const stepW = Math.floor((width - pad * 2 - colGap * (cols - 1)) / cols);
+  const gridAvailH = height - stepRowTop - gateH - gateGap - 14;
+  const stepH = Math.max(
+    72,
+    Math.floor((gridAvailH - rowGap * (rows - 1)) / rows),
   );
-  const stepH = height - stepRowTop - 22;
 
   visibleSteps.forEach((step, idx) => {
-    const bx = pad + idx * (stepW + gap);
+    const col = idx % cols;
+    const rowIdx = Math.floor(idx / cols);
+    const bx = pad + col * (stepW + colGap);
+    const by = stepRowTop + rowIdx * (stepH + rowGap);
     const active = idx === activeIndex;
     const palette = stepPalette(step.tone, c, el);
 
     boxes.push({
       x: bx,
-      y: stepRowTop,
+      y: by,
       w: stepW,
       h: stepH,
       fill: active ? palette.fill : el.card,
-      fillOpacity: active ? (isDark ? 0.92 : 0.96) : 0.85,
+      fillOpacity: active ? (isDark ? 0.85 : 0.96) : 0.85,
       stroke: active ? palette.stroke : c.strong,
-      strokeWidth: active ? 2.2 : 1.3,
+      strokeWidth: active ? 2 : 1.4,
+      dashed: !active,
       seed: idx * 17 + 9,
     });
 
     texts.push({
-      x: bx + 10,
-      y: stepRowTop + 20,
-      text: `${idx + 1}`,
-      fill: palette.ink,
+      x: bx + 12,
+      y: by + 20,
+      text: `${idx + 1}. ${truncateLabel(step.title, Math.max(10, Math.floor((stepW - 32) / 7)))}`,
+      fill: active ? palette.ink : c.ink,
       fontSize: svgCaptionSize,
       fontWeight: weight.bold,
     });
 
-    texts.push({
-      x: bx + 24,
-      y: stepRowTop + 20,
-      text: truncateLabel(
-        step.title,
-        Math.max(6, Math.floor((stepW - 34) / 7)),
-      ),
-      fill: c.ink,
-      fontSize: svgCaptionSize,
-      fontWeight: active ? weight.bold : weight.strong,
-    });
-
-    // Secondary line: flow or file/check summary
-    const detailLine =
-      step.flowNodes.length >= 2
-        ? step.flowNodes.slice(0, 2).join(" → ")
-        : step.files.length > 0
-          ? fileBasename(step.files[0]!)
-          : step.checks.length > 0
-            ? `${step.checks.filter((ch) => ch.done).length}/${step.checks.length} ✓`
-            : step.caption;
-
-    texts.push({
-      x: bx + 10,
-      y: stepRowTop + 44,
-      text: truncateLabel(
-        detailLine,
-        Math.max(8, Math.floor((stepW - 20) / 6.5)),
-      ),
-      fill: c.muted,
-      fontSize: svgCaptionSize,
-      fontWeight: weight.regular,
-    });
+    const flows = step.flowNodes.slice(0, 2);
+    if (flows.length >= 2 && stepH >= 84) {
+      const subGap = space[16];
+      const subW = Math.floor((stepW - 24 - subGap) / 2);
+      const subH = 34;
+      const subY = by + 32;
+      flows.forEach((nodeLabel, nIdx) => {
+        const sx = bx + 12 + nIdx * (subW + subGap);
+        boxes.push({
+          x: sx,
+          y: subY,
+          w: subW,
+          h: subH,
+          fill: el.card,
+          fillOpacity: 0.95,
+          stroke: palette.stroke,
+          strokeWidth: 1.3,
+          seed: idx * 31 + nIdx + 5,
+        });
+        texts.push({
+          x: sx + subW / 2,
+          y: subY + subH / 2 + 4,
+          text: truncateLabel(
+            nodeLabel,
+            Math.max(6, Math.floor((subW - 10) / 7)),
+          ),
+          fill: c.ink,
+          fontSize: svgCaptionSize,
+          fontWeight: weight.medium,
+          anchor: "middle",
+        });
+      });
+      arrows.push({
+        x1: bx + 12 + subW + 2,
+        y1: subY + subH / 2,
+        x2: bx + 12 + subW + subGap - 3,
+        y2: subY + subH / 2,
+        stroke: palette.stroke,
+        strokeWidth: 1.5,
+        seed: idx * 37 + 3,
+      });
+    } else {
+      const detailLine =
+        step.files.length > 0
+          ? step.files.slice(0, 2).map(fileBasename).join(" · ")
+          : step.caption;
+      texts.push({
+        x: bx + 12,
+        y: by + 44,
+        text: truncateLabel(
+          detailLine,
+          Math.max(10, Math.floor((stepW - 24) / 6.5)),
+        ),
+        fill: c.muted,
+        fontSize: svgCaptionSize,
+        fontWeight: weight.regular,
+      });
+    }
 
     if (step.checks.length > 0 || step.files.length > 0) {
       const meta = [
-        step.files.length > 0 ? `${step.files.length}f` : "",
+        step.files.length > 0 ? `${step.files.length} files` : "",
         step.checks.length > 0
-          ? `${step.checks.filter((ch) => ch.done).length}/${step.checks.length}`
+          ? `${step.checks.filter((ch) => ch.done).length}/${step.checks.length} ✓`
           : "",
       ]
         .filter(Boolean)
         .join(" · ");
       texts.push({
-        x: bx + 10,
-        y: stepRowTop + stepH - 12,
+        x: bx + 12,
+        y: by + stepH - 10,
         text: meta,
         fill: palette.ink,
         fontSize: svgCaptionSize,
         fontWeight: weight.strong,
       });
     }
-
-    if (idx < visibleSteps.length - 1) {
-      arrows.push({
-        x1: bx + stepW + 2,
-        y1: stepRowTop + stepH / 2,
-        x2: bx + stepW + gap - 3,
-        y2: stepRowTop + stepH / 2,
-        stroke: active ? palette.stroke : c.muted,
-        strokeWidth: active ? 1.8 : 1.3,
-        seed: idx * 23 + 15,
-      });
-    }
   });
 
   if (showGate) {
-    const lastStepRight =
-      pad + visibleSteps.length * stepW + (visibleSteps.length - 1) * gap;
-    const gateX = lastStepRight + gap;
-    const gateH = 54;
-    const gateY = stepRowTop + Math.floor((stepH - gateH) / 2);
+    const gridBottom = stepRowTop + rows * stepH + (rows - 1) * rowGap;
+    const gateW = Math.min(width - pad * 2, 260);
+    const gateX = Math.floor((width - gateW) / 2);
+    const gateY = gridBottom + gateGap;
 
     arrows.push({
-      x1: lastStepRight + 2,
-      y1: stepRowTop + stepH / 2,
-      x2: gateX - 3,
-      y2: gateY + gateH / 2,
+      x1: pad + Math.floor(stepW / 2),
+      y1: gridBottom + 2,
+      x2: gateX + 24,
+      y2: gateY - 3,
       stroke: c.green,
-      strokeWidth: 1.6,
+      strokeWidth: 1.5,
+      dashed: true,
       seed: 211,
     });
+    if (cols > 1) {
+      arrows.push({
+        x1: pad + stepW + colGap + Math.floor(stepW / 2),
+        y1: gridBottom + 2,
+        x2: gateX + gateW - 24,
+        y2: gateY - 3,
+        stroke: c.muted,
+        strokeWidth: 1.5,
+        dashed: true,
+        seed: 217,
+      });
+    }
 
     boxes.push({
       x: gateX,
@@ -548,10 +665,21 @@ function buildWidePanoramicSvg(params: {
       strokeWidth: 1.8,
       seed: 223,
     });
+    const totalChecks = model.steps.reduce(
+      (acc, s) => acc + s.checks.length,
+      0,
+    );
+    const doneChecks = model.steps.reduce(
+      (acc, s) => acc + s.checks.filter((ch) => ch.done).length,
+      0,
+    );
     texts.push({
       x: gateX + gateW / 2,
       y: gateY + gateH / 2 + 4,
-      text: "✓ OK",
+      text:
+        totalChecks > 0
+          ? `✓ Verify & confirm (${doneChecks}/${totalChecks})`
+          : "✓ Verify & confirm",
       fill: c.green,
       fontSize: svgCaptionSize,
       fontWeight: weight.bold,
@@ -564,7 +692,11 @@ function buildWidePanoramicSvg(params: {
       width,
       height,
       background: boardBg,
-      grid: { color: gridColor, spacing: space[20], opacity: opacity.disabled },
+      grid: {
+        color: gridColor,
+        spacing: space[16],
+        opacity: whiteboardGridOpacity,
+      },
       boxes,
       arrows,
       texts,
@@ -612,7 +744,7 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
     steps()[selectedIndex()] ?? steps()[0];
 
   const boardBg = () => (el().isDark ? el().popover : el().recessed);
-  const gridColor = () => (el().isDark ? el().cardBorder : c().border);
+  const gridColor = () => c().muted;
 
   const svgDiagram = () => {
     const step = activeStep();

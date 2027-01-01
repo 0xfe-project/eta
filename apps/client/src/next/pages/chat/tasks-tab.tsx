@@ -135,10 +135,10 @@ const defaultPanelWidth = 292;
 const whiteboardDagLayout: PlanLayoutSpec = {
   left: space[12],
   cardsTop: space[12],
-  cardWidth: 196,
-  cardHeight: 60,
+  cardWidth: 208,
+  cardHeight: 88,
   columnGap: space[32],
-  rowGap: space[12],
+  rowGap: space[16],
   tileHeight: 0,
 };
 
@@ -155,6 +155,7 @@ function MultiTaskWhiteboardOverview(props: {
   tasks: BoardTaskView[];
   onSelectTask: (taskId: string) => void;
 }) {
+  const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
 
@@ -174,7 +175,9 @@ function MultiTaskWhiteboardOverview(props: {
   const geom = () => computePlanGeometry(graph(), whiteboardDagLayout);
 
   const boardBg = () => (el().isDark ? el().popover : el().recessed);
-  const gridColor = () => (el().isDark ? el().cardBorder : c().border);
+  const gridColor = () => c().muted;
+  // design-value: subtle 0.28 chalkboard dot grid visibility matching Round 6 whiteboard
+  const gridDotOpacity = 0.28;
 
   const statusSketchTone = (status: BoardTaskStatus) => {
     switch (status) {
@@ -213,23 +216,24 @@ function MultiTaskWhiteboardOverview(props: {
       x2: edge.tx - 3,
       y2: edge.ty,
       stroke: edge.critical
-        ? c().ink
+        ? c().warning
         : edge.fromStatus === "done" || edge.fromStatus === "in_review"
           ? c().green
-          : c().muted,
-      strokeWidth: edge.critical ? 1.8 : 1.4,
-      opacity: edge.critical ? opacity.hover : opacity.muted,
+          : c().blue,
+      strokeWidth: edge.critical ? 1.8 : 1.5,
+      dashed: true,
+      opacity: opacity.hover,
       seed: idx * 17 + 11,
     }));
 
     return buildWhiteboardSvgUri({
-      width: g.width,
-      height: g.height + space[12],
+      width: g.width + space[16],
+      height: g.height + space[16],
       background: boardBg(),
       grid: {
         color: gridColor(),
-        spacing: space[20],
-        opacity: opacity.disabled,
+        spacing: space[16],
+        opacity: gridDotOpacity,
       },
       boxes,
       arrows,
@@ -327,8 +331,8 @@ function MultiTaskWhiteboardOverview(props: {
         <View
           style={{
             position: "relative",
-            width: geom().width,
-            height: geom().height + space[12],
+            width: geom().width + space[16],
+            height: geom().height + space[16],
           }}
         >
           <Image
@@ -338,8 +342,8 @@ function MultiTaskWhiteboardOverview(props: {
               position: "absolute",
               left: 0,
               top: 0,
-              width: geom().width,
-              height: geom().height + space[12],
+              width: geom().width + space[16],
+              height: geom().height + space[16],
               pointerEvents: "none",
             }}
           />
@@ -348,6 +352,12 @@ function MultiTaskWhiteboardOverview(props: {
             {(node) => {
               const deps = () => unfinishedDeps(node().task);
               const badge = () => taskRunBadge(node().task);
+              const execId = () => taskExecutorId(node().task);
+              const assignee = () =>
+                execId() ? (host.agent(execId()!)?.name ?? "") : "";
+              const sub = () => node().task.subtasks;
+              const statusSummary = () =>
+                `${taskStatusLabel(node().task.status)} · ${relativeTime(node().task.updatedAt)}`;
               return (
                 <View
                   testID={`next-tasks-whiteboard-node-${node().task.id}`}
@@ -363,10 +373,10 @@ function MultiTaskWhiteboardOverview(props: {
                     top: node().y,
                     width: node().width,
                     height: node().height,
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[8],
-                    justifyContent: "center",
-                    gap: space[2],
+                    paddingVertical: space[8],
+                    paddingHorizontal: space[12],
+                    justifyContent: "space-between",
+                    gap: space[4],
                     borderRadius: radius.md,
                     cursor: "pointer",
                   }}
@@ -385,6 +395,18 @@ function MultiTaskWhiteboardOverview(props: {
                       <NextText variant="caption" tone="faint" mono>
                         {`#${node().task.number}`}
                       </NextText>
+                      <If when={assignee()}>
+                        {(name) => (
+                          <NextText
+                            variant="caption"
+                            tone="muted"
+                            lines={1}
+                            style={{ flexShrink: 1, minWidth: 0 }}
+                          >
+                            {`· ${name()}`}
+                          </NextText>
+                        )}
+                      </If>
                     </View>
                     <If when={badge()}>
                       {(b) => (
@@ -401,12 +423,28 @@ function MultiTaskWhiteboardOverview(props: {
                   <NextText
                     variant="caption"
                     tone="ink"
-                    weight={weight.medium}
-                    lines={1}
+                    weight={weight.strong}
+                    lines={2}
                   >
                     {node().task.title}
                   </NextText>
-                  <If when={deps().length > 0}>
+                  <If
+                    when={deps().length > 0}
+                    else={
+                      <If
+                        when={sub() && sub()!.total > 0}
+                        else={
+                          <NextText variant="caption" tone="muted" lines={1}>
+                            {statusSummary()}
+                          </NextText>
+                        }
+                      >
+                        <NextText variant="caption" tone="green" mono lines={1}>
+                          {`${sub()!.done}/${sub()!.total}`}
+                        </NextText>
+                      </If>
+                    }
+                  >
                     <NextText
                       variant="caption"
                       tone="warningInk"
