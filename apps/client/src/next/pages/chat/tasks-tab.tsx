@@ -176,8 +176,8 @@ function MultiTaskWhiteboardOverview(props: {
 
   const boardBg = () => (el().isDark ? el().popover : el().recessed);
   const gridColor = () => c().muted;
-  // design-value: subtle 0.28 chalkboard dot grid visibility matching Round 6 whiteboard
-  const gridDotOpacity = 0.28;
+  // design-value: subtle 0.16 Apple Freeform chalkboard dot grid visibility
+  const gridDotOpacity = 0.16;
 
   const statusSketchTone = (status: BoardTaskStatus) => {
     switch (status) {

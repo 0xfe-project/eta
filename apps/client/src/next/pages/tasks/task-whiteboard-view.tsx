@@ -33,13 +33,11 @@ const wideThreshold = 480;
 // design-value: whiteboard SVG canvas geometry in narrow and wide modes
 const narrowCanvasMinW = 240;
 const narrowCanvasMaxW = 420;
-const narrowCanvasHeight = 168;
-const narrowCanvasHeightWithGuardrails = 200;
+const narrowCanvasHeight = 176;
 const wideCanvasMinW = 440;
-const wideCanvasHeight = 236;
-const wideCanvasHeightWithGuardrails = 280;
-// design-value: subtle 0.28 chalkboard dot grid visibility matching Round 6 whiteboard
-const whiteboardGridOpacity = 0.28;
+const wideCanvasHeight = 232;
+// design-value: Apple Freeform micro-dot grid subtlety (0.16 opacity)
+const whiteboardGridOpacity = 0.16;
 const stepIndexBadgeSize = 20;
 // design-value: 6px guardrail dot matches seg-control status dot
 const guardrailDotSize = 6;
@@ -61,6 +59,42 @@ function truncateLabel(text: string, maxUnits: number): string {
     out += ch;
   }
   return out;
+}
+
+/** Wraps a label onto up to `maxLines` clean SVG lines to avoid abrupt mid-word ellipses. */
+function wrapSvgLines(text: string, maxUnits: number, maxLines = 2): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
+  const lines: string[] = [];
+  let remaining = clean;
+  while (remaining.length > 0 && lines.length < maxLines) {
+    if (lines.length === maxLines - 1) {
+      lines.push(truncateLabel(remaining, maxUnits));
+      break;
+    }
+    let units = 0;
+    let cutIdx = 0;
+    let lastSpace = -1;
+    for (let i = 0; i < remaining.length; i++) {
+      const ch = remaining[i]!;
+      const code = ch.codePointAt(0) ?? 0;
+      const w = code > 0x2e7f ? 1.8 : 1;
+      if (ch === " ") lastSpace = i;
+      if (units + w > maxUnits) {
+        cutIdx = lastSpace > 2 ? lastSpace : i;
+        break;
+      }
+      units += w;
+      cutIdx = i + 1;
+    }
+    if (cutIdx >= remaining.length) {
+      lines.push(remaining);
+      break;
+    }
+    lines.push(remaining.slice(0, cutIdx).trimEnd());
+    remaining = remaining.slice(cutIdx).trimStart();
+  }
+  return lines;
 }
 
 function fileBasename(path: string): string {
@@ -105,17 +139,6 @@ function guardrailToneColor(
   }
 }
 
-function guardrailPrefix(tone: WhiteboardGuardrailTone): string {
-  switch (tone) {
-    case "ok":
-      return "✓";
-    case "no":
-      return "✕";
-    case "warn":
-      return "!";
-  }
-}
-
 function buildNarrowStepSvg(params: {
   model: TaskWhiteboardModel;
   step: WhiteboardStep;
@@ -128,43 +151,13 @@ function buildNarrowStepSvg(params: {
 }): { uri: string; width: number; height: number } {
   const { model, step, stepIndex, width, c, el, boardBg, gridColor } = params;
   const isDark = el.isDark;
-  const hasGuardrails = model.guardrails.length > 0;
-  const height = hasGuardrails
-    ? narrowCanvasHeightWithGuardrails
-    : narrowCanvasHeight;
+  const height = narrowCanvasHeight;
   const boxes: WhiteboardSvgBox[] = [];
   const arrows: WhiteboardSvgArrow[] = [];
   const texts: WhiteboardSvgText[] = [];
   const palette = stepPalette(step.tone, c, el);
-  const pad = 14;
-  let contentTop = pad;
-
-  if (hasGuardrails) {
-    const railH = 24;
-    boxes.push({
-      x: pad,
-      y: 10,
-      w: width - pad * 2,
-      h: railH,
-      fill: el.card,
-      fillOpacity: 0.72,
-      stroke: c.strong,
-      strokeWidth: 1.2,
-      dashed: true,
-      seed: 91,
-    });
-    const firstRail = model.guardrails[0]!;
-    const railText = `${guardrailPrefix(firstRail.tone)} ${truncateLabel(firstRail.text, Math.floor((width - 56) / 7))}`;
-    texts.push({
-      x: pad + 10,
-      y: 26,
-      text: railText,
-      fill: guardrailToneColor(firstRail.tone, c),
-      fontSize: svgCaptionSize,
-      fontWeight: weight.medium,
-    });
-    contentTop = 44;
-  }
+  const pad = 16;
+  const contentTop = 14;
 
   const availH = height - contentTop - pad;
   const flowNodes = step.flowNodes.slice(0, 3);
@@ -174,19 +167,18 @@ function buildNarrowStepSvg(params: {
     texts.push({
       x: pad,
       y: contentTop + 10,
-      text: `Step ${stepIndex + 1}/${model.steps.length} · ${truncateLabel(step.title, Math.floor((width - 96) / 7))}`,
+      text: `Step ${stepIndex + 1}/${model.steps.length} · ${truncateLabel(step.title, Math.floor((width - 88) / 6.5))}`,
       fill: palette.ink,
       fontSize: svgCaptionSize,
       fontWeight: weight.bold,
     });
 
     if (count === 3) {
-      // Triangular flow matching Round 6 (r6-a): 2 boxes on top -> curved arrow down to 3rd result box
       const gap = space[24];
-      const topBoxW = Math.max(88, Math.floor((width - pad * 2 - gap) / 2));
-      const topBoxH = 44;
-      const topY = contentTop + 20;
-      const topUnits = Math.max(6, Math.floor((topBoxW - 14) / 7));
+      const topBoxW = Math.max(92, Math.floor((width - pad * 2 - gap) / 2));
+      const topBoxH = 48;
+      const topY = contentTop + 22;
+      const topUnits = Math.max(8, Math.floor((topBoxW - 14) / 6.4));
 
       for (let idx = 0; idx < 2; idx++) {
         const bx = pad + idx * (topBoxW + gap);
@@ -198,18 +190,23 @@ function buildNarrowStepSvg(params: {
           fill: idx === 1 ? c.warningFill : palette.fill,
           fillOpacity: isDark ? 0.85 : 0.94,
           stroke: idx === 1 ? c.warning : palette.stroke,
-          strokeWidth: 1.8,
+          strokeWidth: 1.6,
           dashed: idx === 1,
           seed: stepIndex * 19 + idx + 3,
         });
-        texts.push({
-          x: bx + topBoxW / 2,
-          y: topY + topBoxH / 2 + 4,
-          text: truncateLabel(flowNodes[idx]!, topUnits),
-          fill: c.ink,
-          fontSize: svgCaptionSize,
-          fontWeight: weight.strong,
-          anchor: "middle",
+        const lines = wrapSvgLines(flowNodes[idx]!, topUnits, 2);
+        const startY =
+          lines.length === 1 ? topY + topBoxH / 2 + 4 : topY + topBoxH / 2 - 2;
+        lines.forEach((line, lIdx) => {
+          texts.push({
+            x: bx + topBoxW / 2,
+            y: startY + lIdx * 13,
+            text: line,
+            fill: c.ink,
+            fontSize: svgCaptionSize,
+            fontWeight: weight.strong,
+            anchor: "middle",
+          });
         });
       }
 
@@ -219,22 +216,22 @@ function buildNarrowStepSvg(params: {
         x2: pad + topBoxW + gap - 3,
         y2: topY + topBoxH / 2,
         stroke: c.warning,
-        strokeWidth: 1.8,
+        strokeWidth: 1.6,
         seed: stepIndex * 23 + 7,
       });
 
-      const botW = Math.min(width - pad * 2, Math.floor(width * 0.62));
-      const botH = 42;
+      const botW = Math.min(width - pad * 2, Math.floor(width * 0.72));
+      const botH = 44;
       const botX = Math.floor((width - botW) / 2);
-      const botY = topY + topBoxH + 22;
+      const botY = topY + topBoxH + 24;
 
       arrows.push({
         x1: pad + topBoxW + gap + Math.floor(topBoxW / 2),
         y1: topY + topBoxH + 2,
-        x2: botX + botW - 16,
+        x2: botX + botW - 18,
         y2: botY - 3,
         stroke: c.green,
-        strokeWidth: 1.8,
+        strokeWidth: 1.6,
         seed: stepIndex * 29 + 11,
       });
 
@@ -246,13 +243,13 @@ function buildNarrowStepSvg(params: {
         fill: c.greenFill,
         fillOpacity: isDark ? 0.85 : 0.94,
         stroke: c.green,
-        strokeWidth: 1.8,
+        strokeWidth: 1.6,
         seed: stepIndex * 31 + 13,
       });
       texts.push({
         x: botX + botW / 2,
         y: botY + botH / 2 + 4,
-        text: `${truncateLabel(flowNodes[2]!, Math.max(8, Math.floor((botW - 20) / 7)))} ✓`,
+        text: `${truncateLabel(flowNodes[2]!, Math.max(10, Math.floor((botW - 22) / 6.4)))} ✓`,
         fill: c.green,
         fontSize: svgCaptionSize,
         fontWeight: weight.bold,
@@ -261,12 +258,12 @@ function buildNarrowStepSvg(params: {
     } else {
       const gap = space[24];
       const boxW = Math.max(
-        56,
+        76,
         Math.floor((width - pad * 2 - gap * (count - 1)) / count),
       );
-      const boxH = Math.min(64, availH - 26);
+      const boxH = Math.min(68, availH - 30);
       const boxY = contentTop + Math.floor((availH - boxH) / 2) + 8;
-      const maxUnits = Math.max(6, Math.floor((boxW - 14) / 7));
+      const maxUnits = Math.max(8, Math.floor((boxW - 16) / 6.2));
 
       flowNodes.forEach((label, idx) => {
         const bx = pad + idx * (boxW + gap);
@@ -276,19 +273,24 @@ function buildNarrowStepSvg(params: {
           w: boxW,
           h: boxH,
           fill: palette.fill,
-          fillOpacity: isDark ? 0.85 : 0.92,
+          fillOpacity: isDark ? 0.85 : 0.94,
           stroke: palette.stroke,
-          strokeWidth: idx === 0 ? 2 : 1.5,
+          strokeWidth: idx === 0 ? 1.8 : 1.5,
           seed: stepIndex * 19 + idx + 3,
         });
-        texts.push({
-          x: bx + boxW / 2,
-          y: boxY + boxH / 2 + 4,
-          text: truncateLabel(label, maxUnits),
-          fill: c.ink,
-          fontSize: svgCaptionSize,
-          fontWeight: weight.strong,
-          anchor: "middle",
+        const lines = wrapSvgLines(label, maxUnits, 2);
+        const startY =
+          lines.length === 1 ? boxY + boxH / 2 + 4 : boxY + boxH / 2 - 2;
+        lines.forEach((line, lIdx) => {
+          texts.push({
+            x: bx + boxW / 2,
+            y: startY + lIdx * 13,
+            text: line,
+            fill: c.ink,
+            fontSize: svgCaptionSize,
+            fontWeight: weight.strong,
+            anchor: "middle",
+          });
         });
         if (idx < count - 1) {
           arrows.push({
@@ -459,48 +461,14 @@ function buildWidePanoramicSvg(params: {
 }): { uri: string; width: number; height: number } {
   const { model, activeIndex, width, c, el, boardBg, gridColor } = params;
   const isDark = el.isDark;
-  const hasGuardrails = model.guardrails.length > 0;
-  const height = hasGuardrails
-    ? wideCanvasHeightWithGuardrails
-    : wideCanvasHeight;
+  const height = wideCanvasHeight;
   const boxes: WhiteboardSvgBox[] = [];
   const arrows: WhiteboardSvgArrow[] = [];
   const texts: WhiteboardSvgText[] = [];
-  const pad = 16;
-  let stepRowTop = 22;
+  const pad = 18;
+  const stepRowTop = 18;
 
-  // Top amber dashed guardrail fence (matching Round 6 r6-b)
-  if (hasGuardrails) {
-    const fenceH = 34;
-    boxes.push({
-      x: pad,
-      y: 12,
-      w: width - pad * 2,
-      h: fenceH,
-      fill: c.warningFill,
-      fillOpacity: isDark ? 0.55 : 0.85,
-      stroke: c.warning,
-      strokeWidth: 1.5,
-      dashed: true,
-      seed: 101,
-    });
-    const shownRails = model.guardrails.slice(0, 3);
-    const colW = Math.floor((width - pad * 2 - 20) / shownRails.length);
-    shownRails.forEach((rail, idx) => {
-      const label = `${guardrailPrefix(rail.tone)} ${truncateLabel(rail.text, Math.max(8, Math.floor((colW - 12) / 6.8)))}`;
-      texts.push({
-        x: pad + 12 + idx * colW,
-        y: 33,
-        text: label,
-        fill: guardrailToneColor(rail.tone, c),
-        fontSize: svgCaptionSize,
-        fontWeight: weight.strong,
-      });
-    });
-    stepRowTop = 60;
-  }
-
-  // 2-column panoramic hand-drawn step frames + bottom convergence gate (Round 6 r6-b)
+  // 2-column panoramic hand-drawn step frames + bottom convergence gate (Apple HIG breathing room)
   const visibleSteps = model.steps.slice(0, 4);
   const cols = visibleSteps.length === 1 ? 1 : 2;
   const rows = Math.ceil(visibleSteps.length / cols);
@@ -510,9 +478,9 @@ function buildWidePanoramicSvg(params: {
   const colGap = space[16];
   const rowGap = space[12];
   const stepW = Math.floor((width - pad * 2 - colGap * (cols - 1)) / cols);
-  const gridAvailH = height - stepRowTop - gateH - gateGap - 14;
+  const gridAvailH = height - stepRowTop - gateH - gateGap - 16;
   const stepH = Math.max(
-    72,
+    68,
     Math.floor((gridAvailH - rowGap * (rows - 1)) / rows),
   );
 
@@ -530,97 +498,47 @@ function buildWidePanoramicSvg(params: {
       w: stepW,
       h: stepH,
       fill: active ? palette.fill : el.card,
-      fillOpacity: active ? (isDark ? 0.85 : 0.96) : 0.85,
+      fillOpacity: active ? (isDark ? 0.88 : 0.96) : 0.82,
       stroke: active ? palette.stroke : c.strong,
-      strokeWidth: active ? 2 : 1.4,
+      strokeWidth: active ? 1.8 : 1.2,
       dashed: !active,
       seed: idx * 17 + 9,
     });
 
-    texts.push({
-      x: bx + 12,
-      y: by + 20,
-      text: `${idx + 1}. ${truncateLabel(step.title, Math.max(10, Math.floor((stepW - 32) / 7)))}`,
-      fill: active ? palette.ink : c.ink,
-      fontSize: svgCaptionSize,
-      fontWeight: weight.bold,
-    });
-
-    const flows = step.flowNodes.slice(0, 2);
-    if (flows.length >= 2 && stepH >= 84) {
-      const subGap = space[16];
-      const subW = Math.floor((stepW - 24 - subGap) / 2);
-      const subH = 34;
-      const subY = by + 32;
-      flows.forEach((nodeLabel, nIdx) => {
-        const sx = bx + 12 + nIdx * (subW + subGap);
-        boxes.push({
-          x: sx,
-          y: subY,
-          w: subW,
-          h: subH,
-          fill: el.card,
-          fillOpacity: 0.95,
-          stroke: palette.stroke,
-          strokeWidth: 1.3,
-          seed: idx * 31 + nIdx + 5,
-        });
-        texts.push({
-          x: sx + subW / 2,
-          y: subY + subH / 2 + 4,
-          text: truncateLabel(
-            nodeLabel,
-            Math.max(6, Math.floor((subW - 10) / 7)),
-          ),
-          fill: c.ink,
-          fontSize: svgCaptionSize,
-          fontWeight: weight.medium,
-          anchor: "middle",
-        });
-      });
-      arrows.push({
-        x1: bx + 12 + subW + 2,
-        y1: subY + subH / 2,
-        x2: bx + 12 + subW + subGap - 3,
-        y2: subY + subH / 2,
-        stroke: palette.stroke,
-        strokeWidth: 1.5,
-        seed: idx * 37 + 3,
-      });
-    } else {
-      const detailLine =
-        step.files.length > 0
-          ? step.files.slice(0, 2).map(fileBasename).join(" · ")
-          : step.caption;
+    const titleLines = wrapSvgLines(
+      `${idx + 1}. ${step.title}`,
+      Math.max(14, Math.floor((stepW - 24) / 6.2)),
+      2,
+    );
+    titleLines.forEach((line, lIdx) => {
       texts.push({
         x: bx + 12,
-        y: by + 44,
+        y: by + 20 + lIdx * 14,
+        text: line,
+        fill: active ? palette.ink : c.ink,
+        fontSize: svgCaptionSize,
+        fontWeight: weight.bold,
+      });
+    });
+
+    const metaY = by + stepH - 12;
+    const subText =
+      step.files.length > 0
+        ? step.files.slice(0, 2).map(fileBasename).join(" · ")
+        : step.checks.length > 0
+          ? `${step.checks.filter((ch) => ch.done).length}/${step.checks.length} ✓`
+          : "";
+    if (subText) {
+      texts.push({
+        x: bx + 12,
+        y: metaY,
         text: truncateLabel(
-          detailLine,
-          Math.max(10, Math.floor((stepW - 24) / 6.5)),
+          subText,
+          Math.max(14, Math.floor((stepW - 24) / 6)),
         ),
         fill: c.muted,
         fontSize: svgCaptionSize,
-        fontWeight: weight.regular,
-      });
-    }
-
-    if (step.checks.length > 0 || step.files.length > 0) {
-      const meta = [
-        step.files.length > 0 ? `${step.files.length} files` : "",
-        step.checks.length > 0
-          ? `${step.checks.filter((ch) => ch.done).length}/${step.checks.length} ✓`
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      texts.push({
-        x: bx + 12,
-        y: by + stepH - 10,
-        text: meta,
-        fill: palette.ink,
-        fontSize: svgCaptionSize,
-        fontWeight: weight.strong,
+        fontWeight: weight.medium,
       });
     }
   });
@@ -805,7 +723,41 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
   };
 
   return (
-    <View testID="next-task-whiteboard" style={{ gap: space[8], minWidth: 0 }}>
+    <View testID="next-task-whiteboard" style={{ gap: space[12], minWidth: 0 }}>
+      {/* Native wrapping guardrail pills above canvas (zero truncation) */}
+      <If when={props.model.guardrails.length > 0}>
+        <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
+          <Each of={props.model.guardrails} key={(g, i) => `${i}:${g.text}`}>
+            {(rail) => (
+              <View
+                style={{
+                  ...row,
+                  gap: space[4],
+                  paddingVertical: space[2],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.sm,
+                  backgroundColor: el().isDark
+                    ? el().recessed
+                    : c().selectedSoft,
+                }}
+              >
+                <View
+                  style={{
+                    width: guardrailDotSize,
+                    height: guardrailDotSize,
+                    borderRadius: radius.pill,
+                    backgroundColor: guardrailToneColor(rail().tone, c()),
+                  }}
+                />
+                <NextText variant="caption" tone="mutedInk">
+                  {rail().text}
+                </NextText>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+
       {/* Hand-drawn SVG whiteboard surface */}
       <If when={svgDiagram()}>
         {(diagram) => (
@@ -813,8 +765,6 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
             testID="next-task-whiteboard-canvas"
             style={{
               borderRadius: radius.lg,
-              borderWidth: border.hair,
-              borderColor: el().isDark ? el().popoverBorder : c().border,
               backgroundColor: boardBg(),
               overflow: "hidden",
               alignItems: "center",
@@ -833,7 +783,7 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
         )}
       </If>
 
-      {/* Highlighted 1-sentence caption for active step */}
+      {/* Highlighted 1-sentence caption for active step (borderless Apple tonal callout) */}
       <If when={activeStep()}>
         {(step) => (
           <View
@@ -841,13 +791,11 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
             style={{
               ...row,
               alignItems: "stretch",
-              gap: space[8],
+              gap: space[12],
               paddingVertical: space[8],
-              paddingHorizontal: space[8],
+              paddingHorizontal: space[12],
               borderRadius: radius.md,
-              backgroundColor: el().isDark ? el().recessed : c().surface,
-              borderWidth: border.hair,
-              borderColor: el().surfaceBorder,
+              backgroundColor: el().isDark ? el().recessed : c().selectedSoft,
             }}
           >
             <View
@@ -878,7 +826,7 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
                   {step().title}
                 </NextText>
               </View>
-              <NextText variant="small" tone="mutedInk" lines={2}>
+              <NextText variant="small" tone="mutedInk" lines={3}>
                 {step().caption}
               </NextText>
             </View>
@@ -890,7 +838,7 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
       <If
         when={isWide()}
         else={
-          /* Narrow mode: vertical clickable step list */
+          /* Narrow mode: calm borderless clickable step rows */
           <View style={{ gap: space[4] }}>
             <If when={steps().length > 1}>
               <View
@@ -907,19 +855,17 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
                         role="button"
                         accessibilityState={{ selected: active() }}
                         onPress={() => selectStep(idx())}
-                        hoverStyle={{
-                          backgroundColor: active()
-                            ? el().cardActive
-                            : c().selectedSoft,
-                        }}
+                        hoverStyle={{ backgroundColor: c().selectedSoft }}
                         focusVisibleStyle={focusRing(c(), "inset")}
                         style={{
                           ...row,
                           gap: space[8],
-                          paddingVertical: space[4],
+                          paddingVertical: space[8],
                           paddingHorizontal: space[8],
                           borderRadius: radius.md,
-                          ...(active() ? el().cardStyle : el().cardGhostStyle),
+                          backgroundColor: active()
+                            ? c().selectedSoft
+                            : "transparent",
                           cursor: "pointer",
                         }}
                       >
@@ -951,7 +897,7 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
                           variant="caption"
                           tone={active() ? "ink" : "mutedInk"}
                           weight={active() ? weight.strong : weight.medium}
-                          lines={1}
+                          lines={2}
                           style={{ flex: 1, minWidth: 0 }}
                         >
                           {step().title}
@@ -965,49 +911,6 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
                     );
                   }}
                 </Each>
-              </View>
-            </If>
-
-            {/* Guardrails strip in narrow mode if multiple */}
-            <If when={props.model.guardrails.length > 1}>
-              <View style={{ gap: space[2], paddingTop: space[4] }}>
-                <NextText variant="caption" tone="muted" weight={weight.medium}>
-                  {uiText("taskWhiteboardGuardrails")}
-                </NextText>
-                <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-                  <Each
-                    of={props.model.guardrails}
-                    key={(g, i) => `${i}:${g.text}`}
-                  >
-                    {(rail) => (
-                      <View
-                        style={{
-                          ...row,
-                          gap: space[4],
-                          paddingVertical: space[2],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.sm,
-                          backgroundColor: c().selectedSoft,
-                        }}
-                      >
-                        <View
-                          style={{
-                            width: guardrailDotSize,
-                            height: guardrailDotSize,
-                            borderRadius: radius.pill,
-                            backgroundColor: guardrailToneColor(
-                              rail().tone,
-                              c(),
-                            ),
-                          }}
-                        />
-                        <NextText variant="caption" tone="mutedInk" lines={1}>
-                          {rail().text}
-                        </NextText>
-                      </View>
-                    )}
-                  </Each>
-                </View>
               </View>
             </If>
           </View>
@@ -1088,13 +991,20 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
                 <NextText variant="caption" tone="muted" weight={weight.medium}>
                   {uiText("taskWhiteboardChecklist")}
                 </NextText>
-                <View style={{ gap: space[2] }}>
+                <View style={{ gap: space[4] }}>
                   <Each
                     of={allChecks().slice(0, 6)}
                     key={(ch, i) => `${i}:${ch.text}`}
                   >
                     {(ch) => (
-                      <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+                      <View
+                        style={{
+                          ...row,
+                          alignItems: "flex-start",
+                          gap: space[8],
+                          minWidth: 0,
+                        }}
+                      >
                         <NextText
                           variant="caption"
                           tone={ch().done ? "green" : "faint"}
@@ -1105,7 +1015,7 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
                         <NextText
                           variant="caption"
                           tone={ch().done ? "muted" : "ink"}
-                          lines={1}
+                          lines={2}
                           style={{ flex: 1, minWidth: 0 }}
                         >
                           {ch().text}
