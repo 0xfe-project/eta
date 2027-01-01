@@ -151,6 +151,8 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   await app.press("id:next-settings-nav-memory");
   await app.waitFor("id:next-settings-memory");
   await app.waitFor("id:next-memory-auto-consolidate-toggle");
+  // Older hosts don't advertise a configurable agent budget.
+  expect(app.shows("id:next-memory-agent-budget-input")).toBe(false);
 
   await app.press("id:next-settings-nav-network");
   await app.waitFor("id:next-settings-network");
@@ -250,6 +252,54 @@ test("an MCP file that could not be read is not shown as one without servers", a
   await app.press("id:next-settings-nav-mcp");
   await app.waitFor("text:MCP servers didn't load");
   expect(app.shows("text:No MCP servers configured in this scope")).toBe(false);
+});
+
+test("memory shows the agent prompt and omitted notes on a narrow phone", async () => {
+  const app = await open(fixture, {
+    width: 360,
+    height: 844,
+    locale: "en-US",
+    urlScheme: "eta://fixture/budget",
+  });
+  await app.press("id:next-settings-nav-memory");
+  const field = "id:next-memory-agent-budget-input";
+  await app.waitFor(field);
+  const box = app.layout(field)!;
+  expect(box.x + box.width).toBeLessThanOrEqual(360);
+  await app.waitFor("text:Prompt: 2884 / 3000 chars · Notes omitted: 1");
+  await app.clear(field);
+  await app.type(field, "12001");
+  await app.submit(field);
+  await app.waitFor("text:Enter a whole number between 3000 and 12000.");
+  await app.clear(field);
+  await app.type(field, "6000");
+  await app.submit(field);
+  await app.waitFor("text:Prompt: 3100 / 6000 chars · Notes omitted: 0");
+});
+
+test("memory saves a second budget edit made while the first is in flight", async () => {
+  const app = await open(fixture, {
+    width: 900,
+    height: 844,
+    locale: "en-US",
+    urlScheme: "eta://fixture/budget",
+    storage: { holdBudget: "yes" },
+  });
+  await app.press("id:next-settings-nav-memory");
+  const field = "id:next-memory-agent-budget-input";
+  await app.waitFor(field);
+  await app.clear(field);
+  await app.type(field, "6000");
+  await app.submit(field);
+  await app.waitFor("label:Finish saving");
+  await app.clear(field);
+  await app.type(field, "9000");
+  await app.submit(field);
+  await app.press("label:Finish saving");
+  await app.waitFor(
+    "text:Prompt: 3684 / 9000 chars · Notes omitted: 0 · Pinned lines omitted: 1 · Index lines omitted: 2",
+  );
+  expect(app.value(field)).toBe("9000");
 });
 
 test("memory and MCP keep their controls on a narrow phone", async () => {

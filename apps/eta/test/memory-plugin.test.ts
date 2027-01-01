@@ -11,7 +11,7 @@ import type { Database } from "bun:sqlite";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AgentStore } from "../src/agents/store";
+import { agentHome, AgentStore } from "../src/agents/store";
 import {
   applyMigrations,
   databasePath,
@@ -84,6 +84,103 @@ function fakeWire() {
 }
 
 describe("memory governance plugin", () => {
+  it("validates the persisted agent budget and previews actual omissions", async () => {
+    const dataDir = await tempDir("eta-memory-budget-");
+    const db = openDatabase(databasePath(dataDir));
+    openDbs.push(db);
+    applyMigrations(db, loadMigrations());
+    const agents = new AgentStore(db);
+    const settings = new SettingStore(db);
+    settings.set("memory.agentHotCap", -1);
+    const agentId = agents.create({ name: "Test" }).id;
+    const dir = join(agentHome(dataDir, agentId), ".eta");
+    await mkdir(dir, { recursive: true });
+    const raw = [
+      "<!-- eta-memory v2 -->",
+      "# eta memory (untrusted)",
+      "## core",
+      ...Array.from(
+        { length: 10 },
+        (_, i) =>
+          `- [${i}] (2026-12-31 @Test) [preference] ${`Preference ${i}: `.padEnd(220, "x")}`,
+      ),
+      "",
+    ].join("\n");
+    await writeFile(join(dir, "MEMORY.md"), raw);
+    const fw = fakeWire();
+    const stop = memoryPlugin(
+      { dataDir, agents, projects: new ProjectStore(db), settings },
+      () => {},
+    ).apply({
+      wire: fw.wire,
+      sessions: {},
+      effect: (fn: () => unknown) => fn(),
+    }) as () => void;
+    const target = { scope: "agent", agentId };
+    const inspect = async () =>
+      (await fw.call<MemoryInspectResult>("inspect", target)).overview;
+    expect(await inspect()).toMatchObject({
+      hotChars: 2646,
+      hotCap: 3000,
+      softCap: 4000,
+      prompt: { chars: 2884, omittedEntries: 1 },
+    });
+    for (const agentHotCap of [
+      2999,
+      12001,
+      3000.5,
+      "6000",
+      null,
+      true,
+      NaN,
+      Infinity,
+    ]) {
+      await expect(
+        fw.call("setSettings", { agentHotCap, trashDays: 10 }),
+      ).rejects.toThrow(/agentHotCap/);
+    }
+    expect(memorySettings(settings).trashDays).toBe(30);
+    for (const agentHotCap of [12000, 3000, 6000]) {
+      await fw.call("setSettings", { agentHotCap });
+      expect(memorySettings(new SettingStore(db)).agentHotCap).toBe(
+        agentHotCap,
+      );
+    }
+    expect(await inspect()).toMatchObject({
+      hotCap: 6000,
+      softCap: 8000,
+      prompt: {
+        chars: 3100,
+        omittedEntries: 0,
+        omittedPinned: 0,
+        omittedIndex: 0,
+      },
+    });
+    const result = await fw.call<MemoryConsolidateResultView>("consolidate", {
+      ...target,
+      force: true,
+    });
+    expect(result.keptInCore).toBe(10);
+    const lines = [
+      "<!-- eta-memory v2 -->",
+      "## pinned",
+      `- ${"a".repeat(500)}`,
+      `- ${"b".repeat(500)}`,
+      "## index",
+      `- ${"c".repeat(400)}`,
+      `- ${"d".repeat(400)}`,
+      `- ${"e".repeat(400)}`,
+      "",
+    ];
+    await writeFile(join(dir, "MEMORY.md"), lines.join("\n"));
+    expect((await inspect()).prompt).toMatchObject({
+      omittedEntries: 0,
+      omittedPinned: 1,
+      omittedIndex: 2,
+    });
+    stop();
+  });
+
   it("defaults autoConsolidate to true and supports inspect, search, consolidate, archive, and restore", async () => {
     const dataDir = await tempDir("eta-memory-plugin-");
     const db = openDatabase(databasePath(dataDir));
@@ -122,6 +219,7 @@ describe("memory governance plugin", () => {
     expect(memorySettings(settings)).toEqual({
       autoConsolidate: true,
       trashDays: 30,
+      agentHotCap: 3000,
     });
     // Disable auto-migration before mounting so this test exercises manual inspect + consolidate.
     settings.set("memory.autoConsolidate", false);
@@ -140,6 +238,7 @@ describe("memory governance plugin", () => {
     expect(fw.readSection<MemoryGovernanceSettings>("settings")).toEqual({
       autoConsolidate: false,
       trashDays: 30,
+      agentHotCap: 3000,
     });
 
     // Update settings via wire action.
@@ -147,7 +246,11 @@ describe("memory governance plugin", () => {
       "setSettings",
       { autoConsolidate: false, trashDays: 14 },
     );
-    expect(saved.settings).toEqual({ autoConsolidate: false, trashDays: 14 });
+    expect(saved.settings).toEqual({
+      autoConsolidate: false,
+      trashDays: 14,
+      agentHotCap: 3000,
+    });
     expect(fw.pushed).toContain("memory");
 
     // Inspect + CJK search before consolidation.

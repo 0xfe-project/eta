@@ -15,6 +15,7 @@ Open Settings → Appearance (default), Diagnostics, Updates, Memory, Notificati
 ## How to verify
 
 ```sh
+bun run --cwd apps/client test test/memory-settings.test.tsx test/next-settings.test.tsx
 bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-font-picker.test.tsx
 bun run --cwd apps/client test test/diagnostics-settings.test.tsx
@@ -24,6 +25,8 @@ bun run --cwd apps/client test test/host-update.test.tsx
 bun run --cwd apps/client test test/next-settings-updates.test.tsx
 ```
 
+- In Settings → Memory (both skins), select an agent with a v2 file. Check prompt characters and omitted notes against the rendered block, not the raw file. Change the agent budget from `3000` to `6000` without editing the file. Verify `memory.agentHotCap` in SQLite `setting` after restart and the soft cap change from `4000` to `8000`. Reject non-integers and values outside `3000..12000`. Project limits remain `8000/10000`. Older hosts omit the input. Active chats keep their frozen prefix until the next snapshot rebuild.
+- Delay the first budget save and submit another edit before it completes. Check that the last value survives reload, including a change back to the original value. With two 500-character pinned lines and three 400-character index lines, verify one pinned and two index omissions separately from the note count.
 - Toggle theme, `chatWidth`, `iconVariant`, `eta.messages.pictures` (`Expanded` default vs `Compact`), and `uiVersion` (Colorful ↔ Minimalist), reload, and confirm `Storage` keys and active shell persist.
 - Exercise `NextFontPicker` and Minimalist `FontRow` list/manual fallback, confirming each font option and selected trigger previews its resolved `fontFamily`; in Diagnostics → Data, run DB check + manual backup and verify `.sqlite`/`.json`/`.config.json` files under `$HOME/.eta/backups/`.
 - Export a diagnostics bundle and verify `config.json` values are scrubbed.

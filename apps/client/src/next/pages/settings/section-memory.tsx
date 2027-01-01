@@ -1,5 +1,5 @@
 import type { MemoryTab } from "../../../api/domains/memory";
-import { MEMORY_TRASH_DAYS } from "@eta/client-contracts";
+import { MEMORY_AGENT_HOT_CAP, MEMORY_TRASH_DAYS } from "@eta/client-contracts";
 import { signal, View, windowSize } from "nsh";
 import { useMemoryGovernance } from "../../../api/domains/memory";
 import { formatLocale, uiText, useText } from "../../../i18n";
@@ -43,6 +43,9 @@ export function MemorySection() {
     tab,
     searchInput,
     submittedQuery,
+    typedBudget,
+    budgetInvalid,
+    commitBudget,
     typedDays,
     daysInvalid,
     targets,
@@ -164,6 +167,40 @@ export function MemorySection() {
               />
             }
           />
+          <If when={settings().agentHotCap !== undefined}>
+            <SetRow
+              divider
+              title={uiText("memoryAgentBudget")}
+              description={uiText(
+                budgetInvalid()
+                  ? "memoryTrashDaysInvalid"
+                  : "memoryAgentBudgetHint",
+                {
+                  min: MEMORY_AGENT_HOT_CAP.min,
+                  max: MEMORY_AGENT_HOT_CAP.max,
+                },
+              )}
+              trailing={
+                <SetInput
+                  testID="next-memory-agent-budget-input"
+                  label={uiText("memoryAgentBudget")}
+                  value={typedBudget() ?? String(settings().agentHotCap)}
+                  mono
+                  invalid={budgetInvalid()}
+                  onChange={typedBudget.set}
+                  onBlur={() => {
+                    notice.set(undefined);
+                    void commitBudget();
+                  }}
+                  onSubmit={() => {
+                    notice.set(undefined);
+                    void commitBudget();
+                  }}
+                  style={{ width: daysFieldWidth }}
+                />
+              }
+            />
+          </If>
         </SetSection>
 
         <SetSection title={uiText("memoryExplorer")}>
@@ -195,16 +232,7 @@ export function MemorySection() {
                   />
                 ) : undefined
               }
-              description={
-                stats() !== undefined
-                  ? uiText("memoryHotUsage", {
-                      used: stats()!.hotChars,
-                      cap: stats()!.hotCap,
-                      topics: stats()!.topicCount,
-                      archived: stats()!.archivedCount,
-                    })
-                  : undefined
-              }
+              description={stats() !== undefined ? stats()!.usage : undefined}
               trailing={isPhone() ? undefined : targetControls()}
             />
             <If when={isPhone()}>

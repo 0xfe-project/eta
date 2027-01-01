@@ -14,12 +14,7 @@
 
 import type { MemoryNote } from "./memory-document";
 import type { MemoryStore } from "./memory-store";
-import {
-  AGENT_HOT_CAP,
-  AGENT_SOFT_CAP,
-  PROJECT_HOT_CAP,
-  PROJECT_SOFT_CAP,
-} from "./memory";
+import { budgetForScope } from "./memory";
 import { flattenMemoryText, MemoryDocument } from "./memory-document";
 import { withMemoryFileLock } from "./memory-file";
 import {
@@ -30,6 +25,7 @@ import {
 } from "./memory-store";
 
 export interface ConsolidateOptions {
+  agentHotCap?: number | undefined;
   /** Trigger consolidation even when the hot file is below the soft cap. */
   force?: boolean | undefined;
   /** Override the soft trigger threshold (chars). */
@@ -195,12 +191,9 @@ export async function consolidateMemory(
   store: MemoryStore,
   options: ConsolidateOptions = {},
 ): Promise<ConsolidateResult> {
-  const softCap =
-    options.softCap ??
-    (store.scope === "agent" ? AGENT_SOFT_CAP : PROJECT_SOFT_CAP);
-  const targetCap =
-    options.targetCap ??
-    (store.scope === "agent" ? AGENT_HOT_CAP : PROJECT_HOT_CAP);
+  const budget = budgetForScope(store.scope, options.agentHotCap);
+  const softCap = options.softCap ?? budget.softCap;
+  const targetCap = options.targetCap ?? budget.hotCap;
   const date = options.date ?? todayDate();
   const actor = options.actor ?? "consolidate";
 

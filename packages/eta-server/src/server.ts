@@ -167,6 +167,7 @@ export interface AssembleOptions {
   memoryContextFor?:
     | ((meta: SessionMeta) => {
         agentMemoryPath?: string | undefined;
+        agentHotCap?: (() => number) | undefined;
         author?: string | undefined;
         sessionKind?: MemorySessionKind | undefined;
         autoConsolidate?: boolean | (() => boolean) | undefined;
@@ -569,6 +570,7 @@ export async function assembleServer(
         ...(ctx?.autoConsolidate === undefined
           ? {}
           : { autoConsolidate: ctx.autoConsolidate }),
+        agentHotCap: ctx?.agentHotCap,
         ...(ctx?.trashDays === undefined ? {} : { trashDays: ctx.trashDays }),
         ...(hasExtractionModel
           ? {

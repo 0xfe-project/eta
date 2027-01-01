@@ -447,6 +447,7 @@ export interface Product {
     agentMemoryPath?: string | undefined;
     author?: string | undefined;
     sessionKind: "conversation" | "task" | "routine" | "captain";
+    agentHotCap: () => number;
     autoConsolidate: () => boolean;
     trashDays: () => number;
   };
@@ -1720,6 +1721,8 @@ export function createProduct(options: {
   });
   const taskSettings = new SettingStore(db);
   const memoryGovernanceSettings = new SettingStore(db);
+  const agentHotCap = () =>
+    memorySettings(memoryGovernanceSettings).agentHotCap;
   const budgetCheckpoint = new BudgetCheckpoint({
     settings: taskSettings,
     hardCap: () =>
@@ -2592,6 +2595,7 @@ export function createProduct(options: {
         inbox,
         attachments,
         memory: captainMemory,
+        agentHotCap,
         server: () => running,
         machines,
         transport,
@@ -2799,6 +2803,7 @@ export function createProduct(options: {
             }),
         ...(agent === undefined ? {} : { author: agent.name }),
         sessionKind,
+        agentHotCap,
         autoConsolidate: () =>
           memorySettings(memoryGovernanceSettings).autoConsolidate,
         trashDays: () => memorySettings(memoryGovernanceSettings).trashDays,

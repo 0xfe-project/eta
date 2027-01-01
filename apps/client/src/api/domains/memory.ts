@@ -7,7 +7,7 @@ import type {
 } from "@eta/client-contracts";
 import type { ErrorPolicy, EtaMutationOptions } from "../eta-query";
 import type { ApiTransport } from "../transport";
-import { MEMORY_TRASH_DAYS } from "@eta/client-contracts";
+import { MEMORY_AGENT_HOT_CAP, MEMORY_TRASH_DAYS } from "@eta/client-contracts";
 import { computed, effect, signal } from "nsh";
 import {
   queryOptions,
@@ -82,11 +82,17 @@ const memoryApi = {
       transport: ApiTransport,
       target: MemoryScopeVars | undefined,
       includeArchived: boolean,
+      agentHotCap: number | undefined,
       errorPolicy: ErrorPolicy,
     ) =>
       queryOptions({
         queryKey: target
-          ? queryKeys.memory.overview(target.scope, target.id, includeArchived)
+          ? queryKeys.memory.overview(
+              target.scope,
+              target.id,
+              includeArchived,
+              target.scope === "agent" ? agentHotCap : undefined,
+            )
           : (["memory", "overview", "none"] as const),
         queryFn:
           target && transport.host.can("memory.inspect")
@@ -180,6 +186,8 @@ const memoryApi = {
       >,
     ) =>
       etaMutationOptions(transport, {
+        // Keep edits in submission order even when a previous save is slow.
+        scope: { id: "memory.setSettings" },
         mutationFn: (patch: Partial<MemoryGovernanceSettings>) =>
           transport.trpc.memory.setSettings.mutate(patch),
         errorPolicy,
@@ -273,6 +281,8 @@ export function useMemoryGovernance(options: {
   const selectedKey = signal("");
   const searchInput = signal("");
   const submittedQuery = signal("");
+  const typedBudget = signal<string | undefined>(undefined);
+  const budgetInvalid = signal(false);
   const typedDays = signal<string | undefined>(undefined);
   const daysInvalid = signal(false);
   const expandedTopic = signal<string | undefined>(undefined);
@@ -326,6 +336,7 @@ export function useMemoryGovernance(options: {
       transport,
       scopeTarget(),
       tab() === "archive",
+      settings().agentHotCap,
       queryErrorPolicy,
     ),
   );
@@ -437,12 +448,30 @@ export function useMemoryGovernance(options: {
   const stats = () => {
     const ov = overview();
     if (!ov) return undefined;
+    const usage = ov.prompt
+      ? uiText("memoryPromptUsage", {
+          used: ov.prompt.chars,
+          cap: ov.hotCap,
+          omitted: ov.prompt.omittedEntries,
+        })
+      : uiText("memoryHotUsage", {
+          used: ov.hotChars,
+          cap: ov.hotCap,
+          topics: ov.topics.length,
+          archived: ov.archivedCount,
+        });
+    const parts = [usage];
+    if (ov.prompt?.omittedPinned)
+      parts.push(
+        uiText("memoryPinnedOmitted", { count: ov.prompt.omittedPinned }),
+      );
+    if (ov.prompt?.omittedIndex)
+      parts.push(
+        uiText("memoryIndexOmitted", { count: ov.prompt.omittedIndex }),
+      );
     return {
-      hotChars: ov.hotChars,
-      hotCap: ov.hotCap,
+      usage: parts.join(" · "),
       needsConsolidation: ov.needsConsolidation,
-      topicCount: ov.topics.length,
-      archivedCount: ov.archivedCount,
     };
   };
   const pinnedLines = () => overview()?.pinned ?? [];
@@ -480,8 +509,27 @@ export function useMemoryGovernance(options: {
     monthQuery.isLoading() ? expandedMonth() : undefined;
 
   async function saveSettings(patch: Partial<MemoryGovernanceSettings>) {
-    if (saveSettingsMutation.isPending()) return;
     await saveSettingsMutation.mutateAsync(patch).catch(() => {});
+  }
+
+  async function commitBudget() {
+    const raw = typedBudget()?.trim();
+    const current = settings().agentHotCap;
+    if (raw === undefined || current === undefined) return;
+    const cap = Number(raw);
+    if (
+      !/^\d+$/.test(raw) ||
+      cap < MEMORY_AGENT_HOT_CAP.min ||
+      cap > MEMORY_AGENT_HOT_CAP.max
+    ) {
+      budgetInvalid.set(true);
+      return;
+    }
+    budgetInvalid.set(false);
+    typedBudget.set(undefined);
+    // A change back to the last acknowledged value must also supersede a pending edit.
+    if (cap !== current || saveSettingsMutation.isPending())
+      await saveSettings({ agentHotCap: cap });
   }
 
   async function commitDays() {
@@ -501,7 +549,7 @@ export function useMemoryGovernance(options: {
       return;
     }
     daysInvalid.set(false);
-    if (parsed !== settings().trashDays) {
+    if (parsed !== settings().trashDays || saveSettingsMutation.isPending()) {
       await saveSettings({ trashDays: parsed });
     }
   }
@@ -557,6 +605,9 @@ export function useMemoryGovernance(options: {
     selectedKey,
     searchInput,
     submittedQuery,
+    typedBudget,
+    budgetInvalid,
+    commitBudget,
     typedDays,
     daysInvalid,
     targets,

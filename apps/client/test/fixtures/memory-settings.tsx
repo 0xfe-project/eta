@@ -8,9 +8,10 @@ import { mount, signal, Storage, View, windowSize } from "nsh";
 import { MemorySettings } from "../../src/pages/settings/memory";
 import { createHost, Host } from "../../src/services/host";
 
-const memSettings = signal<MemoryGovernanceSettings>({
+const memSettings = signal<Required<MemoryGovernanceSettings>>({
   autoConsolidate: true,
   trashDays: 30,
+  agentHotCap: 3000,
 });
 
 const coreNotes = signal<MemoryEntryView[]>([
@@ -101,7 +102,11 @@ function Fixture() {
       args: Record<string, unknown>,
     ) => {
       if (action === "setSettings") {
-        const next: MemoryGovernanceSettings = {
+        const next: Required<MemoryGovernanceSettings> = {
+          agentHotCap:
+            typeof args.agentHotCap === "number"
+              ? args.agentHotCap
+              : memSettings().agentHotCap,
           autoConsolidate:
             typeof args.autoConsolidate === "boolean"
               ? args.autoConsolidate

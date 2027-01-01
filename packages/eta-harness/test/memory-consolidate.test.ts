@@ -18,6 +18,38 @@ import { migrateMemoryToV2 } from "../src/memory-legacy";
 import { MemoryStore } from "../src/memory-store";
 
 describe("consolidateMemory and migrateMemoryToV2", () => {
+  it("uses the configured agent soft cap before moving notes", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eta-agent-cap-"));
+    try {
+      const fs = nodeMemoryFs();
+      const mainPath = join(dir, ".eta", "MEMORY.md");
+      const store = new MemoryStore({
+        fs,
+        mainPath,
+        label: "agent",
+        scope: "agent",
+      });
+      const raw = [
+        "<!-- eta-memory v2 -->",
+        "# eta memory (untrusted)",
+        "## core",
+        ...Array.from(
+          { length: 20 },
+          (_, i) => `- [${i}] [preference] ${String(i).padEnd(220, "x")}`,
+        ),
+        "",
+      ].join("\n");
+      await fs.writeFile(mainPath, raw);
+      expect((await consolidateMemory(store, { agentHotCap: 6000 })).ran).toBe(
+        false,
+      );
+      expect(await fs.readFile(mainPath)).toBe(raw);
+      expect((await consolidateMemory(store)).ran).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("consolidates an oversized v1 file into topics/journal, keeps ## pinned intact, and drops zero notes", async () => {
     const dir = await mkdtemp(join(tmpdir(), "eta-mem-consolidate-"));
     try {

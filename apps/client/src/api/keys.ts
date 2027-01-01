@@ -22,7 +22,9 @@ export const queryKeys = {
       scope: MemoryGovernanceScope,
       id: string,
       includeArchived: boolean,
-    ) => ["memory", scope, id, "overview", includeArchived] as const,
+      agentHotCap?: number,
+    ) =>
+      ["memory", scope, id, "overview", includeArchived, agentHotCap] as const,
     search: (scope: MemoryGovernanceScope, id: string, query: string) =>
       ["memory", scope, id, "search", query] as const,
     topic: (scope: MemoryGovernanceScope, id: string, slug: string) =>

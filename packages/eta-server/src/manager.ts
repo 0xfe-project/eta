@@ -291,6 +291,7 @@ export interface SessionMemoryWiring {
   home?: string | undefined;
   /** Optional path to the agent-private `MEMORY.md` file. */
   agentMemoryPath?: string | undefined;
+  agentHotCap?: (() => number) | undefined;
   /** Author label attached to notes written by this session. */
   author?: string | undefined;
   /** Session kind used to enforce write-time provenance gates. */
@@ -673,6 +674,7 @@ export class SessionManager {
             ...(wiring.autoConsolidate === undefined
               ? {}
               : { autoConsolidate: wiring.autoConsolidate }),
+            agentHotCap: wiring.agentHotCap,
             ...(wiring.trashDays === undefined
               ? {}
               : { trashDays: wiring.trashDays }),
@@ -863,6 +865,7 @@ export class SessionManager {
             ...(wiring.autoConsolidate === undefined
               ? {}
               : { autoConsolidate: wiring.autoConsolidate }),
+            agentHotCap: wiring.agentHotCap,
             ...(wiring.trashDays === undefined
               ? {}
               : { trashDays: wiring.trashDays }),

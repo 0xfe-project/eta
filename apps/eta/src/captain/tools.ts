@@ -75,6 +75,7 @@ export interface CaptainToolDeps {
   inbox: Inbox;
   attachments: AttachmentStore;
   memory: CaptainMemory;
+  agentHotCap?: () => number;
   server: () => AssembledServer | undefined;
   machines?: MachineStore | undefined;
   transport?:
@@ -1581,6 +1582,7 @@ export function captainSessionTools(
             scope,
           });
           const result = await consolidateMemory(store, {
+            agentHotCap: deps.agentHotCap?.(),
             force: args.force,
             trashDays: args.trashDays,
             actor: "Captain",

@@ -3,6 +3,8 @@
  * views across hot/topics/journal/archive tiers, and manual consolidation.
  */
 
+export const MEMORY_AGENT_HOT_CAP = { min: 3_000, max: 12_000 } as const;
+
 export const MEMORY_TRASH_DAYS = {
   min: 1,
   max: 365,
@@ -14,6 +16,8 @@ export interface MemoryGovernanceSettings {
   autoConsolidate: boolean;
   /** Retention window in days for soft-deleted `memory/_archive/` entries (default: 30). */
   trashDays: number;
+  /** Absent on hosts without configurable agent budgets. */
+  agentHotCap?: number;
 }
 
 export type MemoryGovernanceScope = "project" | "agent";
@@ -53,7 +57,15 @@ export interface MemoryScopeOverviewView {
   name: string;
   mainPath: string;
   isV2: boolean;
+  /** Raw file size used for the consolidation trigger. */
   hotChars: number;
+  /** Actual agent prompt block after rendering, including any omission notice. */
+  prompt?: {
+    chars: number;
+    omittedEntries: number;
+    omittedPinned: number;
+    omittedIndex: number;
+  };
   hotCap: number;
   softCap: number;
   needsConsolidation: boolean;

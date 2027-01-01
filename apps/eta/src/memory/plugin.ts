@@ -17,16 +17,15 @@ import type { ProjectStore } from "../projects/store";
 import type { SettingStore } from "../settings/store";
 import { join } from "node:path";
 import {
-  AGENT_HOT_CAP,
-  AGENT_SOFT_CAP,
+  budgetForScope,
   consolidateMemory,
   MemoryDocument,
   memoryFileLabel,
   MemoryStore,
   migrateMemoryToV2,
   nodeMemoryFs,
-  PROJECT_HOT_CAP,
-  PROJECT_SOFT_CAP,
+  parseMemory,
+  renderLayeredMemoryBlock,
 } from "@eta/harness";
 import { agentHome } from "../agents/store";
 import { Args, productPlugin, publish } from "../wire";
@@ -106,18 +105,31 @@ function resolveTarget(
   };
 }
 
-async function buildOverview(target: {
-  scope: MemoryGovernanceScope;
-  id: string;
-  name: string;
-  store: MemoryStore;
-}): Promise<MemoryScopeOverviewView> {
+async function buildOverview(
+  target: {
+    scope: MemoryGovernanceScope;
+    id: string;
+    name: string;
+    store: MemoryStore;
+  },
+  agentHotCap: number,
+): Promise<MemoryScopeOverviewView> {
   const hot = await target.store.readHot();
   const topics = await target.store.listTopics();
   const journalMonths = await target.store.listJournalMonths();
   const archived = await target.store.listArchived();
-  const hotCap = target.scope === "agent" ? AGENT_HOT_CAP : PROJECT_HOT_CAP;
-  const softCap = target.scope === "agent" ? AGENT_SOFT_CAP : PROJECT_SOFT_CAP;
+  const budget = budgetForScope(target.scope, agentHotCap);
+  const { hotCap, softCap } = budget;
+  const rendered =
+    target.scope === "agent"
+      ? renderLayeredMemoryBlock({
+          scope: target.scope,
+          budget,
+          pinned: hot.pinned,
+          index: hot.index,
+          entries: parseMemory(hot.raw, { path: hot.file, label: hot.label }),
+        })
+      : undefined;
   return {
     scope: target.scope,
     id: target.id,
@@ -125,6 +137,14 @@ async function buildOverview(target: {
     mainPath: target.store.mainPath,
     isV2: hot.isV2,
     hotChars: hot.raw.length,
+    ...(rendered && {
+      prompt: {
+        chars: rendered.totalChars,
+        omittedEntries: rendered.omittedEntries,
+        omittedPinned: rendered.omittedPinned,
+        omittedIndex: rendered.omittedIndex,
+      },
+    }),
     hotCap,
     softCap,
     needsConsolidation: hot.raw.length > softCap,
@@ -188,6 +208,7 @@ async function autoMigrateLegacyStores(deps: MemoryPluginDeps): Promise<void> {
       });
       await migrateMemoryToV2(store, {
         backup: true,
+        agentHotCap: current.agentHotCap,
         trashDays: current.trashDays,
         actor: "auto-migrate",
       });
@@ -216,14 +237,7 @@ export function memoryPlugin(deps: MemoryPluginDeps, applied: () => void) {
 
         wire.handle("memory", "setSettings", async (call) => {
           const raw = (call.args ?? {}) as Record<string, unknown>;
-          const patch: {
-            autoConsolidate?: boolean;
-            trashDays?: number;
-          } = {};
-          if ("autoConsolidate" in raw)
-            patch.autoConsolidate = raw.autoConsolidate as boolean;
-          if ("trashDays" in raw) patch.trashDays = raw.trashDays as number;
-          const next = saveMemorySettings(deps.settings, patch);
+          const next = saveMemorySettings(deps.settings, raw);
           wire.pushNow("memory");
           return { result: { settings: next } };
         }),
@@ -231,7 +245,10 @@ export function memoryPlugin(deps: MemoryPluginDeps, applied: () => void) {
         wire.handle("memory", "inspect", async (call) => {
           const args = new Args(call);
           const target = resolveTarget(deps, args);
-          const overview = await buildOverview(target);
+          const overview = await buildOverview(
+            target,
+            memorySettings(deps.settings).agentHotCap,
+          );
           const result: MemoryInspectResult = { overview };
 
           const topic = args.optionalString("topic");
@@ -275,6 +292,7 @@ export function memoryPlugin(deps: MemoryPluginDeps, applied: () => void) {
           const currentSettings = memorySettings(deps.settings);
           const result = await consolidateMemory(target.store, {
             force: args.optionalBoolean("force") ?? true,
+            agentHotCap: currentSettings.agentHotCap,
             trashDays: currentSettings.trashDays,
             actor: "user",
           });

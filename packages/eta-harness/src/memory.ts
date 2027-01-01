@@ -176,17 +176,22 @@ export interface MemoryRenderBudget {
   hotCap: number;
 }
 
-export function budgetForScope(scope: MemoryScope): MemoryRenderBudget {
+export function budgetForScope(
+  scope: MemoryScope,
+  agentHotCap = AGENT_HOT_CAP,
+): MemoryRenderBudget & { softCap: number } {
   return scope === "agent"
     ? {
         pinnedCap: AGENT_PINNED_CAP,
         indexCap: AGENT_INDEX_CAP,
-        hotCap: AGENT_HOT_CAP,
+        hotCap: agentHotCap,
+        softCap: Math.ceil((agentHotCap * AGENT_SOFT_CAP) / AGENT_HOT_CAP),
       }
     : {
         pinnedCap: PROJECT_PINNED_CAP,
         indexCap: PROJECT_INDEX_CAP,
         hotCap: PROJECT_HOT_CAP,
+        softCap: PROJECT_SOFT_CAP,
       };
 }
 
@@ -203,6 +208,7 @@ export interface LayeredMemoryInput {
 export interface LayeredMemoryRendered {
   text: string;
   omittedPinned: number;
+  omittedIndex: number;
   omittedEntries: number;
   totalChars: number;
 }
@@ -231,7 +237,13 @@ export function renderLayeredMemoryBlock(
     input.index.length === 0 &&
     input.entries.length === 0
   ) {
-    return { text: "", omittedPinned: 0, omittedEntries: 0, totalChars: 0 };
+    return {
+      text: "",
+      omittedPinned: 0,
+      omittedIndex: 0,
+      omittedEntries: 0,
+      totalChars: 0,
+    };
   }
 
   const sections: string[] = [];
@@ -259,10 +271,10 @@ export function renderLayeredMemoryBlock(
   }
 
   // 2. ## index (topic and journal directory).
+  let omittedIndex = 0;
   if (input.index.length > 0) {
     const keptIndex: string[] = [];
     let usedIndex = 0;
-    let omittedIndex = 0;
     for (const line of input.index) {
       const cost = line.length + 1;
       if (keptIndex.length > 0 && usedIndex + cost > budget.indexCap) {
@@ -342,6 +354,7 @@ export function renderLayeredMemoryBlock(
   return {
     text,
     omittedPinned,
+    omittedIndex,
     omittedEntries,
     totalChars: text.length,
   };
@@ -418,7 +431,15 @@ export class MemoryCache {
   private readonly home: string;
   private readonly scope: MemoryScope;
 
-  constructor(fs: MemoryFs, home: string, scope: MemoryScope = "project") {
+  private readonly agentHotCap: (() => number) | undefined;
+
+  constructor(
+    fs: MemoryFs,
+    home: string,
+    scope: MemoryScope = "project",
+    agentHotCap?: () => number,
+  ) {
+    this.agentHotCap = agentHotCap;
     this.fs = fs;
     this.home = home;
     this.scope = scope;
@@ -454,7 +475,8 @@ export class MemoryCache {
         async (t) => `${t.path}:${(await this.fs.mtime(t.path)) ?? 0}`,
       ),
     );
-    const signature = `${target.path}|${stamps.join("|")}`;
+    const budget = budgetForScope(this.scope, this.agentHotCap?.());
+    const signature = `${budget.hotCap}|${target.path}|${stamps.join("|")}`;
     if (signature === this.signature) return this.cached;
 
     let entries: MemoryEntry[] = [];
@@ -474,6 +496,7 @@ export class MemoryCache {
 
     const rendered = renderLayeredMemoryBlock({
       scope: this.scope,
+      budget,
       pinned,
       index,
       entries,
