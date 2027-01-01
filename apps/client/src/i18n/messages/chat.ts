@@ -135,6 +135,8 @@ export const chatMessages = {
   noRunRecords: ["No records yet.", "还没有记录。"],
   expandDetails: ["Expand", "展开"],
   collapseDetails: ["Collapse", "收起"],
+  expandReply: ["Expand", "展开全文"],
+  collapseReply: ["Collapse", "收起回复"],
   runInput: ["Input", "输入"],
   runOutput: ["Output", "输出"],
   noRunDetails: ["No details recorded.", "暂无详细记录。"],

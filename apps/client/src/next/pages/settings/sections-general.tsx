@@ -94,6 +94,10 @@ import {
 } from "../../../shared/network-settings";
 import { flavors, paletteIds } from "../../../shared/palettes";
 import {
+  autoCollapseLongReplies,
+  setAutoCollapseLongReplies,
+} from "../../../shared/reply-collapse";
+import {
   acpMachines,
   acpReachable,
   parsePrivateNetworkError,
@@ -513,6 +517,19 @@ export function AppearanceSection(props: AppearanceSectionProps) {
                 ),
               }))}
               onChange={pictures.set}
+            />
+          }
+        />
+        <SetRow
+          divider
+          searchRowId="appearance-auto-collapse-long-replies"
+          title={text("autoCollapseLongReplies")}
+          description={text("autoCollapseLongRepliesHint")}
+          trailing={
+            <SetToggle
+              label={text("autoCollapseLongReplies")}
+              checked={autoCollapseLongReplies()}
+              onChange={setAutoCollapseLongReplies}
             />
           }
         />

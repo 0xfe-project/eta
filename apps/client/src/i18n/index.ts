@@ -90,6 +90,11 @@ const messages = {
   ],
   picturesCompact: ["Compact", "紧凑"],
   picturesExpanded: ["Expanded", "展开"],
+  autoCollapseLongReplies: ["Auto-collapse long replies", "自动折叠长回复"],
+  autoCollapseLongRepliesHint: [
+    "Show only the beginning of long replies once the agent finishes. You can still expand or collapse each reply.",
+    "智能体回复完成后，长回复只显示开头。你仍可手动展开或收起单条回复。",
+  ],
   processDetail: ["Process detail", "过程显示"],
   processDetailHint: [
     "How much of a reply's work steps to show",
