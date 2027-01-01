@@ -20,6 +20,26 @@ export interface TileSize {
  * widest panel in a laptop window, wide enough to read a long line across a desktop. */
 export const tileChatLimits = { min: 360, max: 1280 } as const;
 
+/**
+ * How wide every column is on a phone, where one is read at a time: the strip's width between its
+ * paddings, less `peek` of the next column while there is another to swipe to.
+ */
+export function phoneTileWidth(params: {
+  view: number;
+  columns: number;
+  gap: number;
+  peek: number;
+}): number {
+  const { view, columns, gap, peek } = params;
+  return Math.max(0, view - 2 * gap - (columns > 1 ? peek : 0));
+}
+
+/** Which of `columns` equal columns (one every `step`) a strip scrolled to `x` shows. */
+export function phoneTileAt(x: number, step: number, columns: number): number {
+  if (step <= 0) return 0;
+  return Math.max(0, Math.min(columns - 1, Math.round(x / step)));
+}
+
 /** A chat width rounded and held to the column's range. */
 export function clampTileChatWidth(width: number): number {
   if (!Number.isFinite(width)) return tileChatLimits.min;

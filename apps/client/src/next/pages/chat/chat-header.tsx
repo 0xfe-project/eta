@@ -217,7 +217,11 @@ export function NextChatHeader(props: {
 
   /** The column's menu button is in view under the pointer, on keyboard focus, and wherever there is no hovering. */
   const menuShown = () =>
-    Boolean(props.tileHovered) || menuFocused() || menuOpen() || !canHover;
+    Boolean(props.tileHovered) ||
+    menuFocused() ||
+    menuOpen() ||
+    Boolean(props.phone) ||
+    !canHover;
 
   const closeTile = () => {
     menuOpen.set(false);
@@ -641,8 +645,8 @@ export function NextChatHeader(props: {
             activeStyle={{ opacity: opacity.hover }}
             focusVisibleStyle={focusRing(c())}
             style={{
-              width: control.sm,
-              height: control.sm,
+              width: props.phone ? control.lg : control.sm,
+              height: props.phone ? control.touch : control.sm,
               borderRadius: radius.md,
               alignItems: "center",
               justifyContent: "center",
