@@ -16,6 +16,7 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { AgentRecord } from "../agents/store";
 import { MAX_AUTO_WAKE_LIMIT } from "@eta/client-contracts";
+import { retryDelayMs } from "@eta/core";
 
 export const MAX_CAPTAIN_REVIEW_ATTEMPTS = 6;
 
@@ -921,7 +922,10 @@ export class CaptainStore {
     const delay =
       current === null
         ? 0
-        : Math.min(60, 2 ** Math.max(0, current.attempts - 1)) * 60_000;
+        : retryDelayMs(
+            { baseDelayMs: 60_000, maxAgentDelayMs: 60 * 60_000 },
+            current.attempts,
+          );
     this.#db
       .query(
         `UPDATE captain_review

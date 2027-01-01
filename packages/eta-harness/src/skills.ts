@@ -22,6 +22,7 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import ignore from "ignore";
 import { parse } from "yaml";
+import { splitFrontmatter } from "./frontmatter";
 
 /** A procedure loaded from a `SKILL.md`, or supplied by an application. */
 export interface Skill {
@@ -507,20 +508,16 @@ function parseFrontmatter<T extends Record<string, unknown>>(
   content: string,
 ): Result<{ frontmatter: T; body: string; frontmatterText?: string }, Error> {
   try {
-    const normalized = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-    if (!normalized.startsWith("---"))
-      return { ok: true, value: { frontmatter: {} as T, body: normalized } };
-    const endIndex = normalized.indexOf("\n---", 3);
-    if (endIndex === -1)
-      return { ok: true, value: { frontmatter: {} as T, body: normalized } };
-    const yamlString = normalized.slice(4, endIndex);
-    const body = normalized.slice(endIndex + 4).trim();
+    const { yamlText, body } = splitFrontmatter(content);
+    if (yamlText === undefined) {
+      return { ok: true, value: { frontmatter: {} as T, body } };
+    }
     return {
       ok: true,
       value: {
-        frontmatter: (parse(yamlString) ?? {}) as T,
-        body,
-        frontmatterText: yamlString,
+        frontmatter: (parse(yamlText) ?? {}) as T,
+        body: body.trim(),
+        frontmatterText: yamlText,
       },
     };
   } catch (error) {

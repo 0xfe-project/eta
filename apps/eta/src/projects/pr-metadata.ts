@@ -12,6 +12,7 @@ import type {
   WatchAdapterDeps,
   WatchProbeResult,
 } from "../watches/adapters";
+import { LRUCache } from "lru-cache";
 import { probeGithubPr } from "../watches/adapters";
 
 const REPO_PATTERN = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
@@ -27,7 +28,6 @@ const MAX_CACHE_ENTRIES = 256;
 
 interface CacheEntry {
   value: PullRequestMetadata | null;
-  expiresAt: number;
 }
 
 export interface PrMetadataLookupOptions {
@@ -99,7 +99,11 @@ export function createPrMetadataLookup(
       return probeGithubPr(options.deps, input);
     });
 
-  const cache = new Map<string, CacheEntry>();
+  const cache = new LRUCache<string, CacheEntry>({
+    max: Math.max(1, maxEntries),
+    ttlResolution: 0,
+    perf: { now },
+  });
   const inFlight = new Map<string, Promise<PullRequestMetadata | null>>();
 
   const store = (key: string, value: PullRequestMetadata | null): void => {
@@ -109,12 +113,10 @@ export function createPrMetadataLookup(
         : value.state === "open"
           ? openTtlMs
           : settledTtlMs;
-    if (cache.has(key)) cache.delete(key);
-    cache.set(key, { value, expiresAt: now() + ttl });
-    while (cache.size > maxEntries) {
-      const oldest = cache.keys().next().value;
-      if (oldest === undefined) break;
-      cache.delete(oldest);
+    if (ttl > 0 && maxEntries > 0) {
+      cache.set(key, { value }, { ttl });
+    } else {
+      cache.delete(key);
     }
   };
 
@@ -130,7 +132,7 @@ export function createPrMetadataLookup(
     }
     const key = `${repo.toLowerCase()}#${number}`;
     const cached = cache.get(key);
-    if (cached !== undefined && cached.expiresAt > now()) {
+    if (cached !== undefined) {
       return cached.value;
     }
     const existing = inFlight.get(key);

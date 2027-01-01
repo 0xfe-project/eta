@@ -83,6 +83,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
 } from "@eta/client-contracts";
+import { retryDelayMs } from "@eta/core";
 import { AppError, safeFetch } from "@searxng-js/sex-egress";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 import {
@@ -2342,9 +2343,13 @@ export class ChannelService {
   }
 
   #backoff(failures: number): number {
-    const base = this.#options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
-    const max = this.#options.backoffMaxMs ?? DEFAULT_BACKOFF_MAX_MS;
-    return Math.min(base * 2 ** (failures - 1), max);
+    return retryDelayMs(
+      {
+        baseDelayMs: this.#options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS,
+        maxAgentDelayMs: this.#options.backoffMaxMs ?? DEFAULT_BACKOFF_MAX_MS,
+      },
+      failures,
+    );
   }
 }
 

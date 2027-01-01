@@ -39,7 +39,11 @@ import type { Entry, MessageEntry } from "@eta/core/session";
 import type { Usage } from "@eta/core/storage";
 import type { FileOperations } from "./serialize";
 import { addUsage, emptyUsage } from "@eta/core/storage";
-import { findCutPoint, fitCompactionSettings } from "@eta/harness";
+import {
+  estimateTextTokens,
+  findCutPoint,
+  fitCompactionSettings,
+} from "@eta/harness";
 import { digestContext } from "./deterministic";
 import {
   SUMMARIZATION_PROMPT,
@@ -231,7 +235,7 @@ function conversationRoom(
 ): number {
   const window = contextWindow > 0 ? contextWindow : 128_000;
   const reserve = Math.min(reserveTokens, Math.floor(window / 2));
-  return Math.max(1, window - reserve - Math.ceil(promptText.length / 4));
+  return Math.max(1, window - reserve - estimateTextTokens(promptText));
 }
 
 function promptText(
