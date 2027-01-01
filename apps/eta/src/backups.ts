@@ -4,7 +4,7 @@
  * `VACUUM INTO` writes one consistent file, with the write-ahead log folded in, even under a
  * running host, and every copy is checked before anything depends on it. Beside each one: a
  * manifest (`.json`) that says what it is, with the hash its file is read against later, and the
- * `config.json` of that moment (`.config.json`).
+ * settings from `config.json` without keys or request headers (`.config.json`).
  * `secret.key` stays where it is: the manifest keeps its fingerprint, so that a restore can tell
  * whether the values sealed in the copy still open.
  *
@@ -46,7 +46,14 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { copyFile, rename, rm, stat } from "node:fs/promises";
+import {
+  copyFile,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { inBackupThread } from "./backup-thread";
@@ -208,6 +215,30 @@ const manifestPath = (path: string): string =>
 const configPath = (path: string): string =>
   path.replace(/\.sqlite$/, ".config.json");
 
+/** A header of any name can carry a key. Search keys have had both singular and plural forms. */
+function configForBackup(raw: string): string | undefined {
+  try {
+    const config: unknown = JSON.parse(raw);
+    if (!config || typeof config !== "object" || Array.isArray(config))
+      return undefined;
+    return JSON.stringify(config, (key, value: unknown) => {
+      if (key === "apiKey" || key === "apiKeys" || key === "headers")
+        return undefined;
+      if (key === "baseUrl" || key === "proxyUrl" || key === "searxngUrl") {
+        const url = typeof value === "string" && URL.parse(value);
+        if (!url || !["http:", "https:"].includes(url.protocol))
+          return undefined;
+        if (url.username || url.password || url.search || url.hash)
+          return url.origin + url.pathname;
+      }
+      return value;
+    });
+  } catch {
+    // A broken config must neither stop the database backup nor be copied verbatim.
+    return undefined;
+  }
+}
+
 /** The first 16 hex digits of the key's hash; null when the data directory has no key yet. */
 export function keyFingerprint(dataDir: string): string | null {
   const path = join(dataDir, "secret.key");
@@ -325,9 +356,13 @@ export function backupDatabase(
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const named = (at: Date): string =>
     `${reason}-${stampOf(at)}-${version.replace(/[^\w.-]/g, "_")}.sqlite`;
-  // Names go by the second: one taken already moves this one on.
+  // A manifest or config left without its database still occupies the name.
+  const taken = (path: string): boolean =>
+    existsSync(path) ||
+    existsSync(manifestPath(path)) ||
+    existsSync(configPath(path));
   let at = now;
-  while (existsSync(join(dir, named(at)))) at = new Date(at.getTime() + 1000);
+  while (taken(join(dir, named(at)))) at = new Date(at.getTime() + 1000);
   const name = named(at);
   const path = join(dir, name);
   const part = `${path}.part`;
@@ -379,8 +414,9 @@ export function backupDatabase(
   writeManifest(path, manifest);
   const config = join(dataDir, "config.json");
   if (existsSync(config)) {
-    copyFileSync(config, configPath(path));
-    chmodSync(configPath(path), 0o600);
+    const snapshot = configForBackup(readFileSync(config, "utf8"));
+    if (snapshot !== undefined)
+      writeFileSync(configPath(path), snapshot, { mode: 0o600, flag: "wx" });
   }
   for (const old of listBackups(dataDir)
     .filter((one) => one.reason === reason)
@@ -673,10 +709,21 @@ async function copyOut(
     await rename(`${target}.part`, target);
     copied.add(one.name);
     note();
-    for (const beside of [configPath, manifestPath]) {
-      if (!existsSync(beside(one.path))) continue;
-      await copyAside(beside(one.path), beside(target));
-      await rename(`${beside(target)}.part`, beside(target));
+    // Older hosts saved the whole config. Filter it before even the temporary file is written.
+    if (existsSync(configPath(one.path))) {
+      const snapshot = configForBackup(
+        await readFile(configPath(one.path), "utf8"),
+      );
+      if (snapshot !== undefined) {
+        const part = `${configPath(target)}.part`;
+        await rm(part, { force: true });
+        await writeFile(part, snapshot, { mode: 0o600, flag: "wx" });
+        await rename(part, configPath(target));
+      }
+    }
+    if (existsSync(manifestPath(one.path))) {
+      await copyAside(manifestPath(one.path), manifestPath(target));
+      await rename(`${manifestPath(target)}.part`, manifestPath(target));
     }
   }
 }
