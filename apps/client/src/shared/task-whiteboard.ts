@@ -151,16 +151,16 @@ interface ParsedSection {
 }
 
 const GOAL_HEADING_RE =
-  /^(?:goals?|objectives?|plan|steps?|scope|tasks?|implementation|what\s+to\s+build|requirements?|目标|背景与目标|实现步骤|步骤|计划|范围|需求|任务)(?:[\s/·\-:：].*)?$/i;
+  /^(?:goals?|objectives?|plan|steps?|scope|tasks?|implementation|what\s+to\s+build|requirements?|deliverables?|changes?|modified\s+files?|files?\s+changed|what\s+changed|summary|目标|背景与目标|实现步骤|步骤|计划|范围|需求|任务|交付物|改动文件|交付物与改动文件|变更|改动|修复内容|修改内容)(?:[\s/·\-:：].*)?$/i;
 
 const DECIDED_HEADING_RE =
   /^(?:decided|decisions?|constraints?|guardrails?|boundaries|rules?|non[- ]?goals?|out\s+of\s+scope|已决定|决定|约束|边界|限制|规则|注意事项|禁止)(?:[\s/·\-:：].*)?$/i;
 
 const ACCEPTANCE_HEADING_RE =
-  /^(?:acceptance(?:\s+criteria)?|verification|verify|checklist|done\s+when|definition\s+of\s+done|testing|tests?|验收标准|验收|检查清单|完成标准|测试)(?:[\s/·\-:：].*)?$/i;
+  /^(?:acceptance(?:\s+criteria)?|verification|verify|checklist|done\s+when|definition\s+of\s+done|testing|tests?|results?|validation|验收标准|验收|检查清单|完成标准|测试|验证结果|测试结果)(?:[\s/·\-:：].*)?$/i;
 
 const NEGATIVE_GUARDRAIL_RE =
-  /\b(?:do\s+not|don't|never|no\s+(?:push|audio|tts|external|breaking|direct|auto|network|changes?|edits?|voice|play)|forbid(?:den)?|prohibit(?:ed)?|avoid|must\s+not|cannot|can't|out\s+of\s+scope|exclude[ds]?|skip)\b|不要|不得|禁止|不可|不能|严禁|勿|不推|不改|不触碰|不引入|不做|无需|不包含|排除/i;
+  /\b(?:do\s+not|don't|never|no\s+(?:push|audio|tts|external|breaking|direct|auto|network|changes?|edits?|voice|play)|forbid(?:den)?|prohibit(?:ed)?|avoid|must\s+not|cannot|can't|out\s+of\s+scope|exclude[ds]?|skip|not\s+pushed)\b|不要|不得|禁止|不可|不能|严禁|勿|不推|不改|不触碰|不引入|不做|无需|不包含|排除|未执行\s*git\s*push|未推送|未改动?/i;
 
 const WARN_GUARDRAIL_RE =
   /\b(?:careful|caution|warn(?:ing)?|watch\s+out|caveat|only\s+if|unless|fallback|limit(?:ed)?|at\s+least|at\s+most|compatib(?:le|ility)|preserve|keep|must)\b|注意|谨慎|小心|兼容|保持|至少|最多|限制|前提|回退|降级|风险/i;
@@ -250,7 +250,7 @@ function extractFlowNodes(text: string): string[] {
       .replace(/^\d+[.)]\s+(?:\[[ x]\]\s+)?/i, "");
     const parts = strippedLine
       .split(ARROW_SPLIT_RE)
-      .map((part, index) => {
+      .map((part, index, arr) => {
         let cleaned = stripInlineMarkdown(part)
           .replace(/[.,;。；]+$/, "")
           .trim();
@@ -266,6 +266,14 @@ function extractFlowNodes(text: string): string[] {
             if (after.length > 0 && after.length <= 44) {
               cleaned = after;
             }
+          }
+        }
+        if (index === arr.length - 1 && cleaned.length > 48) {
+          const inIdx = cleaned.search(/\s+(?:in|on|for|at|via|with)\s+/i);
+          if (inIdx >= 6 && inIdx <= 44) {
+            cleaned = cleaned.slice(0, inIdx).trim();
+          } else {
+            cleaned = `${cleaned.slice(0, 44).trimEnd()}…`;
           }
         }
         return cleaned;
@@ -1238,6 +1246,58 @@ export function parseWhiteboardContent(
     description: input.markdown,
     status: input.status,
   });
+}
+
+// Minimum character length before a plain structured comment (without a fenced
+// `whiteboard` block) automatically offers an inline whiteboard summary.
+const INLINE_WHITEBOARD_MIN_CHARS = 220;
+
+/**
+ * Parses an agent comment or chat message into a whiteboard model when it
+ * either contains an explicit fenced `whiteboard` block or is a long structured
+ * delivery/summary message (e.g. deliverables, file changes, verification).
+ * Returns `null` for short or casual messages so they stay plain Markdown.
+ */
+export function parseInlineWhiteboard(
+  markdown: string,
+): TaskWhiteboardModel | null {
+  const trimmed = markdown.trim();
+  if (!trimmed) return null;
+
+  if (hasWhiteboardFence(trimmed)) {
+    return parseWhiteboardContent({ markdown: trimmed });
+  }
+
+  if (trimmed.length < INLINE_WHITEBOARD_MIN_CHARS) return null;
+
+  const model = parseWhiteboardContent({ markdown: trimmed });
+  if (!model.hasStructuredContent) return null;
+
+  // Lift explicit negative/safety notes from the opening summary line (e.g. "未执行 git push")
+  // into guardrails when no explicit Decided section exists.
+  if (model.guardrails.length === 0) {
+    const firstLine = stripInlineMarkdown(trimmed.split(/\r?\n/)[0] ?? "");
+    const clauses = firstLine
+      .split(/[，,；;（）()]/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 3 && s.length <= 40);
+    for (const clause of clauses) {
+      if (NEGATIVE_GUARDRAIL_RE.test(clause)) {
+        model.guardrails.push({ text: clause, tone: "no" });
+      }
+    }
+  }
+
+  const totalFiles = model.steps.reduce((acc, s) => acc + s.files.length, 0);
+  if (model.steps.length < 2 && totalFiles < 2) return null;
+
+  // Derive a clean short title from the opening line when none was provided
+  if (!model.title) {
+    const firstLine = stripInlineMarkdown(trimmed.split(/\r?\n/)[0] ?? "");
+    model.title = summarizeStepTitle(firstLine, model.steps[0]?.title ?? "");
+  }
+
+  return model;
 }
 
 function resolveNamedColor(

@@ -33,6 +33,7 @@ import {
   unseenCount,
 } from "../../../shared/task-activity";
 import { isQuietCommentActivity } from "../../../shared/task-facts";
+import { parseInlineWhiteboard } from "../../../shared/task-whiteboard";
 import {
   colors,
   focusRing,
@@ -47,6 +48,7 @@ import {
 } from "../../../shared/theme";
 import { avatar, border, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextMarkdown, NextText, WinkfoldAvatar } from "../../ui";
+import { TaskWhiteboardView } from "./task-whiteboard-view";
 
 // design-value: concept v73 user message bubble max-width in task thread is 86%
 const userBubbleMaxWidth = "86%";
@@ -87,6 +89,12 @@ export function NextTaskTimeline(props: {
   const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
+  // design-value: fallback width for inline comment whiteboards before first layout measurement
+  const defaultCompactTimelineW = 292;
+  const defaultWideTimelineW = 520;
+  const timelineWidth = signal(
+    props.compact ? defaultCompactTimelineW : defaultWideTimelineW,
+  );
   const userBubbleStyle = () =>
     props.bubbleVariant === "card" ? el().cardStyle : el().surfaceStyle;
   const fonts = Fonts();
@@ -564,9 +572,12 @@ export function NextTaskTimeline(props: {
     head: boolean;
   }) => {
     const full = signal(false);
+    const showRaw = signal(false);
     const isUser = () => message.entry.actor.kind === "user";
     const isQuiet = () => isQuietCommentActivity(message.entry);
     const body = () => message.entry.body ?? "";
+    const commentWhiteboard = () =>
+      isUser() ? null : parseInlineWhiteboard(body());
     const long = () => body().length > commentPreview;
     const shownBody = () =>
       full() || !long() ? body() : `${body().slice(0, commentPreview)}…`;
@@ -610,17 +621,76 @@ export function NextTaskTimeline(props: {
                     </View>
                   </If>
                 </View>
-                <NextText variant="caption" tone="faint" mono>
-                  {relativeTime(message.entry.createdAt)}
-                </NextText>
+                <View style={{ ...row, gap: space[8] }}>
+                  <If when={commentWhiteboard()}>
+                    <View
+                      testID={`next-task-comment-wb-toggle-${message.entry.id}`}
+                      role="button"
+                      onPress={() => showRaw.set(!showRaw())}
+                      hoverStyle={{ backgroundColor: c().selectedSoft }}
+                      focusVisibleStyle={focusRing(c(), "inset")}
+                      style={{
+                        paddingVertical: space[2],
+                        paddingHorizontal: space[4],
+                        borderRadius: radius.sm,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <NextText variant="caption" tone="muted">
+                        {showRaw()
+                          ? uiText("taskViewWhiteboard")
+                          : uiText("taskViewRaw")}
+                      </NextText>
+                    </View>
+                  </If>
+                  <NextText variant="caption" tone="faint" mono>
+                    {relativeTime(message.entry.createdAt)}
+                  </NextText>
+                </View>
               </View>
             </If>
-            <If when={body() || files().length > 0}>
-              <NextMarkdown
-                text={{ text: shownBody(), files: files() }}
-                variant="small"
-                selectable
-              />
+            <If
+              when={showRaw() ? null : commentWhiteboard()}
+              else={
+                <View style={{ gap: space[4] }}>
+                  <If when={body() || files().length > 0}>
+                    <NextMarkdown
+                      text={{ text: shownBody(), files: files() }}
+                      variant="small"
+                      selectable
+                    />
+                  </If>
+                  <If when={long()}>
+                    <View
+                      role="button"
+                      onPress={() => full.set(!full())}
+                      style={{ alignSelf: "flex-start", cursor: "pointer" }}
+                    >
+                      <NextText variant="caption" tone="muted">
+                        {full()
+                          ? uiText("collapseFullText")
+                          : uiText("expandFullText")}
+                      </NextText>
+                    </View>
+                  </If>
+                </View>
+              }
+            >
+              {(wbModel) => (
+                <View style={{ gap: space[4] }}>
+                  <TaskWhiteboardView
+                    model={wbModel()}
+                    panelWidth={timelineWidth() + space[32]}
+                    surface="chat-inline"
+                  />
+                  <If when={files().length > 0}>
+                    <NextMarkdown
+                      text={{ text: "", files: files() }}
+                      variant="small"
+                    />
+                  </If>
+                </View>
+              )}
             </If>
             <If when={unseenBy().length > 0}>
               <NextText variant="caption" tone="muted">
@@ -633,19 +703,6 @@ export function NextTaskTimeline(props: {
                     .join(", "),
                 })}
               </NextText>
-            </If>
-            <If when={long()}>
-              <View
-                role="button"
-                onPress={() => full.set(!full())}
-                style={{ alignSelf: "flex-start", cursor: "pointer" }}
-              >
-                <NextText variant="caption" tone="muted">
-                  {full()
-                    ? uiText("collapseFullText")
-                    : uiText("expandFullText")}
-                </NextText>
-              </View>
             </If>
           </View>
         }
@@ -711,7 +768,16 @@ export function NextTaskTimeline(props: {
   };
 
   return (
-    <View testID="next-task-timeline" style={{ gap: space[8] }}>
+    <View
+      testID="next-task-timeline"
+      onLayout={(event) => {
+        const w = Math.round(event.bounds.size.width);
+        if (w > 0 && Math.abs(w - timelineWidth()) >= 2) {
+          timelineWidth.set(w);
+        }
+      }}
+      style={{ gap: space[8] }}
+    >
       <Each
         of={segments()}
         key={(segment) =>

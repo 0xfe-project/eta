@@ -803,4 +803,6 @@ export const tasksMessages = {
   ],
   taskWhiteboardStepsCount: ["{{count}} steps", "{{count}} 步"],
   taskWhiteboardAllTasks: ["All", "全部"],
+  taskWhiteboardExpand: ["Expand", "放大"],
+  taskWhiteboardClose: ["Close", "关闭"],
 } as const;

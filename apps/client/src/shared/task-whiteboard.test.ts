@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 import {
   buildWhiteboardSvgUri,
   hasWhiteboardFence,
+  parseInlineWhiteboard,
   parseTaskWhiteboard,
   parseWhiteboardContent,
   renderWhiteboardSceneSvgUri,
@@ -400,4 +401,35 @@ test("declarative scene-step script replays add, update, arrow, point, and send 
   );
   expect(step1).toContain("Locked");
   expect(step1).toContain("isComposing");
+});
+
+test("parseInlineWhiteboard summarizes long structured agent delivery comments and ignores short replies", () => {
+  expect(parseInlineWhiteboard("Fixed! Ready for review.")).toBeNull();
+  expect(parseInlineWhiteboard("已完成修复，请看下效果。")).toBeNull();
+
+  const deliveryReport = [
+    "已完成 weapp-container 本地修复与验证（分支 fix/flower-gift-compat，本地提交 91acfe2，未执行 git push，未改动 flower-gift 业务代码）。",
+    "",
+    "**交付物与改动文件**",
+    "- 中文 IME 组字保护与光标防抖：",
+    "  - examples/hosts/web-wasm/dom-browser-candidate.mjs: 监听 compositionstart/compositionend，组字期间暂缓派发 input。",
+    "  - examples/hosts/web-wasm/dom-live-patch.mjs: 组字期间跳过 element.value 回写，compositionend 后恢复同步。",
+    "  - scripts/dom-presenter.test.ts: 新增中文 IME 组字防抖单测。",
+    '- open-type="share" 模拟分享卡片反馈：',
+    "  - crates/container-simulator/src/dev_share.rs: 记录 wx.shareAppMessage 并在预览端弹出轻量模拟分享卡片。",
+  ].join("\n");
+
+  const model = parseInlineWhiteboard(deliveryReport);
+  expect(model).not.toBeNull();
+  expect(model!.steps.length).toBeGreaterThanOrEqual(2);
+  expect(
+    model!.steps.some((s) =>
+      s.files.some((f) => f.includes("dom-browser-candidate.mjs")),
+    ),
+  ).toBe(true);
+  expect(
+    model!.guardrails.some(
+      (g) => g.tone === "no" && g.text.includes("未执行 git push"),
+    ),
+  ).toBe(true);
 });

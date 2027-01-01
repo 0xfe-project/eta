@@ -16,31 +16,51 @@ import {
 } from "../../../shared/task-whiteboard";
 import {
   colors,
+  fill,
   focusRing,
   nextElevation,
   nextIconHues,
   row,
 } from "../../../shared/theme";
 import { border, opacity, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, NextText, TaskGlyph } from "../../ui";
+import {
+  KubaiIcon,
+  NextFullscreenOverlay,
+  NextText,
+  TaskGlyph,
+} from "../../ui";
 
 // design-value: responsive threshold matching right-sidebar wide whiteboard mode
 const wideThreshold = 480;
-// design-value: whiteboard SVG canvas geometry in narrow and wide modes
-const narrowCanvasMinW = 240;
+// design-value: whiteboard SVG canvas geometry in narrow, wide, and expanded modal modes
+const narrowCanvasMinW = 244;
 const narrowCanvasMaxW = 420;
-const narrowCanvasHeight = 176;
 const wideCanvasMinW = 440;
-const wideCanvasHeight = 232;
+const modalCanvasWidth = 760;
+const modalShellMaxWidth = 820;
 // design-value: Apple Freeform micro-dot grid subtlety (0.16 opacity)
 const whiteboardGridOpacity = 0.16;
 const stepIndexBadgeSize = 20;
 // design-value: 6px guardrail dot matches seg-control status dot
 const guardrailDotSize = 6;
 const captionBarWidth = border.thick;
-// design-value: SVG text sizes matching typeScale caption (10px) and small (12px)
+// design-value: SVG text size matching typeScale caption (10px)
 const svgCaptionSize = 10;
-const svgSmallSize = 12;
+// design-value: SVG highlighter wash and wavy-line opacity tuned for light/dark contrast
+const svgHighlighterDarkOpacity = 0.55;
+const svgHighlighterLightOpacity = 0.95;
+const svgDiamondDarkOpacity = 0.85;
+const svgDiamondLightOpacity = 0.96;
+const svgWavyOpacity = 0.55;
+
+interface WhiteboardSvgPathSpec {
+  d: string;
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  opacity?: number;
+  dashed?: boolean;
+}
 
 function truncateLabel(text: string, maxUnits: number): string {
   let units = 0;
@@ -98,6 +118,62 @@ function fileBasename(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
+function buildDiamondPath(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+): string {
+  return `M ${Math.round(cx)} ${Math.round(cy - ry)} L ${Math.round(cx + rx)} ${Math.round(cy)} L ${Math.round(cx)} ${Math.round(cy + ry)} L ${Math.round(cx - rx)} ${Math.round(cy)} Z`;
+}
+
+function buildHighlighterPath(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): string {
+  const x0 = Math.round(x);
+  const y0 = Math.round(y);
+  const x1 = Math.round(x + w);
+  const y1 = Math.round(y + h);
+  return `M ${x0 + 2} ${y0} L ${x1 - 2} ${y0} Q ${x1} ${y0} ${x1} ${y0 + 2} L ${x1} ${y1 - 2} Q ${x1} ${y1} ${x1 - 2} ${y1} L ${x0 + 2} ${y1} Q ${x0} ${y1} ${x0} ${y1 - 2} L ${x0} ${y0 + 2} Q ${x0} ${y0} ${x0 + 2} ${y0} Z`;
+}
+
+function buildWavyLinePath(x1: number, x2: number, y: number): string {
+  const seg = 14;
+  const amp = 2.2;
+  const pts: string[] = [`M ${Math.round(x1)} ${Math.round(y)}`];
+  let cur = x1;
+  let dir = -1;
+  while (cur + seg <= x2) {
+    const mid = cur + seg / 2;
+    const next = cur + seg;
+    pts.push(
+      `Q ${Math.round(mid)} ${Math.round(y + dir * amp)} ${Math.round(next)} ${Math.round(y)}`,
+    );
+    cur = next;
+    dir *= -1;
+  }
+  return pts.join(" ");
+}
+
+function isPureAcceptanceStep(step: WhiteboardStep): boolean {
+  return (
+    step.tone === "green" &&
+    step.checks.length > 0 &&
+    step.flowNodes.length === 0 &&
+    /^(?:acceptance|verification|checklist|验收|检查清单)/i.test(
+      step.title.trim(),
+    )
+  );
+}
+
+function primarySemanticSteps(model: TaskWhiteboardModel): WhiteboardStep[] {
+  const nonAcceptance = model.steps.filter((s) => !isPureAcceptanceStep(s));
+  return (nonAcceptance.length > 0 ? nonAcceptance : model.steps).slice(0, 3);
+}
+
 function stepPalette(
   tone: WhiteboardStepTone,
   c: ReturnType<ReturnType<typeof colors>>,
@@ -135,302 +211,196 @@ function guardrailToneColor(
   }
 }
 
-function buildNarrowStepSvg(params: {
+/**
+ * Zero-click Narrow Vertical Semantic Stack:
+ * Shows all core changes stacked vertically with highlighter strips and zero
+ * mid-word truncation, plus a bottom wavy-underlined guardrail strip.
+ */
+function buildNarrowSemanticSvg(params: {
   model: TaskWhiteboardModel;
-  step: WhiteboardStep;
-  stepIndex: number;
   width: number;
   c: ReturnType<ReturnType<typeof colors>>;
   el: ReturnType<typeof nextElevation>;
   boardBg: string;
   gridColor: string;
 }): { uri: string; width: number; height: number } {
-  const { model, step, stepIndex, width, c, el, boardBg, gridColor } = params;
+  const { model, width, c, el, boardBg, gridColor } = params;
   const isDark = el.isDark;
-  const height = narrowCanvasHeight;
   const boxes: WhiteboardSvgBox[] = [];
   const arrows: WhiteboardSvgArrow[] = [];
+  const paths: WhiteboardSvgPathSpec[] = [];
   const texts: WhiteboardSvgText[] = [];
-  const palette = stepPalette(step.tone, c, el);
-  const pad = 16;
-  const contentTop = 14;
 
-  const availH = height - contentTop - pad;
-  const flowNodes = step.flowNodes.slice(0, 3);
+  const pad = 12;
+  const topPad = 30;
+  const innerW = width - pad * 2;
+  const steps = primarySemanticSteps(model);
+  const cardH = 62;
+  const cardGap = space[12];
+  const hasGuardrails = model.guardrails.length > 0;
+  const totalChecks = model.steps.reduce((acc, s) => acc + s.checks.length, 0);
+  const doneChecks = model.steps.reduce(
+    (acc, s) => acc + s.checks.filter((ch) => ch.done).length,
+    0,
+  );
+  const showFooter = hasGuardrails || totalChecks > 0;
+  const footerH = showFooter ? 42 : 0;
+  const footerGap = showFooter ? 12 : 0;
 
-  if (flowNodes.length >= 2) {
-    const count = flowNodes.length;
-    texts.push({
+  let curY = topPad;
+  const titleUnits = Math.max(14, Math.floor((innerW - 28) / 6.3));
+  const subUnits = Math.max(16, Math.floor((innerW - 24) / 6));
+
+  steps.forEach((step, idx) => {
+    const palette = stepPalette(step.tone, c, el);
+    const useAmberHl = idx === 0 && step.flowNodes.length >= 2;
+    boxes.push({
       x: pad,
-      y: contentTop + 10,
-      text: `Step ${stepIndex + 1}/${model.steps.length} · ${truncateLabel(step.title, Math.floor((width - 88) / 6.5))}`,
-      fill: palette.ink,
-      fontSize: svgCaptionSize,
-      fontWeight: weight.bold,
+      y: curY,
+      w: innerW,
+      h: cardH,
+      fill: useAmberHl ? c.warningFill : palette.fill,
+      fillOpacity: isDark ? 0.78 : 0.92,
+      stroke: useAmberHl ? c.warning : palette.stroke,
+      strokeWidth: 1.6,
+      seed: idx * 17 + 5,
     });
 
-    if (count === 3) {
-      const gap = space[24];
-      const topBoxW = Math.max(92, Math.floor((width - pad * 2 - gap) / 2));
-      const topBoxH = 48;
-      const topY = contentTop + 22;
-      const topUnits = Math.max(8, Math.floor((topBoxW - 14) / 6.4));
+    // Highlighter wash behind the concise headline
+    const hlW = Math.min(innerW - 24, Math.max(96, innerW * 0.74));
+    paths.push({
+      d: buildHighlighterPath(pad + 10, curY + 9, hlW, 16),
+      fill: useAmberHl ? c.warningFill : c.blueFill,
+      opacity: isDark ? svgHighlighterDarkOpacity : svgHighlighterLightOpacity,
+    });
 
-      for (let idx = 0; idx < 2; idx++) {
-        const bx = pad + idx * (topBoxW + gap);
-        boxes.push({
-          x: bx,
-          y: topY,
-          w: topBoxW,
-          h: topBoxH,
-          fill: idx === 1 ? c.warningFill : palette.fill,
-          fillOpacity: isDark ? 0.85 : 0.94,
-          stroke: idx === 1 ? c.warning : palette.stroke,
-          strokeWidth: 1.6,
-          dashed: idx === 1,
-          seed: stepIndex * 19 + idx + 3,
-        });
-        const lines = wrapSvgLines(flowNodes[idx]!, topUnits, 2);
-        const startY =
-          lines.length === 1 ? topY + topBoxH / 2 + 4 : topY + topBoxH / 2 - 2;
-        lines.forEach((line, lIdx) => {
-          texts.push({
-            x: bx + topBoxW / 2,
-            y: startY + lIdx * 13,
-            text: line,
-            fill: c.ink,
-            fontSize: svgCaptionSize,
-            fontWeight: weight.strong,
-            anchor: "middle",
-          });
-        });
-      }
+    const titleText = `${idx + 1}. ${step.title}`;
+    const summaryLine =
+      step.flowNodes.length >= 2
+        ? step.flowNodes.slice(0, 3).join(" → ")
+        : step.files.length > 0
+          ? step.files.slice(0, 2).map(fileBasename).join(" · ")
+          : step.caption
+                .toLowerCase()
+                .startsWith(step.title.toLowerCase().slice(0, 18))
+            ? ""
+            : step.caption;
 
-      arrows.push({
-        x1: pad + topBoxW + 2,
-        y1: topY + topBoxH / 2,
-        x2: pad + topBoxW + gap - 3,
-        y2: topY + topBoxH / 2,
-        stroke: c.warning,
-        strokeWidth: 1.6,
-        seed: stepIndex * 23 + 7,
-      });
-
-      const botW = Math.min(width - pad * 2, Math.floor(width * 0.72));
-      const botH = 44;
-      const botX = Math.floor((width - botW) / 2);
-      const botY = topY + topBoxH + 24;
-
-      arrows.push({
-        x1: pad + topBoxW + gap + Math.floor(topBoxW / 2),
-        y1: topY + topBoxH + 2,
-        x2: botX + botW - 18,
-        y2: botY - 3,
-        stroke: c.green,
-        strokeWidth: 1.6,
-        seed: stepIndex * 29 + 11,
-      });
-
-      boxes.push({
-        x: botX,
-        y: botY,
-        w: botW,
-        h: botH,
-        fill: c.greenFill,
-        fillOpacity: isDark ? 0.85 : 0.94,
-        stroke: c.green,
-        strokeWidth: 1.6,
-        seed: stepIndex * 31 + 13,
+    if (summaryLine) {
+      texts.push({
+        x: pad + 14,
+        y: curY + 21,
+        text: truncateLabel(titleText, titleUnits),
+        fill: useAmberHl ? c.warningInk : palette.ink,
+        fontSize: svgCaptionSize,
+        fontWeight: weight.bold,
       });
       texts.push({
-        x: botX + botW / 2,
-        y: botY + botH / 2 + 4,
-        text: `${truncateLabel(flowNodes[2]!, Math.max(10, Math.floor((botW - 22) / 6.4)))} ✓`,
+        x: pad + 14,
+        y: curY + 44,
+        text: truncateLabel(summaryLine, subUnits),
+        fill: c.mutedInk,
+        fontSize: svgCaptionSize,
+        fontWeight: weight.medium,
+      });
+    } else {
+      const wrapped = wrapSvgLines(titleText, titleUnits, 2);
+      wrapped.forEach((line, lIdx) => {
+        texts.push({
+          x: pad + 14,
+          y: curY + (wrapped.length === 1 ? 35 : 23 + lIdx * 18),
+          text: line,
+          fill: useAmberHl ? c.warningInk : palette.ink,
+          fontSize: svgCaptionSize,
+          fontWeight: weight.bold,
+        });
+      });
+    }
+
+    if (idx < steps.length - 1) {
+      arrows.push({
+        x1: Math.floor(width / 2),
+        y1: curY + cardH + 1,
+        x2: Math.floor(width / 2),
+        y2: curY + cardH + cardGap - 2,
+        stroke: c.muted,
+        strokeWidth: 1.3,
+        dashed: true,
+        seed: idx * 23 + 11,
+      });
+    }
+
+    curY += cardH + cardGap;
+  });
+
+  if (showFooter) {
+    const fy = curY - cardGap + footerGap;
+    if (hasGuardrails) {
+      const hasHardNo = model.guardrails.some((g) => g.tone === "no");
+      const stroke = hasHardNo ? c.red : c.warning;
+      const fillBg = hasHardNo ? c.redFill : c.warningFill;
+      boxes.push({
+        x: pad,
+        y: fy,
+        w: innerW,
+        h: footerH,
+        fill: fillBg,
+        fillOpacity: isDark ? 0.65 : 0.85,
+        stroke,
+        strokeWidth: 1.3,
+        dashed: true,
+        seed: 211,
+      });
+      const railSummary = model.guardrails
+        .slice(0, 2)
+        .map((g) => g.text)
+        .join(" · ");
+      texts.push({
+        x: Math.floor(width / 2),
+        y: fy + 19,
+        text: truncateLabel(`⚠ ${railSummary}`, subUnits),
+        fill: stroke,
+        fontSize: svgCaptionSize,
+        fontWeight: weight.bold,
+        anchor: "middle",
+      });
+      paths.push({
+        d: buildWavyLinePath(pad + 18, width - pad - 18, fy + 30),
+        stroke,
+        strokeWidth: 1.1,
+        opacity: svgWavyOpacity,
+      });
+    } else {
+      boxes.push({
+        x: pad,
+        y: fy,
+        w: innerW,
+        h: footerH,
+        fill: c.greenFill,
+        fillOpacity: isDark ? 0.82 : 0.92,
+        stroke: c.green,
+        strokeWidth: 1.6,
+        seed: 223,
+      });
+      texts.push({
+        x: Math.floor(width / 2),
+        y: fy + 25,
+        text: `✓ Verify & confirm (${doneChecks}/${totalChecks})`,
         fill: c.green,
         fontSize: svgCaptionSize,
         fontWeight: weight.bold,
         anchor: "middle",
       });
-    } else {
-      const gap = space[24];
-      const boxW = Math.max(
-        76,
-        Math.floor((width - pad * 2 - gap * (count - 1)) / count),
-      );
-      const boxH = Math.min(68, availH - 30);
-      const boxY = contentTop + Math.floor((availH - boxH) / 2) + 8;
-      const maxUnits = Math.max(8, Math.floor((boxW - 16) / 6.2));
-
-      flowNodes.forEach((label, idx) => {
-        const bx = pad + idx * (boxW + gap);
-        boxes.push({
-          x: bx,
-          y: boxY,
-          w: boxW,
-          h: boxH,
-          fill: palette.fill,
-          fillOpacity: isDark ? 0.85 : 0.94,
-          stroke: palette.stroke,
-          strokeWidth: idx === 0 ? 1.8 : 1.5,
-          seed: stepIndex * 19 + idx + 3,
-        });
-        const lines = wrapSvgLines(label, maxUnits, 2);
-        const startY =
-          lines.length === 1 ? boxY + boxH / 2 + 4 : boxY + boxH / 2 - 2;
-        lines.forEach((line, lIdx) => {
-          texts.push({
-            x: bx + boxW / 2,
-            y: startY + lIdx * 13,
-            text: line,
-            fill: c.ink,
-            fontSize: svgCaptionSize,
-            fontWeight: weight.strong,
-            anchor: "middle",
-          });
-        });
-        if (idx < count - 1) {
-          arrows.push({
-            x1: bx + boxW + 2,
-            y1: boxY + boxH / 2,
-            x2: bx + boxW + gap - 3,
-            y2: boxY + boxH / 2,
-            stroke: palette.stroke,
-            strokeWidth: 1.6,
-            seed: stepIndex * 23 + idx + 7,
-          });
-        }
-      });
     }
+    curY = fy + footerH + pad;
   } else {
-    const subItems =
-      step.files.length > 0
-        ? step.files.slice(0, 3).map(fileBasename)
-        : step.checks
-            .slice(0, 3)
-            .map((ch) => `${ch.done ? "✓ " : "○ "}${ch.text}`);
-
-    if (subItems.length > 0) {
-      const leftW = Math.floor((width - pad * 2 - 26) * 0.46);
-      const rightX = pad + leftW + 26;
-      const rightW = width - pad - rightX;
-      const mainH = Math.min(72, availH - 8);
-      const mainY = contentTop + Math.floor((availH - mainH) / 2);
-
-      boxes.push({
-        x: pad,
-        y: mainY,
-        w: leftW,
-        h: mainH,
-        fill: palette.fill,
-        fillOpacity: isDark ? 0.85 : 0.94,
-        stroke: palette.stroke,
-        strokeWidth: 2,
-        seed: stepIndex * 17 + 5,
-      });
-      texts.push({
-        x: pad + 10,
-        y: mainY + 20,
-        text: `STEP ${stepIndex + 1}`,
-        fill: palette.ink,
-        fontSize: svgCaptionSize,
-        fontWeight: weight.bold,
-      });
-      texts.push({
-        x: pad + 10,
-        y: mainY + 40,
-        text: truncateLabel(
-          step.title,
-          Math.max(8, Math.floor((leftW - 20) / 7)),
-        ),
-        fill: c.ink,
-        fontSize: svgCaptionSize,
-        fontWeight: weight.strong,
-      });
-
-      const subGap = space[8];
-      const subH = Math.min(
-        26,
-        Math.floor((availH - subGap * (subItems.length - 1)) / subItems.length),
-      );
-      const totalSubH = subItems.length * subH + (subItems.length - 1) * subGap;
-      const subStartY = contentTop + Math.floor((availH - totalSubH) / 2);
-
-      subItems.forEach((itemLabel, idx) => {
-        const sy = subStartY + idx * (subH + subGap);
-        boxes.push({
-          x: rightX,
-          y: sy,
-          w: rightW,
-          h: subH,
-          fill: el.card,
-          fillOpacity: 0.92,
-          stroke: c.strong,
-          strokeWidth: 1.2,
-          seed: stepIndex * 29 + idx + 11,
-        });
-        texts.push({
-          x: rightX + 8,
-          y: sy + Math.floor(subH / 2) + 4,
-          text: truncateLabel(
-            itemLabel,
-            Math.max(8, Math.floor((rightW - 16) / 6.5)),
-          ),
-          fill: c.mutedInk,
-          fontSize: svgCaptionSize,
-          fontWeight: weight.medium,
-        });
-        arrows.push({
-          x1: pad + leftW + 2,
-          y1: mainY + mainH / 2,
-          x2: rightX - 3,
-          y2: sy + subH / 2,
-          stroke: palette.stroke,
-          strokeWidth: 1.4,
-          opacity: opacity.hover,
-          seed: stepIndex * 31 + idx + 13,
-        });
-      });
-    } else {
-      const boxW = width - pad * 2;
-      const boxH = Math.min(80, availH - 12);
-      const boxY = contentTop + Math.floor((availH - boxH) / 2);
-      boxes.push({
-        x: pad,
-        y: boxY,
-        w: boxW,
-        h: boxH,
-        fill: palette.fill,
-        fillOpacity: isDark ? 0.85 : 0.94,
-        stroke: palette.stroke,
-        strokeWidth: 2,
-        seed: stepIndex * 13 + 7,
-      });
-      texts.push({
-        x: pad + 14,
-        y: boxY + 24,
-        text: `STEP ${stepIndex + 1} / ${model.steps.length}`,
-        fill: palette.ink,
-        fontSize: svgCaptionSize,
-        fontWeight: weight.bold,
-      });
-      texts.push({
-        x: pad + 14,
-        y: boxY + 48,
-        text: truncateLabel(
-          step.title,
-          Math.max(12, Math.floor((boxW - 28) / 7.5)),
-        ),
-        fill: c.ink,
-        fontSize: svgSmallSize,
-        fontWeight: weight.strong,
-      });
-    }
+    curY = curY - cardGap + pad;
   }
 
   return {
     uri: buildWhiteboardSvgUri({
       width,
-      height,
+      height: Math.max(120, curY),
       background: boardBg,
       grid: {
         color: gridColor,
@@ -439,176 +409,453 @@ function buildNarrowStepSvg(params: {
       },
       boxes,
       arrows,
+      paths,
       texts,
     }),
     width,
-    height,
+    height: Math.max(120, curY),
   };
 }
 
-function buildWidePanoramicSvg(params: {
+/**
+ * Zero-click Wide Semantic One-Shot Whiteboard (Option 1):
+ * Renders all core mechanisms at once — flow tracks with a highlighted diamond
+ * decision/lock node, semantic action rows with highlighter strips, and a
+ * red wavy-underlined guardrail strip at the bottom. Zero clicks required.
+ */
+function buildWideSemanticSvg(params: {
   model: TaskWhiteboardModel;
-  activeIndex: number;
   width: number;
+  reserveTopRight?: boolean;
   c: ReturnType<ReturnType<typeof colors>>;
   el: ReturnType<typeof nextElevation>;
   boardBg: string;
   gridColor: string;
 }): { uri: string; width: number; height: number } {
-  const { model, activeIndex, width, c, el, boardBg, gridColor } = params;
+  const { model, width, reserveTopRight, c, el, boardBg, gridColor } = params;
   const isDark = el.isDark;
-  const height = wideCanvasHeight;
   const boxes: WhiteboardSvgBox[] = [];
   const arrows: WhiteboardSvgArrow[] = [];
+  const paths: WhiteboardSvgPathSpec[] = [];
   const texts: WhiteboardSvgText[] = [];
-  const pad = 18;
-  const stepRowTop = 18;
 
-  // 2-column panoramic hand-drawn step frames + bottom convergence gate (Apple HIG breathing room)
-  const visibleSteps = model.steps.slice(0, 4);
-  const cols = visibleSteps.length === 1 ? 1 : 2;
-  const rows = Math.ceil(visibleSteps.length / cols);
-  const showGate = visibleSteps.length >= 2;
-  const gateH = showGate ? 32 : 0;
-  const gateGap = showGate ? 24 : 0;
-  const colGap = space[16];
-  const rowGap = space[12];
-  const stepW = Math.floor((width - pad * 2 - colGap * (cols - 1)) / cols);
-  const gridAvailH = height - stepRowTop - gateH - gateGap - 16;
-  const stepH = Math.max(
-    68,
-    Math.floor((gridAvailH - rowGap * (rows - 1)) / rows),
+  const pad = 16;
+  const innerW = width - pad * 2;
+  const steps = primarySemanticSteps(model);
+  const totalChecks = model.steps.reduce((acc, s) => acc + s.checks.length, 0);
+  const doneChecks = model.steps.reduce(
+    (acc, s) => acc + s.checks.filter((ch) => ch.done).length,
+    0,
   );
+  const hasGuardrails = model.guardrails.length > 0;
 
-  const colBottom: number[] = [];
+  let curY = reserveTopRight ? 32 : pad;
+  const rowGap = space[12];
 
-  visibleSteps.forEach((step, idx) => {
-    const col = idx % cols;
-    const rowIdx = Math.floor(idx / cols);
-    const bx = pad + col * (stepW + colGap);
-    const by = stepRowTop + rowIdx * (stepH + rowGap);
-    colBottom[col] = by + stepH;
-    const active = idx === activeIndex;
+  steps.forEach((step, idx) => {
     const palette = stepPalette(step.tone, c, el);
+    const nodes = step.flowNodes.slice(0, 3);
 
-    boxes.push({
-      x: bx,
-      y: by,
-      w: stepW,
-      h: stepH,
-      fill: active ? palette.fill : el.card,
-      fillOpacity: active ? (isDark ? 0.88 : 0.96) : 0.82,
-      stroke: active ? palette.stroke : c.strong,
-      strokeWidth: active ? 1.8 : 1.2,
-      dashed: !active,
-      seed: idx * 17 + 9,
-    });
+    if (nodes.length >= 3) {
+      // 3-node semantic track: [Trigger/Problem] -> ◇ Core Mechanism (highlighted) -> [✓ Outcome]
+      const rowH = 68;
+      const arrowGap = 24;
+      const sideW = Math.floor((innerW - arrowGap * 2) * 0.3);
+      const midW = innerW - sideW * 2 - arrowGap * 2;
+      const leftX = pad;
+      const midCx = pad + sideW + arrowGap + midW / 2;
+      const midCy = curY + rowH / 2;
+      const rightX = pad + sideW + arrowGap + midW + arrowGap;
 
-    const titleLines = wrapSvgLines(
-      `${idx + 1}. ${step.title}`,
-      Math.max(14, Math.floor((stepW - 24) / 6.2)),
-      2,
-    );
-    titleLines.forEach((line, lIdx) => {
+      // Left node: dashed trigger/problem box
+      boxes.push({
+        x: leftX,
+        y: curY + 8,
+        w: sideW,
+        h: rowH - 16,
+        fill: c.redFill,
+        fillOpacity: isDark ? 0.55 : 0.78,
+        stroke: c.red,
+        strokeWidth: 1.3,
+        dashed: true,
+        seed: idx * 31 + 3,
+      });
+      const leftLines = wrapSvgLines(
+        nodes[0]!,
+        Math.max(10, Math.floor((sideW - 18) / 6.3)),
+        2,
+      );
+      const leftStartY = leftLines.length === 1 ? midCy + 4 : midCy - 2;
+      leftLines.forEach((line, lIdx) => {
+        texts.push({
+          x: leftX + sideW / 2,
+          y: leftStartY + lIdx * 13,
+          text: line,
+          fill: c.ink,
+          fontSize: svgCaptionSize,
+          fontWeight: weight.strong,
+          anchor: "middle",
+        });
+      });
+
+      // Arrow 1 -> Diamond
+      arrows.push({
+        x1: leftX + sideW + 2,
+        y1: midCy,
+        x2: pad + sideW + arrowGap - 2,
+        y2: midCy,
+        stroke: c.blue,
+        strokeWidth: 1.6,
+        dashed: true,
+        seed: idx * 37 + 5,
+      });
+
+      // Middle node: semantic diamond + yellow highlighter wash
+      const rx = Math.max(44, midW / 2);
+      const ry = rowH / 2;
+      paths.push({
+        d: buildDiamondPath(midCx, midCy, rx, ry),
+        fill: c.warningFill,
+        stroke: c.warning,
+        strokeWidth: 1.7,
+        opacity: isDark ? svgDiamondDarkOpacity : svgDiamondLightOpacity,
+      });
+      const hlW = Math.min(midW * 0.72, 112);
+      paths.push({
+        d: buildHighlighterPath(midCx - hlW / 2, midCy - 10, hlW, 16),
+        fill: c.warningFill,
+        opacity: isDark
+          ? svgHighlighterDarkOpacity
+          : svgHighlighterLightOpacity,
+      });
+      const midLines = wrapSvgLines(
+        nodes[1]!,
+        Math.max(10, Math.floor((midW * 0.68) / 6.3)),
+        2,
+      );
+      const midStartY = midLines.length === 1 ? midCy + 3 : midCy - 3;
+      midLines.forEach((line, lIdx) => {
+        texts.push({
+          x: midCx,
+          y: midStartY + lIdx * 13,
+          text: line,
+          fill: c.warningInk,
+          fontSize: svgCaptionSize,
+          fontWeight: weight.bold,
+          anchor: "middle",
+        });
+      });
+
+      // Arrow 2 -> Green Outcome
+      arrows.push({
+        x1: pad + sideW + arrowGap + midW + 2,
+        y1: midCy,
+        x2: rightX - 2,
+        y2: midCy,
+        stroke: c.green,
+        strokeWidth: 1.6,
+        dashed: true,
+        seed: idx * 41 + 7,
+      });
+
+      // Right node: green verified outcome
+      boxes.push({
+        x: rightX,
+        y: curY + 8,
+        w: sideW,
+        h: rowH - 16,
+        fill: c.greenFill,
+        fillOpacity: isDark ? 0.82 : 0.94,
+        stroke: c.green,
+        strokeWidth: 1.7,
+        seed: idx * 43 + 11,
+      });
+      const rightLines = wrapSvgLines(
+        `✓ ${nodes[2]!}`,
+        Math.max(10, Math.floor((sideW - 18) / 6.3)),
+        2,
+      );
+      const rightStartY = rightLines.length === 1 ? midCy + 4 : midCy - 2;
+      rightLines.forEach((line, lIdx) => {
+        texts.push({
+          x: rightX + sideW / 2,
+          y: rightStartY + lIdx * 13,
+          text: line,
+          fill: c.green,
+          fontSize: svgCaptionSize,
+          fontWeight: weight.bold,
+          anchor: "middle",
+        });
+      });
+
+      curY += rowH + rowGap;
+    } else if (nodes.length === 2) {
+      // 2-node Before -> After track
+      const rowH = 56;
+      const arrowGap = 32;
+      const boxW = Math.floor((innerW - arrowGap) / 2);
+      const midY = curY + rowH / 2;
+
+      boxes.push({
+        x: pad,
+        y: curY,
+        w: boxW,
+        h: rowH,
+        fill: c.redFill,
+        fillOpacity: isDark ? 0.55 : 0.78,
+        stroke: c.red,
+        strokeWidth: 1.3,
+        dashed: true,
+        seed: idx * 29 + 3,
+      });
       texts.push({
-        x: bx + 12,
-        y: by + 20 + lIdx * 14,
-        text: line,
-        fill: active ? palette.ink : c.ink,
+        x: pad + boxW / 2,
+        y: midY + 4,
+        text: truncateLabel(
+          nodes[0]!,
+          Math.max(12, Math.floor((boxW - 22) / 6.3)),
+        ),
+        fill: c.ink,
+        fontSize: svgCaptionSize,
+        fontWeight: weight.strong,
+        anchor: "middle",
+      });
+
+      arrows.push({
+        x1: pad + boxW + 3,
+        y1: midY,
+        x2: pad + boxW + arrowGap - 3,
+        y2: midY,
+        stroke: palette.stroke,
+        strokeWidth: 1.6,
+        dashed: true,
+        seed: idx * 31 + 9,
+      });
+
+      const rightX = pad + boxW + arrowGap;
+      boxes.push({
+        x: rightX,
+        y: curY,
+        w: boxW,
+        h: rowH,
+        fill: c.greenFill,
+        fillOpacity: isDark ? 0.82 : 0.94,
+        stroke: c.green,
+        strokeWidth: 1.7,
+        seed: idx * 37 + 13,
+      });
+      texts.push({
+        x: rightX + boxW / 2,
+        y: midY + 4,
+        text: truncateLabel(
+          `✓ ${nodes[1]!}`,
+          Math.max(12, Math.floor((boxW - 22) / 6.3)),
+        ),
+        fill: c.green,
         fontSize: svgCaptionSize,
         fontWeight: weight.bold,
+        anchor: "middle",
       });
-    });
 
-    const metaY = by + stepH - 12;
-    const subText =
-      step.files.length > 0
-        ? step.files.slice(0, 2).map(fileBasename).join(" · ")
-        : step.checks.length > 0
-          ? `${step.checks.filter((ch) => ch.done).length}/${step.checks.length} ✓`
-          : "";
-    if (subText) {
-      texts.push({
-        x: bx + 12,
-        y: metaY,
-        text: truncateLabel(
-          subText,
-          Math.max(14, Math.floor((stepW - 24) / 6)),
-        ),
-        fill: c.muted,
-        fontSize: svgCaptionSize,
-        fontWeight: weight.medium,
+      curY += rowH + rowGap;
+    } else {
+      // Semantic action row: [Highlighted Goal + File/Meta] -> [✓ Status / Verify]
+      const rowH = 58;
+      const arrowGap = 24;
+      const rightW = Math.min(136, Math.max(96, Math.floor(innerW * 0.25)));
+      const leftW = innerW - rightW - arrowGap;
+      const midY = curY + rowH / 2;
+
+      boxes.push({
+        x: pad,
+        y: curY,
+        w: leftW,
+        h: rowH,
+        fill: palette.fill,
+        fillOpacity: isDark ? 0.78 : 0.92,
+        stroke: palette.stroke,
+        strokeWidth: 1.6,
+        seed: idx * 19 + 7,
       });
+
+      // Highlighter bar behind step headline
+      const hlW = Math.min(leftW - 24, Math.max(110, leftW * 0.65));
+      paths.push({
+        d: buildHighlighterPath(pad + 10, curY + 9, hlW, 16),
+        fill: idx === 0 ? c.warningFill : c.blueFill,
+        opacity: isDark
+          ? svgHighlighterDarkOpacity
+          : svgHighlighterLightOpacity,
+      });
+
+      const titleText = `${idx + 1}. ${step.title}`;
+      const subLine =
+        step.files.length > 0
+          ? step.files.slice(0, 2).map(fileBasename).join(" · ")
+          : step.caption
+                .toLowerCase()
+                .startsWith(step.title.toLowerCase().slice(0, 18))
+            ? ""
+            : step.caption;
+
+      if (subLine) {
+        texts.push({
+          x: pad + 14,
+          y: curY + 21,
+          text: truncateLabel(
+            titleText,
+            Math.max(16, Math.floor((leftW - 28) / 6.3)),
+          ),
+          fill: palette.ink,
+          fontSize: svgCaptionSize,
+          fontWeight: weight.bold,
+        });
+        texts.push({
+          x: pad + 14,
+          y: curY + 43,
+          text: truncateLabel(
+            subLine,
+            Math.max(18, Math.floor((leftW - 28) / 6)),
+          ),
+          fill: c.mutedInk,
+          fontSize: svgCaptionSize,
+          fontWeight: weight.medium,
+        });
+      } else {
+        const wrapped = wrapSvgLines(
+          titleText,
+          Math.max(18, Math.floor((leftW - 28) / 6.3)),
+          2,
+        );
+        wrapped.forEach((line, lIdx) => {
+          texts.push({
+            x: pad + 14,
+            y: curY + (wrapped.length === 1 ? 33 : 22 + lIdx * 17),
+            text: line,
+            fill: palette.ink,
+            fontSize: svgCaptionSize,
+            fontWeight: weight.bold,
+          });
+        });
+      }
+
+      arrows.push({
+        x1: pad + leftW + 2,
+        y1: midY,
+        x2: pad + leftW + arrowGap - 2,
+        y2: midY,
+        stroke: c.green,
+        strokeWidth: 1.5,
+        dashed: true,
+        seed: idx * 23 + 17,
+      });
+
+      const rightX = pad + leftW + arrowGap;
+      boxes.push({
+        x: rightX,
+        y: curY + 6,
+        w: rightW,
+        h: rowH - 12,
+        fill: c.greenFill,
+        fillOpacity: isDark ? 0.8 : 0.92,
+        stroke: c.green,
+        strokeWidth: 1.5,
+        seed: idx * 29 + 19,
+      });
+      const badgeLabel =
+        step.checks.length > 0
+          ? `✓ ${step.checks.filter((ch) => ch.done).length}/${step.checks.length}`
+          : idx === steps.length - 1 && totalChecks > 0
+            ? `✓ ${doneChecks}/${totalChecks} Checks`
+            : "✓ Verify";
+      texts.push({
+        x: rightX + rightW / 2,
+        y: midY + 4,
+        text: badgeLabel,
+        fill: c.green,
+        fontSize: svgCaptionSize,
+        fontWeight: weight.bold,
+        anchor: "middle",
+      });
+
+      curY += rowH + rowGap;
     }
   });
 
-  if (showGate) {
-    const gridBottom = stepRowTop + rows * stepH + (rows - 1) * rowGap;
-    const gateW = Math.min(width - pad * 2, 260);
-    const gateX = Math.floor((width - gateW) / 2);
-    const gateY = gridBottom + gateGap;
-
-    const leftStartY = colBottom[0] ?? gridBottom;
-    arrows.push({
-      x1: pad + Math.floor(stepW / 2),
-      y1: leftStartY + 2,
-      x2: gateX + 24,
-      y2: gateY - 3,
-      stroke: c.green,
-      strokeWidth: 1.5,
+  // Bottom red wavy-underlined guardrail strip (or green verify gate if no guardrails)
+  if (hasGuardrails) {
+    const stripH = 40;
+    const hasHardNo = model.guardrails.some((g) => g.tone === "no");
+    const stroke = hasHardNo ? c.red : c.warning;
+    const fillBg = hasHardNo ? c.redFill : c.warningFill;
+    boxes.push({
+      x: pad,
+      y: curY,
+      w: innerW,
+      h: stripH,
+      fill: fillBg,
+      fillOpacity: isDark ? 0.62 : 0.82,
+      stroke,
+      strokeWidth: 1.3,
       dashed: true,
       seed: 211,
     });
-    if (cols > 1 && colBottom[1] !== undefined) {
-      arrows.push({
-        x1: pad + stepW + colGap + Math.floor(stepW / 2),
-        y1: colBottom[1] + 2,
-        x2: gateX + gateW - 24,
-        y2: gateY - 3,
-        stroke: c.muted,
-        strokeWidth: 1.5,
-        dashed: true,
-        seed: 217,
-      });
-    }
-
+    const railText = model.guardrails
+      .slice(0, 3)
+      .map((g) => g.text)
+      .join(" · ");
+    texts.push({
+      x: Math.floor(width / 2),
+      y: curY + 18,
+      text: truncateLabel(
+        `⚠ ${railText}`,
+        Math.max(24, Math.floor((innerW - 28) / 6.1)),
+      ),
+      fill: stroke,
+      fontSize: svgCaptionSize,
+      fontWeight: weight.bold,
+      anchor: "middle",
+    });
+    paths.push({
+      d: buildWavyLinePath(pad + 28, width - pad - 28, curY + 29),
+      stroke,
+      strokeWidth: 1.15,
+      opacity: svgWavyOpacity,
+    });
+    curY += stripH + pad;
+  } else if (totalChecks > 0) {
+    const gateH = 34;
+    const gateW = Math.min(innerW, 280);
+    const gateX = Math.floor((width - gateW) / 2);
     boxes.push({
       x: gateX,
-      y: gateY,
+      y: curY,
       w: gateW,
       h: gateH,
       fill: c.greenFill,
-      fillOpacity: isDark ? 0.85 : 0.94,
+      fillOpacity: isDark ? 0.84 : 0.94,
       stroke: c.green,
-      strokeWidth: 1.8,
+      strokeWidth: 1.7,
       seed: 223,
     });
-    const totalChecks = model.steps.reduce(
-      (acc, s) => acc + s.checks.length,
-      0,
-    );
-    const doneChecks = model.steps.reduce(
-      (acc, s) => acc + s.checks.filter((ch) => ch.done).length,
-      0,
-    );
     texts.push({
       x: gateX + gateW / 2,
-      y: gateY + gateH / 2 + 4,
-      text:
-        totalChecks > 0
-          ? `✓ Verify & confirm (${doneChecks}/${totalChecks})`
-          : "✓ Verify & confirm",
+      y: curY + gateH / 2 + 4,
+      text: `✓ Verify & confirm (${doneChecks}/${totalChecks})`,
       fill: c.green,
       fontSize: svgCaptionSize,
       fontWeight: weight.bold,
       anchor: "middle",
     });
+    curY += gateH + pad;
+  } else {
+    curY = curY - rowGap + pad;
   }
 
   return {
     uri: buildWhiteboardSvgUri({
       width,
-      height,
+      height: Math.max(150, curY),
       background: boardBg,
       grid: {
         color: gridColor,
@@ -617,10 +864,11 @@ function buildWidePanoramicSvg(params: {
       },
       boxes,
       arrows,
+      paths,
       texts,
     }),
     width,
-    height,
+    height: Math.max(150, curY),
   };
 }
 
@@ -643,6 +891,7 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
   const el = () => nextElevation(c());
   const selectedIndex = signal(props.initialStepIndex ?? 0);
   const detailsOpen = signal(false);
+  const expanded = signal(false);
 
   effect(() => {
     const count = props.model.steps.length;
@@ -659,23 +908,22 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
 
   const isWide = () => props.panelWidth >= wideThreshold;
   const steps = () => props.model.steps;
+  const hasSceneScript = () => Boolean(props.model.sceneScript);
   const activeStep = (): WhiteboardStep | undefined =>
     steps()[selectedIndex()] ?? steps()[0];
 
   const boardBg = () => (el().isDark ? el().popover : el().recessed);
   const gridColor = () => c().muted;
 
-  const svgDiagram = () => {
+  const buildDiagramForWidth = (
+    targetWidth: number,
+    forceWide: boolean,
+    reserveTopRight: boolean,
+  ) => {
     const step = activeStep();
     if (!step) return null;
     if (props.model.sceneScript) {
-      const w = isWide()
-        ? Math.max(wideCanvasMinW, Math.round(props.panelWidth - 48))
-        : Math.max(
-            narrowCanvasMinW,
-            Math.min(narrowCanvasMaxW, Math.round(props.panelWidth - 48)),
-          );
-      const h = Math.round((w * 9) / 16);
+      const h = Math.round((targetWidth * 9) / 16);
       const hues = nextIconHues(el().isDark);
       return {
         uri: renderWhiteboardSceneSvgUri(
@@ -695,31 +943,24 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
             isDark: el().isDark,
           },
         ),
-        width: w,
+        width: targetWidth,
         height: h,
       };
     }
-    if (isWide()) {
-      const w = Math.max(wideCanvasMinW, Math.round(props.panelWidth - 48));
-      return buildWidePanoramicSvg({
+    if (forceWide) {
+      return buildWideSemanticSvg({
         model: props.model,
-        activeIndex: selectedIndex(),
-        width: w,
+        width: targetWidth,
+        reserveTopRight,
         c: c(),
         el: el(),
         boardBg: boardBg(),
         gridColor: gridColor(),
       });
     }
-    const w = Math.max(
-      narrowCanvasMinW,
-      Math.min(narrowCanvasMaxW, Math.round(props.panelWidth - 48)),
-    );
-    return buildNarrowStepSvg({
+    return buildNarrowSemanticSvg({
       model: props.model,
-      step,
-      stepIndex: selectedIndex(),
-      width: w,
+      width: targetWidth,
       c: c(),
       el: el(),
       boardBg: boardBg(),
@@ -727,20 +968,44 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
     });
   };
 
+  const svgDiagram = () => {
+    const w = isWide()
+      ? Math.max(wideCanvasMinW, Math.round(props.panelWidth - 48))
+      : Math.max(
+          narrowCanvasMinW,
+          Math.min(narrowCanvasMaxW, Math.round(props.panelWidth - 48)),
+        );
+    return buildDiagramForWidth(w, isWide(), true);
+  };
+
+  const modalDiagram = () =>
+    buildDiagramForWidth(modalCanvasWidth, true, false);
+
+  const summaryHeadline = () => {
+    if (hasSceneScript()) {
+      return activeStep()?.title ?? props.model.title;
+    }
+    const core = primarySemanticSteps(props.model);
+    if (core.length <= 1) return core[0]?.title ?? props.model.title;
+    return core.map((s) => s.title).join(" · ");
+  };
+
+  const summaryBody = () => {
+    if (hasSceneScript()) {
+      return activeStep()?.caption ?? "";
+    }
+    const first = primarySemanticSteps(props.model)[0];
+    return first?.caption ?? "";
+  };
+
   const activePalette = () => {
     const step = activeStep();
     return stepPalette(step?.tone ?? "blue", c(), el());
   };
 
-  const allChecks = () => {
-    const step = activeStep();
-    if (step && step.checks.length > 0) return step.checks;
-    return steps().flatMap((s) => s.checks);
-  };
+  const allChecks = () => steps().flatMap((s) => s.checks);
 
   const allFiles = () => {
-    const step = activeStep();
-    if (step && step.files.length > 0) return step.files;
     const seen = new Set<string>();
     const out: string[] = [];
     for (const s of steps()) {
@@ -787,12 +1052,13 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
 
   return (
     <View testID="next-task-whiteboard" style={{ gap: space[8], minWidth: 0 }}>
-      {/* Layer 1: Pure hand-drawn SVG whiteboard surface */}
+      {/* Layer 1: Zero-click semantic whiteboard canvas + optional expand button */}
       <If when={svgDiagram()}>
         {(diagram) => (
           <View
             testID="next-task-whiteboard-canvas"
             style={{
+              position: "relative",
               borderRadius: radius.lg,
               backgroundColor: boardBg(),
               overflow: "hidden",
@@ -808,122 +1074,153 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
                 maxWidth: "100%",
               }}
             />
-          </View>
-        )}
-      </If>
-
-      {/* Layer 2: 1-sentence caption + compact ‹ 1/N › step switcher */}
-      <If when={activeStep()}>
-        {(step) => (
-          <View
-            testID="next-task-whiteboard-caption"
-            style={{
-              ...row,
-              alignItems: "stretch",
-              gap: space[12],
-              paddingVertical: space[8],
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: el().isDark ? el().recessed : c().selectedSoft,
-            }}
-          >
             <View
+              testID="next-task-whiteboard-expand"
+              role="button"
+              accessibilityLabel={uiText("taskWhiteboardExpand")}
+              onPress={() => expanded.set(true)}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c(), "inset")}
               style={{
-                width: captionBarWidth,
-                borderRadius: radius.pill,
-                backgroundColor: activePalette().stroke,
-                flexShrink: 0,
+                position: "absolute",
+                top: space[8],
+                right: space[8],
+                paddingVertical: space[2],
+                paddingHorizontal: space[8],
+                borderRadius: radius.sm,
+                backgroundColor: el().card,
+                opacity: opacity.hover,
+                cursor: "pointer",
+                ...el().cardStyle,
               }}
-            />
-            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-              <View
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[8],
-                }}
+            >
+              <NextText
+                variant="caption"
+                tone="mutedInk"
+                weight={weight.medium}
               >
-                <NextText
-                  variant="caption"
-                  tone="ink"
-                  weight={weight.strong}
-                  lines={1}
-                  style={{ flex: 1, minWidth: 0 }}
-                >
-                  {step().title}
-                </NextText>
-                <If when={steps().length > 1}>
-                  <View
-                    testID="next-task-whiteboard-stepper"
-                    style={{ ...row, gap: space[4], flexShrink: 0 }}
-                  >
-                    <View
-                      testID="next-whiteboard-prev"
-                      role="button"
-                      accessibilityLabel="Previous step"
-                      onPress={() =>
-                        selectStep(
-                          (selectedIndex() - 1 + steps().length) %
-                            steps().length,
-                        )
-                      }
-                      hoverStyle={{ backgroundColor: c().selected }}
-                      focusVisibleStyle={focusRing(c(), "inset")}
-                      style={{
-                        width: stepIndexBadgeSize,
-                        height: stepIndexBadgeSize,
-                        borderRadius: radius.sm,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone="muted"
-                        weight={weight.strong}
-                      >
-                        ‹
-                      </NextText>
-                    </View>
-                    <NextText variant="caption" tone="muted" mono tabular>
-                      {`${selectedIndex() + 1}/${steps().length}`}
-                    </NextText>
-                    <View
-                      testID="next-whiteboard-next"
-                      role="button"
-                      accessibilityLabel="Next step"
-                      onPress={() =>
-                        selectStep((selectedIndex() + 1) % steps().length)
-                      }
-                      hoverStyle={{ backgroundColor: c().selected }}
-                      focusVisibleStyle={focusRing(c(), "inset")}
-                      style={{
-                        width: stepIndexBadgeSize,
-                        height: stepIndexBadgeSize,
-                        borderRadius: radius.sm,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone="muted"
-                        weight={weight.strong}
-                      >
-                        ›
-                      </NextText>
-                    </View>
-                  </View>
-                </If>
-              </View>
-              <NextText variant="small" tone="mutedInk" lines={2}>
-                {step().caption}
+                {`⤢ ${uiText("taskWhiteboardExpand")}`}
               </NextText>
             </View>
           </View>
         )}
+      </If>
+
+      {/* Layer 2: Single-sentence summary caption (stepper only for declarative scene scripts) */}
+      <If when={activeStep()}>
+        <View
+          testID="next-task-whiteboard-caption"
+          style={{
+            ...row,
+            alignItems: "stretch",
+            gap: space[12],
+            paddingVertical: space[8],
+            paddingHorizontal: space[12],
+            borderRadius: radius.md,
+            backgroundColor: el().isDark ? el().recessed : c().selectedSoft,
+          }}
+        >
+          <View
+            style={{
+              width: captionBarWidth,
+              borderRadius: radius.pill,
+              backgroundColor: hasSceneScript()
+                ? activePalette().stroke
+                : c().green,
+              flexShrink: 0,
+            }}
+          />
+          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+            <View
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                gap: space[8],
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone="ink"
+                weight={weight.strong}
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {summaryHeadline()}
+              </NextText>
+              <If when={hasSceneScript() && steps().length > 1}>
+                <View
+                  testID="next-task-whiteboard-stepper"
+                  style={{ ...row, gap: space[4], flexShrink: 0 }}
+                >
+                  <View
+                    testID="next-whiteboard-prev"
+                    role="button"
+                    accessibilityLabel="Previous step"
+                    onPress={() =>
+                      selectStep(
+                        (selectedIndex() - 1 + steps().length) % steps().length,
+                      )
+                    }
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c(), "inset")}
+                    style={{
+                      width: stepIndexBadgeSize,
+                      height: stepIndexBadgeSize,
+                      borderRadius: radius.sm,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      weight={weight.strong}
+                    >
+                      ‹
+                    </NextText>
+                  </View>
+                  <NextText variant="caption" tone="muted" mono tabular>
+                    {`${selectedIndex() + 1}/${steps().length}`}
+                  </NextText>
+                  <View
+                    testID="next-whiteboard-next"
+                    role="button"
+                    accessibilityLabel="Next step"
+                    onPress={() =>
+                      selectStep((selectedIndex() + 1) % steps().length)
+                    }
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c(), "inset")}
+                    style={{
+                      width: stepIndexBadgeSize,
+                      height: stepIndexBadgeSize,
+                      borderRadius: radius.sm,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      weight={weight.strong}
+                    >
+                      ›
+                    </NextText>
+                  </View>
+                </View>
+              </If>
+            </View>
+            <If when={summaryBody()}>
+              {(body) => (
+                <NextText variant="small" tone="mutedInk" lines={2}>
+                  {body()}
+                </NextText>
+              )}
+            </If>
+          </View>
+        </View>
       </If>
 
       {/* Quiet 1-line progressive disclosure bar (collapsed by default) */}
@@ -1103,6 +1400,105 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
             </View>
           </If>
         </View>
+      </If>
+
+      {/* Optional expanded fullscreen whiteboard modal (reusable by chat-inline later) */}
+      <If when={expanded()}>
+        <NextFullscreenOverlay
+          dismissible
+          overFocused
+          onDismiss={() => expanded.set(false)}
+        >
+          <View
+            testID="next-task-whiteboard-modal"
+            role="dialog"
+            accessibilityLabel={props.model.title}
+            onPress={() => expanded.set(false)}
+            style={{
+              ...fill,
+              alignItems: "center",
+              justifyContent: "center",
+              padding: space[24],
+              // design-value: subtle dimmed modal backdrop matching Next UI overlays
+              backgroundColor: "rgba(10, 10, 12, 0.56)",
+            }}
+          >
+            <View
+              onPress={() => {}}
+              style={{
+                width: "100%",
+                maxWidth: modalShellMaxWidth,
+                borderRadius: radius.lg,
+                overflow: "hidden",
+                ...el().popoverStyle,
+              }}
+            >
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[12],
+                  paddingVertical: space[12],
+                  paddingHorizontal: space[16],
+                  backgroundColor: el().recessed,
+                }}
+              >
+                <NextText
+                  variant="small"
+                  tone="ink"
+                  weight={weight.strong}
+                  lines={1}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {props.model.title}
+                </NextText>
+                <View
+                  testID="next-task-whiteboard-modal-close"
+                  role="button"
+                  accessibilityLabel={uiText("taskWhiteboardClose")}
+                  onPress={() => expanded.set(false)}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  focusVisibleStyle={focusRing(c(), "inset")}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.sm,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone="mutedInk"
+                    weight={weight.medium}
+                  >
+                    {uiText("taskWhiteboardClose")}
+                  </NextText>
+                </View>
+              </View>
+              <If when={modalDiagram()}>
+                {(diagram) => (
+                  <View
+                    style={{
+                      padding: space[16],
+                      backgroundColor: boardBg(),
+                      alignItems: "center",
+                    }}
+                  >
+                    <Image
+                      src={diagram().uri}
+                      fadeDuration={0}
+                      style={{
+                        width: diagram().width,
+                        height: diagram().height,
+                        maxWidth: "100%",
+                      }}
+                    />
+                  </View>
+                )}
+              </If>
+            </View>
+          </View>
+        </NextFullscreenOverlay>
       </If>
     </View>
   );
