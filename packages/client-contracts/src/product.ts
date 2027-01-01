@@ -18,6 +18,7 @@ import type { ConversationWatchView } from "./conversations";
 import type { ThinkingLevel } from "./data";
 import type { DaemonInstall } from "./link";
 import type { SearchArgs, SearchResult } from "./search";
+import { runtimeBrands } from "@botiverse/oar/brands";
 
 /* ------------------------------------------------------------------ views */
 
@@ -359,15 +360,13 @@ export const AGENT_ACTIONS = [
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
 /**
- * What can answer for an agent. `eta` is eta's own loop on eta's models; the others are agent
- * runtimes installed on the machine (built-in OAR runtimes: Claude Code, Codex, OpenCode, Pi,
- * Antigravity, Grok Build, Qwen Code, Qoder, CodeBuddy Code, Devin, DeepSeek Harness, Factory
- * Droid, Kimi Code, Muse Code, Bottega; community OAR runtimes: MiniMax Code, Bub, Cybion, Dim,
- * fx, Mister Morph, oi, Mistral Vibe), each with its own tools, context and models, that the
- * agent's sessions hand their runs to.
+ * Built-in external agent runtimes reached through OAR, in the order a picker shows them:
+ * official OAR runtimes (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build, Qwen Code,
+ * Qoder, CodeBuddy Code, Devin, DeepSeek Harness, Factory Droid, Kimi Code, Muse Code, Bottega)
+ * followed by community OAR runtimes (MiniMax Code, Bub, Cybion, Dim, fx, Mister Morph, oi,
+ * Oh My Pi, Mistral Vibe).
  */
-export const AGENT_RUNTIMES = [
-  "eta",
+export const OAR_RUNTIMES = [
   "claude",
   "codex",
   "opencode",
@@ -393,6 +392,52 @@ export const AGENT_RUNTIMES = [
   "omp",
   "vibe",
 ] as const;
+
+/** A built-in OAR runtime id (excludes `eta` and custom `acp.<id>` runtimes). */
+export type OarRuntime = (typeof OAR_RUNTIMES)[number];
+
+/** Whether a string names a built-in OAR runtime. */
+export function isOarRuntime(value: string): value is OarRuntime {
+  return (OAR_RUNTIMES as readonly string[]).includes(value);
+}
+
+/**
+ * Display names for all 24 built-in external (OAR) runtimes. Official runtime names are derived
+ * directly from `@botiverse/oar/brands` so host and client share one source of truth.
+ */
+export const BUILTIN_RUNTIME_LABELS: Readonly<Record<OarRuntime, string>> = {
+  claude: runtimeBrands.claude.name,
+  codex: runtimeBrands.codex.name,
+  opencode: runtimeBrands.opencode.name,
+  pi: runtimeBrands.pi.name,
+  antigravity: runtimeBrands.antigravity.name,
+  grok: runtimeBrands.grok.name,
+  qwen: runtimeBrands.qwen.name,
+  qoder: runtimeBrands.qoder.name,
+  codebuddy: runtimeBrands.codebuddy.name,
+  devin: runtimeBrands.devin.name,
+  dsh: runtimeBrands.dsh.name,
+  factory: runtimeBrands.factory.name,
+  kimi: runtimeBrands.kimi.name,
+  muse: runtimeBrands.muse.name,
+  bottega: runtimeBrands.bottega.name,
+  "minimax-code": "MiniMax Code",
+  bub: "Bub",
+  cybion: "Cybion",
+  dim: "Dim",
+  fx: "fx",
+  morph: "Mister Morph",
+  oi: "oi",
+  omp: "Oh My Pi",
+  vibe: "Mistral Vibe",
+};
+
+/**
+ * What can answer for an agent. `eta` is eta's own loop on eta's models; the others are agent
+ * runtimes installed on the machine (all 24 `OAR_RUNTIMES`), each with its own tools, context
+ * and models, that the agent's sessions hand their runs to.
+ */
+export const AGENT_RUNTIMES = ["eta", ...OAR_RUNTIMES] as const;
 /** The built-in runtimes: eta's own loop and the ones reached through oar. */
 export type BuiltinAgentRuntime = (typeof AGENT_RUNTIMES)[number];
 /**

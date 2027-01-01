@@ -17,3 +17,16 @@ export {
   type McpBridgeOptions,
   runMcpBridge,
 } from "./mcp-bridge";
+export {
+  buildExternalModel,
+  createExternalKernelModels,
+  effortFor,
+  listedEfforts,
+  type ListedRuntimeModel,
+} from "./models";
+export {
+  isEmptyPromptInput,
+  joinPromptInputs,
+  promptInputOf,
+  type RuntimePromptInput,
+} from "./prompt-input";

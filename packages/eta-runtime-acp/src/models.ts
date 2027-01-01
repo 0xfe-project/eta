@@ -13,8 +13,15 @@
  */
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import type { AgentRuntimeModel } from "@eta/client-contracts";
-import type { Api, KernelModels, Model, ThinkingLevel } from "@eta/core";
-import { THINKING_LEVELS } from "@eta/core";
+import type { KernelModels } from "@eta/core";
+import {
+  buildExternalModel,
+  createExternalKernelModels,
+  effortFor,
+  listedEfforts,
+} from "@eta/runtime-kit";
+
+export { effortFor };
 
 /** One thing a session can be set to: the option's id, where it stands, what it takes. */
 export interface AcpChoice {
@@ -199,64 +206,6 @@ export function mergeLearnedModels(
 }
 
 /**
- * The reasoning level an agent is asked for at a thinking level: the level itself where the agent
- * has it, `minimal` falling back to `low`. `off` is the agent's `none` (or `off`) where it lists
- * one; otherwise `off`, and a level it lacks, ask for nothing.
- */
-export function effortFor(
-  level: ThinkingLevel,
-  efforts: readonly string[],
-): string | undefined {
-  if (level === "off")
-    return ["none", "off"].find((word) => efforts.includes(word));
-  if (efforts.includes(level)) return level;
-  if (level === "minimal" && efforts.includes("low")) return "low";
-  return undefined;
-}
-
-/**
- * The levels a listed model takes: undefined when not listed or when the levels are still unknown,
- * so the model layer does not clamp them away.
- */
-function listedEfforts(
-  model: AgentRuntimeModel | undefined,
-): readonly string[] | undefined {
-  return model === undefined || model.effortsUnknown === true
-    ? undefined
-    : model.efforts;
-}
-
-function modelOf(
-  runtime: string,
-  id: string,
-  listed: AgentRuntimeModel | undefined,
-): Model<Api> {
-  const efforts = listedEfforts(listed);
-  return {
-    id,
-    name: listed?.name ?? id,
-    api: runtime,
-    provider: runtime,
-    baseUrl: "",
-    reasoning: efforts === undefined || efforts.length > 0,
-    ...(efforts === undefined
-      ? {}
-      : {
-          thinkingLevelMap: Object.fromEntries(
-            THINKING_LEVELS.filter((level) => level !== "off").map((level) => [
-              level,
-              effortFor(level, efforts) ?? null,
-            ]),
-          ),
-        }),
-    input: ["text", "image"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 0,
-    maxTokens: 0,
-  } as Model<Api>;
-}
-
-/**
  * The session's model layer. A name resolves whether the agent lists it or not: the list is what
  * a probe saw, the agent may take more, and a name it refuses is said when the session is set.
  */
@@ -264,21 +213,18 @@ export function acpModels(
   runtime: string,
   listed: () => readonly AgentRuntimeModel[],
 ): KernelModels {
-  const refuse = (): never => {
-    throw new Error(
-      `${runtime} generates on its own; eta does not call its models`,
-    );
-  };
-  return {
-    getModel: (provider: string, id: string) => {
-      if (provider !== runtime) return undefined;
-      const models = listed();
-      const match =
-        models.find((model) => model.id === id) ??
-        (id === "default" ? models.find((model) => model.default) : undefined);
-      return modelOf(runtime, id, match);
-    },
-    streamSimple: refuse,
-    completeSimple: refuse,
-  } as unknown as KernelModels;
+  return createExternalKernelModels(runtime, (provider, id) => {
+    if (provider !== runtime) return undefined;
+    const models = listed();
+    const match =
+      models.find((model) => model.id === id) ??
+      (id === "default" ? models.find((model) => model.default) : undefined);
+    return buildExternalModel({
+      id,
+      name: match?.name,
+      api: runtime,
+      provider: runtime,
+      efforts: listedEfforts(match),
+    });
+  });
 }
