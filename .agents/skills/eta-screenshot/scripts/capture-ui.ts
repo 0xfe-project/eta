@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { spawn, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -96,6 +97,7 @@ interface CliConfig {
   port: number;
   timeoutMs: number;
   keepHome: boolean;
+  sshConfig?: string;
 }
 
 interface SeedSummary {
@@ -271,6 +273,7 @@ function usageText(): string {
     "  --port <number>           Host port, 0 for ephemeral free port (default: 0)",
     "  --timeout-ms <ms>         Startup & render timeout in ms (default: 30000)",
     "  --keep-home               Keep temporary isolated HOME directory on exit",
+    "  --ssh-config <path>       Copy an SSH config into the isolated host's ~/.ssh/config",
     "  --attach-pr <number>      Merge ## Screenshots table into PR and upload PNGs via gh pr edit --attach",
     `  --pr-repo <owner/repo>    Target GitHub repo for --attach-pr (default: ${DEFAULT_PR_REPO})`,
     `  --pr-section-title <text> Heading title for --attach-pr (default: "${DEFAULT_PR_SECTION_TITLE}")`,
@@ -593,6 +596,7 @@ function parseCli(argv: string[]): CliConfig {
     port?: string;
     "timeout-ms"?: string;
     "keep-home"?: boolean;
+    "ssh-config"?: string;
     "attach-pr"?: string;
     "pr-repo"?: string;
     "pr-section-title"?: string;
@@ -630,6 +634,7 @@ function parseCli(argv: string[]): CliConfig {
         port: { type: "string" },
         "timeout-ms": { type: "string" },
         "keep-home": { type: "boolean", default: false },
+        "ssh-config": { type: "string" },
         "attach-pr": { type: "string" },
         "pr-repo": { type: "string" },
         "pr-section-title": { type: "string" },
@@ -732,6 +737,7 @@ function parseCli(argv: string[]): CliConfig {
     port,
     timeoutMs,
     keepHome: values["keep-home"] ?? false,
+    sshConfig: values["ssh-config"]?.trim() || undefined,
   };
 }
 
@@ -2985,6 +2991,12 @@ async function main(): Promise<void> {
   mkdirSync(config.outDir, { recursive: true });
 
   const shotHome = mkdtempSync(join(tmpdir(), "eta-capture-home-"));
+  if (config.sshConfig !== undefined) {
+    if (!existsSync(config.sshConfig))
+      failCli(`--ssh-config does not exist: ${config.sshConfig}`);
+    mkdirSync(join(shotHome, ".ssh"), { recursive: true });
+    copyFileSync(config.sshConfig, join(shotHome, ".ssh", "config"));
+  }
   const preservedNshHome =
     process.env.NSH_HOME?.trim() || join(homedir(), ".nsh");
 

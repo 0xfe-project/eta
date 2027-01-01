@@ -579,3 +579,44 @@ test("colorful add machine shows the command it was given", async () => {
   await app.host.send("ok");
   await shown(app, "eta daemon enroll XYZ");
 });
+
+for (const skin of ["legacy", "next"] as const) {
+  test(`${skin} lists ~/.ssh/config hosts and deploys to selected aliases`, async () => {
+    const app = await start(skin, ["ssh-config"]);
+    if (skin === "legacy") {
+      await app.press("label:Add machine");
+      await method(app, "Install over SSH");
+    } else {
+      await app.press("id:next-machines-add-btn");
+      await app.press("label:Install over SSH");
+    }
+    const prefix =
+      skin === "legacy"
+        ? "id:ssh-config-host-"
+        : "id:next-machine-ssh-config-host-";
+    const target =
+      skin === "legacy" ? "label:Target" : "id:next-machine-ssh-target";
+    const password =
+      skin === "legacy" ? "label:Password" : "id:next-machine-ssh-password";
+    const deploy =
+      skin === "legacy"
+        ? "id:ssh-config-deploy-selected"
+        : "id:next-machine-ssh-deploy-selected";
+    await shown(app, "Aliases from ~/.ssh/config on this host");
+    await app.press(`${prefix}laptop`);
+    await app.waitUntil(() => app.value(target) === "laptop");
+    await app.press(`${prefix}gpu-box`);
+    await app.type(password, "secret");
+    await app.press(deploy);
+    await sent(app, 2);
+    expect(call(app, 2)).toBe(
+      '#2 machines.install {"url":"http://host.invalid","password":"secret","host":"laptop"}',
+    );
+    await app.host.send("ok");
+    await sent(app, 3);
+    expect(call(app, 3)).toBe(
+      '#3 machines.install {"url":"http://host.invalid","password":"secret","host":"gpu-box"}',
+    );
+    await app.host.send("ok");
+  });
+}

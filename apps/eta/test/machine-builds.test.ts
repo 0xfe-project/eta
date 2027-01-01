@@ -13,6 +13,7 @@ import type {
 import type { SshRunner } from "../src/machines/install";
 import type { TestDaemon } from "./support/daemon";
 import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
@@ -393,14 +394,17 @@ describe("installing over SSH", () => {
       ?.find((install) => install.id === id);
 
   /** A computer at `me@laptop` that answers like a real one and registers with its code. */
-  async function laptop(seen: {
-    scripts: string[];
-    sent?: string;
-    passwords: (string | undefined)[];
-  }) {
+  async function laptop(
+    seen: {
+      scripts: string[];
+      sent?: string;
+      passwords: (string | undefined)[];
+    },
+    expectedHost = "me@laptop",
+  ) {
     const remoteDir = await tempDir("eta-remote-daemon-");
     const ssh: SshRunner = async (host, script, input, options) => {
-      expect(host).toBe("me@laptop");
+      expect(host).toBe(expectedHost);
       seen.scripts.push(script);
       seen.passwords.push(options?.password);
       if (script.startsWith("uname")) {
@@ -489,6 +493,85 @@ describe("installing over SSH", () => {
       JSON.stringify(w.client.section("machines", "installs")),
     ).not.toContain("s3cret!");
   });
+
+  /** A home directory with a `~/.ssh/config` naming `laptop` and `gpu-box`. */
+  async function sshHome() {
+    const home = await tempDir("eta-ssh-home-");
+    const sshDir = join(home, ".ssh");
+    mkdirSync(sshDir, { recursive: true });
+    await writeFile(
+      join(sshDir, "config"),
+      `Host laptop\n  HostName 10.0.0.9\n  User me\n  Port 2222\n\nHost gpu-box\n  User cuda\n`,
+    );
+    return home;
+  }
+
+  it("lists the host's ~/.ssh/config aliases and marks the ones already here", async () => {
+    const w = await world({
+      home: await sshHome(),
+      ssh: async () => ({ code: 0, stdout: "", stderr: "" }),
+    });
+    w.client.subscribe("machines");
+    const daemon = await startDaemon(w.host, w.client, {
+      name: "gpu-box",
+      idle: true,
+    });
+    await until(() => machineView(w.client, daemon.machineId) !== undefined);
+    const found = (await w.client.call(
+      "machines",
+      "sshHosts",
+      {},
+    )) as MachineResults["sshHosts"];
+    expect(found.available).toBe(true);
+    expect(found.path).toMatch(/\.ssh[\\/]config$/);
+    expect(found.hosts).toMatchObject([
+      {
+        alias: "laptop",
+        hostname: "10.0.0.9",
+        user: "me",
+        port: 2222,
+        machineId: null,
+      },
+      // gpu-box is already a machine here, so it comes back marked.
+      {
+        alias: "gpu-box",
+        hostname: null,
+        user: "cuda",
+        port: null,
+        machineId: daemon.machineId,
+      },
+    ]);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "deploys to an alias from ~/.ssh/config",
+    async () => {
+      const seen = {
+        scripts: [] as string[],
+        passwords: [] as (string | undefined)[],
+      } as {
+        scripts: string[];
+        sent?: string;
+        passwords: (string | undefined)[];
+      };
+      const w = await world({
+        home: await sshHome(),
+        daemonBuilds: await builds(),
+        ssh: await laptop(seen, "laptop"),
+      });
+      w.client.subscribe("machines");
+      const { installId } = (await w.client.call("machines", "install", {
+        host: "laptop",
+        url: `http://127.0.0.1:${w.host.port}`,
+      })) as MachineResults["install"];
+      await until(() => installOf(w, installId)?.step === "done", 10_000);
+      expect(installOf(w, installId)).toMatchObject({
+        host: "laptop",
+        error: null,
+      });
+      expect(seen.sent).toBe(BUILD);
+    },
+  );
 
   it("refuses what is not a host", async () => {
     const w = await world({
