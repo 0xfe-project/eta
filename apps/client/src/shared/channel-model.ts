@@ -19,7 +19,7 @@ import { clientMessages } from "../i18n/messages";
 import { useHost } from "../services/host";
 import { problemText } from "../services/problem-text";
 
-type MessageKey = Parameters<typeof uiText>[0];
+type MessageKey = keyof typeof clientMessages;
 
 type Builtin = (typeof CHANNEL_PLATFORMS)[number];
 
