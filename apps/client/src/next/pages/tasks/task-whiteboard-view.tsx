@@ -21,14 +21,7 @@ import {
   nextIconHues,
   row,
 } from "../../../shared/theme";
-import {
-  border,
-  control,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { border, opacity, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextText, TaskGlyph } from "../../ui";
 
 // design-value: responsive threshold matching right-sidebar wide whiteboard mode
@@ -649,6 +642,7 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
   const c = colors();
   const el = () => nextElevation(c());
   const selectedIndex = signal(props.initialStepIndex ?? 0);
+  const detailsOpen = signal(false);
 
   effect(() => {
     const count = props.model.steps.length;
@@ -760,43 +754,40 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
     return out;
   };
 
-  return (
-    <View testID="next-task-whiteboard" style={{ gap: space[12], minWidth: 0 }}>
-      {/* Native wrapping guardrail pills above canvas (zero truncation) */}
-      <If when={props.model.guardrails.length > 0}>
-        <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-          <Each of={props.model.guardrails} key={(g, i) => `${i}:${g.text}`}>
-            {(rail) => (
-              <View
-                style={{
-                  ...row,
-                  gap: space[4],
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  backgroundColor: el().isDark
-                    ? el().recessed
-                    : c().selectedSoft,
-                }}
-              >
-                <View
-                  style={{
-                    width: guardrailDotSize,
-                    height: guardrailDotSize,
-                    borderRadius: radius.pill,
-                    backgroundColor: guardrailToneColor(rail().tone, c()),
-                  }}
-                />
-                <NextText variant="caption" tone="mutedInk">
-                  {rail().text}
-                </NextText>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
+  const hasDetails = () =>
+    props.model.guardrails.length > 0 ||
+    allChecks().length > 0 ||
+    allFiles().length > 0 ||
+    (props.dependents?.length ?? 0) > 0;
 
-      {/* Hand-drawn SVG whiteboard surface */}
+  const detailsSummary = () => {
+    const parts: string[] = [];
+    if (props.model.guardrails.length > 0) {
+      parts.push(
+        `${props.model.guardrails.length} ${uiText("taskWhiteboardGuardrails")}`,
+      );
+    }
+    const checks = allChecks();
+    if (checks.length > 0) {
+      const done = checks.filter((ch) => ch.done).length;
+      parts.push(
+        `${done}/${checks.length} ${uiText("taskWhiteboardChecklist")}`,
+      );
+    }
+    if (allFiles().length > 0) {
+      parts.push(`${allFiles().length} ${uiText("taskWhiteboardFiles")}`);
+    }
+    if ((props.dependents?.length ?? 0) > 0) {
+      parts.push(
+        uiText("tasksAfter", { count: props.dependents?.length ?? 0 }),
+      );
+    }
+    return parts.join(" · ");
+  };
+
+  return (
+    <View testID="next-task-whiteboard" style={{ gap: space[8], minWidth: 0 }}>
+      {/* Layer 1: Pure hand-drawn SVG whiteboard surface */}
       <If when={svgDiagram()}>
         {(diagram) => (
           <View
@@ -821,7 +812,7 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
         )}
       </If>
 
-      {/* Highlighted 1-sentence caption for active step (borderless Apple tonal callout) */}
+      {/* Layer 2: 1-sentence caption + compact ‹ 1/N › step switcher */}
       <If when={activeStep()}>
         {(step) => (
           <View
@@ -845,15 +836,13 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
               }}
             />
             <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-              <View style={{ ...row, gap: space[4] }}>
-                <NextText
-                  variant="caption"
-                  weight={weight.strong}
-                  mono
-                  style={{ color: activePalette().ink }}
-                >
-                  {uiText("taskWhiteboardStep", { index: selectedIndex() + 1 })}
-                </NextText>
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[8],
+                }}
+              >
                 <NextText
                   variant="caption"
                   tone="ink"
@@ -863,8 +852,73 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
                 >
                   {step().title}
                 </NextText>
+                <If when={steps().length > 1}>
+                  <View
+                    testID="next-task-whiteboard-stepper"
+                    style={{ ...row, gap: space[4], flexShrink: 0 }}
+                  >
+                    <View
+                      testID="next-whiteboard-prev"
+                      role="button"
+                      accessibilityLabel="Previous step"
+                      onPress={() =>
+                        selectStep(
+                          (selectedIndex() - 1 + steps().length) %
+                            steps().length,
+                        )
+                      }
+                      hoverStyle={{ backgroundColor: c().selected }}
+                      focusVisibleStyle={focusRing(c(), "inset")}
+                      style={{
+                        width: stepIndexBadgeSize,
+                        height: stepIndexBadgeSize,
+                        borderRadius: radius.sm,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone="muted"
+                        weight={weight.strong}
+                      >
+                        ‹
+                      </NextText>
+                    </View>
+                    <NextText variant="caption" tone="muted" mono tabular>
+                      {`${selectedIndex() + 1}/${steps().length}`}
+                    </NextText>
+                    <View
+                      testID="next-whiteboard-next"
+                      role="button"
+                      accessibilityLabel="Next step"
+                      onPress={() =>
+                        selectStep((selectedIndex() + 1) % steps().length)
+                      }
+                      hoverStyle={{ backgroundColor: c().selected }}
+                      focusVisibleStyle={focusRing(c(), "inset")}
+                      style={{
+                        width: stepIndexBadgeSize,
+                        height: stepIndexBadgeSize,
+                        borderRadius: radius.sm,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone="muted"
+                        weight={weight.strong}
+                      >
+                        ›
+                      </NextText>
+                    </View>
+                  </View>
+                </If>
               </View>
-              <NextText variant="small" tone="mutedInk" lines={3}>
+              <NextText variant="small" tone="mutedInk" lines={2}>
                 {step().caption}
               </NextText>
             </View>
@@ -872,163 +926,86 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
         )}
       </If>
 
-      {/* Wide mode: horizontal step selector pills + compact 2-column checklist & files/deps */}
-      <If
-        when={isWide()}
-        else={
-          /* Narrow mode: calm borderless clickable step rows */
-          <View style={{ gap: space[4] }}>
-            <If when={steps().length > 1}>
-              <View
-                testID="next-task-whiteboard-step-list"
-                style={{ gap: space[2] }}
-              >
-                <Each of={steps()} key={(s) => s.id}>
-                  {(step, idx) => {
-                    const active = () => selectedIndex() === idx();
-                    const pal = () => stepPalette(step().tone, c(), el());
-                    return (
+      {/* Quiet 1-line progressive disclosure bar (collapsed by default) */}
+      <If when={hasDetails()}>
+        <View style={{ gap: space[8] }}>
+          <View
+            testID="next-task-whiteboard-details-toggle"
+            role="button"
+            accessibilityState={{ expanded: detailsOpen() }}
+            onPress={() => detailsOpen.set(!detailsOpen())}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            focusVisibleStyle={focusRing(c(), "inset")}
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              gap: space[8],
+              paddingVertical: space[4],
+              paddingHorizontal: space[8],
+              borderRadius: radius.md,
+              cursor: "pointer",
+            }}
+          >
+            <NextText
+              variant="caption"
+              tone="muted"
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {detailsSummary()}
+            </NextText>
+            <KubaiIcon
+              name={detailsOpen() ? "down" : "right"}
+              sm
+              tone="faint"
+            />
+          </View>
+
+          <If when={detailsOpen()}>
+            <View
+              testID="next-task-whiteboard-details-body"
+              style={{ gap: space[12], paddingHorizontal: space[8] }}
+            >
+              <If when={props.model.guardrails.length > 0}>
+                <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
+                  <Each
+                    of={props.model.guardrails}
+                    key={(g, i) => `${i}:${g.text}`}
+                  >
+                    {(rail) => (
                       <View
-                        testID={`next-whiteboard-step-${idx()}`}
-                        role="button"
-                        accessibilityState={{ selected: active() }}
-                        onPress={() => selectStep(idx())}
-                        hoverStyle={{ backgroundColor: c().selectedSoft }}
-                        focusVisibleStyle={focusRing(c(), "inset")}
                         style={{
                           ...row,
-                          gap: space[8],
-                          paddingVertical: space[8],
+                          gap: space[4],
+                          paddingVertical: space[2],
                           paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          backgroundColor: active()
-                            ? c().selectedSoft
-                            : "transparent",
-                          cursor: "pointer",
+                          borderRadius: radius.sm,
+                          backgroundColor: el().isDark
+                            ? el().recessed
+                            : c().selectedSoft,
                         }}
                       >
                         <View
                           style={{
-                            width: stepIndexBadgeSize,
-                            height: stepIndexBadgeSize,
+                            width: guardrailDotSize,
+                            height: guardrailDotSize,
                             borderRadius: radius.pill,
-                            backgroundColor: active()
-                              ? pal().fill
-                              : c().selected,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
+                            backgroundColor: guardrailToneColor(
+                              rail().tone,
+                              c(),
+                            ),
                           }}
-                        >
-                          <NextText
-                            variant="caption"
-                            weight={weight.strong}
-                            mono
-                            style={{
-                              color: active() ? pal().ink : c().muted,
-                            }}
-                          >
-                            {String(idx() + 1)}
-                          </NextText>
-                        </View>
-                        <NextText
-                          variant="caption"
-                          tone={active() ? "ink" : "mutedInk"}
-                          weight={active() ? weight.strong : weight.medium}
-                          lines={2}
-                          style={{ flex: 1, minWidth: 0 }}
-                        >
-                          {step().title}
+                        />
+                        <NextText variant="caption" tone="mutedInk">
+                          {rail().text}
                         </NextText>
-                        <If when={step().checks.length > 0}>
-                          <NextText variant="caption" tone="faint" mono>
-                            {`${step().checks.filter((ch) => ch.done).length}/${step().checks.length}`}
-                          </NextText>
-                        </If>
                       </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            </If>
-          </View>
-        }
-      >
-        {/* Wide mode step pills */}
-        <If when={steps().length > 1}>
-          <View
-            testID="next-task-whiteboard-step-pills"
-            style={{ ...row, flexWrap: "wrap", gap: space[4] }}
-          >
-            <Each of={steps()} key={(s) => s.id}>
-              {(step, idx) => {
-                const active = () => selectedIndex() === idx();
-                const pal = () => stepPalette(step().tone, c(), el());
-                return (
-                  <View
-                    testID={`next-whiteboard-pill-${idx()}`}
-                    role="button"
-                    accessibilityState={{ selected: active() }}
-                    onPress={() => selectStep(idx())}
-                    hoverStyle={{ backgroundColor: el().cardHover }}
-                    focusVisibleStyle={focusRing(c(), "inset")}
-                    style={{
-                      ...row,
-                      gap: space[4],
-                      height: control.sm,
-                      paddingHorizontal: space[8],
-                      borderRadius: radius.md,
-                      ...(active() ? el().cardStyle : el().cardGhostStyle),
-                      borderColor: active() ? pal().stroke : el().surfaceBorder,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <NextText
-                      variant="caption"
-                      weight={weight.strong}
-                      mono
-                      style={{ color: pal().ink }}
-                    >
-                      {String(idx() + 1)}
-                    </NextText>
-                    <NextText
-                      variant="caption"
-                      tone={active() ? "ink" : "muted"}
-                      weight={active() ? weight.strong : weight.medium}
-                      lines={1}
-                    >
-                      {truncateLabel(step().title, 18)}
-                    </NextText>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
-        </If>
+                    )}
+                  </Each>
+                </View>
+              </If>
 
-        {/* Wide mode compact 2-column checklist & files/dependencies */}
-        <If
-          when={
-            allChecks().length > 0 ||
-            allFiles().length > 0 ||
-            (props.dependents?.length ?? 0) > 0
-          }
-        >
-          <View
-            testID="next-task-whiteboard-columns"
-            style={{
-              ...row,
-              alignItems: "flex-start",
-              gap: space[12],
-              paddingTop: space[4],
-            }}
-          >
-            {/* Left column: Checklist */}
-            <If when={allChecks().length > 0}>
-              <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
-                <NextText variant="caption" tone="muted" weight={weight.medium}>
-                  {uiText("taskWhiteboardChecklist")}
-                </NextText>
+              <If when={allChecks().length > 0}>
                 <View style={{ gap: space[4] }}>
                   <Each
                     of={allChecks().slice(0, 6)}
@@ -1062,99 +1039,70 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
                     )}
                   </Each>
                 </View>
-              </View>
-            </If>
+              </If>
 
-            {/* Right column: Files & Downstream dependencies */}
-            <If
-              when={
-                allFiles().length > 0 || (props.dependents?.length ?? 0) > 0
-              }
-            >
-              <View style={{ flex: 1, minWidth: 0, gap: space[8] }}>
-                <If when={allFiles().length > 0}>
-                  <View style={{ gap: space[4] }}>
-                    <NextText
-                      variant="caption"
-                      tone="muted"
-                      weight={weight.medium}
-                    >
-                      {uiText("taskWhiteboardFiles")}
-                    </NextText>
-                    <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-                      <Each of={allFiles().slice(0, 6)} key={(f) => f}>
-                        {(file) => (
-                          <View
-                            style={{
-                              paddingVertical: space[2],
-                              paddingHorizontal: space[4],
-                              borderRadius: radius.sm,
-                              backgroundColor: c().selectedSoft,
-                            }}
-                          >
-                            <NextText variant="caption" tone="mutedInk" mono>
-                              {fileBasename(file())}
-                            </NextText>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </View>
-                </If>
-
-                <If when={(props.dependents?.length ?? 0) > 0}>
-                  <View style={{ gap: space[4] }}>
-                    <NextText
-                      variant="caption"
-                      tone="muted"
-                      weight={weight.medium}
-                    >
-                      {uiText("tasksAfter", {
-                        count: props.dependents?.length ?? 0,
-                      })}
-                    </NextText>
-                    <View style={{ gap: space[2] }}>
-                      <Each
-                        of={(props.dependents ?? []).slice(0, 4)}
-                        key={(d) => d.taskId}
+              <If when={allFiles().length > 0}>
+                <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
+                  <Each of={allFiles().slice(0, 6)} key={(f) => f}>
+                    {(file) => (
+                      <View
+                        style={{
+                          paddingVertical: space[2],
+                          paddingHorizontal: space[4],
+                          borderRadius: radius.sm,
+                          backgroundColor: c().selectedSoft,
+                        }}
                       >
-                        {(dep) => (
-                          <View
-                            role="button"
-                            onPress={() => props.onSelectTask?.(dep().taskId)}
-                            hoverStyle={{ backgroundColor: c().selectedSoft }}
-                            focusVisibleStyle={focusRing(c(), "inset")}
-                            style={{
-                              ...row,
-                              gap: space[4],
-                              paddingVertical: space[2],
-                              paddingHorizontal: space[4],
-                              borderRadius: radius.sm,
-                              cursor: "pointer",
-                            }}
-                          >
-                            <TaskGlyph status={dep().status} />
-                            <NextText variant="caption" tone="faint" mono>
-                              {`#${dep().number}`}
-                            </NextText>
-                            <NextText
-                              variant="caption"
-                              lines={1}
-                              style={{ flex: 1, minWidth: 0 }}
-                            >
-                              {dep().title}
-                            </NextText>
-                            <KubaiIcon name="right" sm tone="faint" />
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </View>
-                </If>
-              </View>
-            </If>
-          </View>
-        </If>
+                        <NextText variant="caption" tone="mutedInk" mono>
+                          {fileBasename(file())}
+                        </NextText>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+
+              <If when={(props.dependents?.length ?? 0) > 0}>
+                <View style={{ gap: space[2] }}>
+                  <Each
+                    of={(props.dependents ?? []).slice(0, 4)}
+                    key={(d) => d.taskId}
+                  >
+                    {(dep) => (
+                      <View
+                        role="button"
+                        onPress={() => props.onSelectTask?.(dep().taskId)}
+                        hoverStyle={{ backgroundColor: c().selectedSoft }}
+                        focusVisibleStyle={focusRing(c(), "inset")}
+                        style={{
+                          ...row,
+                          gap: space[4],
+                          paddingVertical: space[2],
+                          paddingHorizontal: space[4],
+                          borderRadius: radius.sm,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <TaskGlyph status={dep().status} />
+                        <NextText variant="caption" tone="faint" mono>
+                          {`#${dep().number}`}
+                        </NextText>
+                        <NextText
+                          variant="caption"
+                          lines={1}
+                          style={{ flex: 1, minWidth: 0 }}
+                        >
+                          {dep().title}
+                        </NextText>
+                        <KubaiIcon name="right" sm tone="faint" />
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+            </View>
+          </If>
+        </View>
       </If>
     </View>
   );
