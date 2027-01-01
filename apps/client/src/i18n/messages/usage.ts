@@ -154,8 +154,8 @@ export const usageMessages = {
   ],
   usageKpiRequests: ["Requests", "请求"],
   usageKpiReqSplit: [
-    "{{failed}} failed · {{rate}}",
-    "失败 {{failed}} · {{rate}}",
+    "{{failed}} failed · {{rate}} success",
+    "失败 {{failed}} · 成功率 {{rate}}",
   ],
   usageTrendTitle: ["Usage trend", "用量趋势"],
   usageHeatmapTitle: ["Activity heatmap", "活跃热力图"],
