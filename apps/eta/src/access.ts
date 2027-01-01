@@ -190,6 +190,7 @@ function carriesOwnCapability(request: Request, pathname: string): boolean {
     (request.method === "GET" || request.method === "HEAD") &&
     (pathname.startsWith("/preview/") ||
       pathname.startsWith("/share/") ||
+      pathname.startsWith("/media/") ||
       pathname === MCP_CALLBACK_PATH)
   );
 }

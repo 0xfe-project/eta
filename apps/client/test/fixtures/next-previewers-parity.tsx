@@ -258,6 +258,7 @@ function Fixture() {
         path: "",
         entries: [
           { name: "README.md", path: "README.md", kind: "file" },
+          { name: "demo.mp4", path: "demo.mp4", kind: "file" },
           { name: "diagram.png", path: "diagram.png", kind: "file" },
           { name: "index.ts", path: "index.ts", kind: "file" },
         ],
@@ -266,10 +267,22 @@ function Fixture() {
       return listing as T;
     }
     if (target === "projects" && action === "files") {
-      return { files: ["README.md", "diagram.png", "index.ts"] } as T;
+      return {
+        files: ["README.md", "demo.mp4", "diagram.png", "index.ts"],
+      } as T;
     }
     if (target === "projects" && action === "readFile") {
       const p = (args as { path: string }).path;
+      if (p === "demo.mp4") {
+        return {
+          kind: "video",
+          path: "demo.mp4",
+          mime: "video/mp4",
+          size: 4096,
+          url: "/media/demo-cap",
+          expiresAt: now + 3_600_000,
+        } as T;
+      }
       if (p === "diagram.png") {
         return {
           kind: "image",

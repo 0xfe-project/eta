@@ -1037,6 +1037,17 @@ export type ProjectFileContent =
       data?: string;
     }
   | {
+      kind: "video";
+      path: string;
+      size: number;
+      /** The video's allowlisted MIME type (`video/mp4`), from its extension. */
+      mime: string;
+      /** Host-relative signed streaming URL (`/media/<capability>`). */
+      url: string;
+      /** Epoch milliseconds when the signed URL expires. */
+      expiresAt: number;
+    }
+  | {
       kind: "binary";
       path: string;
       size: number;
@@ -1059,10 +1070,29 @@ export const PROJECT_IMAGE_MIME: Record<string, string> = {
 
 /** The image's MIME type when `path` names a previewable image, else `undefined`. */
 export function projectImageMime(path: string): string | undefined {
-  const name = (path.split("/").pop() ?? path).toLowerCase();
+  const name = (path.split(/[\\/]/).pop() ?? path).toLowerCase();
   const dot = name.lastIndexOf(".");
   if (dot <= 0 || dot === name.length - 1) return undefined;
   return PROJECT_IMAGE_MIME[name.slice(dot + 1)];
+}
+
+// Only these media types are handed to the player. A picker, or a historical
+// send_file message, may have only a filename and a generic binary type.
+const VIDEO_TYPES = new Map([
+  ["mp4", "video/mp4"],
+  ["m4v", "video/mp4"],
+  ["mov", "video/quicktime"],
+  ["webm", "video/webm"],
+  ["ogv", "video/ogg"],
+  ["mkv", "video/x-matroska"],
+]);
+
+/** The allowlisted video MIME type when `path` names a previewable video, else `undefined`. */
+export function projectVideoMime(path: string): string | undefined {
+  const name = (path.split(/[\\/]/).pop() ?? path).toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return undefined;
+  return VIDEO_TYPES.get(name.slice(dot + 1));
 }
 
 /** `projects.terminals.<id>` section `status`. */
@@ -1421,17 +1451,6 @@ const PICTURE_TYPES: ReadonlySet<string> = new Set([
 export const isPictureType = (contentType: string | undefined) =>
   PICTURE_TYPES.has(contentType ?? "");
 
-// Only these media types are handed to the player. A picker, or a historical
-// send_file message, may have only a filename and a generic binary type.
-const VIDEO_TYPES = new Map([
-  ["mp4", "video/mp4"],
-  ["m4v", "video/mp4"],
-  ["mov", "video/quicktime"],
-  ["webm", "video/webm"],
-  ["ogv", "video/ogg"],
-  ["mkv", "video/x-matroska"],
-]);
-
 export function attachmentVideoType(
   name: string,
   contentType = "",
@@ -1452,6 +1471,20 @@ export function attachmentVideoType(
  * as itself, any other file as bytes to save. */
 export const attachmentPicturePath = (id: string) =>
   `/attachments/${encodeURIComponent(id)}`;
+
+/** Where the host mints a signed `/media/<capability>` URL for a video attachment (`GET`, behind normal access). */
+export const attachmentMediaPath = (id: string) =>
+  `/attachments/${encodeURIComponent(id)}/media`;
+
+/** Response body of `GET /attachments/<id>/media`. */
+export interface AttachmentMediaResponse {
+  /** Host-relative signed streaming URL (`/media/<capability>`). */
+  url: string;
+  /** Allowlisted video MIME type (`video/mp4`, etc.). */
+  mime: string;
+  /** Epoch milliseconds when the signed URL expires. */
+  expiresAt: number;
+}
 
 /** A file at most this large, and a message at most this many files. */
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;

@@ -11,7 +11,7 @@ No second root is allowed here. There used to be a `--data-dir`: it only moved c
   eta.sqlite(-wal, -shm)    product database
   search.sqlite(-wal, -shm) full-text index of group messages, derived from eta.sqlite; written only by the search thread, and built again from eta.sqlite when deleted
   logs.sqlite(-wal, -shm)   the host's log and its runs' timings (see [diagnostics](diagnostics.md)); can be deleted while no host runs
-  backups/                  copies of eta.sqlite to go back to: <reason>-<time>-<version>.sqlite, its manifest (.json) and the config.json of that moment (.config.json). Before migrations, upgrades and restores (3 of each kept), and once a day while the host runs (`backup.auto`, `backup.keepDaily` copies, `backup.maxBytes` together; on, 7, 1 GB by default); `eta-host restore` lists them and puts one back; see `src/backups.ts`. `eta-host reset [--factory]` moves the data aside into `reset-<time>[-factory]/` here, which `eta-host restore` puts back whole; see `src/reset.ts`. The `data` target lists both, makes a backup now (`manual-…`, kept until deleted), deletes one, changes the daily settings, measures the data directory and checks the database (`src/data-plugin.ts`); Settings → Logs & debugging → Data shows it, and copies the `eta-host restore` and `eta-host reset` commands, which need the host stopped
+  backups/                  copies of eta.sqlite to go back to: <reason>-<time>-<version>.sqlite, its manifest (.json) and a filtered settings snapshot (.config.json) when available. Before migrations, upgrades and restores (3 of each kept), and once a day while the host runs (`backup.auto`, `backup.keepDaily` copies, `backup.maxBytes` together; on, 7, 1 GB by default); `eta-host restore` lists them and puts one back; see `src/backups.ts`. `eta-host reset [--factory]` moves the data aside into `reset-<time>[-factory]/` here, which `eta-host restore` puts back whole; see `src/reset.ts`. The `data` target lists both, makes a backup now (`manual-…`, kept until deleted), deletes one, changes the daily settings, measures the data directory and checks the database (`src/data-plugin.ts`); Settings → Logs & debugging → Data shows it, and copies the `eta-host restore` and `eta-host reset` commands, which need the host stopped
   config.json               upstream settings (models, providers, etc.; maintained by the providers plugin)
   llm/                      state of the LLM gateway: auths/ credentials, models.json, config.yaml (CPA's config, including the Gemini key)
   unpacked/<name>-<content hash>/   files for the packaged host, unpacked on first use: cpa-…/ (CLIProxyAPI and cpa-launcher), daemon-…/ (the build for machines). Delete them and they are unpacked again; directories from old versions are cleaned up automatically
@@ -31,6 +31,12 @@ No second root is allowed here. There used to be a `--data-dir`: it only moved c
 ```
 
 daemon data lives in the same root: `~/.eta/daemon/` (see [machines and daemon](machines.md)), sessions in `daemon/sessions/`. It shares `$HOME` with the host, each occupying its own subdirectory.
+
+## Backup settings snapshots
+
+When `config.json` is a JSON object, Eta saves a filtered `.config.json` beside the database backup. It leaves out provider and search API keys and all custom request headers. For provider, proxy and SearXNG URLs it keeps the HTTP(S) origin and path, dropping login details, queries and fragments. If the file is missing or malformed, the database backup stands on its own.
+
+Eta applies the same filter when copying older backups to another folder. Existing files can still contain credentials. Keep backups private, including any copies in synced folders. Restoring a database leaves the live `config.json` alone.
 
 ## SQLite
 

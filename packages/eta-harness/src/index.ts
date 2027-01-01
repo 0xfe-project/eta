@@ -206,6 +206,7 @@ export {
   type TranscriptRepair,
 } from "./transcript-repair";
 export {
+  boundTranscriptWindow,
   builtinViewContributions,
   queuedText,
   signatureOf,

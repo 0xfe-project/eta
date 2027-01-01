@@ -54,6 +54,7 @@ const messages = {
   moveTile: ["Drag to move this column", "拖动调整此列顺序"],
   tileMenu: ["Column menu", "列菜单"],
   tilePosition: ["Position among the columns", "列在滑轨上的位置"],
+  tilePositionLabel: ["Tile position", "平铺列位置"],
   resizeTaskRail: ["Resize task properties", "调整任务属性栏宽度"],
   back: ["Back", "返回"],
   close: ["Close", "关闭"],
@@ -90,6 +91,11 @@ const messages = {
   ],
   picturesCompact: ["Compact", "紧凑"],
   picturesExpanded: ["Expanded", "展开"],
+  autoCollapseLongReplies: ["Auto-collapse long replies", "自动折叠长回复"],
+  autoCollapseLongRepliesHint: [
+    "Show only the beginning of long replies once the agent finishes. You can still expand or collapse each reply.",
+    "智能体回复完成后，长回复只显示开头。你仍可手动展开或收起单条回复。",
+  ],
   processDetail: ["Process detail", "过程显示"],
   processDetailHint: [
     "How much of a reply's work steps to show",

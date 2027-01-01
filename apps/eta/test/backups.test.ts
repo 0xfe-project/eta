@@ -130,6 +130,94 @@ describe("a backup", () => {
     expect(listBackups(dataDir)).toEqual([backup]);
   });
 
+  it("keeps model and search settings without their credentials", async () => {
+    const { dataDir } = await migrated();
+    const provider = {
+      id: "local",
+      baseUrl: "https://example.org/v1",
+      models: [{ id: "one" }],
+    };
+    const original = JSON.stringify({
+      providers: [
+        {
+          ...provider,
+          apiKey: "fake-model-key",
+          headers: { "X-Custom": "fake-header" },
+        },
+        {
+          ...provider,
+          id: "other",
+          baseUrl: "https://u:p@example.org/v1?key=fake",
+        },
+      ],
+      network: {
+        mode: "manual",
+        proxyUrl: "http://proxy.example.org/?token=fake",
+      },
+      web: {
+        search: {
+          provider: "brave",
+          apiKey: "fake-legacy-key",
+          apiKeys: { brave: "fake-search-key" },
+          searxngUrl: "https://example.org/search#fake",
+        },
+      },
+    });
+    const live = join(dataDir, "config.json");
+    writeFileSync(live, original);
+    const backup = backupDatabase(dataDir, "manual", "1.0.0")!;
+    const snapshot = backup.path.replace(/\.sqlite$/, ".config.json");
+    expect(JSON.parse(readFileSync(snapshot, "utf8"))).toEqual({
+      providers: [provider, { ...provider, id: "other" }],
+      network: { mode: "manual", proxyUrl: "http://proxy.example.org/" },
+      web: {
+        search: { provider: "brave", searxngUrl: "https://example.org/search" },
+      },
+    });
+    expect(readFileSync(live, "utf8")).toBe(original);
+  });
+
+  it.each([
+    { suffix: "config.json", broken: false },
+    { suffix: "config.json", broken: true },
+    { suffix: "json", broken: false },
+  ])(
+    "leaves a lone .$suffix file alone (broken config: $broken)",
+    async ({ suffix, broken }) => {
+      const { dataDir } = await migrated();
+      const dir = join(dataDir, "backups");
+      await mkdir(dir, { recursive: true });
+      const old = join(dir, `manual-20261101T090000Z-1.0.0.${suffix}`);
+      writeFileSync(old, '{"previous":true}');
+      writeFileSync(
+        join(dataDir, "config.json"),
+        broken ? '{"apiKey":"fake",' : '{"providers":[]}',
+      );
+      const backup = backupDatabase(
+        dataDir,
+        "manual",
+        "1.0.0",
+        new Date("2026-11-01T09:00:00Z"),
+      )!;
+      expect(backup.name).toBe("manual-20261101T090001Z-1.0.0.sqlite");
+      expect(readFileSync(old, "utf8")).toBe('{"previous":true}');
+      expect(listBackups(dataDir)).toEqual([backup]);
+      const snapshot = backup.path.replace(/\.sqlite$/, ".config.json");
+      if (broken) expect(existsSync(snapshot)).toBe(false);
+      else expect(readFileSync(snapshot, "utf8")).toBe('{"providers":[]}');
+    },
+  );
+
+  it("backs up the database without copying a broken config", async () => {
+    const { dataDir } = await migrated();
+    writeFileSync(join(dataDir, "config.json"), '{"apiKey":"fake",');
+    const backup = backupDatabase(dataDir, "migration", "1.0.0")!;
+    expect(backup.check).toBe("ok");
+    expect(existsSync(backup.path.replace(/\.sqlite$/, ".config.json"))).toBe(
+      false,
+    );
+  });
+
   it("keeps the newest few of its own reason, and leaves the others", async () => {
     const { dataDir } = await migrated();
     backupDatabase(dataDir, "upgrade", "1.0.0", new Date("2026-11-01Z"));
@@ -329,6 +417,35 @@ describe("copies to another folder", () => {
     expect(inFolder()).toEqual([
       made.name.replace(/sqlite$/, "json"),
       made.name,
+    ]);
+  });
+
+  it("filters an older host's config on the way out, leaving its backup alone", async () => {
+    const { dataDir, folder, store } = await copied();
+    const backup = backupDatabase(dataDir, "manual", "0.9.0")!;
+    const name = backup.name.replace(/\.sqlite$/, ".config.json");
+    const local = join(dataDir, "backups", name);
+    const original = '{"providers":[{"id":"old","apiKey":"fake"}]}';
+    writeFileSync(local, original);
+    await copyBackups(dataDir, store);
+    expect(JSON.parse(readFileSync(join(folder, name), "utf8"))).toEqual({
+      providers: [{ id: "old" }],
+    });
+    expect(readFileSync(local, "utf8")).toBe(original);
+  });
+
+  it("still copies the database and manifest if the old config cannot be parsed", async () => {
+    const { dataDir, folder, store } = await copied();
+    const { name, path } = backupDatabase(dataDir, "daily", "0.9.0")!;
+    writeFileSync(
+      path.replace(/\.sqlite$/, ".config.json"),
+      '{"apiKey":"fake",',
+    );
+    await copyBackups(dataDir, store);
+    expect(backupFailure(store, "copy")).toBeNull();
+    expect(readdirSync(folder).sort()).toEqual([
+      name.replace(/sqlite$/, "json"),
+      name,
     ]);
   });
 

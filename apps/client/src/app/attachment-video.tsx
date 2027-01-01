@@ -15,29 +15,32 @@ import { createFileSaver } from "./artifact-file-saver";
 const playerWidth = 896;
 const playerHeight = 560;
 
-// Only pass a local media source to Video. It can't send the host's bearer
-// header. Never navigate to an attachment or load it as a web page.
-function VideoSource(props: {
-  bytes: Uint8Array;
-  mime: string;
-  onError: () => void;
-}) {
-  const player = (src: string) => (
+function VideoPlayer(props: { src: string; onError: () => void }) {
+  return (
     <Video
       testID="attachment-video-player"
-      src={src}
+      src={props.src}
       controls
       paused
       onError={props.onError}
       style={{ ...fill, backgroundColor: light.ink, objectFit: "contain" }}
     />
   );
+}
+
+// Fallback for older hosts without signed `/media/<capability>` streaming:
+// download bytes into a local blob/temp file since `<Video>` cannot send Bearer auth.
+function VideoBytesSource(props: {
+  bytes: Uint8Array;
+  mime: string;
+  onError: () => void;
+}) {
   if (platform.os === "web") {
     const url = URL.createObjectURL(
       new Blob([props.bytes as Uint8Array<ArrayBuffer>], { type: props.mime }),
     );
     cleanup(() => URL.revokeObjectURL(url));
-    return player(url);
+    return <VideoPlayer src={url} onError={props.onError} />;
   }
   const temp = createFileSaver({ temporary: true });
   const ext =
@@ -51,7 +54,7 @@ function VideoSource(props: {
     <>
       {temp.writer()}
       <If when={temp.savedPath()} else={<Label>{uiText("downloading")}</Label>}>
-        {(src) => player(src())}
+        {(src) => <VideoPlayer src={src()} onError={props.onError} />}
       </If>
     </>
   );
@@ -97,12 +100,38 @@ function VideoDialog(props: {
             when={query.data()}
             else={<Label tone="muted">{uiText("downloading")}</Label>}
           >
-            {(bytes) => (
-              <VideoSource
-                bytes={bytes()}
-                mime={props.mime}
-                onError={() => failed.set(true)}
-              />
+            {(source) => (
+              <If
+                when={source().kind === "stream" ? source() : undefined}
+                else={
+                  <VideoBytesSource
+                    bytes={
+                      (
+                        source() as Extract<
+                          ReturnType<typeof source>,
+                          { kind: "bytes" }
+                        >
+                      ).bytes
+                    }
+                    mime={props.mime}
+                    onError={() => failed.set(true)}
+                  />
+                }
+              >
+                {(stream) => (
+                  <VideoPlayer
+                    src={
+                      (
+                        stream() as Extract<
+                          ReturnType<typeof source>,
+                          { kind: "stream" }
+                        >
+                      ).url
+                    }
+                    onError={() => failed.set(true)}
+                  />
+                )}
+              </If>
             )}
           </If>
         }

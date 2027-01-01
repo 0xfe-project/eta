@@ -32,6 +32,7 @@ import type {
   Usage,
 } from "@eta/core";
 import type { Entry } from "@eta/core/session";
+import { Buffer } from "node:buffer";
 import { askedThinking, kernelOn } from "@eta/core";
 
 /** The session's own slice: who it is, and whether something is happening right now. */
@@ -341,6 +342,138 @@ export function systemRowOf(entry: Entry): ViewSystemRow | undefined {
 /** How many transcript rows a snapshot keeps; older ones are fetched on demand. */
 export const VIEW_MESSAGE_WINDOW = 200;
 
+/**
+ * Byte budgets (UTF-8) for `sessions.<id>` view sections so a single `state` frame stays well
+ * under the client WebSocket runtime's 8 MiB per-message limit even on multi-thousand-message
+ * sessions with heavy CJK thinking or large tool outputs (#1872).
+ */
+const VIEW_TRANSCRIPT_MAX_BYTES = 2 * 1024 * 1024;
+const VIEW_MESSAGE_MAX_BYTES = 512 * 1024;
+const VIEW_THINKING_MAX_BYTES = 512 * 1024;
+const VIEW_SYSTEMS_WINDOW = 200;
+const VIEW_SYSTEMS_MAX_BYTES = 256 * 1024;
+const TRUNCATED_SUFFIX = "\n… [truncated]";
+
+function utf8ByteLength(value: string): number {
+  return Buffer.byteLength(value, "utf8");
+}
+
+function truncateUtf8(value: string, maxBytes: number): string {
+  if (utf8ByteLength(value) <= maxBytes) return value;
+  const suffixBytes = utf8ByteLength(TRUNCATED_SUFFIX);
+  const budget = Math.max(0, maxBytes - suffixBytes);
+  // Slice conservatively by UTF-8 bytes without splitting a surrogate pair.
+  const buf = Buffer.from(value, "utf8");
+  let end = Math.min(buf.byteLength, budget);
+  // Step back past any UTF-8 continuation bytes (0b10xxxxxx).
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) end -= 1;
+  return `${buf.subarray(0, end).toString("utf8")}${TRUNCATED_SUFFIX}`;
+}
+
+/**
+ * Keep one projected message within `maxBytes` UTF-8 bytes without mutating the journal entry.
+ * Normal messages return by reference with zero extra allocation beyond the size check.
+ */
+function clampOversizedMessageForView(
+  message: AgentMessage,
+  maxBytes = VIEW_MESSAGE_MAX_BYTES,
+): AgentMessage {
+  if (utf8ByteLength(JSON.stringify(message)) <= maxBytes) return message;
+  const record = message as unknown as Record<string, unknown>;
+  const content = record.content;
+  let nextContent: unknown = content;
+  if (typeof content === "string") {
+    nextContent = truncateUtf8(content, Math.floor(maxBytes * 0.75));
+  } else if (Array.isArray(content)) {
+    const perPart = Math.max(
+      16 * 1024,
+      Math.floor((maxBytes * 0.75) / Math.max(1, content.length)),
+    );
+    nextContent = content.map((part: unknown) => {
+      if (typeof part !== "object" || part === null) return part;
+      const block = part as Record<string, unknown>;
+      if (
+        typeof block.text === "string" &&
+        utf8ByteLength(block.text) > perPart
+      )
+        return { ...block, text: truncateUtf8(block.text, perPart) };
+      if (
+        typeof block.thinking === "string" &&
+        utf8ByteLength(block.thinking) > perPart
+      )
+        return { ...block, thinking: truncateUtf8(block.thinking, perPart) };
+      if (
+        block.arguments !== undefined &&
+        utf8ByteLength(JSON.stringify(block.arguments)) > perPart
+      )
+        return { ...block, arguments: { _truncated: true } };
+      return part;
+    });
+  }
+  const { details: _droppedDetails, ...rest } = record;
+  return { ...rest, content: nextContent } as unknown as AgentMessage;
+}
+
+/**
+ * Project transcript rows for the wire: strip image base64, clamp any single pathological
+ * message, and keep the newest rows that fit within `maxBytes` UTF-8 bytes (always keeping at
+ * least the newest row when `rows` is non-empty).
+ */
+export function boundTranscriptWindow<T extends { message: AgentMessage }>(
+  rows: readonly T[],
+  maxBytes = VIEW_TRANSCRIPT_MAX_BYTES,
+): T[] {
+  if (rows.length === 0) return [];
+  const kept: T[] = [];
+  let totalBytes = 0;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    const stripped = withoutImageData(row.message);
+    const bounded = clampOversizedMessageForView(stripped);
+    const projected =
+      bounded === row.message ? row : { ...row, message: bounded };
+    const rowBytes = utf8ByteLength(JSON.stringify(projected)) + 1;
+    if (kept.length > 0 && totalBytes + rowBytes > maxBytes) break;
+    kept.push(projected);
+    totalBytes += rowBytes;
+  }
+  kept.reverse();
+  return kept;
+}
+
+function boundThinkingRows(rows: readonly string[]): string[] {
+  if (rows.length === 0) return [];
+  const kept: string[] = [];
+  let totalBytes = 0;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const text = truncateUtf8(rows[i]!, VIEW_THINKING_MAX_BYTES);
+    const itemBytes = utf8ByteLength(JSON.stringify(text)) + 1;
+    if (kept.length > 0 && totalBytes + itemBytes > VIEW_THINKING_MAX_BYTES)
+      break;
+    kept.push(text);
+    totalBytes += itemBytes;
+  }
+  kept.reverse();
+  return kept;
+}
+
+function boundSystemRows(rows: readonly ViewSystemRow[]): ViewSystemRow[] {
+  if (rows.length === 0) return [];
+  const slice = rows.slice(-VIEW_SYSTEMS_WINDOW);
+  const kept: ViewSystemRow[] = [];
+  let totalBytes = 0;
+  for (let i = slice.length - 1; i >= 0; i -= 1) {
+    const row = slice[i]!;
+    const rowBytes = utf8ByteLength(JSON.stringify(row)) + 1;
+    if (kept.length > 0 && totalBytes + rowBytes > VIEW_SYSTEMS_MAX_BYTES)
+      break;
+    kept.push(row);
+    totalBytes += rowBytes;
+  }
+  kept.reverse();
+  return kept;
+}
+
 /** The rows and their sources, as the built-in contributions produce them. */
 export interface ViewSources {
   session: string;
@@ -399,13 +532,14 @@ export function builtinViewContributions(
             at: entry.timestamp,
             message: entry.message,
           }));
-        const window = messages.slice(-VIEW_MESSAGE_WINDOW);
+        // Pictures stay in the journal (`sessions.image` fetches one on demand) and the wire
+        // window is capped by both row count and UTF-8 bytes so a snapshot stays well under the
+        // WebSocket frame limit.
+        const window = boundTranscriptWindow(
+          messages.slice(-VIEW_MESSAGE_WINDOW),
+        );
         return {
-          // Pictures stay in the journal; `sessions.image` fetches one on demand.
-          messages: window.map((row) => {
-            const message = withoutImageData(row.message);
-            return message === row.message ? row : { ...row, message };
-          }),
+          messages: window,
           ...(messages.length > window.length
             ? { messagesBefore: messages.length - window.length }
             : {}),
@@ -416,21 +550,26 @@ export function builtinViewContributions(
     {
       name: "systems",
       project: () => ({
-        rows: sources.entries().flatMap((entry) => systemRowOf(entry) ?? []),
+        rows: boundSystemRows(
+          sources.entries().flatMap((entry) => systemRowOf(entry) ?? []),
+        ),
       }),
       revision: fromEntries,
     },
     {
       name: "thinking",
       project: () => ({
-        rows: thinkingRows(
-          sources
-            .entries()
-            .filter(
-              (entry): entry is Extract<Entry, { type: "message" }> =>
-                entry.type === "message",
-            )
-            .map((entry) => entry.message),
+        rows: boundThinkingRows(
+          thinkingRows(
+            sources
+              .entries()
+              .filter(
+                (entry): entry is Extract<Entry, { type: "message" }> =>
+                  entry.type === "message",
+              )
+              .slice(-VIEW_MESSAGE_WINDOW)
+              .map((entry) => entry.message),
+          ),
         ),
       }),
       revision: fromEntries,
