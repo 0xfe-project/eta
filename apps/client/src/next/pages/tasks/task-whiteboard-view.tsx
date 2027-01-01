@@ -487,11 +487,14 @@ function buildWidePanoramicSvg(params: {
     Math.floor((gridAvailH - rowGap * (rows - 1)) / rows),
   );
 
+  const colBottom: number[] = [];
+
   visibleSteps.forEach((step, idx) => {
     const col = idx % cols;
     const rowIdx = Math.floor(idx / cols);
     const bx = pad + col * (stepW + colGap);
     const by = stepRowTop + rowIdx * (stepH + rowGap);
+    colBottom[col] = by + stepH;
     const active = idx === activeIndex;
     const palette = stepPalette(step.tone, c, el);
 
@@ -552,9 +555,10 @@ function buildWidePanoramicSvg(params: {
     const gateX = Math.floor((width - gateW) / 2);
     const gateY = gridBottom + gateGap;
 
+    const leftStartY = colBottom[0] ?? gridBottom;
     arrows.push({
       x1: pad + Math.floor(stepW / 2),
-      y1: gridBottom + 2,
+      y1: leftStartY + 2,
       x2: gateX + 24,
       y2: gateY - 3,
       stroke: c.green,
@@ -562,10 +566,10 @@ function buildWidePanoramicSvg(params: {
       dashed: true,
       seed: 211,
     });
-    if (cols > 1) {
+    if (cols > 1 && colBottom[1] !== undefined) {
       arrows.push({
         x1: pad + stepW + colGap + Math.floor(stepW / 2),
-        y1: gridBottom + 2,
+        y1: colBottom[1] + 2,
         x2: gateX + gateW - 24,
         y2: gateY - 3,
         stroke: c.muted,
