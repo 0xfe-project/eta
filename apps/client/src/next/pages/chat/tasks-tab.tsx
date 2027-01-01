@@ -142,8 +142,6 @@ const whiteboardDagLayout: PlanLayoutSpec = {
   tileHeight: 0,
 };
 
-type NarrowStatusFilter = "all" | "needs" | "active" | "waiting";
-
 function unfinishedDeps(task: BoardTaskView): TaskDependencyView[] {
   return (task.dependsOn ?? []).filter(
     (dep) =>
@@ -1909,7 +1907,6 @@ export function NextTasksTab(props: {
   const sortOpen = signal(false);
   const openFolded = signal<BoardTaskStatus[]>([]);
   const listLoad = useLoadState({ targets: () => ["tasks"] });
-  const statusFilter = signal<NarrowStatusFilter>("all");
   const viewModeOverride = signal<"list" | "whiteboard" | null>(null);
 
   const panelWidth = () => props.panelWidth ?? defaultPanelWidth;
@@ -1929,27 +1926,8 @@ export function NextTasksTab(props: {
     sort === "needs" ? uiText("tasksSortNeedsYou") : uiText("tasksSortUpdated");
 
   const visibleTasks = () => props.tasks.filter((t) => !t.archivedAt);
-  const filteredTasks = () => {
-    const mode = statusFilter();
-    const list = visibleTasks();
-    if (mode === "all") return list;
-    if (mode === "needs") {
-      return list.filter(
-        (t) => t.status === "in_review" || t.status === "blocked",
-      );
-    }
-    if (mode === "active") {
-      return list.filter((t) => t.status === "in_progress");
-    }
-    return list.filter(
-      (t) =>
-        t.status === "todo" ||
-        t.status === "backlog" ||
-        unfinishedDeps(t).length > 0,
-    );
-  };
   const allTasks = () => (host.tasks().length ? host.tasks() : props.tasks);
-  const tree = () => taskRoots(filteredTasks(), allTasks());
+  const tree = () => taskRoots(visibleTasks(), allTasks());
   const roots = () => sortTaskRoots(tree().roots, allTasks());
   const openUpdatedRows = () =>
     treeRows(
@@ -2164,74 +2142,6 @@ export function NextTasksTab(props: {
                 when={effectiveViewMode() === "whiteboard"}
                 else={
                   <>
-                    {/* Compact status filter pills in narrow list mode */}
-                    <View
-                      testID="next-tasks-status-filters"
-                      style={{ ...row, flexWrap: "wrap", gap: space[4] }}
-                    >
-                      <Each
-                        of={
-                          [
-                            {
-                              id: "all" as const,
-                              label: uiText("taskWhiteboardAllTasks"),
-                            },
-                            {
-                              id: "needs" as const,
-                              label: uiText("taskWhiteboardFilterNeeds"),
-                            },
-                            {
-                              id: "active" as const,
-                              label: uiText("taskWhiteboardFilterActive"),
-                            },
-                            {
-                              id: "waiting" as const,
-                              label: uiText("taskWhiteboardFilterWaiting"),
-                            },
-                          ] as const
-                        }
-                        key={(f) => f.id}
-                      >
-                        {(flt) => {
-                          const active = () => statusFilter() === flt().id;
-                          return (
-                            <View
-                              testID={`next-tasks-filter-${flt().id}`}
-                              role="button"
-                              accessibilityState={{ selected: active() }}
-                              onPress={() => statusFilter.set(flt().id)}
-                              hoverStyle={{
-                                backgroundColor: active()
-                                  ? el().cardActive
-                                  : c().selectedSoft,
-                              }}
-                              focusVisibleStyle={focusRing(c(), "inset")}
-                              style={{
-                                height: control.sm,
-                                paddingHorizontal: space[8],
-                                borderRadius: radius.md,
-                                justifyContent: "center",
-                                ...(active()
-                                  ? el().cardStyle
-                                  : el().cardGhostStyle),
-                                cursor: "pointer",
-                              }}
-                            >
-                              <NextText
-                                variant="caption"
-                                tone={active() ? "ink" : "muted"}
-                                weight={
-                                  active() ? weight.strong : weight.medium
-                                }
-                              >
-                                {flt().label}
-                              </NextText>
-                            </View>
-                          );
-                        }}
-                      </Each>
-                    </View>
-
                     <If when={taskPanelSort() === "updated"}>
                       <View
                         testID="next-tasks-updated-card"

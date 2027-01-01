@@ -575,7 +575,7 @@ function buildWidePanoramicSvg(params: {
 }
 
 /** Host surface where the whiteboard is mounted (keeps chat-inline pluggable later). */
-export type WhiteboardSurface = "task-panel" | "chat-inline" | "detail-pane";
+type WhiteboardSurface = "task-panel" | "chat-inline" | "detail-pane";
 
 export interface TaskWhiteboardViewProps {
   model: TaskWhiteboardModel;

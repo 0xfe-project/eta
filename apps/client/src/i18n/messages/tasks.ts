@@ -803,7 +803,4 @@ export const tasksMessages = {
   ],
   taskWhiteboardStepsCount: ["{{count}} steps", "{{count}} 步"],
   taskWhiteboardAllTasks: ["All", "全部"],
-  taskWhiteboardFilterActive: ["Active", "进行中"],
-  taskWhiteboardFilterNeeds: ["Needs you", "需要你"],
-  taskWhiteboardFilterWaiting: ["Waiting", "等待中"],
 } as const;

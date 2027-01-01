@@ -1,12 +1,12 @@
 export type WhiteboardGuardrailTone = "ok" | "no" | "warn";
 export type WhiteboardStepTone = "blue" | "green" | "amber" | "violet";
 
-export interface WhiteboardGuardrail {
+interface WhiteboardGuardrail {
   text: string;
   tone: WhiteboardGuardrailTone;
 }
 
-export interface WhiteboardCheck {
+interface WhiteboardCheck {
   text: string;
   done: boolean;
 }
@@ -21,7 +21,7 @@ export interface WhiteboardStep {
   flowNodes: string[];
 }
 
-export interface WhiteboardExplicitNode {
+interface WhiteboardExplicitNode {
   id: string;
   label: string;
   tone?: WhiteboardStepTone;
@@ -29,13 +29,13 @@ export interface WhiteboardExplicitNode {
   y?: number;
 }
 
-export interface WhiteboardExplicitEdge {
+interface WhiteboardExplicitEdge {
   from: string;
   to: string;
   label?: string;
 }
 
-export interface WhiteboardExplicitStep {
+interface WhiteboardExplicitStep {
   id?: string;
   title?: string;
   caption: string;
@@ -46,7 +46,7 @@ export interface WhiteboardExplicitStep {
   checks?: WhiteboardCheck[];
 }
 
-export interface WhiteboardExplicitSpec {
+interface WhiteboardExplicitSpec {
   guardrails?: Array<string | WhiteboardGuardrail>;
   steps: WhiteboardExplicitStep[];
 }
@@ -990,7 +990,7 @@ export interface WhiteboardSvgText {
   opacity?: number;
 }
 
-export interface WhiteboardSvgPath {
+interface WhiteboardSvgPath {
   d: string;
   fill?: string;
   stroke?: string;
