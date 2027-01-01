@@ -692,7 +692,8 @@ export function NextChatHeader(props: {
                   <View
                     style={{
                       height: border.hair,
-                      marginVertical: space[4],
+                      marginHorizontal: space[4],
+                      marginVertical: space[2],
                       backgroundColor: c().border,
                     }}
                   />

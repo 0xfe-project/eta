@@ -614,7 +614,10 @@ test("the column menu's bridge moves a column to the node pressed, and its handl
 
   await app.press("id:next-tiling-tile-eta >> id:next-chat-tile-menu");
   await app.waitFor("id:next-chat-tile-place-handle");
-  // A node a column along a deck as wide as ever, this column's node the handle: a slider.
+  expect(app.texts()).toContain("TILE POSITION");
+  expect(app.texts()).toContain("1 / 3");
+  // A node a column along a deck inside a labeled control group, this column's node the handle:
+  // an adjustable slider.
   expect(app.accessibility("id:next-chat-tile-place")).toMatchObject({
     role: "adjustable",
     label: "Position among the columns",
@@ -630,6 +633,13 @@ test("the column menu's bridge moves a column to the node pressed, and its handl
   expect(cell(2).x).toBe(cell(1).x + cell(1).width);
   expect(cell(3).x + cell(3).width).toBe(deck.x + deck.width);
   expect(app.layout("id:next-chat-tile-place-handle")!.x).toBe(deck.x);
+  // The nodes are evenly spaced, the end ones where the handle rests (5 = half of what the
+  // 16px handle has over a 6px node).
+  const dot = (node: number) =>
+    app.layout(`id:next-chat-tile-place-dot-${node}`)!;
+  expect(dot(1).x).toBe(deck.x + 5);
+  expect(dot(3).x + dot(3).width).toBe(deck.x + deck.width - 5);
+  expect(dot(2).x - dot(1).x).toBe(dot(3).x - dot(2).x);
 
   // Its own node: a press is no move.
   await pressBridgeNode(app, 1);
@@ -649,6 +659,8 @@ test("the column menu's bridge moves a column to the node pressed, and its handl
   )!;
   const popover = app.layout("id:next-chat-tile-menu-popover")!;
   expect(popover.x + popover.width).toBe(button.x + button.width);
+  // Right under it: the menu reads as the button's.
+  expect(popover.y).toBe(button.y + button.height + 4);
   expect(app.shows("id:next-chat-tile-place-handle")).toBe(true);
   expect(app.accessibility("id:next-conv-row-eta")!.selected).toBe(true);
 

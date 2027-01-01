@@ -54,6 +54,7 @@ const messages = {
   moveTile: ["Drag to move this column", "拖动调整此列顺序"],
   tileMenu: ["Column menu", "列菜单"],
   tilePosition: ["Position among the columns", "列在滑轨上的位置"],
+  tilePositionLabel: ["Tile position", "平铺列位置"],
   resizeTaskRail: ["Resize task properties", "调整任务属性栏宽度"],
   back: ["Back", "返回"],
   close: ["Close", "关闭"],

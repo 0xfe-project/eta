@@ -18,8 +18,9 @@ import {
   opacity,
   radius,
   space,
+  weight,
 } from "../../../shared/tokens";
-import { NextScroll } from "../../ui";
+import { NextScroll, NextText } from "../../ui";
 
 /** What a column's menu needs to move it along the strip. */
 export interface TilePlace {
@@ -47,8 +48,8 @@ const nodeRoom = space[24];
 const edgeFade = space[16];
 
 /**
- * The column menu's bridge: a deck as wide as the menu, with a node a column along it and this
- * column's node as the handle. It takes the place of four rows (to the front, left, right, to
+ * The column menu's bridge, under a line naming it and saying where the column is (`2 / 6`): a
+ * deck across the menu, with a node a column along it and this column's node as the handle. It takes the place of four rows (to the front, left, right, to
  * the end) with one control that goes any distance. A node pressed, the column goes there; the
  * handle dragged, it carries the column along the deck as it goes and lands where it is let go;
  * the keyboard steps as a slider's. The nodes sit closer the more columns there are, to
@@ -188,145 +189,190 @@ export function TilePlaceControl(props: { place: TilePlace }) {
   const before = () => scrolled() > 0.5;
   return (
     <View
-      testID="next-chat-tile-place"
-      role="adjustable"
-      focusable
-      accessibilityLabel={text("tilePosition")}
-      accessibilityValue={{ min: 1, max: count(), now: index() + 1 }}
-      onWheel={(e) => {
-        // A wheel turned up or down scrolls the deck (a trackpad's sideways turn the scroll
-        // view takes itself); how far, as far as it turned.
-        const by = e.delta.y;
-        if (by === 0 || !scrollable()) return;
-        deckScroll?.scrollTo({
-          x: Math.max(0, Math.min(deck() - box(), untracked(scrolled) + by)),
-          animated: false,
-        });
+      testID="next-chat-tile-place-group"
+      style={{
+        paddingHorizontal: space[8],
+        paddingTop: space[4],
+        paddingBottom: space[2],
       }}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowLeft") step(index() - 1);
-        else if (e.key === "ArrowRight") step(index() + 1);
-        else if (e.key === "Home") step(0);
-        else if (e.key === "End") step(count() - 1);
-      }}
-      focusVisibleStyle={focusRing(c(), "inset")}
-      style={{ height: control.md, borderRadius: radius.sm }}
     >
-      <NextScroll
-        ref={(node) => {
-          deckScroll = node ?? undefined;
+      <View
+        testID="next-chat-tile-place-label"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingHorizontal: space[2],
+          paddingBottom: space[2],
         }}
-        horizontal
-        scrollbar={false}
-        bounces={false}
-        {...deckResponder.panHandlers}
-        panActivation={{
-          activeOffsetX: pieceSlack,
-          failOffsetY: space[12],
-        }}
-        onLayout={({ bounds }) => {
-          box.set(bounds.size.width);
-          if (!laidOut) {
-            laidOut = true;
-            setTimeout(() => reveal(untracked(index), false), 0);
-          }
-        }}
-        onScroll={(event) => scrolled.set(event.offset.x)}
-        style={{ height: control.md, borderRadius: radius.sm }}
-        contentStyle={{ height: control.md, width: deck() }}
       >
-        {/* The deck, from the first node to the last. */}
-        <View
-          style={{
-            position: "absolute",
-            left: handleSize / 2,
-            right: handleSize / 2,
-            top: centred(deckThickness),
-            height: deckThickness,
-            borderRadius: radius.pill,
-            backgroundColor: c().strong,
+        <NextText
+          variant="caption"
+          tone="faint"
+          weight={weight.medium}
+          mono
+          tracking="caps"
+          style={{ textTransform: "uppercase" }}
+        >
+          {text("tilePositionLabel")}
+        </NextText>
+        <NextText variant="caption" tone="muted" mono tabular>
+          {`${index() + 1} / ${count()}`}
+        </NextText>
+      </View>
+      <View
+        testID="next-chat-tile-place"
+        role="adjustable"
+        focusable
+        accessibilityLabel={text("tilePosition")}
+        accessibilityValue={{ min: 1, max: count(), now: index() + 1 }}
+        onWheel={(e) => {
+          // A wheel turned up or down scrolls the deck (a trackpad's sideways turn the scroll
+          // view takes itself); how far, as far as it turned.
+          const by = e.delta.y;
+          if (by === 0 || !scrollable()) return;
+          deckScroll?.scrollTo({
+            x: Math.max(0, Math.min(deck() - box(), untracked(scrolled) + by)),
+            animated: false,
+          });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") step(index() - 1);
+          else if (e.key === "ArrowRight") step(index() + 1);
+          else if (e.key === "Home") step(0);
+          else if (e.key === "End") step(count() - 1);
+        }}
+        focusVisibleStyle={focusRing(c(), "inset")}
+        style={{ height: control.md, borderRadius: radius.sm }}
+      >
+        <NextScroll
+          ref={(node) => {
+            deckScroll = node ?? undefined;
           }}
-        />
-        {/* A node a column, pressed on its stretch of the deck. */}
-        <Each of={columns().ids} key="index">
-          {(_, at) => {
-            const edge = () => at() === 0 || at() === count() - 1;
-            return (
-              <View
-                testID={`next-chat-tile-place-node-${at() + 1}`}
-                accessibilityElementsHidden
-                onPress={() => {
-                  if (at() !== index()) props.place.move(at());
-                }}
-                hoverStyle={{ backgroundColor: c().selected }}
-                activeStyle={{ opacity: opacity.hover }}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  height: control.md,
-                  left:
-                    at() === 0
-                      ? 0
-                      : handleSize / 2 + at() * spacing() - spacing() / 2,
-                  width: edge() ? spacing() / 2 + handleSize / 2 : spacing(),
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderRadius: radius.sm,
-                  cursor: "pointer",
-                }}
-              >
-                <View
-                  style={{
-                    width: nodeSize,
-                    height: nodeSize,
-                    borderRadius: radius.pill,
-                    backgroundColor: c().strong,
-                  }}
-                />
-              </View>
-            );
-          }}
-        </Each>
-        {/* This column's node, the handle: a ring that rides the deck, with room to catch it. */}
-        <View
-          testID="next-chat-tile-place-handle"
-          {...handleResponder.panHandlers}
-          hitSlop={pieceSlack}
+          horizontal
+          scrollbar={false}
+          bounces={false}
+          {...deckResponder.panHandlers}
           panActivation={{
             activeOffsetX: pieceSlack,
             failOffsetY: space[12],
           }}
-          style={{
-            position: "absolute",
-            left: index() * spacing(),
-            top: centred(handleSize),
-            width: handleSize,
-            height: handleSize,
-            borderRadius: radius.pill,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: c().ink,
-            cursor: dragging() ? "grabbing" : "grab",
-            ...(dragging() ? { boxShadow: [...el().shadow.float] } : {}),
-            transform: handle.transform,
+          onLayout={({ bounds }) => {
+            box.set(bounds.size.width);
+            if (!laidOut) {
+              laidOut = true;
+              setTimeout(() => reveal(untracked(index), false), 0);
+            }
           }}
+          onScroll={(event) => scrolled.set(event.offset.x)}
+          style={{ height: control.md, borderRadius: radius.sm }}
+          contentStyle={{ height: control.md, width: deck() }}
         >
+          {/* The deck, from the first node to the last. */}
           <View
             style={{
-              width: nodeSize,
-              height: nodeSize,
+              position: "absolute",
+              left: handleSize / 2,
+              right: handleSize / 2,
+              top: centred(deckThickness),
+              height: deckThickness,
               borderRadius: radius.pill,
-              backgroundColor: c().canvas,
+              backgroundColor: c().strong,
             }}
           />
-        </View>
-      </NextScroll>
-      <If when={before()}>
-        <View testID="next-chat-tile-place-fade-left" style={fade("left")} />
-      </If>
-      <If when={beyond()}>
-        <View testID="next-chat-tile-place-fade-right" style={fade("right")} />
-      </If>
+          {/* A node a column, pressed on its stretch of the deck. */}
+          <Each of={columns().ids} key="index">
+            {(_, at) => {
+              const edge = () => at() === 0 || at() === count() - 1;
+              return (
+                <View
+                  testID={`next-chat-tile-place-node-${at() + 1}`}
+                  accessibilityElementsHidden
+                  onPress={() => {
+                    if (at() !== index()) props.place.move(at());
+                  }}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  activeStyle={{ opacity: opacity.hover }}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    height: control.md,
+                    left:
+                      at() === 0
+                        ? 0
+                        : handleSize / 2 + at() * spacing() - spacing() / 2,
+                    width: edge() ? spacing() / 2 + handleSize / 2 : spacing(),
+                    // An end's stretch is a half one: its node sits at the deck's end, under
+                    // where the handle rests, not in the middle of the stretch.
+                    alignItems:
+                      at() === 0
+                        ? "flex-start"
+                        : at() === count() - 1
+                          ? "flex-end"
+                          : "center",
+                    paddingHorizontal: edge() ? (handleSize - nodeSize) / 2 : 0,
+                    justifyContent: "center",
+                    borderRadius: radius.sm,
+                    cursor: "pointer",
+                  }}
+                >
+                  <View
+                    testID={`next-chat-tile-place-dot-${at() + 1}`}
+                    style={{
+                      width: nodeSize,
+                      height: nodeSize,
+                      borderRadius: radius.pill,
+                      backgroundColor: c().strong,
+                    }}
+                  />
+                </View>
+              );
+            }}
+          </Each>
+          {/* This column's node, the handle: a ring that rides the deck, with room to catch it. */}
+          <View
+            testID="next-chat-tile-place-handle"
+            {...handleResponder.panHandlers}
+            hitSlop={pieceSlack}
+            panActivation={{
+              activeOffsetX: pieceSlack,
+              failOffsetY: space[12],
+            }}
+            style={{
+              position: "absolute",
+              left: index() * spacing(),
+              top: centred(handleSize),
+              width: handleSize,
+              height: handleSize,
+              borderRadius: radius.pill,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: c().ink,
+              cursor: dragging() ? "grabbing" : "grab",
+              ...(dragging() ? { boxShadow: [...el().shadow.float] } : {}),
+              transform: handle.transform,
+            }}
+          >
+            <View
+              style={{
+                width: nodeSize,
+                height: nodeSize,
+                borderRadius: radius.pill,
+                backgroundColor: c().canvas,
+              }}
+            />
+          </View>
+        </NextScroll>
+        <If when={before()}>
+          <View testID="next-chat-tile-place-fade-left" style={fade("left")} />
+        </If>
+        <If when={beyond()}>
+          <View
+            testID="next-chat-tile-place-fade-right"
+            style={fade("right")}
+          />
+        </If>
+      </View>
     </View>
   );
 }
