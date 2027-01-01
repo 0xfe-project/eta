@@ -4,9 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
-const NON_WORKSPACE_DIRS: Record<string, string> = {
-  "packages/TOBEREFR": "Parked pre-ESM plugins; see packages/TOBEREFR/TODO.md",
-};
+const NON_WORKSPACE_DIRS: Record<string, string> = {};
 
 const REQUIRED_SCRIPTS = ["typecheck", "lint", "test"] as const;
 type RequiredScript = (typeof REQUIRED_SCRIPTS)[number];
