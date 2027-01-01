@@ -34,11 +34,11 @@ function at(app: App, testID: string) {
 test("the deck keeps the menu's width whatever the columns: nodes to a room apart, then longer and scrolled within it", async () => {
   // Six: the nodes share the deck, none closer than their room, nothing to scroll.
   const six = await openBridge(6);
-  expect(six.layout("id:next-chat-tile-place")!.width).toBe(168);
+  expect(six.layout("id:next-chat-tile-place")!.width).toBe(152);
   const first = at(six, "next-chat-tile-place-node-1");
   const last = at(six, "next-chat-tile-place-node-6");
   expect(first.x).toBe(0);
-  expect(last.x + last.width).toBe(168);
+  expect(last.x + last.width).toBe(152);
   expect(
     at(six, "next-chat-tile-place-node-6").x -
       at(six, "next-chat-tile-place-node-5").x,
@@ -49,7 +49,7 @@ test("the deck keeps the menu's width whatever the columns: nodes to a room apar
 
   // Twelve: the deck is as long as the nodes need (a room each) and shows in the same width.
   const app = await openBridge(12);
-  expect(app.layout("id:next-chat-tile-place")!.width).toBe(168);
+  expect(app.layout("id:next-chat-tile-place")!.width).toBe(152);
   expect(
     at(app, "next-chat-tile-place-node-3").x -
       at(app, "next-chat-tile-place-node-2").x,
@@ -82,7 +82,7 @@ test("a node pressed moves the column and the deck follows the handle; the deck 
   await app.wait(600);
   const handle = at(app, "next-chat-tile-place-handle");
   expect(handle.x).toBeGreaterThanOrEqual(16);
-  expect(handle.x + 16).toBeLessThanOrEqual(168 - 16 + 1);
+  expect(handle.x + 16).toBeLessThanOrEqual(152 - 16 + 1);
 
   // The handle carried three nodes on: the deck goes after it, to its last node.
   await app.drag("id:next-chat-tile-place-handle", { x: 72 });
@@ -99,7 +99,7 @@ test("a node pressed moves the column and the deck follows the handle; the deck 
   const visible = Array.from({ length: 12 }, (_, at_) => at_ + 1).filter(
     (node) => {
       const view = at(app, `next-chat-tile-place-node-${node}`);
-      return view.x >= 0 && view.x + view.width <= 168;
+      return view.x >= 0 && view.x + view.width <= 152;
     },
   );
   expect(visible.length).toBeGreaterThan(3);
@@ -110,7 +110,7 @@ test("a node pressed moves the column and the deck follows the handle; the deck 
   // At its end: the last node in view, nothing more beyond.
   const last = at(app, "next-chat-tile-place-node-12");
   expect(last.clipped).toBe(false);
-  expect(last.x + last.width).toBe(168);
+  expect(last.x + last.width).toBe(152);
   expect(app.shows("id:next-chat-tile-place-fade-right")).toBe(false);
   expect(app.shows("id:next-chat-tile-place-fade-left")).toBe(true);
 
