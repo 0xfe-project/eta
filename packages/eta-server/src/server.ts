@@ -412,6 +412,21 @@ export async function assembleServer(
   const ownsModelLayer = injected === undefined;
   /** The config as it now stands, and the layer built from it. Both move when the file does. */
   let live: EtaConfig = (await readConfig()) ?? {};
+  // The network settings go into the environment *before* the model layer is built: a provider
+  // client created at build time must already see the proxies a later request will use.
+  if (options.network !== false) {
+    try {
+      const status = await initializeNetwork(
+        live.network ?? { mode: "system" },
+      );
+      if (status.warning !== undefined)
+        warn(
+          `[eta-server] network: ${status.warning} (source: ${status.source})`,
+        );
+    } catch (error) {
+      warn(`[eta-server] could not apply network settings: ${String(error)}`);
+    }
+  }
   let currentModels: KernelModels = injected ?? (await buildLayer(live));
   /**
    * The layer every session, the gateway overlay and the observing wrapper hold. It never
@@ -449,25 +464,6 @@ export async function assembleServer(
   };
   const kernelModels: KernelModels =
     options.overlayModels?.(configuredModels) ?? configuredModels;
-
-  // The network settings in force, put into the environment *before* anything builds a client:
-  // whatever the provider layer uses later picks them up the way any Node process would. The
-  // status it returns is what a settings page shows, including the warning that a configured
-  // proxy (a PAC file, a SOCKS-only system proxy) is not being used — the one thing a user cannot
-  // find out any other way.
-  if (options.network !== false) {
-    try {
-      const status = await initializeNetwork(
-        live.network ?? { mode: "system" },
-      );
-      if (status.warning !== undefined)
-        warn(
-          `[eta-server] network: ${status.warning} (source: ${status.source})`,
-        );
-    } catch (error) {
-      warn(`[eta-server] could not apply network settings: ${String(error)}`);
-    }
-  }
 
   // What a new session starts as: the user's settings. There is no model among them and no
   // fallback to one: a session runs on the model it was created with, and one created without

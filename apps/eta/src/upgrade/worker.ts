@@ -32,9 +32,11 @@ const PASSED_ENV = [
   "ETA_RELEASES_TOKEN",
   "http_proxy",
   "https_proxy",
+  "all_proxy",
   "no_proxy",
   "HTTP_PROXY",
   "HTTPS_PROXY",
+  "ALL_PROXY",
   "NO_PROXY",
 ] as const;
 
