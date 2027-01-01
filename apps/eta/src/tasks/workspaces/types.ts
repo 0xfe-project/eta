@@ -21,12 +21,15 @@ export interface Worktree {
   /** Where the session works: the workspace root, or the same subdirectory the project is in. */
   cwd: string;
   branch: string;
+  /** Initial Git HEAD, only when creating a task branch. */
+  startSha?: string;
 }
 
 /** Result returned by `WorkspaceAdapter.prepare`. */
 interface PreparedWorkspace {
   /** Run-specific instructions derived from the workspace we actually prepared. */
   context?: string;
+  startSha?: string;
   /** The workspace root persisted on `task.worktree_path` (null/projectPath for local). */
   path: string;
   /** Working directory for the task session. */

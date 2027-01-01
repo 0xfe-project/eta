@@ -410,6 +410,7 @@ export const RPC_METHOD_KINDS = {
     unarchive: "mutation",
     setSettings: "mutation",
     workspaceFor: "query",
+    changes: "query",
     source: "query",
     usage: "query",
     attach: "mutation",

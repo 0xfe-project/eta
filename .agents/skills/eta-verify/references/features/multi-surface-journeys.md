@@ -24,6 +24,7 @@ bun run --cwd apps/client test test/next-workspace.test.tsx
 - Sweep global shortcuts at desktop (`1280 800`), narrow (`1024 768`), and phone (`390 844`).
 - Switch task follow-up to Captain, submit a task, then check the Captain observation, board status and persisted reviewer setting after restarting. Manual acceptance or a successful Captain acceptance should not wake Captain again.
 - With Captain acceptance on, submit incomplete work and check for feedback on the task, another run in the original executor session and a fresh review. The user should not need to confirm rework.
+- Open **View changes** from a task, then reopen it from Inbox or the chat sidebar after a reload. Check that the same task shows the same comparison base. Changing the selection must not post a comment or change review status. If the parent advances to another task during a refresh, the review must close. Reopen it and check the new scope and file list.
 
 ## Gotchas
 

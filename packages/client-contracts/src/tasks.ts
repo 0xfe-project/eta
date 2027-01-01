@@ -1015,6 +1015,7 @@ export const TASK_ACTIONS = [
   "unarchive",
   "setSettings",
   "workspaceFor",
+  "changes",
   "source",
   "usage",
   "attach",
@@ -1154,6 +1155,17 @@ export interface TaskCommentRoute {
   quiet?: TaskCommentQuiet;
 }
 
+/** One on-demand comparison. A path is selectable only while Git reports it changed. */
+export interface TaskChanges {
+  scope: "task" | "workspace" | "unrecorded";
+  /** Full commit id, or null for a repository with no commits yet. */
+  base: string | null;
+  files: { path: string; status: string }[];
+  truncated: boolean;
+  /** A null text means Git produced a diff that is not valid UTF-8. */
+  patch?: { path: string; text: string | null; truncated: boolean };
+}
+
 export interface TaskArgs {
   /**
    * The user's own tasks, from the page's form: the call is the user pressing "Create", the
@@ -1272,6 +1284,7 @@ export interface TaskArgs {
    * section is pushed when it moves.
    */
   usage: { taskId: string; includeSubtasks?: boolean };
+  changes: { taskId: string; path?: string; status?: string };
   source: { taskId: string };
   /**
    * One chunk of a file on its way to a comment of the task, as `conversations.attach` is for a
@@ -1320,6 +1333,7 @@ export interface TaskResults {
   unarchive: { tasks: BoardTaskDetail[] };
   setSettings: { settings: TaskBoardSettings };
   workspaceFor: { mode: TaskWorkspaceMode };
+  changes: TaskChanges;
   source: { source: TaskSourceView | null };
   usage: { usage: TaskUsageView };
   attach: { attachment: AttachmentView | null };

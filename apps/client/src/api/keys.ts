@@ -1,6 +1,7 @@
 import type {
   McpFileScope,
   MemoryGovernanceScope,
+  TaskArgs,
   UsageWindow,
 } from "@eta/client-contracts";
 
@@ -61,6 +62,7 @@ export const queryKeys = {
       ["conversations", "skills", conversationId] as const,
   },
   tasks: {
+    changes: (args: TaskArgs["changes"]) => ["tasks", "changes", args] as const,
     source: (taskId: string | undefined) =>
       ["tasks", "source", taskId] as const,
   },

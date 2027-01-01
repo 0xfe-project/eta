@@ -25,6 +25,7 @@ bun run --cwd apps/eta test test/task-graph.test.ts
 - Drag a card across Board columns (confirming `NextTaskRunConfirm` if prompted), reload, and verify updated `status` in `eta.sqlite`.
 - Attempt a cyclic dependency and verify host `graph.ts` rejects cleanly with no corrupt edge persisted.
 - Move a task to Blocked. The executor's face runs into a wall in the open detail and holds that pose in List, Board and Plan; move the task on, or archive it, and the face is at rest.
+- Open a Git task from the board. In **View changes**, check the starting revision, select a file with both committed and uncommitted edits and inspect its net diff. Refresh after modifying a second file. Older tasks without a recorded start show an explicit uncommitted-only comparison. Check that untracked nested repositories have no preview button, non-UTF-8 diffs show a notice and only diffs larger than 128 KiB show a truncation warning.
 
 ## Gotchas
 

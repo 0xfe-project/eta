@@ -8,6 +8,7 @@ import type { RunDoing } from "./run-log";
 import type { TaskDetailState } from "./task-detail-state";
 import { untracked, View } from "nsh";
 import { paneWidth } from "../../app/pane-width";
+import { TaskChangesButton } from "../../app/task-changes";
 import {
   Button,
   Caption,
@@ -539,6 +540,7 @@ function DesktopOverview(props: {
               props.state.artifact.set({ artifact, version })
             }
           />
+          <TaskChangesButton task={item()} />
           <TaskWatchPanel item={item()} state={props.state} />
           <RunLine item={item()} state={props.state} />
           <TaskCommentBox state={props.state} />
@@ -925,6 +927,7 @@ export function TaskOverview(props: {
                   props.state.artifact.set({ artifact, version })
                 }
               />
+              <TaskChangesButton task={item()} />
               <If when={!phone()}>
                 <TaskCommentBox state={props.state} />
               </If>

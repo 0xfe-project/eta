@@ -3,6 +3,77 @@ import { nextElevation, palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-task-detail-parity.tsx";
 
+test("task review loads files on demand and opens a diff without leaving the task", async () => {
+  const app = await open(fixture, {
+    width: 480,
+    height: 1400,
+    locale: "en-US",
+  });
+  await app.waitFor("id:task-view-changes");
+  expect(app.texts().join(" ")).not.toContain("tasks.changes");
+  await app.press("id:task-view-changes");
+  await app.waitFor("id:task-change-M-index.ts");
+  expect(app.texts().join(" ")).toContain("123456789abc");
+  expect(app.shows("id:task-changes-diff")).toBe(false);
+  await app.press("id:task-change-M-index.ts");
+  await app.waitFor("id:task-changes-diff");
+  await app.press("id:task-changes-back");
+  await app.waitFor("id:task-change-M-index.ts");
+});
+
+test("shared task changes label the workspace and show a clean tree", async () => {
+  const app = await open(fixture, {
+    width: 480,
+    height: 1400,
+    locale: "en-US",
+  });
+  await app.press("id:test-select-task-2");
+  await app.waitFor("text:Second task.");
+  await app.press("id:task-view-changes");
+  await app.waitFor("text:Workspace changes");
+  await app.waitFor("text:No changes in this comparison.");
+  expect(app.texts().join(" ")).toContain("other agents");
+});
+
+test("switching tasks closes the review and discards its file selection", async () => {
+  const app = await open(fixture, {
+    width: 480,
+    height: 1400,
+    locale: "en-US",
+  });
+  await app.waitFor("id:task-view-changes");
+  await app.press("id:task-view-changes");
+  await app.waitFor("id:task-change-M-index.ts");
+  await app.press("id:task-change-M-index.ts");
+  await app.waitFor("id:task-changes-diff");
+  await app.press("id:task-changes-refresh");
+  await app.waitFor("text:Second task.");
+  expect(app.shows("id:task-changes-dialog")).toBe(false);
+  await app.press("id:task-view-changes");
+  await app.waitFor("text:Workspace changes");
+  await app.waitFor("text:No changes in this comparison.");
+  expect(app.shows("id:task-changes-back")).toBe(false);
+  expect(app.texts().join(" ")).not.toContain("stale-path");
+});
+
+test("nested repositories are labeled and invalid text is not rendered as a diff", async () => {
+  const app = await open(fixture, {
+    width: 480,
+    height: 1400,
+    locale: "en-US",
+  });
+  await app.waitFor("id:task-view-changes");
+  await app.press("id:task-view-changes");
+  await app.waitFor("id:task-change-M-legacy.txt");
+  expect(app.texts().join(" ")).toContain("nested/ (nested repository)");
+  expect(app.shows("id:task-change-?-nested/")).toBe(false);
+  await app.press("id:task-change-M-legacy.txt");
+  await app.waitFor(
+    "text:This diff contains non-UTF-8 text. Open the file in your editor to review it.",
+  );
+  expect(app.shows("id:task-changes-diff")).toBe(false);
+});
+
 const rgbaHex = (hex: string) =>
   hex.length === 7 ? `${hex.toLowerCase()}ff` : hex.toLowerCase();
 

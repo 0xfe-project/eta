@@ -10,6 +10,7 @@ import type {
 } from "@eta/client-contracts";
 import type { World } from "./support/world";
 import { TASK_ACTIONS } from "@eta/client-contracts";
+import { LocalTransport, shellQuote } from "@eta/ssh";
 import { describe, expect, it } from "vitest";
 import { connect, until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
@@ -338,6 +339,59 @@ describe("the tasks target", () => {
     await until(() => board(w)[0]?.id === first.id);
     expect(board(w).map((task) => task.title)).toEqual(["first", "second"]);
   });
+
+  it("keeps a task's starting commit across runs and host restarts", async () => {
+    const dataDir = await tempDir();
+    const w = await world({ dataDir, ...OFF });
+    const { agentId, conversationId } = await seed(w);
+    const task = w.host.product.board.create(
+      {
+        title: "Review",
+        status: "backlog",
+        conversationId,
+        workspace: "worktree",
+      },
+      { kind: "agent", agentId },
+    );
+    const root = await tempDir();
+    const git = new LocalTransport();
+    const result =
+      await git.run(`cd ${shellQuote(root)} && git init -qb review &&
+git config user.name Test && git config user.email test@example.com &&
+git commit --allow-empty -qm base && git rev-parse HEAD &&
+echo ready > result.txt && git add . && git commit -qm ready`);
+    expect(result.code).toBe(0);
+    const base = result.stdout.trim();
+    w.host.product.board.setWorktree(
+      task.id,
+      root,
+      "review",
+      "git-worktree",
+      base,
+    );
+    w.host.product.board.setWorktree(task.id, root, "review", "git-worktree");
+    await w.host.close();
+
+    const next = await world({ dataDir, ...OFF });
+    expect(
+      await next.client.call("tasks", "changes", { taskId: task.id }),
+    ).toMatchObject({
+      base,
+      scope: "task",
+      files: [{ path: "result.txt", status: "A" }],
+    });
+
+    // The user opened the untracked file before the agent staged it.
+    const selection = { taskId: task.id, path: "draft.txt", status: "?" };
+    await git.run(`cd ${shellQuote(root)} && echo draft > draft.txt`);
+    const refresh = () => next.client.call("tasks", "changes", selection);
+    expect(await refresh()).toMatchObject({ patch: { path: "draft.txt" } });
+    await git.run(`cd ${shellQuote(root)} && git add draft.txt`);
+    expect(await refresh()).toMatchObject({
+      files: expect.arrayContaining([{ path: "draft.txt", status: "A" }]),
+      patch: { path: "draft.txt", text: expect.stringContaining("+draft") },
+    });
+  }, 30_000);
 
   it("is the same board after a restart, and every task has its target again", async () => {
     const dataDir = await tempDir();

@@ -1728,8 +1728,9 @@ export class TaskBoard {
     path: string,
     branch: string,
     adapter?: string | null,
+    startSha?: string,
   ): void {
-    this.#deps.tasks.setWorktree(id, path, branch, adapter);
+    this.#deps.tasks.setWorktree(id, path, branch, adapter, startSha);
     this.#commit(id, "changed", () => undefined);
   }
 

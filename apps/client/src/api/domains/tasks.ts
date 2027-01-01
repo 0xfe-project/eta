@@ -20,6 +20,14 @@ type TaskSettingsChange = Omit<Partial<TaskBoardSettings>, "draftTimeout"> & {
 
 export const tasksApi = {
   queries: {
+    changes: (transport: ApiTransport, args: TaskArgs["changes"]) =>
+      queryOptions({
+        queryKey: queryKeys.tasks.changes(args),
+        queryFn: () => transport.trpc.tasks.changes.query(args),
+        gcTime: 0,
+        retry: false,
+        meta: { errorPolicy: "silent" as const },
+      }),
     source: (transport: ApiTransport, taskId: string | undefined) =>
       queryOptions({
         queryKey: queryKeys.tasks.source(taskId),

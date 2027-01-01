@@ -10,6 +10,7 @@ import type {
   RuntimeRelease,
   TaskActivityView,
   TaskActor,
+  TaskChanges,
   TaskCommentRoute,
   TaskPullRequestBadge,
   TaskPullRequestCheck,
@@ -150,6 +151,7 @@ import {
 import { workable } from "./status";
 import { executorOf, workingAgentOf } from "./store";
 import { defaultWorkspaceRegistry } from "./workspace";
+import { gitChanges } from "./workspaces/git-changes";
 
 /**
  * What a run says when the agent that is to execute the task is not in the registry. It names the
@@ -2309,6 +2311,37 @@ export class TaskRunner implements TaskRuns {
     return groupMembersNamed(names, group, members);
   }
 
+  /** Read on the project's machine. A missing task checkout must never fall back to the project. */
+  async changes(
+    taskId: string,
+    path?: string,
+    status?: string,
+  ): Promise<TaskChanges> {
+    const task = this.#task(taskId);
+    const project = task.projectId && this.#deps.projects.get(task.projectId);
+    const machine = project && this.#deps.machines.get(project.machineId);
+    if (!project || !machine) throw new Error("Task project unavailable");
+    const last = this.#deps.runs.lastSessionOf(task.id);
+    if (last?.machineId && last.machineId !== machine.id)
+      throw new Error("The executor ran outside the project workspace");
+    const shared = task.workspaceMode === "local";
+    const root = shared ? project.path : task.worktreePath;
+    const adapter =
+      task.workspaceAdapter ?? (shared ? "local" : "git-worktree");
+    if (!root || !["local", "git-worktree", "git-twig"].includes(adapter))
+      throw new Error("Task Git workspace unavailable");
+    return gitChanges(
+      this.#deps.transport(machine),
+      {
+        root,
+        shared,
+        startSha: shared ? null : (task.worktreeStartSha ?? null),
+      },
+      path,
+      status,
+    );
+  }
+
   /**
    * What the executor of a task in a worktree has not delivered yet when it reports the task done:
    * uncommitted changes, or commits no remote has. Only a note for `finish_task` to add to what it
@@ -3602,6 +3635,7 @@ export class TaskRunner implements TaskRuns {
               made.path,
               made.branch ?? candidateBranch,
               workspaceAdapter.id,
+              made.startSha,
             );
         } else if (task.workspaceAdapter !== workspaceAdapter.id) {
           board.setWorkspaceAdapter(task.id, workspaceAdapter.id);

@@ -32,6 +32,7 @@ bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-w
 - Run `bun run --cwd apps/eta test captain-acceptance`. Inspect `captain_review` for one `task_in_review` or `task_blocked` per status entry, including ordinary tasks. Repeat edits, switch steward, and move to done without generating another review. Re-entering review must create a fresh one.
 - Enable Captain acceptance, submit a task with `finish_task`, and verify the Captain reads the submission before marking it done. Check the actor in `task_activity`. Disable acceptance mid-review or resubmit the task and verify the old turn cannot accept it.
 - With Captain acceptance enabled, fail six submissions before passing. Verify one `task_activity` comment per failed submission with `captainReviewId` and `wakes`, each in the same task and executor session. A chat-only reply should retry the undecided review. The five-wake limit still applies to ordinary comments.
+- Commit and edit a file in a fresh Git task. Check that `tasks.changes` compares against `task.worktree_start_sha` even after a restart or reattachment. Verify the index stays unchanged and ignored paths cannot be selected. A missing checkout must never fall back to the project. An unavailable base commit must raise an error. Replace a file with a directory and check that selecting the deleted file excludes its children.
 
 ## Gotchas
 

@@ -35,6 +35,7 @@ export interface TaskRecord extends BoardTaskView {
   /** The agent that executes it, when that is not the maker; null is the maker. */
   assigneeAgentId: string | null;
   worktreePath: string | null;
+  worktreeStartSha?: string | null;
   worktreeBranch: string | null;
   originConversationId: string | null;
 }
@@ -146,6 +147,7 @@ interface TaskRow {
   parent_id: string | null;
   assignee_agent: string | null;
   worktree_path: string | null;
+  worktree_start_sha: string | null;
   worktree_branch: string | null;
   origin_conversation_id: string | null;
   created_at: number;
@@ -184,6 +186,7 @@ const recordOf = (row: TaskRow): TaskRecord => ({
   parentId: row.parent_id,
   assigneeAgentId: row.assignee_agent,
   worktreePath: row.worktree_path,
+  worktreeStartSha: row.worktree_start_sha,
   worktreeBranch: row.worktree_branch,
   originConversationId: row.origin_conversation_id,
   runStatus: row.run_status as TaskRunStatus | null,
@@ -452,13 +455,14 @@ export class TaskStore {
     path: string,
     branch: string,
     adapter?: string | null,
+    startSha?: string,
   ): void {
     if (adapter !== undefined) {
       this.#db
         .query(
-          "UPDATE task SET worktree_path = ?, worktree_branch = ?, workspace_adapter = ?, updated_at = ? WHERE id = ?",
+          "UPDATE task SET worktree_path = ?, worktree_branch = ?, workspace_adapter = ?, worktree_start_sha = COALESCE(worktree_start_sha, ?), updated_at = ? WHERE id = ?",
         )
-        .run(path, branch, adapter, Date.now(), id);
+        .run(path, branch, adapter, startSha ?? null, Date.now(), id);
       return;
     }
     this.#db

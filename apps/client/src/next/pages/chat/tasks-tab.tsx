@@ -13,6 +13,7 @@ import { useMutation } from "tanstack-query-nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useTransport } from "../../../api/transport";
 import { useSubscription } from "../../../api/use-subscription";
+import { TaskChangesButton } from "../../../app/task-changes";
 import { uiText, useText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -1074,6 +1075,8 @@ function DockedTaskDetail(props: {
                   onInspectRun={(run) => inspectingRun.set(run)}
                 />
               </If>
+
+              <TaskChangesButton task={detail()} next />
 
               {/* Running Background Processes */}
               <NextTaskBackgroundList task={item()} variant="card" />

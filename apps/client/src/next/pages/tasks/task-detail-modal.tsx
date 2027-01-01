@@ -10,6 +10,7 @@ import { openUrl, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useSubmit } from "../../../api/use-submit";
+import { TaskChangesButton } from "../../../app/task-changes";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { taskFaceState } from "../../../shared/avatar-state";
@@ -1439,6 +1440,8 @@ export function NextTaskDetailModal(props: {
                     </View>
                   </If>
                 </View>
+
+                <TaskChangesButton task={detail()} next />
 
                 {/* Deliverable Pull Requests */}
                 <If when={deliverables().length > 0}>
