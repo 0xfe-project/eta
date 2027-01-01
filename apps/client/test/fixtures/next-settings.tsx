@@ -17,6 +17,7 @@ import type {
 import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
 import { colorScheme, mount, signal, Storage, Text, UrlScheme } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
+import { Button } from "../../src/components";
 import { NextSettingsPage } from "../../src/next/pages/settings";
 import { createHost, Host } from "../../src/services/host";
 import { palette, Palette } from "../../src/shared/theme";
@@ -25,6 +26,7 @@ const at = new Date(2026, 0, 2, 9, 0).getTime();
 
 function Fixture() {
   const host = createHost();
+  const budget = UrlScheme.url()?.endsWith("/budget");
   const savedHosts = createSavedHosts({ syncLegacy: false });
   const theme = signal<Theme>(
     UrlScheme.url()?.endsWith("/dark") ? "dark" : "light",
@@ -244,7 +246,11 @@ function Fixture() {
       projects: list([]),
       memory: {
         sections: {
-          settings: { autoConsolidate: true, trashDays: 30 },
+          settings: {
+            autoConsolidate: true,
+            trashDays: 30,
+            ...(budget && { agentHotCap: 3000 }),
+          },
         },
         revisions: {},
         version: 0,
@@ -253,20 +259,32 @@ function Fixture() {
   }));
   host.address.set({ origin: "http://127.0.0.1:4242" });
   const sent = signal("");
+  const releaseSave = signal<(() => void) | undefined>(undefined);
   host.call = (async (target: string, action: string, args: unknown) => {
-    if (target === "tasks" && action === "setSettings") {
-      sent.set(`tasks.setSettings ${JSON.stringify(args)}`);
+    if (
+      (target === "tasks" || target === "memory") &&
+      action === "setSettings"
+    ) {
+      sent.set(`${target}.setSettings ${JSON.stringify(args)}`);
       const patch = args as Record<string, unknown>;
+      if (
+        target === "memory" &&
+        patch.agentHotCap === 6000 &&
+        (await Storage.getItem("holdBudget")) === "yes"
+      ) {
+        await new Promise<void>((resolve) => releaseSave.set(resolve));
+        releaseSave.set(undefined);
+      }
       host.state.update((state) => ({
         ...state,
         targets: {
           ...state.targets,
-          tasks: {
-            ...state.targets.tasks!,
+          [target]: {
+            ...state.targets[target]!,
             sections: {
-              ...state.targets.tasks!.sections,
+              ...state.targets[target]!.sections,
               settings: {
-                ...(state.targets.tasks!.sections.settings as Record<
+                ...(state.targets[target]!.sections.settings as Record<
                   string,
                   unknown
                 >),
@@ -298,10 +316,25 @@ function Fixture() {
       };
     }
     if (target === "memory" && action === "inspect") {
+      const { agentHotCap } = host.state().targets.memory!.sections
+        .settings as { agentHotCap?: number };
       return {
         overview: {
           hotChars: 120,
-          hotCap: 4000,
+          hotCap: agentHotCap ?? 4000,
+          ...(budget && {
+            prompt:
+              agentHotCap === 9000
+                ? {
+                    chars: 3684,
+                    omittedEntries: 0,
+                    omittedPinned: 1,
+                    omittedIndex: 2,
+                  }
+                : agentHotCap === 6000
+                  ? { chars: 3100, omittedEntries: 0 }
+                  : { chars: 2884, omittedEntries: 1 },
+          }),
           needsConsolidation: false,
           pinned: ["Keep PRs small"],
           core: [],
@@ -348,6 +381,9 @@ function Fixture() {
         <Palette.Provider value={c}>
           <If when={sent() !== ""}>
             <Text>{sent()}</Text>
+          </If>
+          <If when={releaseSave() !== undefined}>
+            <Button label="Finish saving" onPress={() => releaseSave()?.()} />
           </If>
           <NextSettingsPage
             theme={theme()}

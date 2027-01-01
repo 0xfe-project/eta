@@ -67,9 +67,10 @@ describe("host /trpc endpoint, real Cordis plugins, and access control", () => {
       // Mutation via tRPC HTTP
       const memSettings = await trpc.memory.setSettings.mutate({
         trashDays: 21,
+        agentHotCap: 6000,
       });
       expect(memSettings).toEqual({
-        settings: { autoConsolidate: true, trashDays: 21 },
+        settings: { autoConsolidate: true, trashDays: 21, agentHotCap: 6000 },
       });
 
       // Real plugin ErrorProblem parity (places.list on nonexistent directory)

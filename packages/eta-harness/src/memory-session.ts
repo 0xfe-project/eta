@@ -67,6 +67,7 @@ export interface SessionMemoryConfig {
   cwd: string;
   home?: string | undefined;
   agentMemoryPath?: string | undefined;
+  agentHotCap?: (() => number) | undefined;
   author?: string | undefined;
   sessionKind?: MemorySessionKind | undefined;
   softArchive?: boolean | undefined;
@@ -243,7 +244,7 @@ export class SessionMemoryController {
     const agentCache =
       config.agentMemoryPath === undefined
         ? undefined
-        : new MemoryCache(config.fs, home, "agent");
+        : new MemoryCache(config.fs, home, "agent", config.agentHotCap);
     const initialAgent =
       agentCache === undefined
         ? undefined
@@ -443,14 +444,19 @@ export class SessionMemoryController {
       const raw = (await store.fs.readFile(store.mainPath)) ?? "";
       const isLegacy =
         raw.trim().length > 0 && !MemoryDocument.parse(raw).isV2();
+      const options = {
+        agentHotCap:
+          scope === "agent" ? this.#config.agentHotCap?.() : undefined,
+        trashDays: this.#trashDays(),
+      };
       const result = isLegacy
         ? await migrateMemoryToV2(store, {
             backup: true,
-            trashDays: this.#trashDays(),
+            ...options,
             actor: "auto-migrate",
           })
         : await consolidateMemory(store, {
-            trashDays: this.#trashDays(),
+            ...options,
             actor: "auto-consolidate",
           });
       if (result.ran) this.#config.onConsolidate?.(scope, result);

@@ -2,6 +2,24 @@ import { expect, open, test } from "nsh/test";
 
 const OPEN = { width: 900, height: 800 };
 
+test("the agent budget rejects invalid input and saves on submit", async () => {
+  const app = await open("./fixtures/memory-settings.tsx", OPEN);
+  const field = "label:Agent memory budget (characters)";
+  const error = "Enter a whole number between 3000 and 12000.";
+  await app.waitFor(field);
+  for (const value of ["2999", "6000.5", "12001"]) {
+    await app.clear(field);
+    await app.type(field, value);
+    await app.submit(field);
+    await app.waitUntil(() => app.shows(error));
+  }
+  await app.clear(field);
+  await app.type(field, "6000");
+  await app.submit(field);
+  await app.waitUntil(() => !app.shows(error));
+  expect(app.value(field)).toBe("6000");
+});
+
 test("auto-consolidate is enabled by default and can be toggled", async () => {
   const app = await open("./fixtures/memory-settings.tsx", OPEN);
   const toggle = "label:Auto-consolidate overflowing memory";

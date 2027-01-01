@@ -204,6 +204,7 @@ export interface SessionMemoryOptions {
   home?: string | undefined;
   /** Optional path to the agent-private `MEMORY.md` (follows the agent across projects). */
   agentMemoryPath?: string | undefined;
+  agentHotCap?: (() => number) | undefined;
   /** Author label attached to notes written by this session (e.g. agent name). */
   author?: string | undefined;
   /** Session kind used to enforce write-time provenance gates. */

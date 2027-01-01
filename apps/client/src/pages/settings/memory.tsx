@@ -1,5 +1,5 @@
 import type { MemoryTab } from "../../api/domains/memory";
-import { MEMORY_TRASH_DAYS } from "@eta/client-contracts";
+import { MEMORY_AGENT_HOT_CAP, MEMORY_TRASH_DAYS } from "@eta/client-contracts";
 import { View } from "nsh";
 import { useMemoryGovernance } from "../../api/domains/memory";
 import {
@@ -54,6 +54,9 @@ export function MemorySettings(props: { phone?: boolean }) {
     tab,
     searchInput,
     submittedQuery,
+    typedBudget,
+    budgetInvalid,
+    commitBudget,
     typedDays,
     daysInvalid,
     targets,
@@ -167,6 +170,32 @@ export function MemorySettings(props: { phone?: boolean }) {
               style={{ width: daysFieldWidth }}
             />
           </View>
+          <If when={settings().agentHotCap !== undefined}>
+            <View style={rowStyle}>
+              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                <Label>{uiText("memoryAgentBudget")}</Label>
+                <Label variant="small" tone={budgetInvalid() ? "red" : "muted"}>
+                  {uiText(
+                    budgetInvalid()
+                      ? "memoryTrashDaysInvalid"
+                      : "memoryAgentBudgetHint",
+                    {
+                      min: MEMORY_AGENT_HOT_CAP.min,
+                      max: MEMORY_AGENT_HOT_CAP.max,
+                    },
+                  )}
+                </Label>
+              </View>
+              <Field
+                label={uiText("memoryAgentBudget")}
+                value={typedBudget() ?? String(settings().agentHotCap)}
+                onChange={(value) => typedBudget.set(value)}
+                onSubmit={() => void commitBudget()}
+                onBlur={() => void commitBudget()}
+                style={{ width: daysFieldWidth }}
+              />
+            </View>
+          </If>
 
           <SectionHeader title={uiText("memoryExplorer")} phone={props.phone} />
 
@@ -194,12 +223,7 @@ export function MemorySettings(props: { phone?: boolean }) {
                     variant="small"
                     tone={stats()?.needsConsolidation ? "warning" : "muted"}
                   >
-                    {uiText("memoryHotUsage", {
-                      used: stats()!.hotChars,
-                      cap: stats()!.hotCap,
-                      topics: stats()!.topicCount,
-                      archived: stats()!.archivedCount,
-                    })}
+                    {stats()!.usage}
                     {stats()!.needsConsolidation
                       ? ` · ${uiText("memoryNeedsConsolidation")}`
                       : ""}

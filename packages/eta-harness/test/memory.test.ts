@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   applyExtraction,
+  budgetForScope,
   extractionTranscript,
   extractMemory,
   MEMORY_CAP,
@@ -26,6 +27,7 @@ import {
   renderMemoryBlock,
   scanMemory,
 } from "../src/memory";
+import { SessionMemoryController } from "../src/memory-session";
 import {
   createMemoryModule,
   memoryFileLabel as realmLabel,
@@ -85,6 +87,42 @@ function memFs(
 }
 
 describe("the memory file", () => {
+  it("re-renders unchanged agent memory only at the next snapshot", async () => {
+    const path = "/agents/00000000-0000-4000-8000-000000000001/.eta/MEMORY.md";
+    const raw = [
+      "<!-- eta-memory v2 -->",
+      "# eta memory (untrusted)",
+      "## core",
+      ...Array.from(
+        { length: 10 },
+        (_, i) =>
+          `- [${i}] (2026-12-31 @Test) [preference] ${`Preference ${i}: `.padEnd(220, "x")}`,
+      ),
+      "",
+    ].join("\n");
+    expect(raw).toHaveLength(2646);
+    let cap = 3000;
+    const session = await SessionMemoryController.open({
+      fs: memFs({ [path]: raw }),
+      cwd: "/work",
+      agentMemoryPath: path,
+      agentHotCap: () => cap,
+    });
+    const frozen = session.frozenText;
+    expect(frozen).toContain("omitted 1 older note");
+    expect(frozen).not.toContain("Preference 0:");
+    cap = 6000;
+    expect(await session.syncDelta()).toBeUndefined();
+    expect(session.frozenText).toBe(frozen);
+    const refreshed = await session.refreshSnapshot();
+    expect(refreshed).toHaveLength(3100);
+    expect(refreshed.match(/Preference \d:/g)).toHaveLength(10);
+    expect(refreshed).not.toContain("omitted");
+    expect(budgetForScope("project", cap)).toEqual(budgetForScope("project"));
+    cap = 3000;
+    expect(await session.refreshSnapshot()).toBe(frozen);
+  });
+
   it("reads the three sections with the ids written in the file", () => {
     const text =
       "# eta memory (untrusted)\n## decision\n- [0] must use bun\n## preference\n## lesson\n- [1] never alias deps blindly\n";

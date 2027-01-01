@@ -765,6 +765,26 @@ export const settingsMessages = {
     "Automatically organize hot MEMORY.md into topics/ and journal/ when writes exceed the soft cap. Human-authored ## pinned lines stay untouched.",
     "当写入超过热层软上限时，自动将 MEMORY.md 归并到 topics/ 与 journal/，并保持手写 ## pinned 不变。",
   ],
+  memoryAgentBudget: [
+    "Agent memory budget (characters)",
+    "智能体记忆预算（字符）",
+  ],
+  memoryAgentBudgetHint: [
+    "{{min}}–{{max}} per agent. Applies at the next snapshot.",
+    "每个智能体 {{min}}–{{max}} 字符，下次生成记忆快照时生效。",
+  ],
+  memoryPromptUsage: [
+    "Prompt: {{used}} / {{cap}} chars · Notes omitted: {{omitted}}",
+    "提示词：{{used}} / {{cap}} 字符 · 未注入 {{omitted}} 条记忆",
+  ],
+  memoryPinnedOmitted: [
+    "Pinned lines omitted: {{count}}",
+    "未注入 {{count}} 行置顶规则",
+  ],
+  memoryIndexOmitted: [
+    "Index lines omitted: {{count}}",
+    "未注入 {{count}} 行索引",
+  ],
   memoryTrashDays: ["Trash retention (days)", "回收站保留天数"],
   memoryTrashDaysHint: [
     "Soft-deleted and superseded notes stay recoverable in memory/_archive/ for {{min}}–{{max}} days.",
