@@ -68,12 +68,70 @@ export interface WhiteboardContentInput {
   status?: string;
 }
 
+interface WhiteboardSceneElement {
+  id: string;
+  type?: "rectangle" | "ellipse" | "diamond" | "arrow" | "text" | "emoji";
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  label?: string;
+  text?: string;
+  emoji?: string;
+  from?: string;
+  to?: string;
+  color?: string;
+  strokeColor?: string;
+  backgroundColor?: string;
+  strokeWidth?: number;
+  fontSize?: number;
+  dashed?: boolean;
+}
+
+interface WhiteboardSceneUpdate {
+  id: string;
+  x?: number;
+  y?: number;
+  dx?: number;
+  dy?: number;
+  width?: number;
+  height?: number;
+  label?: string;
+  text?: string;
+  color?: string;
+  strokeColor?: string;
+  backgroundColor?: string;
+}
+
+interface WhiteboardSceneAction {
+  at?: string;
+  add?: WhiteboardSceneElement | WhiteboardSceneElement[];
+  update?: WhiteboardSceneUpdate | WhiteboardSceneUpdate[];
+  remove?: string | string[];
+  point?: string;
+  pulse?: string;
+  send?: string;
+}
+
+interface WhiteboardSceneStep {
+  scene?: string;
+  title?: string;
+  say: string;
+  do?: WhiteboardSceneAction[];
+}
+
+export interface WhiteboardSceneScript {
+  title?: string;
+  steps: WhiteboardSceneStep[];
+}
+
 export interface TaskWhiteboardModel {
   title: string;
   status?: string;
   guardrails: WhiteboardGuardrail[];
   steps: WhiteboardStep[];
   explicitEdges?: WhiteboardExplicitEdge[][];
+  sceneScript?: WhiteboardSceneScript;
   hasStructuredContent: boolean;
 }
 
@@ -367,9 +425,11 @@ function mergeUniqueStrings(base: string[], extra: string[]): string[] {
   return out;
 }
 
-function parseExplicitWhiteboardBlock(
-  description: string,
-): { spec: WhiteboardExplicitSpec; remainingMarkdown: string } | null {
+function parseExplicitWhiteboardBlock(description: string): {
+  spec: WhiteboardExplicitSpec;
+  sceneScript?: WhiteboardSceneScript;
+  remainingMarkdown: string;
+} | null {
   const match = description.match(WHITEBOARD_FENCE_RE);
   if (!match?.[1]) return null;
   try {
@@ -383,16 +443,38 @@ function parseExplicitWhiteboardBlock(
     }
     const rawSteps = (parsed as { steps: unknown[] }).steps;
     const validSteps: WhiteboardExplicitStep[] = [];
+    const sceneSteps: WhiteboardSceneStep[] = [];
+    let hasSceneActions = false;
+
     for (const entry of rawSteps) {
       if (!entry || typeof entry !== "object") continue;
       const candidate = entry as Record<string, unknown>;
       const caption =
-        typeof candidate.caption === "string" ? candidate.caption.trim() : "";
+        typeof candidate.caption === "string"
+          ? candidate.caption.trim()
+          : typeof candidate.say === "string"
+            ? candidate.say.trim()
+            : "";
       const title =
         typeof candidate.title === "string"
           ? candidate.title.trim()
           : undefined;
-      if (!caption && !title) continue;
+      const actions = Array.isArray(candidate.do)
+        ? (candidate.do as WhiteboardSceneAction[])
+        : undefined;
+      if (actions && actions.length > 0) hasSceneActions = true;
+      if (!caption && !title && !actions?.length) continue;
+
+      if (actions || typeof candidate.say === "string") {
+        sceneSteps.push({
+          scene:
+            typeof candidate.scene === "string" ? candidate.scene : undefined,
+          title,
+          say: caption || title || "",
+          do: actions,
+        });
+      }
+
       const nodes = Array.isArray(candidate.nodes)
         ? (candidate.nodes as Array<string | WhiteboardExplicitNode>)
         : undefined;
@@ -438,8 +520,16 @@ function parseExplicitWhiteboardBlock(
     const remainingMarkdown = description
       .replace(WHITEBOARD_FENCE_RE, "")
       .trim();
+    const scriptTitle =
+      typeof (parsed as { title?: unknown }).title === "string"
+        ? ((parsed as { title: string }).title || "").trim() || undefined
+        : undefined;
     return {
       spec: { guardrails, steps: validSteps },
+      sceneScript:
+        hasSceneActions && sceneSteps.length > 0
+          ? { title: scriptTitle, steps: sceneSteps }
+          : undefined,
       remainingMarkdown,
     };
   } catch {
@@ -590,7 +680,7 @@ export function parseTaskWhiteboard(
 
   const explicit = parseExplicitWhiteboardBlock(description);
   if (explicit) {
-    const { spec, remainingMarkdown } = explicit;
+    const { spec, sceneScript, remainingMarkdown } = explicit;
     const remainingSections = remainingMarkdown
       ? splitIntoSections(remainingMarkdown)
       : [];
@@ -694,6 +784,7 @@ export function parseTaskWhiteboard(
       guardrails,
       steps,
       explicitEdges,
+      sceneScript,
       hasStructuredContent: true,
     };
   }
@@ -1147,4 +1238,306 @@ export function parseWhiteboardContent(
     description: input.markdown,
     status: input.status,
   });
+}
+
+function resolveNamedColor(
+  raw: string | undefined,
+  palette: {
+    ink: string;
+    blue: string;
+    green: string;
+    amber: string;
+    red: string;
+    violet: string;
+    muted: string;
+  },
+): string | undefined {
+  if (!raw) return undefined;
+  switch (raw.toLowerCase()) {
+    case "blue":
+    case "teal":
+      return palette.blue;
+    case "green":
+      return palette.green;
+    case "amber":
+    case "yellow":
+    case "orange":
+      return palette.amber;
+    case "red":
+    case "pink":
+      return palette.red;
+    case "violet":
+    case "purple":
+      return palette.violet;
+    case "gray":
+    case "grey":
+      return palette.muted;
+    case "black":
+    case "white":
+      return palette.ink;
+    default:
+      return raw;
+  }
+}
+
+/**
+ * Replays a declarative scene-step script (`steps[0..stepIndex]`) in a 1280×720
+ * virtual canvas and renders the accumulated hand-drawn SVG data URI.
+ * Supports `scene` reset, `add` (`rectangle`, `ellipse`, `diamond`, `arrow`,
+ * `text`, `emoji`), `update`, `remove`, `point`/`pulse` highlight, and `send`
+ * signal dots along arrows.
+ */
+export function renderWhiteboardSceneSvgUri(
+  script: WhiteboardSceneScript,
+  stepIndex: number,
+  theme: {
+    background: string;
+    gridColor: string;
+    ink: string;
+    muted: string;
+    cardBg: string;
+    blue: string;
+    green: string;
+    amber: string;
+    red: string;
+    violet: string;
+    isDark: boolean;
+  },
+): string {
+  const virtualW = 1280;
+  const virtualH = 720;
+  const clampedIdx = Math.max(
+    0,
+    Math.min(script.steps.length - 1, Math.floor(stepIndex)),
+  );
+
+  const elements = new Map<string, WhiteboardSceneElement>();
+  const order: string[] = [];
+  let activeTitle = script.title ?? "";
+  let pointedIds = new Set<string>();
+  let sentIds = new Set<string>();
+
+  for (let i = 0; i <= clampedIdx; i++) {
+    const step = script.steps[i]!;
+    if (step.scene) {
+      elements.clear();
+      order.length = 0;
+    }
+    if (step.title) activeTitle = step.title;
+    pointedIds = new Set<string>();
+    sentIds = new Set<string>();
+
+    for (const action of step.do ?? []) {
+      if (action.add) {
+        const list = Array.isArray(action.add) ? action.add : [action.add];
+        for (const el of list) {
+          if (!el || typeof el.id !== "string") continue;
+          if (!elements.has(el.id)) order.push(el.id);
+          elements.set(el.id, { ...el });
+        }
+      }
+      if (action.update) {
+        const list = Array.isArray(action.update)
+          ? action.update
+          : [action.update];
+        for (const patch of list) {
+          if (!patch || typeof patch.id !== "string") continue;
+          const prev = elements.get(patch.id);
+          if (!prev) continue;
+          elements.set(patch.id, {
+            ...prev,
+            ...patch,
+            x:
+              patch.x !== undefined ? patch.x : (prev.x ?? 0) + (patch.dx ?? 0),
+            y:
+              patch.y !== undefined ? patch.y : (prev.y ?? 0) + (patch.dy ?? 0),
+          });
+        }
+      }
+      if (action.remove) {
+        const list = Array.isArray(action.remove)
+          ? action.remove
+          : [action.remove];
+        for (const id of list) {
+          elements.delete(id);
+        }
+      }
+      if (action.point) pointedIds.add(action.point);
+      if (action.pulse) pointedIds.add(action.pulse);
+      if (action.send) sentIds.add(action.send);
+    }
+  }
+
+  const parts: string[] = [];
+  parts.push(
+    `<rect x="0" y="0" width="${virtualW}" height="${virtualH}" fill="${escapeXml(theme.background)}"/>`,
+  );
+  // design-value: subtle 0.16 micro-dot grid in 1280x720 virtual whiteboard space
+  const dotGridSpacing = 32;
+  const dotGridOpacity = 0.16;
+  parts.push(
+    `<defs><pattern id="sc-dots" width="${dotGridSpacing}" height="${dotGridSpacing}" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="2" fill="${escapeXml(theme.gridColor)}" opacity="${dotGridOpacity}"/></pattern></defs>`,
+  );
+  parts.push(
+    `<rect x="0" y="0" width="${virtualW}" height="${virtualH}" fill="url(#sc-dots)"/>`,
+  );
+
+  if (activeTitle) {
+    parts.push(
+      `<text x="${virtualW / 2}" y="58" fill="${escapeXml(theme.ink)}" font-size="32" font-weight="700" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" text-anchor="middle">${escapeXml(activeTitle)}</text>`,
+    );
+  }
+
+  const centerOf = (el: WhiteboardSceneElement) => ({
+    cx: (el.x ?? 0) + (el.width ?? 220) / 2,
+    cy: (el.y ?? 0) + (el.height ?? 110) / 2,
+    w: el.width ?? 220,
+    h: el.height ?? 110,
+  });
+
+  // First pass: non-arrow shapes & text
+  let seedCounter = 1;
+  for (const id of order) {
+    const el = elements.get(id);
+    if (!el) continue;
+    const kind =
+      el.type ??
+      (el.from && el.to
+        ? "arrow"
+        : el.emoji
+          ? "emoji"
+          : el.text && el.width === undefined
+            ? "text"
+            : "rectangle");
+    if (kind === "arrow") continue;
+
+    const x = el.x ?? 80;
+    const y = el.y ?? 140;
+    const w = el.width ?? 220;
+    const h = el.height ?? 110;
+    const stroke =
+      resolveNamedColor(el.strokeColor ?? el.color, theme) ?? theme.blue;
+    const fill =
+      resolveNamedColor(el.backgroundColor, theme) ??
+      (el.color ? resolveNamedColor(el.color, theme) : undefined) ??
+      theme.cardBg;
+    const sw = el.strokeWidth ?? 3;
+    const dash = el.dashed ? ' stroke-dasharray="10 8"' : "";
+    const pointed = pointedIds.has(id);
+
+    if (kind === "rectangle") {
+      const d = sketchBoxPath(x, y, w, h, seedCounter * 13);
+      parts.push(
+        `<path d="${d}" fill="${escapeXml(fill)}" fill-opacity="${theme.isDark ? 0.24 : 0.85}" stroke="${escapeXml(stroke)}" stroke-width="${pointed ? sw + 1.5 : sw}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`,
+      );
+    } else if (kind === "ellipse") {
+      parts.push(
+        `<ellipse cx="${round1(x + w / 2)}" cy="${round1(y + h / 2)}" rx="${round1(w / 2)}" ry="${round1(h / 2)}" fill="${escapeXml(fill)}" fill-opacity="${theme.isDark ? 0.24 : 0.85}" stroke="${escapeXml(stroke)}" stroke-width="${pointed ? sw + 1.5 : sw}"${dash}/>`,
+      );
+    } else if (kind === "diamond") {
+      const cx = round1(x + w / 2);
+      const cy = round1(y + h / 2);
+      const d = `M ${cx} ${round1(y)} L ${round1(x + w)} ${cy} L ${cx} ${round1(y + h)} L ${round1(x)} ${cy} Z`;
+      parts.push(
+        `<path d="${d}" fill="${escapeXml(fill)}" fill-opacity="${theme.isDark ? 0.24 : 0.85}" stroke="${escapeXml(stroke)}" stroke-width="${pointed ? sw + 1.5 : sw}" stroke-linejoin="round"${dash}/>`,
+      );
+    } else if (kind === "text") {
+      const fs = el.fontSize ?? 32;
+      const color = resolveNamedColor(el.color, theme) ?? theme.ink;
+      parts.push(
+        `<text x="${round1(x)}" y="${round1(y + fs)}" fill="${escapeXml(color)}" font-size="${fs}" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">${escapeXml(el.text ?? el.label ?? "")}</text>`,
+      );
+    } else if (kind === "emoji") {
+      const fs = Math.round((el.width ?? 72) * 0.75);
+      parts.push(
+        `<text x="${round1(x + (el.width ?? 72) / 2)}" y="${round1(y + fs)}" font-size="${fs}" text-anchor="middle">${escapeXml(el.emoji ?? "")}</text>`,
+      );
+    }
+
+    if (kind !== "text" && kind !== "emoji" && (el.label || el.text)) {
+      const lines = (el.label ?? el.text ?? "").split("\n").slice(0, 3);
+      const fs = el.fontSize ?? 24;
+      const startY =
+        y + h / 2 - ((lines.length - 1) * (fs + 6)) / 2 + fs * 0.35;
+      for (let li = 0; li < lines.length; li++) {
+        parts.push(
+          `<text x="${round1(x + w / 2)}" y="${round1(startY + li * (fs + 6))}" fill="${escapeXml(theme.ink)}" font-size="${fs}" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" text-anchor="middle">${escapeXml(lines[li]!)}</text>`,
+        );
+      }
+    }
+
+    if (pointed) {
+      parts.push(
+        `<circle cx="${round1(x + w - 10)}" cy="${round1(y + 10)}" r="14" fill="${escapeXml(theme.red)}" fill-opacity="0.28"/>`,
+      );
+      parts.push(
+        `<circle cx="${round1(x + w - 10)}" cy="${round1(y + 10)}" r="6" fill="${escapeXml(theme.red)}"/>`,
+      );
+    }
+    seedCounter += 1;
+  }
+
+  // Second pass: arrows connecting `from` -> `to`
+  for (const id of order) {
+    const el = elements.get(id);
+    if (!el) continue;
+    const isArrow = el.type === "arrow" || (Boolean(el.from) && Boolean(el.to));
+    if (!isArrow || !el.from || !el.to) continue;
+    const src = elements.get(el.from);
+    const dst = elements.get(el.to);
+    if (!src || !dst) continue;
+
+    const a = centerOf(src);
+    const b = centerOf(dst);
+    const dx = b.cx - a.cx;
+    const dy = b.cy - a.cy;
+    const x1 =
+      Math.abs(dx) >= Math.abs(dy)
+        ? a.cx + Math.sign(dx) * (a.w / 2 + 6)
+        : a.cx;
+    const y1 =
+      Math.abs(dx) >= Math.abs(dy)
+        ? a.cy
+        : a.cy + Math.sign(dy) * (a.h / 2 + 6);
+    const x2 =
+      Math.abs(dx) >= Math.abs(dy)
+        ? b.cx - Math.sign(dx) * (b.w / 2 + 8)
+        : b.cx;
+    const y2 =
+      Math.abs(dx) >= Math.abs(dy)
+        ? b.cy
+        : b.cy - Math.sign(dy) * (b.h / 2 + 8);
+
+    const stroke =
+      resolveNamedColor(el.strokeColor ?? el.color, theme) ?? theme.amber;
+    const sw = el.strokeWidth ?? 3.2;
+    const { line, head } = sketchArrowPath(x1, y1, x2, y2, seedCounter * 19);
+    const dash = el.dashed ? ' stroke-dasharray="10 8"' : "";
+    parts.push(
+      `<path d="${line}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${sw}" stroke-linecap="round"${dash}/>`,
+    );
+    parts.push(
+      `<path d="${head}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`,
+    );
+
+    const midX = (x1 + x2) / 2;
+    const midY = (y1 + y2) / 2;
+    if (sentIds.has(id)) {
+      parts.push(
+        `<circle cx="${round1(midX)}" cy="${round1(midY)}" r="13" fill="${escapeXml(stroke)}" fill-opacity="0.32"/>`,
+      );
+      parts.push(
+        `<circle cx="${round1(midX)}" cy="${round1(midY)}" r="6" fill="${escapeXml(stroke)}"/>`,
+      );
+    }
+    if (el.label) {
+      parts.push(
+        `<text x="${round1(midX)}" y="${round1(midY - 14)}" fill="${escapeXml(stroke)}" font-size="22" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" text-anchor="middle">${escapeXml(el.label)}</text>`,
+      );
+    }
+    seedCounter += 1;
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${virtualW}" height="${virtualH}" viewBox="0 0 ${virtualW} ${virtualH}">${parts.join("")}</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }

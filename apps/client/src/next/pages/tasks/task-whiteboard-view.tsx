@@ -10,7 +10,10 @@ import type {
 } from "../../../shared/task-whiteboard";
 import { effect, Image, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
-import { buildWhiteboardSvgUri } from "../../../shared/task-whiteboard";
+import {
+  buildWhiteboardSvgUri,
+  renderWhiteboardSceneSvgUri,
+} from "../../../shared/task-whiteboard";
 import {
   colors,
   focusRing,
@@ -667,6 +670,37 @@ export function TaskWhiteboardView(props: TaskWhiteboardViewProps) {
   const svgDiagram = () => {
     const step = activeStep();
     if (!step) return null;
+    if (props.model.sceneScript) {
+      const w = isWide()
+        ? Math.max(wideCanvasMinW, Math.round(props.panelWidth - 48))
+        : Math.max(
+            narrowCanvasMinW,
+            Math.min(narrowCanvasMaxW, Math.round(props.panelWidth - 48)),
+          );
+      const h = Math.round((w * 9) / 16);
+      const hues = nextIconHues(el().isDark);
+      return {
+        uri: renderWhiteboardSceneSvgUri(
+          props.model.sceneScript,
+          selectedIndex(),
+          {
+            background: boardBg(),
+            gridColor: gridColor(),
+            ink: c().ink,
+            muted: c().muted,
+            cardBg: el().card,
+            blue: c().blue,
+            green: c().green,
+            amber: c().warning,
+            red: c().red,
+            violet: hues.violet,
+            isDark: el().isDark,
+          },
+        ),
+        width: w,
+        height: h,
+      };
+    }
     if (isWide()) {
       const w = Math.max(wideCanvasMinW, Math.round(props.panelWidth - 48));
       return buildWidePanoramicSvg({

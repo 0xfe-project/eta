@@ -4,6 +4,7 @@ import {
   hasWhiteboardFence,
   parseTaskWhiteboard,
   parseWhiteboardContent,
+  renderWhiteboardSceneSvgUri,
   sketchArrowPath,
   sketchBoxPath,
 } from "./task-whiteboard";
@@ -307,4 +308,96 @@ test("hasWhiteboardFence and parseWhiteboardContent support surface-agnostic cha
   expect(model.hasStructuredContent).toBe(true);
   expect(model.steps).toHaveLength(1);
   expect(model.steps[0]?.flowNodes).toEqual(["Input", "Lock"]);
+});
+
+test("declarative scene-step script replays add, update, arrow, point, and send across steps", () => {
+  const nodeW = 220;
+  const nodeH = 110;
+  const gridHex = "#6c6c78";
+  const md = [
+    "```whiteboard",
+    JSON.stringify({
+      title: "IME Guard Flow",
+      steps: [
+        {
+          say: "Input starts composing.",
+          do: [
+            {
+              add: [
+                {
+                  id: "a",
+                  type: "rectangle",
+                  x: 100,
+                  y: 240,
+                  width: nodeW,
+                  height: nodeH,
+                  label: "Input",
+                  color: "blue",
+                },
+                {
+                  id: "b",
+                  type: "ellipse",
+                  x: 860,
+                  y: 240,
+                  width: nodeW,
+                  height: nodeH,
+                  label: "Runtime",
+                  color: "green",
+                },
+              ],
+            },
+          ],
+        },
+        {
+          say: "Live patch is locked until composition ends.",
+          do: [
+            {
+              add: {
+                id: "link",
+                type: "arrow",
+                from: "a",
+                to: "b",
+                label: "isComposing",
+              },
+            },
+            { update: { id: "b", label: "Locked" } },
+            { point: "b", send: "link" },
+          ],
+        },
+      ],
+    }),
+    "```",
+  ].join("\n");
+
+  const model = parseWhiteboardContent({ markdown: md });
+  expect(model.hasStructuredContent).toBe(true);
+  expect(model.sceneScript).toBeDefined();
+  expect(model.steps).toHaveLength(2);
+
+  const theme = {
+    background: "#1b1b22",
+    gridColor: gridHex,
+    ink: "#f4f4f6",
+    muted: "#9a9aa6",
+    cardBg: "#17171b",
+    blue: "#65b7f0",
+    green: "#52bb81",
+    amber: "#f5b841",
+    red: "#f87171",
+    violet: "#a78bfa",
+    isDark: true,
+  };
+
+  const step0 = decodeURIComponent(
+    renderWhiteboardSceneSvgUri(model.sceneScript!, 0, theme),
+  );
+  expect(step0).toContain("Input");
+  expect(step0).toContain("Runtime");
+  expect(step0).not.toContain("Locked");
+
+  const step1 = decodeURIComponent(
+    renderWhiteboardSceneSvgUri(model.sceneScript!, 1, theme),
+  );
+  expect(step1).toContain("Locked");
+  expect(step1).toContain("isComposing");
 });
