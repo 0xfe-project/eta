@@ -9,12 +9,13 @@ import type {
   PlanNodePlacement,
   StandaloneChainPlan,
 } from "../../../shared/task-plan";
-import { Image, PanResponder, signal, View } from "nsh";
+import { Image, PanResponder, signal, View, windowSize } from "nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { uiText } from "../../../i18n";
 import { taskFaceState } from "../../../shared/avatar-state";
 import { taskExecutorId } from "../../../shared/chat-helpers";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   createDropZoneRegistry,
   hitTestDropZone,
@@ -219,9 +220,11 @@ function PlanNodeCard(props: {
     },
   });
 
+  const highlighted = () =>
+    props.selected && windowSize().width >= NEXT_PHONE_WIDTH;
   const borderColor = () => {
     if (props.dropHighlight) return c().blue;
-    if (props.selected) return c().ink;
+    if (highlighted()) return c().ink;
     if (props.node.critical) return c().strong;
     return el().cardBorder;
   };
@@ -243,10 +246,10 @@ function PlanNodeCard(props: {
         borderColor: borderColor(),
         backgroundColor: props.dropHighlight
           ? c().blueFill
-          : props.selected
+          : highlighted()
             ? el().cardActive
             : el().card,
-        boxShadow: props.selected
+        boxShadow: highlighted()
           ? [...el().shadow.float]
           : [...el().shadow.btn],
         opacity: props.draggingSource ? opacity.muted : 1,

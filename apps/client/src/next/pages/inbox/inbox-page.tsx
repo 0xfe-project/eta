@@ -85,6 +85,8 @@ function InboxListRow(props: {
   const c = colors();
   const text = useText();
   const hovered = signal(false);
+  const highlighted = () =>
+    props.active && windowSize().width >= NEXT_PHONE_WIDTH;
   const kind = () => inboxKindSpec(props.item, text, c());
 
   const prBadge = () =>
@@ -119,13 +121,13 @@ function InboxListRow(props: {
           paddingHorizontal: itemPadX,
           borderRadius: radius.lg,
           gap: space[4],
-          ...(props.active
+          ...(highlighted()
             ? nextElevation(c()).cardStyle
             : {
                 ...nextElevation(c()).cardGhostStyle,
                 backgroundColor: hovered() ? c().selectedSoft : "transparent",
               }),
-          ...(props.active && props.keyboardFocused
+          ...(highlighted() && props.keyboardFocused
             ? {
                 outlineWidth: border.thick,
                 outlineOffset: -border.thick,
@@ -241,7 +243,7 @@ function InboxListRow(props: {
                     paddingVertical: space[1],
                     paddingHorizontal: space[4],
                     borderRadius: radius.sm,
-                    backgroundColor: props.active
+                    backgroundColor: highlighted()
                       ? nextElevation(c()).recessed
                       : c().selected,
                     flexShrink: 0,
