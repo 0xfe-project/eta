@@ -1,4 +1,5 @@
 import type { WorkspaceAdapter } from "./types";
+import { gitChanges } from "./git-changes";
 import {
   checkGitSwitchResidue,
   cleanupFailedGitPrepare,
@@ -48,6 +49,8 @@ export const gitTwigAdapter: WorkspaceAdapter = {
   async prepare(transport, input) {
     return await prepareGitWorktree(transport, input, { useTwig: true });
   },
+
+  changes: gitChanges,
 
   async undelivered(transport, input) {
     return await gitUndelivered(transport, input.path);

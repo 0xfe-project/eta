@@ -1,5 +1,6 @@
 import type { WorkspaceAdapter } from "./types";
 import { shellQuote } from "@eta/ssh";
+import { gitChanges } from "./git-changes";
 
 export const LOCAL_PROMPT = [
   "Workspace adapter: `local`.",
@@ -30,6 +31,14 @@ export const localAdapter: WorkspaceAdapter = {
       cwd: input.projectPath,
       branch: null,
     };
+  },
+
+  changes(transport, input) {
+    return gitChanges(transport, {
+      ...input,
+      shared: true,
+      startRevision: null,
+    });
   },
 
   async undelivered() {

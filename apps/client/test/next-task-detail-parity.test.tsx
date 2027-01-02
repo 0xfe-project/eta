@@ -3,7 +3,7 @@ import { nextElevation, palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-task-detail-parity.tsx";
 
-test("task review loads files on demand and opens a diff without leaving the task", async () => {
+test("an adapter unknown to the client can offer file review and a unified diff", async () => {
   const app = await open(fixture, {
     width: 480,
     height: 1400,
@@ -19,6 +19,24 @@ test("task review loads files on demand and opens a diff without leaving the tas
   await app.waitFor("id:task-changes-diff");
   await app.press("id:task-changes-back");
   await app.waitFor("id:task-change-M-index.ts");
+});
+
+test("review requires both the task capability and the host RPC", async () => {
+  const app = await open(fixture, {
+    width: 480,
+    height: 1400,
+    locale: "en-US",
+  });
+  await app.waitFor("id:task-view-changes");
+  await app.press("id:test-without-review-flag");
+  await app.press("id:test-select-task-2");
+  await app.waitFor("text:Second task.");
+  expect(app.shows("id:task-view-changes")).toBe(false);
+  await app.press("id:test-select-task-1");
+  await app.waitFor("id:task-view-changes");
+  await app.press("id:test-without-review-rpc");
+  expect(app.shows("id:task-view-changes")).toBe(false);
+  expect(app.texts().join(" ")).not.toContain("tasks.changes");
 });
 
 test("shared task changes label the workspace and show a clean tree", async () => {

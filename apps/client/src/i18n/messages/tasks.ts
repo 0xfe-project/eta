@@ -343,9 +343,13 @@ export const tasksMessages = {
     "未记录起始提交，仅显示未提交的更改。",
   ],
   taskChangesNone: ["No changes in this comparison.", "此范围内没有更改。"],
+  taskChangesSharedFailed: [
+    "Couldn't read changes. Check that the shared directory is in an accessible Git working tree.",
+    "无法读取更改，请确认共享目录位于可访问的 Git 工作区内。",
+  ],
   taskChangesFailed: [
-    "Couldn't read Git changes. Check that the workspace is available.",
-    "无法读取 Git 更改，请检查工作区是否可用。",
+    "Couldn't read changes. Check that the workspace is available.",
+    "无法读取更改，请检查工作区是否可用。",
   ],
   taskChangesNested: ["{{path}} (nested repository)", "{{path}}（嵌套仓库）"],
   taskChangesEncoding: [

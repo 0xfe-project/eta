@@ -152,7 +152,6 @@ import {
 import { workable } from "./status";
 import { executorOf, workingAgentOf } from "./store";
 import { defaultWorkspaceRegistry } from "./workspace";
-import { gitChanges } from "./workspaces/git-changes";
 
 /**
  * What a run says when the agent that is to execute the task is not in the registry. It names the
@@ -2312,6 +2311,15 @@ export class TaskRunner implements TaskRuns {
     return groupMembersNamed(names, group, members);
   }
 
+  canViewChanges(task: TaskRecord): boolean {
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    return (
+      !!task.projectId &&
+      (task.workspaceMode === "local" || !!task.worktreePath) &&
+      !!registry.resolveExisting(task)?.changes
+    );
+  }
+
   /** Read on the project's machine. A missing task checkout must never fall back to the project. */
   async changes(
     taskId: string,
@@ -2325,22 +2333,18 @@ export class TaskRunner implements TaskRuns {
     const last = this.#deps.runs.lastSessionOf(task.id);
     if (last?.machineId && last.machineId !== machine.id)
       throw new Error("The executor ran outside the project workspace");
-    const shared = task.workspaceMode === "local";
-    const root = shared ? project.path : task.worktreePath;
-    const adapter =
-      task.workspaceAdapter ?? (shared ? "local" : "git-worktree");
-    if (!root || !["local", "git-worktree", "git-twig"].includes(adapter))
-      throw new Error("Task Git workspace unavailable");
-    return gitChanges(
-      this.#deps.transport(machine),
-      {
-        root,
-        shared,
-        startSha: shared ? null : (task.worktreeStartSha ?? null),
-      },
+    const root =
+      task.workspaceMode === "local" ? project.path : task.worktreePath;
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    const adapter = registry.resolveExisting(task);
+    if (!root || !adapter?.changes)
+      throw new Error("Task workspace changes unavailable");
+    return adapter.changes(this.#deps.transport(machine), {
+      root,
+      startRevision: task.startRevision ?? null,
       path,
       status,
-    );
+    });
   }
 
   /**
@@ -3636,7 +3640,7 @@ export class TaskRunner implements TaskRuns {
               made.path,
               made.branch ?? candidateBranch,
               workspaceAdapter.id,
-              made.startSha,
+              made.startRevision,
             );
         } else if (task.workspaceAdapter !== workspaceAdapter.id) {
           board.setWorkspaceAdapter(task.id, workspaceAdapter.id);

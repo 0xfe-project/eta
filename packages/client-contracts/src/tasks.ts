@@ -407,6 +407,8 @@ export interface TaskArtifactRef {
  */
 export interface TaskWorkspace {
   mode: TaskWorkspaceMode;
+  /** The selected adapter supports review. No remote probe is needed to show the action. */
+  canViewChanges?: boolean;
   /** Concrete workspace adapter id (`git-twig`, `git-worktree`, `layerfs`, `local`, `jj`, …). */
   adapter?: string | null | undefined;
   /** Where the worktree starts: a branch or commit the proposer named; null is the project checkout's HEAD. */
@@ -1155,14 +1157,14 @@ export interface TaskCommentRoute {
   quiet?: TaskCommentQuiet;
 }
 
-/** One on-demand comparison. A path is selectable only while Git reports it changed. */
+/** One on-demand comparison. A path is selectable only while the workspace adapter reports it changed. */
 export interface TaskChanges {
   scope: "task" | "workspace" | "unrecorded";
-  /** Full commit id, or null for a repository with no commits yet. */
+  /** Adapter revision used for the comparison, or null for an empty tree. */
   base: string | null;
   files: { path: string; status: string }[];
   truncated: boolean;
-  /** A null text means Git produced a diff that is not valid UTF-8. */
+  /** Git-style unified diff for the selected file. Text is null for invalid UTF-8. */
   patch?: { path: string; text: string | null; truncated: boolean };
 }
 

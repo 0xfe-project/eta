@@ -343,7 +343,7 @@ export async function prepareGitWorktree(
     markerIdx === -1
       ? result.stdout
       : result.stdout.slice(markerIdx + marker.length).replace(/^\r?\n/, "");
-  const [path = "", resolvedBranch = "", prefix = "", startSha] =
+  const [path = "", resolvedBranch = "", prefix = "", startRevision] =
     payload.split(/\r?\n/);
   if (path === "") throw new Error("the worktree has no path");
   const inside = prefix.replace(/\/$/, "");
@@ -357,7 +357,7 @@ export async function prepareGitWorktree(
     path: nativePath,
     cwd: inside === "" ? nativePath : `${nativePath}/${inside}`,
     branch: resolvedBranch.trim() || branch,
-    ...(startSha ? { startSha } : {}),
+    ...(startRevision ? { startRevision } : {}),
   };
 }
 

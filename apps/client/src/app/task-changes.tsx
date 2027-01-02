@@ -42,18 +42,8 @@ export function TaskChangesButton(props: {
       if (!open) reviewed.set(undefined);
     },
   });
-  const available = () => {
-    const task = props.task;
-    const ws = task?.workspace;
-    if (!host.can("tasks.changes") || !task?.projectId || !ws) return false;
-    return (
-      ws.mode === "local" ||
-      (!!ws.path &&
-        (!ws.adapter ||
-          ws.adapter === "git-worktree" ||
-          ws.adapter === "git-twig"))
-    );
-  };
+  const available = () =>
+    host.can("tasks.changes") && props.task?.workspace.canViewChanges === true;
   // Keep the selection bound to the task that opened the dialog, even while
   // the parent advances to another task during a query.
   effect(() => {
@@ -63,6 +53,7 @@ export function TaskChangesButton(props: {
       (!available() ||
         task.id !== props.task?.id ||
         task.workspace.mode !== props.task.workspace.mode ||
+        task.workspace.adapter !== props.task.workspace.adapter ||
         task.workspace.path !== props.task.workspace.path)
     )
       viewer.api.close();
@@ -171,7 +162,13 @@ function ChangesDialog(props: {
           </If>
         }
       >
-        <Label tone="warning">{uiText("taskChangesFailed")}</Label>
+        <Label tone="warning">
+          {uiText(
+            props.task.workspace.mode === "local"
+              ? "taskChangesSharedFailed"
+              : "taskChangesFailed",
+          )}
+        </Label>
       </If>
     </View>
   );

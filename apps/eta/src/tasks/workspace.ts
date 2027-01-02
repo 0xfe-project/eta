@@ -95,7 +95,7 @@ export async function prepareWorktree(
     path: made.path,
     cwd: made.cwd,
     branch: made.branch ?? input.branch,
-    ...(made.startSha ? { startSha: made.startSha } : {}),
+    ...(made.startRevision ? { startRevision: made.startRevision } : {}),
   };
 }
 

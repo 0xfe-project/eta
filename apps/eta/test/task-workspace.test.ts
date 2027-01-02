@@ -15,8 +15,12 @@ import {
   prepareWorktree,
   workspaceChooser,
 } from "../src/tasks/workspace";
-import { jjAdapter } from "../src/tasks/workspaces";
-import { gitChanges } from "../src/tasks/workspaces/git-changes";
+import {
+  gitTwigAdapter,
+  gitWorktreeAdapter,
+  jjAdapter,
+} from "../src/tasks/workspaces";
+import { localAdapter } from "../src/tasks/workspaces/local";
 
 const transport = new LocalTransport();
 const gitTimeout = process.platform === "win32" ? 60_000 : undefined;
@@ -248,15 +252,17 @@ describe("workspaceChooser and prepareWorktree", () => {
 });
 
 describe("task changes", () => {
+  const localChanges = localAdapter.changes!;
+  const isolatedChanges = gitWorktreeAdapter.changes!;
+
   it(
     "rejects a missing base instead of reporting a clean workspace",
     async () => {
       await sh(`cd ${shellQuote(dir)} && git init -q && echo pending > file`);
       await expect(
-        gitChanges(transport, {
+        isolatedChanges(transport, {
           root: dir,
-          shared: false,
-          startSha: "f".repeat(40),
+          startRevision: "f".repeat(40),
         }),
       ).rejects.toThrow();
     },
@@ -271,12 +277,12 @@ echo old > '[a]' && mkdir b && echo child > b/old && echo other > a &&
 git add . && git -c user.name=t -c user.email=t@t commit -qm base &&
 mv b tmp && mv '[a]' tmp/new && mv tmp '[a]' &&
 echo new > b && echo changed > a && git add -A`);
-      const workspace = { root: dir, shared: true, startSha: null };
+      const workspace = { root: dir, startRevision: null };
       for (const [path, expected] of [
         ["[a]", "-old"],
         ["b", "+new"],
       ] as const) {
-        const { patch } = await gitChanges(transport, workspace, path);
+        const { patch } = await localChanges(transport, { ...workspace, path });
         expect(patch?.text).toContain(expected);
         expect(patch?.text?.match(/^diff --git /gm)).toHaveLength(1);
       }
@@ -288,8 +294,11 @@ echo new > b && echo changed > a && git add -A`);
     "lists a nested repository without attempting to diff the directory",
     async () => {
       await sh(`cd ${shellQuote(dir)} && git init -q && git init -q nested`);
-      const workspace = { root: dir, shared: true, startSha: null };
-      const result = await gitChanges(transport, workspace, "nested/");
+      const workspace = { root: dir, startRevision: null };
+      const result = await localChanges(transport, {
+        ...workspace,
+        path: "nested/",
+      });
       expect(result.files).toEqual([{ path: "nested/", status: "?" }]);
       expect(result.patch).toBeUndefined();
     },
@@ -301,7 +310,7 @@ echo new > b && echo changed > a && git add -A`);
     async () => {
       await sh(`cd ${shellQuote(dir)} && git init -q && echo old > file &&
 git add file && git -c user.name=t -c user.email=t@t commit -qm base && echo new > file`);
-      const workspace = { root: dir, shared: true, startSha: null };
+      const workspace = { root: dir, startRevision: null };
       let calls = 0;
       const reverting: SshTransport = {
         overSsh: false,
@@ -312,7 +321,10 @@ git add file && git -c user.name=t -c user.email=t@t commit -qm base && echo new
         },
         async close() {},
       };
-      const result = await gitChanges(reverting, workspace, "file");
+      const result = await localChanges(reverting, {
+        ...workspace,
+        path: "file",
+      });
       expect(result.files).toEqual([{ path: "file", status: "M" }]);
       expect(result.patch).toBeUndefined();
     },
@@ -324,10 +336,11 @@ git add file && git -c user.name=t -c user.email=t@t commit -qm base && echo new
     async () => {
       await sh(`cd ${shellQuote(dir)} && git init -q && git config core.autocrlf false &&
 echo old > file && git add file && git -c user.name=t -c user.email=t@t commit -qm base`);
-      const workspace = { root: dir, shared: true, startSha: null };
+      const workspace = { root: dir, startRevision: null };
       const preview = async (content: string | Uint8Array) => {
         await writeFile(join(dir, "file"), content);
-        return (await gitChanges(transport, workspace, "file")).patch;
+        return (await localChanges(transport, { ...workspace, path: "file" }))
+          .patch;
       };
       const limit = 128 * 1024;
       const header = (await preview("x"))!.text!.length - 1;
@@ -350,18 +363,25 @@ echo old > file && git add file && git -c user.name=t -c user.email=t@t commit -
       await sh(
         `cd ${shellQuote(dir)} && git init -q && git config core.autocrlf false`,
       );
-      const workspace = { root: dir, shared: true, startSha: null };
+      const workspace = { root: dir, startRevision: null };
       await writeFile(join(dir, "file"), "x\r\n".repeat(50_000));
-      const { patch } = await gitChanges(transport, workspace, "file");
+      const { patch } = await localChanges(transport, {
+        ...workspace,
+        path: "file",
+      });
       expect(patch?.truncated).toBe(true);
       expect(patch?.text).toContain("+x\r\n+x\r\n");
       expect(patch?.text).toHaveLength(128 * 1024);
       await writeFile(join(dir, "file"), "z\n");
-      const short = (await gitChanges(transport, workspace, "file")).patch;
+      const short = (
+        await localChanges(transport, { ...workspace, path: "file" })
+      ).patch;
       const prefix = short!.text!.indexOf("+z\n") + 1;
       const padding = "a".repeat(128 * 1024 - prefix - 1);
       await writeFile(join(dir, "file"), `${padding}中\n`);
-      const unicode = (await gitChanges(transport, workspace, "file")).patch;
+      const unicode = (
+        await localChanges(transport, { ...workspace, path: "file" })
+      ).patch;
       expect(unicode?.truncated).toBe(true);
       expect(unicode?.text?.endsWith(padding)).toBe(true);
     },
@@ -389,10 +409,10 @@ echo old > file && git add file && git -c user.name=t -c user.email=t@t commit -
         root: shellQuote(join(dir, ".eta")),
       };
       const made = await prepareWorktree(transport, input);
-      expect(made.startSha).toBe(base);
+      expect(made.startRevision).toBe(base);
       const root = made.path;
-      const workspace = { root, shared: false, startSha: base };
-      expect((await gitChanges(transport, workspace)).files).toEqual([]);
+      const workspace = { root, startRevision: base };
+      expect((await isolatedChanges(transport, workspace)).files).toEqual([]);
       await git(
         root,
         `echo step > file && echo kept > committed && git add . && ${commit} &&
@@ -402,7 +422,7 @@ echo staged > staged && git add staged && echo final > file && echo private > ig
       await writeFile(join(root, name), "new line\n");
       const status = () => git(root, "git status --porcelain");
       const before = await status();
-      const changes = await gitChanges(transport, workspace);
+      const changes = await isolatedChanges(transport, workspace);
       expect(changes).toEqual({
         scope: "task",
         base,
@@ -414,28 +434,41 @@ echo staged > staged && git add staged && echo final > file && echo private > ig
           { path: name, status: "?" },
         ],
       });
-      const patch = (await gitChanges(transport, workspace, "file")).patch
-        ?.text;
+      const patch = (
+        await isolatedChanges(transport, { ...workspace, path: "file" })
+      ).patch?.text;
+      expect(patch).toMatch(/^diff --git a\/file b\/file/);
+      expect(
+        (
+          await gitTwigAdapter.changes!(transport, {
+            ...workspace,
+            path: "file",
+          })
+        ).patch?.text,
+      ).toBe(patch);
       expect(patch).toContain("-initial");
       expect(patch).toContain("+final");
       expect(patch).not.toContain("step");
       expect(
-        (await gitChanges(transport, workspace, name)).patch?.text,
+        (await isolatedChanges(transport, { ...workspace, path: name })).patch
+          ?.text,
       ).toContain("+new line");
       expect(
-        (await gitChanges(transport, workspace, "../ignored")).patch,
+        (await isolatedChanges(transport, { ...workspace, path: "../ignored" }))
+          .patch,
       ).toBeUndefined();
       expect(
-        (await gitChanges(transport, workspace, "ignored")).patch,
+        (await isolatedChanges(transport, { ...workspace, path: "ignored" }))
+          .patch,
       ).toBeUndefined();
       expect(await status()).toBe(before);
       expect(
         (await prepareWorktree(transport, { ...input, reattach: true }))
-          .startSha,
+          .startRevision,
       ).toBeUndefined();
-      const legacy = await gitChanges(transport, {
+      const legacy = await isolatedChanges(transport, {
         ...workspace,
-        startSha: null,
+        startRevision: null,
       });
       expect(legacy.scope).toBe("unrecorded");
       expect(legacy.base).not.toBe(base);
@@ -450,16 +483,28 @@ echo staged > staged && git add staged && echo final > file && echo private > ig
       await sh(`cd ${shellQuote(dir)} && git init -q && echo old > file &&
 git add file && git -c user.name=t -c user.email=t@t commit -qm base &&
 git rm --cached -q file && echo new > file`);
-      const workspace = { root: dir, shared: true, startSha: null };
-      const removed = await gitChanges(transport, workspace, "file", "D");
+      const workspace = { root: dir, startRevision: null };
+      const removed = await localChanges(transport, {
+        ...workspace,
+        path: "file",
+        status: "D",
+      });
       expect(removed.files).toEqual([
         { path: "file", status: "D" },
         { path: "file", status: "?" },
       ]);
       expect(removed.patch?.text).toContain("-old");
-      const added = await gitChanges(transport, workspace, "file", "?");
+      const added = await localChanges(transport, {
+        ...workspace,
+        path: "file",
+        status: "?",
+      });
       expect(added.patch?.text).toContain("+new");
-      const ambiguous = await gitChanges(transport, workspace, "file", "M");
+      const ambiguous = await localChanges(transport, {
+        ...workspace,
+        path: "file",
+        status: "M",
+      });
       expect(ambiguous.patch).toBeUndefined();
     },
     gitTimeout,
@@ -472,15 +517,18 @@ git rm --cached -q file && echo new > file`);
         `cd ${shellQuote(dir)} && git init -q && mkdir sub && echo other > outside`,
       );
       const root = join(dir, "sub");
-      const workspace = { root, shared: true, startSha: null };
+      const workspace = { root, startRevision: null };
       await writeFile(join(root, "large"), "x".repeat(150_000));
-      const changes = await gitChanges(transport, workspace, "large");
+      const changes = await localChanges(transport, {
+        ...workspace,
+        path: "large",
+      });
       expect(changes.scope).toBe("workspace");
       expect(changes.base).toBeNull();
       expect(changes.files).toEqual([{ path: "large", status: "?" }]);
       expect(changes.patch?.truncated).toBe(true);
       await expect(
-        gitChanges(transport, { ...workspace, root: join(dir, "missing") }),
+        localChanges(transport, { ...workspace, root: join(dir, "missing") }),
       ).rejects.toThrow();
     },
     gitTimeout,

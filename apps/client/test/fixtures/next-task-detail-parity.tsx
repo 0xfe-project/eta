@@ -51,7 +51,8 @@ const detail1: BoardTaskDetail = {
   description: "Full parity check.",
   workspace: {
     mode: "worktree",
-    adapter: "git-worktree",
+    adapter: "test-review",
+    canViewChanges: true,
     path: "/work/review",
   },
   projectId: "proj-1",
@@ -85,7 +86,7 @@ const detail1: BoardTaskDetail = {
 const detail2: BoardTaskDetail = {
   ...tasks[1]!,
   description: "Second task.",
-  workspace: { mode: "local", path: null },
+  workspace: { mode: "local", path: null, canViewChanges: true },
   projectId: "proj-1",
   runs: [],
   artifacts: [],
@@ -279,7 +280,7 @@ function Fixture() {
                 text:
                   path === "legacy.txt"
                     ? null
-                    : "--- a/index.ts\n+++ b/index.ts\n@@ -1 +1 @@\n-old\n+new\n",
+                    : "diff --git a/index.ts b/index.ts\n--- a/index.ts\n+++ b/index.ts\n@@ -1 +1 @@\n-old\n+new\n",
                 truncated: false,
               },
             }
@@ -406,6 +407,41 @@ function Fixture() {
               role="button"
               style={{ width: 8, height: 8 }}
               onPress={() => selectedId.set("task-1")}
+            />
+            <View
+              testID="test-without-review-flag"
+              role="button"
+              style={{ width: 8, height: 8 }}
+              onPress={() =>
+                host.state.update((s) => ({
+                  ...s,
+                  targets: {
+                    ...s.targets,
+                    "tasks.task-2": {
+                      version: 2,
+                      revisions: {},
+                      sections: {
+                        task: {
+                          ...detail2,
+                          workspace: { mode: "local", path: null },
+                        },
+                        activity: [],
+                      },
+                    },
+                  },
+                }))
+              }
+            />
+            <View
+              testID="test-without-review-rpc"
+              role="button"
+              style={{ width: 8, height: 8 }}
+              onPress={() =>
+                host.state.update((s) => ({
+                  ...s,
+                  ops: s.ops.filter((op) => op !== "tasks.changes"),
+                }))
+              }
             />
             <View
               testID="test-mode-docked"
