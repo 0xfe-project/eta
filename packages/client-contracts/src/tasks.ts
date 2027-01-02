@@ -41,6 +41,126 @@ export const TASK_STATUSES = [
 ] as const;
 export type BoardTaskStatus = (typeof TASK_STATUSES)[number];
 
+/** Whether a task lives on the board (`board`) or is an ephemeral supervised worker (`ephemeral`). */
+export const TASK_VISIBILITIES = ["board", "ephemeral"] as const;
+export type TaskVisibility = (typeof TASK_VISIBILITIES)[number];
+
+/** Whether a supervised worker runs in read-only or isolated write mode. */
+export const WORKER_MODES = ["read", "write"] as const;
+export type WorkerMode = (typeof WORKER_MODES)[number];
+
+/** Supervised worker round lifecycle phases. */
+export const WORKER_PHASES = [
+  "queued",
+  "starting",
+  "running",
+  "waiting_answer",
+  "waiting_children",
+  "waiting_external",
+  "redirecting",
+  "stopping",
+  "blocked",
+  "done",
+  "failed",
+  "timed_out",
+  "stopped",
+  "promoted",
+] as const;
+export type WorkerPhase = (typeof WORKER_PHASES)[number];
+
+export const WORKER_TERMINAL_PHASES = [
+  "blocked",
+  "done",
+  "failed",
+  "timed_out",
+  "stopped",
+  "promoted",
+] as const;
+export type WorkerTerminalPhase = (typeof WORKER_TERMINAL_PHASES)[number];
+
+export type WorkerOwnerKind = "chat" | "task";
+
+export type WorkerDeliveryState =
+  | "pending"
+  | "delivered"
+  | "acknowledged"
+  | "undeliverable"
+  | "cancelled";
+
+export type WorkerWorkspaceDeliveryState =
+  | "pending"
+  | "delivered"
+  | "accepted"
+  | "discarded"
+  | "not_applicable";
+
+export type WorkerWorkspaceCleanupState =
+  | "retained"
+  | "kept"
+  | "removed"
+  | "absent"
+  | "failed";
+
+/** Reference to a specific supervised worker round. */
+export interface WorkerRef {
+  workerId: string;
+  generation: number;
+}
+
+/** Scope filter for `tasks.listWorkers`. */
+export const WORKER_LIST_SCOPES = ["active", "completed", "all"] as const;
+export type WorkerListScope = (typeof WORKER_LIST_SCOPES)[number];
+
+/** Compact view of a supervised worker's origin, latest round, and status. */
+export interface WorkerSummaryView {
+  workerId: string;
+  number: number;
+  title: string;
+  visibility: TaskVisibility;
+  mode: WorkerMode;
+  role: string | null;
+  depth: number;
+  originAgentId: string | null;
+  originConversationId: string | null;
+  originMessageId: string | null;
+  originTaskId: string | null;
+  executorAgentId: string | null;
+  generation: number;
+  phase: WorkerPhase;
+  status: BoardTaskStatus;
+  runId: string | null;
+  runStatus: TaskRunStatus | null;
+  deadlineAt: number | null;
+  stopReason: string | null;
+  summary: string | null;
+  errorCode: string | null;
+  cleanupState?: WorkerWorkspaceCleanupState;
+  createdAt: number;
+  updatedAt: number;
+  settledAt: number | null;
+  usage?: TaskUsageBrief | null;
+}
+
+/** Per-worker stop outcome returned by `tasks.stopWorker`. */
+export interface WorkerStopItemResult {
+  workerId: string;
+  generation: number;
+  phase: WorkerPhase;
+  accepted: boolean;
+  alreadySettled: boolean;
+  cleanupState?: WorkerWorkspaceCleanupState;
+  cleanupReason?: string | null;
+}
+
+/** Supervised stop receipt returned by `tasks.stopWorker`. */
+export interface WorkerStopReceipt {
+  workerId: string;
+  accepted: boolean;
+  phase: WorkerPhase;
+  affectedIds: string[];
+  items: WorkerStopItemResult[];
+}
+
 /** Where the executor works: a git worktree of its own, or the project's directory itself. */
 export const TASK_WORKSPACE_MODES = ["worktree", "local"] as const;
 
@@ -273,6 +393,17 @@ export interface BoardTaskView {
    * no deliverable PR is associated.
    */
   pullRequest?: TaskPullRequestBadge;
+  /** Whether this task lives on the board (`"board"`) or is a supervised worker (`"ephemeral"`). Absent on older hosts. */
+  visibility?: TaskVisibility;
+  /** Supervised worker origin & mode metadata, present when created as a supervised worker. */
+  originAgentId?: string | null;
+  originMessageId?: string | null;
+  originTaskId?: string | null;
+  workerDepth?: number;
+  workerMode?: WorkerMode | null;
+  workerRole?: string | null;
+  /** Latest supervised worker round summary when this task is a worker. */
+  worker?: WorkerSummaryView;
 }
 
 /** Display state of a deliverable pull request. */
@@ -889,6 +1020,10 @@ export interface TaskListSections {
   /** Absent from an older host. */
   settings?: TaskBoardSettings;
 }
+/** `tasks.workers` / `tasks.workers.conv.<id>` / `tasks.workers.task.<id>`: lazy worker aggregate. */
+export interface TaskWorkerListSections {
+  list: WorkerSummaryView[];
+}
 /** `tasks.<id>`: registered for every task, from startup or from its creation, until it is deleted. */
 export interface TaskDetailSections {
   task: BoardTaskDetail;
@@ -1021,6 +1156,8 @@ export const TASK_ACTIONS = [
   "unattach",
   "attachment",
   "cancelWatch",
+  "listWorkers",
+  "stopWorker",
 ] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -1294,6 +1431,24 @@ export interface TaskArgs {
   attachment: { taskId: string; attachmentId: string };
   /** Cancel the task's active external wait (`wait_external`) and wake the executor. */
   cancelWatch: { taskId: string };
+  /** List supervised workers for authorized audit or an originating conversation/message/task. */
+  listWorkers: {
+    scope?: WorkerListScope;
+    originConversationId?: string;
+    originMessageId?: string;
+    originTaskId?: string;
+    originAgentId?: string;
+    visibility?: "ephemeral" | "all";
+    limit?: number;
+    cursor?: string;
+  };
+  /** Idempotently stop a supervised worker (and its descendant tree) via WorkerSupervisor. */
+  stopWorker: {
+    workerId: string;
+    generation?: number;
+    reason?: string;
+    cleanupWorktree?: boolean;
+  };
 }
 export interface TaskResults {
   create: { tasks: BoardTaskDetail[] };
@@ -1326,6 +1481,15 @@ export interface TaskResults {
   unattach: { removed: boolean };
   attachment: { contentType: string; data: string };
   cancelWatch: { task: BoardTaskDetail };
+  listWorkers: {
+    workers: WorkerSummaryView[];
+    activeCount: number;
+    totalCount: number;
+    nextCursor: string | null;
+  };
+  stopWorker: {
+    receipt: WorkerStopReceipt;
+  };
 }
 export type TaskCall = {
   [A in TaskAction]: Omit<CallFrame, "target" | "action" | "args"> & {

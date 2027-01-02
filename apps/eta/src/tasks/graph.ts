@@ -1,6 +1,7 @@
 import type {
   BoardTaskStatus,
   TaskDependencyState,
+  TaskVisibility,
   TaskWorkspaceMode,
 } from "@eta/client-contracts";
 import { reviewedOrDone } from "./status";
@@ -42,6 +43,8 @@ export interface GraphTask {
   worktreeBranch: string | null;
   /** The task it is a subtask of. */
   parentId: string | null;
+  /** Board visibility; ephemeral supervised workers cannot participate in graph edges. */
+  visibility?: TaskVisibility | undefined;
 }
 
 /** One edge: `taskId` waits for `dependsOnId`. */
@@ -259,6 +262,8 @@ export class TaskGraph {
     const target = this.#tasks.get(dependsOnId);
     if (task === undefined) throw new Error(`no such task: ${taskId}`);
     if (target === undefined) throw new Error(`no such task: ${dependsOnId}`);
+    if (task.visibility === "ephemeral" || target.visibility === "ephemeral")
+      throw new Error("supervised workers cannot have task dependencies");
     if (taskId === dependsOnId)
       throw new Error(`${nameOf(task)} cannot wait for itself`);
     if (this.dependenciesOf(taskId).some((e) => e.dependsOnId === dependsOnId))
@@ -305,6 +310,10 @@ export class TaskGraph {
     const parent = this.#tasks.get(parentId);
     if (task === undefined) throw new Error(`no such task: ${taskId}`);
     if (parent === undefined) throw new Error(`no such task: ${parentId}`);
+    if (task.visibility === "ephemeral" || parent.visibility === "ephemeral")
+      throw new Error(
+        "supervised workers cannot participate in parent/subtask relationships",
+      );
     if (task.parentId === parentId) return;
     if (
       taskId === parentId ||

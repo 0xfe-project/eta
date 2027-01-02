@@ -62,6 +62,9 @@ export interface NewAgent {
   machineId?: string | null | undefined;
   plugins?: readonly string[] | undefined;
   avatarSeed?: string | undefined;
+  allowSpawnWorkers?: boolean | undefined;
+  maxConcurrentWorkers?: number | undefined;
+  maxWorkerDepth?: number | undefined;
 }
 
 /**

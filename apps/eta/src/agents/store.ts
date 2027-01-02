@@ -1,4 +1,5 @@
 import type { AgentRuntime, ThinkingLevel } from "@eta/client-contracts";
+import { AGENT_WORKER_LIMITS } from "@eta/client-contracts";
 /**
  * The agents: names, instructions, the model and persona each wears.
  *
@@ -30,6 +31,12 @@ export interface AgentRecord {
   avatarSeed: string | null;
   /** The last seeds it wore, newest first, the current one included. */
   avatarSeeds: string[];
+  /** Whether this agent may spawn supervised workers (default true). */
+  allowSpawnWorkers: boolean;
+  /** Maximum concurrent unsettled workers this agent may supervise (1..16, default 4). */
+  maxConcurrentWorkers: number;
+  /** Maximum worker nesting depth this agent may spawn (1..3, default 1). */
+  maxWorkerDepth: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -47,6 +54,48 @@ export interface AgentInput {
   machineId?: string | null | undefined;
   systemRole?: "captain" | null | undefined;
   avatarSeed?: string | undefined;
+  allowSpawnWorkers?: boolean | undefined;
+  maxConcurrentWorkers?: number | undefined;
+  maxWorkerDepth?: number | undefined;
+}
+
+function checkWorkerGuardrails(input: {
+  allowSpawnWorkers?: boolean | undefined;
+  maxConcurrentWorkers?: number | undefined;
+  maxWorkerDepth?: number | undefined;
+}): void {
+  if (
+    input.allowSpawnWorkers !== undefined &&
+    typeof input.allowSpawnWorkers !== "boolean"
+  ) {
+    throw new TypeError("allowSpawnWorkers must be a boolean");
+  }
+  if (input.maxConcurrentWorkers !== undefined) {
+    const n = input.maxConcurrentWorkers;
+    if (
+      typeof n !== "number" ||
+      !Number.isInteger(n) ||
+      n < AGENT_WORKER_LIMITS.maxConcurrent.min ||
+      n > AGENT_WORKER_LIMITS.maxConcurrent.max
+    ) {
+      throw new RangeError(
+        `maxConcurrentWorkers must be an integer between ${AGENT_WORKER_LIMITS.maxConcurrent.min} and ${AGENT_WORKER_LIMITS.maxConcurrent.max}`,
+      );
+    }
+  }
+  if (input.maxWorkerDepth !== undefined) {
+    const n = input.maxWorkerDepth;
+    if (
+      typeof n !== "number" ||
+      !Number.isInteger(n) ||
+      n < AGENT_WORKER_LIMITS.maxDepth.min ||
+      n > AGENT_WORKER_LIMITS.maxDepth.max
+    ) {
+      throw new RangeError(
+        `maxWorkerDepth must be an integer between ${AGENT_WORKER_LIMITS.maxDepth.min} and ${AGENT_WORKER_LIMITS.maxDepth.max}`,
+      );
+    }
+  }
 }
 
 interface Row {
@@ -61,6 +110,9 @@ interface Row {
   system_role: string | null;
   avatar_seed: string | null;
   avatar_seeds: string;
+  allow_spawn_workers: number;
+  max_concurrent_workers: number;
+  max_worker_depth: number;
   created_at: number;
   updated_at: number;
 }
@@ -77,6 +129,9 @@ const recordOf = (row: Row): AgentRecord => ({
   systemRole: row.system_role as "captain" | null,
   avatarSeed: row.avatar_seed,
   avatarSeeds: JSON.parse(row.avatar_seeds) as string[],
+  allowSpawnWorkers: row.allow_spawn_workers !== 0,
+  maxConcurrentWorkers: row.max_concurrent_workers,
+  maxWorkerDepth: row.max_worker_depth,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -115,13 +170,19 @@ export class AgentStore {
   }
 
   create(input: AgentInput, id: string = crypto.randomUUID()): AgentRecord {
+    checkWorkerGuardrails(input);
     const now = Date.now();
     const avatarSeed = input.avatarSeed ?? null;
     const avatarSeeds = avatarSeed === null ? [] : [avatarSeed];
+    const allowSpawnWorkers = input.allowSpawnWorkers ?? true;
+    const maxConcurrentWorkers =
+      input.maxConcurrentWorkers ?? AGENT_WORKER_LIMITS.maxConcurrent.default;
+    const maxWorkerDepth =
+      input.maxWorkerDepth ?? AGENT_WORKER_LIMITS.maxDepth.default;
     this.#db
       .query(
-        `INSERT INTO agent (id, name, instructions, persona, runtime, model, thinking_level, machine_id, system_role, avatar_seed, avatar_seeds, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO agent (id, name, instructions, persona, runtime, model, thinking_level, machine_id, system_role, avatar_seed, avatar_seeds, allow_spawn_workers, max_concurrent_workers, max_worker_depth, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -135,6 +196,9 @@ export class AgentStore {
         input.systemRole ?? null,
         avatarSeed,
         JSON.stringify(avatarSeeds),
+        allowSpawnWorkers ? 1 : 0,
+        maxConcurrentWorkers,
+        maxWorkerDepth,
         now,
         now,
       );
@@ -146,6 +210,7 @@ export class AgentStore {
    * avatar seed goes to the front of the seeds worn, once, and the oldest past the last few go.
    */
   update(id: string, patch: Partial<AgentInput>): AgentRecord | undefined {
+    checkWorkerGuardrails(patch);
     const current = this.get(id);
     if (current === undefined) return undefined;
     const avatarSeeds =
@@ -160,9 +225,14 @@ export class AgentStore {
           ]
             .filter((seed, at, seeds) => seeds.indexOf(seed) === at)
             .slice(0, AVATAR_HISTORY);
+    const allowSpawnWorkers =
+      patch.allowSpawnWorkers ?? current.allowSpawnWorkers;
+    const maxConcurrentWorkers =
+      patch.maxConcurrentWorkers ?? current.maxConcurrentWorkers;
+    const maxWorkerDepth = patch.maxWorkerDepth ?? current.maxWorkerDepth;
     this.#db
       .query(
-        `UPDATE agent SET name = ?, instructions = ?, persona = ?, runtime = ?, model = ?, thinking_level = ?, machine_id = ?, system_role = ?, avatar_seed = ?, avatar_seeds = ?, updated_at = ?
+        `UPDATE agent SET name = ?, instructions = ?, persona = ?, runtime = ?, model = ?, thinking_level = ?, machine_id = ?, system_role = ?, avatar_seed = ?, avatar_seeds = ?, allow_spawn_workers = ?, max_concurrent_workers = ?, max_worker_depth = ?, updated_at = ?
           WHERE id = ?`,
       )
       .run(
@@ -178,6 +248,9 @@ export class AgentStore {
         patch.systemRole === undefined ? current.systemRole : patch.systemRole,
         patch.avatarSeed ?? current.avatarSeed,
         JSON.stringify(avatarSeeds),
+        allowSpawnWorkers ? 1 : 0,
+        maxConcurrentWorkers,
+        maxWorkerDepth,
         Date.now(),
         id,
       );

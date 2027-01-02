@@ -334,12 +334,15 @@ export class CaptainStore {
           system_role: string | null;
           avatar_seed: string | null;
           avatar_seeds: string;
+          allow_spawn_workers: number;
+          max_concurrent_workers: number;
+          max_worker_depth: number;
           created_at: number;
           updated_at: number;
         },
         []
       >(
-        "SELECT id, name, instructions, persona, runtime, model, thinking_level, machine_id, system_role, avatar_seed, avatar_seeds, created_at, updated_at FROM agent WHERE system_role = 'captain'",
+        "SELECT id, name, instructions, persona, runtime, model, thinking_level, machine_id, system_role, avatar_seed, avatar_seeds, allow_spawn_workers, max_concurrent_workers, max_worker_depth, created_at, updated_at FROM agent WHERE system_role = 'captain'",
       )
       .get();
     if (row === null) return undefined;
@@ -355,6 +358,9 @@ export class CaptainStore {
       systemRole: "captain",
       avatarSeed: row.avatar_seed,
       avatarSeeds: JSON.parse(row.avatar_seeds) as string[],
+      allowSpawnWorkers: row.allow_spawn_workers !== 0,
+      maxConcurrentWorkers: row.max_concurrent_workers,
+      maxWorkerDepth: row.max_worker_depth,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -506,7 +512,8 @@ export class CaptainStore {
           WHERE reply_id = ? AND status = 'dispatched'
             AND NOT EXISTS (
               SELECT 1 FROM task
-               WHERE captain_assignment_id = captain_assignment_target.assignment_id
+               WHERE visibility = 'board'
+                 AND captain_assignment_id = captain_assignment_target.assignment_id
                  AND COALESCE(assignee_agent, created_by_agent) = captain_assignment_target.agent_id
             )
           RETURNING assignment_id`,
@@ -538,13 +545,15 @@ export class CaptainStore {
         `UPDATE captain_assignment_target AS t
             SET task_count = (
               SELECT COUNT(*) FROM task
-               WHERE captain_assignment_id = t.assignment_id
+               WHERE visibility = 'board'
+                 AND captain_assignment_id = t.assignment_id
                  AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
             ),
             status = CASE
               WHEN NOT EXISTS (
                 SELECT 1 FROM task
-                 WHERE captain_assignment_id = t.assignment_id
+                 WHERE visibility = 'board'
+                   AND captain_assignment_id = t.assignment_id
                    AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
               ) THEN CASE
                 WHEN t.status = 'working' THEN 'cancelled'
@@ -552,19 +561,22 @@ export class CaptainStore {
               END
               WHEN EXISTS (
                 SELECT 1 FROM task
-                 WHERE captain_assignment_id = t.assignment_id
+                 WHERE visibility = 'board'
+                   AND captain_assignment_id = t.assignment_id
                    AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
                    AND status = 'blocked'
               ) THEN 'blocked'
               WHEN NOT EXISTS (
                 SELECT 1 FROM task
-                 WHERE captain_assignment_id = t.assignment_id
+                 WHERE visibility = 'board'
+                   AND captain_assignment_id = t.assignment_id
                    AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
                    AND status NOT IN ('done', 'in_review', 'cancelled')
               ) THEN CASE
                 WHEN EXISTS (
                   SELECT 1 FROM task
-                   WHERE captain_assignment_id = t.assignment_id
+                   WHERE visibility = 'board'
+                     AND captain_assignment_id = t.assignment_id
                      AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
                      AND status = 'cancelled'
                 ) THEN 'cancelled'
@@ -572,7 +584,8 @@ export class CaptainStore {
               END
               WHEN EXISTS (
                 SELECT 1 FROM task
-                 WHERE captain_assignment_id = t.assignment_id
+                 WHERE visibility = 'board'
+                   AND captain_assignment_id = t.assignment_id
                    AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
               ) THEN 'working'
               ELSE t.status

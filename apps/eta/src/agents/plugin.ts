@@ -31,6 +31,7 @@ import type { TaskRunner } from "../tasks/runner";
 import type { AgentCreateDeps } from "./create";
 import type { AgentRecord, AgentStore } from "./store";
 import {
+  AGENT_WORKER_LIMITS,
   agentThinking,
   isAgentRuntime,
   isExternalRuntime,
@@ -146,6 +147,9 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
       home,
       homeProjectId: project?.id ?? "",
       status: statuses.get(agent.id) ?? "idle",
+      allowSpawnWorkers: agent.allowSpawnWorkers,
+      maxConcurrentWorkers: agent.maxConcurrentWorkers,
+      maxWorkerDepth: agent.maxWorkerDepth,
       createdAt: agent.createdAt,
       updatedAt: agent.updatedAt,
     };
@@ -434,6 +438,9 @@ function fieldsOf(
   thinkingLevel?: ThinkingLevel | null;
   machineId?: string | null;
   plugins?: string[];
+  allowSpawnWorkers?: boolean;
+  maxConcurrentWorkers?: number;
+  maxWorkerDepth?: number;
 } {
   const args = new Args(call);
   const { plugins } = (call.args ?? {}) as { plugins?: unknown };
@@ -456,6 +463,27 @@ function fieldsOf(
   const machineId = args.nullableString("machineId");
   const instructions = args.optionalString("instructions");
   const persona = args.optionalString("persona");
+  const allowSpawnWorkers = args.optionalBoolean("allowSpawnWorkers");
+  const maxConcurrentWorkers = args.optionalInteger("maxConcurrentWorkers");
+  if (
+    maxConcurrentWorkers !== undefined &&
+    (maxConcurrentWorkers < AGENT_WORKER_LIMITS.maxConcurrent.min ||
+      maxConcurrentWorkers > AGENT_WORKER_LIMITS.maxConcurrent.max)
+  ) {
+    throw new RangeError(
+      `maxConcurrentWorkers must be between ${AGENT_WORKER_LIMITS.maxConcurrent.min} and ${AGENT_WORKER_LIMITS.maxConcurrent.max}`,
+    );
+  }
+  const maxWorkerDepth = args.optionalInteger("maxWorkerDepth");
+  if (
+    maxWorkerDepth !== undefined &&
+    (maxWorkerDepth < AGENT_WORKER_LIMITS.maxDepth.min ||
+      maxWorkerDepth > AGENT_WORKER_LIMITS.maxDepth.max)
+  ) {
+    throw new RangeError(
+      `maxWorkerDepth must be between ${AGENT_WORKER_LIMITS.maxDepth.min} and ${AGENT_WORKER_LIMITS.maxDepth.max}`,
+    );
+  }
   return {
     ...(name === undefined ? {} : { name: name.trim() }),
     ...(instructions === undefined ? {} : { instructions }),
@@ -467,5 +495,8 @@ function fieldsOf(
       ? {}
       : { machineId: machineId === "" ? null : machineId }),
     ...(plugins === undefined ? {} : { plugins: plugins as string[] }),
+    ...(allowSpawnWorkers === undefined ? {} : { allowSpawnWorkers }),
+    ...(maxConcurrentWorkers === undefined ? {} : { maxConcurrentWorkers }),
+    ...(maxWorkerDepth === undefined ? {} : { maxWorkerDepth }),
   };
 }

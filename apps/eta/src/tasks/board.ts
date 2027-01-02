@@ -15,9 +15,13 @@ import type {
   TaskMoveCause,
   TaskRefView,
   TaskRunChoices,
+  TaskVisibility,
   TaskWaitView,
   TaskWatchEntry,
   TaskWorkspaceMode,
+  WorkerMode,
+  WorkerPhase,
+  WorkerSummaryView,
 } from "@eta/client-contracts";
 /**
  * The task board: what can be done to tasks, whoever asks.
@@ -42,7 +46,12 @@ import type { ProjectStore } from "../projects/store";
 import type { DraftInput, EditDraftInput, TaskCards } from "./cards";
 import type { GraphEdge, GraphTask } from "./graph";
 import type { TaskRunStore } from "./runs";
-import type { TaskRecord, TaskStore } from "./store";
+import type {
+  TaskRecord,
+  TaskStore,
+  WorkerRoundSnapshot,
+  WorkerStoreFilter,
+} from "./store";
 import { TASK_AGENT_WAKES, TASK_STATUSES } from "@eta/client-contracts";
 import { checkExternalAgentProject } from "../agents/bounds";
 import { buildTaskProgressLog } from "../captain/budget-checkpoint";
@@ -113,6 +122,28 @@ export interface BoardChange {
   draftId?: string;
   taskId: string;
   kind: "created" | "changed" | "removed";
+  visibility?: TaskVisibility | undefined;
+}
+
+/** Input for creating a supervised ephemeral worker through `TaskBoard.createWorker`. */
+export interface CreateWorkerInput {
+  title: string;
+  description: string;
+  originAgentId: string;
+  assigneeAgent?: string | undefined;
+  conversationId?: string | undefined;
+  projectId?: string | undefined;
+  originMessageId?: string | null | undefined;
+  originTaskId?: string | null | undefined;
+  workerDepth?: number | undefined;
+  workerMode: WorkerMode;
+  workerRole?: string | null | undefined;
+  workspaceMode?: TaskWorkspaceMode | undefined;
+  workspaceAdapter?: string | null | undefined;
+  baseBranch?: string | null | undefined;
+  origin?: Record<string, unknown> | undefined;
+  beforeCreate?: (() => void) | undefined;
+  afterCreate?: ((task: TaskRecord) => void) | undefined;
 }
 
 /** The fields of a task as a caller sends them; anything that came off the wire is a `string`. */
@@ -223,6 +254,7 @@ const graphTaskOf = (task: TaskRecord): GraphTask => ({
   workspaceMode: task.workspaceMode,
   worktreeBranch: task.worktreeBranch,
   parentId: task.parentId,
+  visibility: task.visibility,
 });
 
 /** Another task, as one names it. */
@@ -283,8 +315,60 @@ const endOf = (
 const dependsOnOf = (graph: TaskGraph, id: string): TaskDependencyView[] =>
   graph.dependenciesOf(id).map((edge) => endOf(graph, edge, edge.dependsOnId));
 
+/** Fallback phase projection when no `worker_round` row exists yet for an ephemeral worker. */
+function fallbackWorkerPhase(task: TaskRecord): WorkerPhase {
+  if (task.status === "done") return "done";
+  if (task.status === "cancelled") return "stopped";
+  if (task.status === "blocked") return "blocked";
+  if (task.runStatus === "running") return "running";
+  if (task.runStatus === "starting") return "starting";
+  if (task.runStatus === "failed") return "failed";
+  if (task.runStatus === "interrupted") return "stopped";
+  return "queued";
+}
+
+/** Build a `WorkerSummaryView` from a worker `TaskRecord` and its latest `WorkerRoundSnapshot`. */
+export function workerSummaryOf(
+  task: TaskRecord,
+  round?: WorkerRoundSnapshot,
+): WorkerSummaryView {
+  return {
+    workerId: task.id,
+    number: task.number,
+    title: task.title,
+    visibility: task.visibility,
+    mode: task.workerMode ?? "read",
+    role: task.workerRole,
+    depth: task.workerDepth,
+    originAgentId: task.originAgentId,
+    originConversationId: task.originConversationId,
+    originMessageId: task.originMessageId,
+    originTaskId: task.originTaskId,
+    executorAgentId: executorOf(task),
+    generation: round?.generation ?? 1,
+    phase: round?.phase ?? fallbackWorkerPhase(task),
+    status: task.status,
+    runId: round?.currentRunId ?? null,
+    runStatus: task.runStatus,
+    deadlineAt: round?.deadlineAt ?? null,
+    stopReason: round?.stopReason ?? null,
+    summary: round?.summary ?? null,
+    errorCode: round?.errorCode ?? null,
+    ...(round?.cleanupState === undefined
+      ? {}
+      : { cleanupState: round.cleanupState }),
+    createdAt: task.createdAt,
+    updatedAt: round?.updatedAt ?? task.updatedAt,
+    settledAt: round?.settledAt ?? null,
+  };
+}
+
 /** A task as the board lists it: without what only its own page shows. */
-const viewOf = (task: TaskRecord, graph: TaskGraph): BoardTaskView => ({
+const viewOf = (
+  task: TaskRecord,
+  graph: TaskGraph,
+  worker?: WorkerSummaryView,
+): BoardTaskView => ({
   id: task.id,
   number: task.number,
   title: task.title,
@@ -309,6 +393,18 @@ const viewOf = (task: TaskRecord, graph: TaskGraph): BoardTaskView => ({
   updatedAt: task.updatedAt,
   archivedAt: task.archivedAt ?? null,
   archivedBy: task.archivedBy ?? null,
+  visibility: task.visibility,
+  ...(task.visibility === "ephemeral" || task.originAgentId !== null
+    ? {
+        originAgentId: task.originAgentId,
+        originMessageId: task.originMessageId,
+        originTaskId: task.originTaskId,
+        workerDepth: task.workerDepth,
+        workerMode: task.workerMode,
+        workerRole: task.workerRole,
+      }
+    : {}),
+  ...(worker === undefined ? {} : { worker }),
 });
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -394,7 +490,7 @@ export class TaskBoard {
   list(
     options: { archived?: TaskArchivedFilter | undefined } = {},
   ): BoardTaskView[] {
-    const tasks = this.#deps.tasks.list();
+    const tasks = this.#deps.tasks.listBoard();
     const graph = this.#graphOf(tasks);
     const archived = (task: TaskRecord): boolean =>
       task.archivedAt !== null && task.archivedAt !== undefined;
@@ -409,9 +505,59 @@ export class TaskBoard {
     return chosen.map((task) => viewOf(task, graph));
   }
 
-  /** The graph as it is now, to ask (`graph.ts`). */
+  /** Explicit worker read path (`visibility = 'ephemeral'` by default). */
+  listWorkers(filter: WorkerStoreFilter = {}): TaskRecord[] {
+    return this.#deps.tasks.listWorkers(filter);
+  }
+
+  /** Worker summaries joined with each worker's latest `worker_round` snapshot. */
+  listWorkerSummaries(filter: WorkerStoreFilter = {}): WorkerSummaryView[] {
+    const workers = this.#deps.tasks.listWorkers(filter);
+    const rounds = this.#deps.tasks.latestWorkerRounds(
+      workers.map((w) => w.id),
+    );
+    return workers.map((worker) =>
+      workerSummaryOf(worker, rounds.get(worker.id)),
+    );
+  }
+
+  /** Internal full read path across both board tasks and ephemeral workers (e.g. startup target registration). */
+  listAll(
+    options: { archived?: TaskArchivedFilter | undefined } = {},
+  ): BoardTaskView[] {
+    const tasks = this.#deps.tasks.listAll();
+    const graph = this.#graphOf(this.#deps.tasks.listBoard());
+    const archived = (task: TaskRecord): boolean =>
+      task.archivedAt !== null && task.archivedAt !== undefined;
+    const chosen =
+      options.archived === "include"
+        ? tasks
+        : options.archived === "only"
+          ? tasks
+              .filter(archived)
+              .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))
+          : tasks.filter((task) => !archived(task));
+    const workerIds = chosen
+      .filter((t) => t.visibility === "ephemeral")
+      .map((t) => t.id);
+    const rounds =
+      workerIds.length === 0
+        ? new Map<string, WorkerRoundSnapshot>()
+        : this.#deps.tasks.latestWorkerRounds(workerIds);
+    return chosen.map((task) =>
+      viewOf(
+        task,
+        graph,
+        task.visibility === "ephemeral"
+          ? workerSummaryOf(task, rounds.get(task.id))
+          : undefined,
+      ),
+    );
+  }
+
+  /** The board graph as it is now (`visibility = 'board'` only). */
   graph(): TaskGraph {
-    return this.#graphOf(this.#deps.tasks.list());
+    return this.#graphOf(this.#deps.tasks.listBoard());
   }
 
   /**
@@ -434,9 +580,109 @@ export class TaskBoard {
     return this.graph().hasChildren(id);
   }
 
-  /** By id or number. */
-  find(idOrNumber: string): TaskRecord | undefined {
-    return this.#deps.tasks.find(idOrNumber);
+  /** By id or number: board tasks only by default, blocking `#N`/ID bypasses to ephemeral workers. */
+  find(
+    idOrNumber: string,
+    options?: { includeEphemeral?: boolean | undefined },
+  ): TaskRecord | undefined {
+    return options?.includeEphemeral === true
+      ? this.#deps.tasks.find(idOrNumber)
+      : this.#deps.tasks.findBoard(idOrNumber);
+  }
+
+  /** Verify `idOrNumber` exists and is a board task (`visibility = 'board'`), throwing otherwise. */
+  assertBoardTask(idOrNumber: string, action?: string): TaskRecord {
+    const task = this.#deps.tasks.find(idOrNumber.trim());
+    if (task === undefined) throw new Error(`no such task: ${idOrNumber}`);
+    if (task.visibility === "ephemeral") {
+      throw new Error(
+        `task #${task.number} is a supervised worker; ${action ?? "this operation"} is not allowed on supervised workers`,
+      );
+    }
+    return task;
+  }
+
+  /** Create a supervised ephemeral worker task atomically with optional pre/post transaction hooks. */
+  createWorker(input: CreateWorkerInput): TaskRecord {
+    const title = input.title.trim();
+    if (title === "") throw new Error("a worker needs a title");
+    const task = this.#deps.db.transaction(() => {
+      input.beforeCreate?.();
+      const created = this.#deps.tasks.create({
+        title,
+        description: input.description,
+        status: "todo",
+        createdByAgent: input.originAgentId,
+        assigneeAgent: input.assigneeAgent,
+        conversationId: input.conversationId,
+        projectId: input.projectId,
+        workspaceMode: input.workspaceMode ?? "local",
+        workspaceAdapter: input.workspaceAdapter,
+        baseBranch: input.baseBranch,
+        origin: input.origin,
+        visibility: "ephemeral",
+        originAgentId: input.originAgentId,
+        originMessageId: input.originMessageId ?? null,
+        originTaskId: input.originTaskId ?? null,
+        workerDepth: input.workerDepth ?? 1,
+        workerMode: input.workerMode,
+        workerRole: input.workerRole ?? null,
+      });
+      input.afterCreate?.(created);
+      return created;
+    })();
+    this.#announce(task.id, "created", [], undefined, "ephemeral");
+    return task;
+  }
+
+  /**
+   * Dedicated worker status projection: updates the task's compatible status without triggering
+   * ordinary board `done`/`cancelled` stop, release, card sync, or routine/Captain status events.
+   */
+  projectWorkerStatus(
+    taskId: string,
+    status: BoardTaskStatus,
+    actor: TaskActor,
+    options?: {
+      reason?: string | undefined;
+      data?: Record<string, unknown> | undefined;
+    },
+  ): TaskRecord | undefined {
+    const existing = this.#deps.tasks.get(taskId);
+    if (existing === undefined) return undefined;
+    const updated = this.#deps.tasks.update(
+      taskId,
+      {
+        status,
+        statusReason: options?.reason,
+        statusData: options?.data,
+      },
+      actor,
+    );
+    if (updated !== undefined) {
+      this.#announce(taskId, "changed", [], undefined, updated.visibility);
+    }
+    return updated;
+  }
+
+  /** Record an audit timeline entry on a supervised worker without triggering board card sync. */
+  recordWorkerActivity(
+    taskId: string,
+    kind: TaskActivityKind,
+    actor: TaskActor,
+    detail: {
+      body?: string;
+      data?: Record<string, unknown>;
+      runId?: string;
+    } = {},
+  ): TaskActivityView | undefined {
+    const existing = this.#deps.tasks.get(taskId);
+    if (existing === undefined) return undefined;
+    const entry = this.#deps.tasks.record(taskId, kind, actor, detail);
+    if (entry !== undefined) {
+      this.#announce(taskId, "changed", [], undefined, existing.visibility);
+    }
+    return entry;
   }
 
   source(id: string) {
@@ -731,7 +977,7 @@ export class TaskBoard {
     actor: TaskActor,
     choices: TaskRunChoices = {},
   ): BoardTaskDetail {
-    const before = this.#existing(id);
+    const before = this.assertBoardTask(id, "update");
     const { workspaceSelection, ...fieldInput } = input;
     const fields = this.#fieldsOf(fieldInput);
     const graph = this.graph();
@@ -874,7 +1120,7 @@ export class TaskBoard {
    * nothing: none of those is a question.
    */
   moveAnswer(id: string, target: string): TaskMoveAnswer {
-    const task = this.#existing(id);
+    const task = this.assertBoardTask(id, "moveAnswer");
     const status = this.#fieldsOf({ status: target }).status!;
     const state = this.#runs?.state(task.id) ?? {
       going: false,
@@ -989,7 +1235,7 @@ export class TaskBoard {
     options: { requireDone?: boolean | undefined },
     actor: TaskActor,
   ): BoardTaskDetail {
-    const task = this.#existing(taskId);
+    const task = this.assertBoardTask(taskId, "addDependency");
     const target = this.#named(dependsOn);
     this.#commit(task.id, "changed", () => {
       this.#addEdge(task.id, target.id, options.requireDone === true, actor);
@@ -1005,7 +1251,7 @@ export class TaskBoard {
     dependsOn: string,
     actor: TaskActor,
   ): BoardTaskDetail {
-    const task = this.#existing(taskId);
+    const task = this.assertBoardTask(taskId, "removeDependency");
     const target = this.#named(dependsOn);
     let removed = false;
     this.#commit(task.id, "changed", () => {
@@ -1032,7 +1278,7 @@ export class TaskBoard {
     parent: string | null,
     actor: TaskActor,
   ): BoardTaskDetail {
-    const task = this.#existing(taskId);
+    const task = this.assertBoardTask(taskId, "setParent");
     const next =
       parent === null || parent.trim() === "" ? null : this.#named(parent);
     const before = task.parentId;
@@ -1205,7 +1451,7 @@ export class TaskBoard {
       fromTaskId?: string | null;
     } = {},
   ): TaskCommentRoute {
-    const task = this.#existing(id);
+    const task = this.assertBoardTask(id, "commentRoute");
     const baseRoute = this.#baseCommentRoute(task, actor, options);
     if (baseRoute.recipients.length === 0) return baseRoute;
     // An opted-in Captain return is limited to one comment per submission, independently
@@ -1278,7 +1524,7 @@ export class TaskBoard {
       ? `captain-rework:${captainReviewId}`
       : options.clientId;
     const mentions = [...new Set(options.mentions ?? [])];
-    const task = this.#existing(id);
+    const task = this.assertBoardTask(id, "comment");
     if (
       captainReviewId &&
       (task.status !== "in_review" ||
@@ -1414,7 +1660,7 @@ export class TaskBoard {
     conversationId: string | null,
     actor: TaskActor,
   ): BoardTaskDetail {
-    this.#existing(id);
+    this.assertBoardTask(id, "link");
     const target = this.#conversation(conversationId ?? undefined) ?? null;
     this.#commit(id, "changed", () => {
       this.#deps.tasks.update(id, { conversationId: target }, actor);
@@ -1427,7 +1673,7 @@ export class TaskBoard {
    * for it no longer does (the edges go with it), and each of those says so on its timeline.
    */
   remove(id: string): void {
-    const task = this.#existing(id);
+    const task = this.assertBoardTask(id, "delete");
     if (this.#runs?.active(id) === true)
       throw new Error("a run is working on this task; stop it before deleting");
     const graph = this.graph();
@@ -1530,7 +1776,7 @@ export class TaskBoard {
     actor: TaskActor,
     options: { stopRuns?: boolean | undefined } = {},
   ): BoardTaskDetail {
-    const task = this.#existing(id);
+    const task = this.assertBoardTask(id, "archive");
     const tree = this.#archivable(task);
     if (tree.length === 0) return this.#detailOf(task);
     const running = tree.filter((t) => this.#deps.runs.openOf(t.id).length > 0);
@@ -1570,7 +1816,7 @@ export class TaskBoard {
    * that has not ended. `archive` refuses these unless `stopRuns`; this asks first, without trying.
    */
   runningIfArchived(id: string): TaskRecord[] {
-    return this.#archivable(this.#existing(id)).filter(
+    return this.#archivable(this.assertBoardTask(id, "archive")).filter(
       (t) => this.#deps.runs.openOf(t.id).length > 0,
     );
   }
@@ -1616,7 +1862,7 @@ export class TaskBoard {
    */
   archiveStale(days: number, now: number = Date.now()): string[] {
     const cutoff = now - days * DAY;
-    const tasks = this.#deps.tasks.list();
+    const tasks = this.#deps.tasks.listBoard();
     const byId = new Map(tasks.map((task) => [task.id, task]));
     const graph = this.#graphOf(tasks);
     const last = this.#deps.tasks.lastActivity();
@@ -1744,7 +1990,7 @@ export class TaskBoard {
    * prior session/run completion, no active or queued run, and no subtasks.
    */
   assertCanSwitchWorkspace(id: string): TaskRecord {
-    const task = this.#existing(id);
+    const task = this.assertBoardTask(id, "workspace switch");
     if (
       this.#runs?.active(id) === true ||
       this.#deps.runs.openOf(id).length > 0
@@ -2148,11 +2394,9 @@ export class TaskBoard {
     );
   }
 
-  /** A task another one names: by `#N` or id. */
+  /** A board task another one names: by `#N` or id; rejects ephemeral supervised workers. */
   #named(idOrNumber: string): TaskRecord {
-    const task = this.#deps.tasks.find(idOrNumber.trim());
-    if (task === undefined) throw new Error(`no such task: ${idOrNumber}`);
-    return task;
+    return this.assertBoardTask(idOrNumber, "reference");
   }
 
   /** The other end of an edge, as a timeline entry keeps it. */
@@ -2428,14 +2672,15 @@ export class TaskBoard {
     work: () => void,
     derive: readonly (string | null)[] = [],
   ): void {
+    const visibility = this.#deps.tasks.get(id)?.visibility ?? "board";
     let touched: string[] = [];
     let moved: Moved[] = [];
     this.#deps.db.transaction(() => {
       work();
-      touched = this.#deps.cards.sync(id);
+      touched = visibility === "ephemeral" ? [] : this.#deps.cards.sync(id);
       moved = derive.flatMap((parent) => this.#deriveIn(parent));
     })();
-    this.#announce(id, kind, touched);
+    this.#announce(id, kind, touched, undefined, visibility);
     this.#derived(moved);
   }
 
@@ -2449,10 +2694,19 @@ export class TaskBoard {
     kind: BoardChange["kind"],
     conversations: readonly string[],
     draftId?: string,
+    visibility?: TaskVisibility,
   ): void {
-    if (conversations.length > 0) this.#deps.changed(conversations);
+    const resolvedVisibility =
+      visibility ?? this.#deps.tasks.get(taskId)?.visibility ?? "board";
+    if (conversations.length > 0 && resolvedVisibility !== "ephemeral")
+      this.#deps.changed(conversations);
     for (const listener of this.#listeners)
-      listener({ taskId, kind, ...(draftId ? { draftId } : {}) });
+      listener({
+        taskId,
+        kind,
+        visibility: resolvedVisibility,
+        ...(draftId ? { draftId } : {}),
+      });
   }
 
   #emitStatusChange(change: TaskStatusChange): void {
@@ -2479,8 +2733,15 @@ export class TaskBoard {
       originConversationId,
     } = task;
     const graph = this.graph();
+    const workerSummary =
+      task.visibility === "ephemeral"
+        ? workerSummaryOf(
+            task,
+            this.#deps.tasks.latestWorkerRounds([task.id]).get(task.id),
+          )
+        : undefined;
     return {
-      ...viewOf(task, graph),
+      ...viewOf(task, graph, workerSummary),
       description,
       projectId,
       originConversationId,

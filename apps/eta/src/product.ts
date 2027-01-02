@@ -1790,7 +1790,11 @@ export function createProduct(options: {
       transport: machine === undefined ? undefined : () => transport(machine),
     })(spec, options);
   };
-  const watchBoard = createWatchBoardAdapter(taskRows);
+  const watchBoard = createWatchBoardAdapter({
+    list: () => taskRows.listBoard(),
+    find: (idOrNumber) => taskRows.findBoard(idOrNumber),
+    activity: (taskId) => taskRows.activity(taskId),
+  });
   const watchTriggers = new WatchTriggerProvider({
     settings: new SettingStore(db),
     board: watchBoard,
@@ -2251,8 +2255,11 @@ export function createProduct(options: {
     triggerHub.captainChanged();
   };
   board.onChange((change) => {
+    const task = taskRows.get(change.taskId);
+    if (change.visibility === "ephemeral" || task?.visibility === "ephemeral") {
+      return;
+    }
     if (change.kind === "created") {
-      const task = taskRows.get(change.taskId);
       const conversationId = task?.originConversationId;
       const maker = task?.createdBy.agentId;
       const reply = change.draftId
@@ -2309,6 +2316,7 @@ export function createProduct(options: {
   };
   board.onStatusChange((change) => {
     const task = change.task;
+    if (task.visibility === "ephemeral") return;
     if (task.status === "done" || task.status === "cancelled")
       retained.delete(task.id);
     else if (!retained.has(task.id))
@@ -2350,6 +2358,7 @@ export function createProduct(options: {
     });
   });
   taskRunner.onRunFinished(({ run, task }) => {
+    if (task?.visibility === "ephemeral") return;
     if (
       run.status !== "completed" &&
       run.status !== "failed" &&

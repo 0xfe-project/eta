@@ -416,6 +416,8 @@ export const RPC_METHOD_KINDS = {
     unattach: "mutation",
     attachment: "query",
     cancelWatch: "mutation",
+    listWorkers: "query",
+    stopWorker: "mutation",
   },
   upgrade: {
     check: "query",
