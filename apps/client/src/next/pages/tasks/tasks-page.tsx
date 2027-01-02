@@ -1,10 +1,13 @@
 import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
+import type { WorkerSummaryView } from "../../../shared/supervised-workers";
 import type { TaskFilterTab } from "../../../shared/task-facts";
 import { effect, signal, View, windowSize } from "nsh";
+import { useQuery } from "tanstack-query-nsh";
 import { tasksApi } from "../../../api/domains/tasks";
+import { useTransport } from "../../../api/transport";
 import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
-import { useHost } from "../../../services/host";
+import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
@@ -12,6 +15,13 @@ import {
   createLeavingSnapshot,
   createPushTransition,
 } from "../../../shared/push-transition";
+import {
+  canStopWorker,
+  filterAuditWorkers,
+  formatWorkerElapsed,
+  workerPhaseLabel,
+  workerPhaseTone,
+} from "../../../shared/supervised-workers";
 import { createTaskDisplayPrefs } from "../../../shared/task-display-prefs";
 import {
   buildBoardColumns,
@@ -60,6 +70,7 @@ export function NextTasksPage(props: {
   onDetailClosed?: () => void;
 }) {
   const host = useHost();
+  const transport = useTransport();
   const c = colors();
   const text = useText();
   const tasksLoad = useLoadState({ targets: () => ["tasks"] });
@@ -69,6 +80,7 @@ export function NextTasksPage(props: {
     groupBy: "status",
     showDone: false,
     showArchived: false,
+    showWorkers: false,
     showProps: { run: true, usage: true, time: true },
   });
   const view = display.view;
@@ -78,6 +90,7 @@ export function NextTasksPage(props: {
   const groupBy = display.groupBy;
   const showDone = display.showDone;
   const showArchived = display.showArchived;
+  const showWorkers = display.showWorkers;
   const showProps = display.showProps;
   const displayOpen = signal(false);
   const foldedGroups = signal<string[]>([]);
@@ -144,6 +157,31 @@ export function NextTasksPage(props: {
     });
 
   const columns = () => buildBoardColumns(visible(), showDone());
+
+  // Lazy audit query & subscription for ephemeral workers — never mutates host.tasks() or default counts.
+  follow(() => (showWorkers() ? "tasks.workers" : undefined));
+  const workersQuery = useQuery(() =>
+    tasksApi.queries.workers(
+      transport,
+      { scope: "all", visibility: "ephemeral" },
+      { enabled: showWorkers() },
+    ),
+  );
+  const stopWorker = useSubmit(tasksApi.mutations.stopWorker, {
+    errorPolicy: "banner",
+    lock: "each",
+    key: (vars) => vars.workerId,
+  });
+  const auditWorkers = (): WorkerSummaryView[] => {
+    if (!showWorkers()) return [];
+    const live = host.list<WorkerSummaryView>("tasks.workers", "list");
+    const fetched = workersQuery.data()?.workers ?? [];
+    const merged = live.length > 0 ? live : fetched;
+    return filterAuditWorkers(merged, {
+      agentId: agentFilter(),
+      query: query(),
+    });
+  };
 
   const update = useSubmit(tasksApi.mutations.updateAfterAnswer, {
     errorPolicy: "banner",
@@ -216,8 +254,175 @@ export function NextTasksPage(props: {
     else void desktopDetailTx.leave();
   });
 
+  const renderWorkersAudit = () => (
+    <If when={showWorkers()}>
+      <View
+        testID="next-tasks-workers-audit"
+        style={{
+          flexShrink: 0,
+          borderTopWidth: border.hair,
+          borderColor: c().border,
+          backgroundColor: nextElevation(c()).recessed,
+          paddingHorizontal: space[16],
+          paddingVertical: space[12],
+          gap: space[8],
+        }}
+      >
+        <View
+          style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+        >
+          <View style={{ ...row, gap: space[8] }}>
+            <KubaiIcon name="tasks" sm tone="muted" />
+            <NextText variant="small" tone="mutedInk" weight={weight.strong}>
+              {uiText("workerAuditSection")}
+            </NextText>
+            <NextText variant="caption" tone="faint" mono tabular>
+              {String(auditWorkers().length)}
+            </NextText>
+          </View>
+        </View>
+        <If
+          when={auditWorkers().length > 0}
+          else={
+            <NextText
+              testID="next-tasks-workers-audit-empty"
+              variant="caption"
+              tone="muted"
+            >
+              {workersQuery.isFetching()
+                ? uiText("workerAuditLoading")
+                : uiText("workerAuditEmpty")}
+            </NextText>
+          }
+        >
+          <View style={{ gap: space[4] }}>
+            <Each of={auditWorkers()} key={(w) => w.workerId}>
+              {(w) => {
+                const selected = () => selectedTaskId() === w().workerId;
+                const stopping = () => stopWorker.pending(w().workerId);
+                return (
+                  <View
+                    testID={`next-tasks-worker-row-${w().workerId}`}
+                    style={{
+                      ...row,
+                      height: control.lg,
+                      paddingHorizontal: space[8],
+                      gap: space[8],
+                      borderRadius: radius.md,
+                      backgroundColor: selected()
+                        ? c().selected
+                        : "transparent",
+                    }}
+                  >
+                    <View
+                      role="button"
+                      focusable
+                      onPress={() => selectTask(w().workerId)}
+                      hoverStyle={{ backgroundColor: c().selectedSoft }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        flex: 1,
+                        minWidth: 0,
+                        height: control.lg,
+                        gap: space[8],
+                        borderRadius: radius.sm,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <NextText variant="caption" tone="faint" mono tabular>
+                        {`#${w().number}`}
+                      </NextText>
+                      <View
+                        style={{
+                          paddingVertical: space[1],
+                          paddingHorizontal: space[4],
+                          borderRadius: radius.sm,
+                          backgroundColor: c().selected,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <NextText variant="caption" tone="muted">
+                          {w().role?.trim() || uiText("workerBadge")}
+                        </NextText>
+                      </View>
+                      <NextText
+                        variant="small"
+                        tone="ink"
+                        lines={1}
+                        style={{ flex: 1, minWidth: 0 }}
+                      >
+                        {w().title}
+                      </NextText>
+                      <NextText
+                        variant="caption"
+                        tone="faint"
+                        mono
+                        tabular
+                        style={{ flexShrink: 0 }}
+                      >
+                        {uiText("workerGeneration", { gen: w().generation })}
+                      </NextText>
+                      <NextText
+                        variant="caption"
+                        tone={workerPhaseTone(w().phase)}
+                        style={{ flexShrink: 0 }}
+                      >
+                        {workerPhaseLabel(w().phase)}
+                      </NextText>
+                      <NextText
+                        variant="caption"
+                        tone="muted"
+                        mono
+                        tabular
+                        style={{ flexShrink: 0 }}
+                      >
+                        {formatWorkerElapsed(w(), Date.now())}
+                      </NextText>
+                    </View>
+                    <If when={canStopWorker(w())}>
+                      <View
+                        testID={`next-tasks-worker-stop-${w().workerId}`}
+                        role="button"
+                        focusable
+                        accessibilityLabel={uiText("workerStopLabel", {
+                          title: w().title,
+                        })}
+                        accessibilityState={{ disabled: stopping() }}
+                        onPress={() => {
+                          if (!stopping()) {
+                            void stopWorker.run({
+                              workerId: w().workerId,
+                              generation: w().generation,
+                            });
+                          }
+                        }}
+                        hoverStyle={{ backgroundColor: c().selected }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          width: control.sm,
+                          height: control.sm,
+                          borderRadius: radius.md,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          cursor: stopping() ? "default" : "pointer",
+                        }}
+                      >
+                        <KubaiIcon name="stop" sm tone="mutedInk" />
+                      </View>
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </If>
+      </View>
+    </If>
+  );
+
   const renderTaskViews = () => (
-    <>
+    <View style={{ ...grow, overflow: "hidden" }}>
       <If when={view() === "list"}>
         <NextTasksList
           groups={groups()}
@@ -289,7 +494,9 @@ export function NextTasksPage(props: {
           }
         />
       </If>
-    </>
+
+      {renderWorkersAudit()}
+    </View>
   );
 
   const renderTasksHeader = () => (
@@ -309,6 +516,8 @@ export function NextTasksPage(props: {
       onShowDoneChange={display.changeShowDone}
       showArchived={showArchived()}
       onShowArchivedChange={display.changeShowArchived}
+      showWorkers={showWorkers()}
+      onShowWorkersChange={display.changeShowWorkers}
       showProps={showProps()}
       onToggleProp={display.toggleShowProp}
       displayOpen={displayOpen()}

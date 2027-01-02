@@ -7,6 +7,7 @@ export interface TaskDisplayConfig {
   groupBy: TaskGroupBy;
   showDone: boolean;
   showArchived: boolean;
+  showWorkers?: boolean;
   showProps: TaskDisplayProps;
 }
 
@@ -15,6 +16,7 @@ export interface TaskDisplayPatch {
   groupBy?: TaskGroupBy;
   showDone?: boolean;
   showArchived?: boolean;
+  showWorkers?: boolean;
   showProps?: Partial<TaskDisplayProps>;
 }
 
@@ -48,6 +50,8 @@ export function parseTaskDisplayPrefs(
   if (typeof parsed.showDone === "boolean") patch.showDone = parsed.showDone;
   if (typeof parsed.showArchived === "boolean")
     patch.showArchived = parsed.showArchived;
+  if (typeof parsed.showWorkers === "boolean")
+    patch.showWorkers = parsed.showWorkers;
   if (isRecord(parsed.showProps)) {
     const fields: Partial<TaskDisplayProps> = {};
     for (const prop of propKeys)
@@ -63,11 +67,13 @@ export interface TaskDisplayPrefs {
   groupBy: () => TaskGroupBy;
   showDone: () => boolean;
   showArchived: () => boolean;
+  showWorkers: () => boolean;
   showProps: () => TaskDisplayProps;
   changeView: (next: TaskViewMode) => void;
   changeGroupBy: (next: TaskGroupBy) => void;
   changeShowDone: (next: boolean) => void;
   changeShowArchived: (next: boolean) => void;
+  changeShowWorkers: (next: boolean) => void;
   toggleShowProp: (field: keyof TaskDisplayProps) => void;
 }
 
@@ -82,6 +88,7 @@ export function createTaskDisplayPrefs(
   const groupBy = signal<TaskGroupBy>(defaults.groupBy);
   const showDone = signal(defaults.showDone);
   const showArchived = signal(defaults.showArchived);
+  const showWorkers = signal(defaults.showWorkers ?? false);
   const showProps = signal<TaskDisplayProps>({ ...defaults.showProps });
   const changed = new Set<string>();
 
@@ -97,6 +104,8 @@ export function createTaskDisplayPrefs(
         showDone.set(stored.showDone);
       if (stored.showArchived !== undefined && !changed.has("showArchived"))
         showArchived.set(stored.showArchived);
+      if (stored.showWorkers !== undefined && !changed.has("showWorkers"))
+        showWorkers.set(stored.showWorkers);
       if (stored.showProps) {
         const next = { ...showProps() };
         for (const prop of propKeys) {
@@ -117,6 +126,7 @@ export function createTaskDisplayPrefs(
         groupBy: groupBy(),
         showDone: showDone(),
         showArchived: showArchived(),
+        showWorkers: showWorkers(),
         showProps: showProps(),
       }),
     ).catch(() => {});
@@ -127,6 +137,7 @@ export function createTaskDisplayPrefs(
     groupBy,
     showDone,
     showArchived,
+    showWorkers,
     showProps,
     changeView(next) {
       changed.add("view");
@@ -146,6 +157,11 @@ export function createTaskDisplayPrefs(
     changeShowArchived(next) {
       changed.add("showArchived");
       showArchived.set(next);
+      save();
+    },
+    changeShowWorkers(next) {
+      changed.add("showWorkers");
+      showWorkers.set(next);
       save();
     },
     toggleShowProp(field) {
