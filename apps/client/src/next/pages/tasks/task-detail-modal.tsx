@@ -1,47 +1,23 @@
-import type {
-  BoardTaskDetail,
-  BoardTaskStatus,
-  TaskActivityView,
-  TaskRunView,
-} from "@eta/client-contracts";
+import type { BoardTaskDetail, TaskActivityView } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
-import { openUrl, signal, View } from "nsh";
+import { openUrl, View } from "nsh";
 import { Input } from "nsh/base";
-import { tasksApi } from "../../../api/domains/tasks";
-import { useSubmit } from "../../../api/use-submit";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { taskFaceState } from "../../../shared/avatar-state";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
-import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
-import {
-  extractTaskPulls,
-  extractTaskSummaryComment,
-  formatPrShortRef,
-} from "../../../shared/inbox-items";
+import { taskStatusLabel } from "../../../shared/chat-helpers";
+import { formatPrShortRef } from "../../../shared/inbox-items";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import { buildTaskSharePayload } from "../../../shared/share-format";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
-import { useArchiveAhead } from "../../../shared/task-archive";
 import {
-  activeExternalWait,
-  failedRunAgentId,
   followsSubtasks,
   formatTaskUsage,
-  taskBlockReason,
   taskCompactTime,
-  taskRunTag,
 } from "../../../shared/task-facts";
-import {
-  confirmNextTaskMove,
-  confirmNextTaskRerun,
-} from "../../../shared/task-run-confirm";
-import {
-  isActiveRunStatus,
-  runState,
-  tasksRunningUnder,
-} from "../../../shared/task-runs";
+import { runState } from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
@@ -83,6 +59,11 @@ import { NextTaskSourceButton } from "./task-source-button";
 import { NextTaskStatusPicker } from "./task-status-picker";
 import { NextTaskUsageSection } from "./task-usage-section";
 import { NextTaskPlanSubgraph } from "./tasks-plan";
+import {
+  deriveTaskDetailFacts,
+  isTaskRunActive,
+  useNextTaskDetailController,
+} from "./use-task-detail-controller";
 
 const modalWidth = 560;
 const liveDotSize = 6;
@@ -91,14 +72,6 @@ const pickerListMaxHeight = 144;
 const depPickerWidth = 280;
 // design-value: concept v73 form input font size 13px
 const inputFontSize = 13;
-
-function isRunActive(run: TaskRunView): boolean {
-  return (
-    run.status === "running" ||
-    run.status === "starting" ||
-    run.status === "queued"
-  );
-}
 
 /**
  * 560px progressive-disclosure Task Detail Modal matching concept v73:
@@ -127,44 +100,7 @@ export function NextTaskDetailModal(props: {
   const fonts = Fonts();
   const text = useText();
   const canShare = useShareAvailable();
-  const open = { errorPolicy: "banner", lock: "open" } as const;
-  const update = useSubmit(tasksApi.mutations.update, open);
-  const describe = useSubmit(tasksApi.mutations.updateAfterAnswer, open);
-  const archive = useSubmit(tasksApi.mutations.archive, open);
-  const unarchive = useSubmit(tasksApi.mutations.unarchive, open);
-  const changeWaits = useSubmit(tasksApi.mutations.changeWaits, open);
-  const wait = useSubmit(tasksApi.mutations.addDependency, open);
-  const unwait = useSubmit(tasksApi.mutations.removeDependency, open);
-  const stopWatching = useSubmit(tasksApi.mutations.cancelWatch, open);
-  const rerun = useSubmit(tasksApi.mutations.rerun, open);
-  const interrupt = useSubmit(tasksApi.mutations.interrupt, open);
-  const archiveAhead = useArchiveAhead();
   let shareBtnRef: ViewRef | undefined;
-
-  const editingTitle = signal(false);
-  const titleDraft = signal("");
-  const editingDesc = signal(false);
-  const descDraft = signal("");
-  const depPickerOpen = signal(false);
-  const replacingBlock = signal(false);
-  const confirmDelete = signal(false);
-  const confirmArchive = signal(false);
-  const confirmCancel = signal(false);
-  const returning = signal(false);
-  const previewArtifact = signal<
-    { id: string; title: string; version?: number } | undefined
-  >(undefined);
-  const openArtifact = (artifact: {
-    id: string;
-    title: string;
-    version?: number;
-  }) => {
-    if (props.onOpenArtifact) {
-      props.onOpenArtifact(artifact, artifact.version);
-    } else {
-      previewArtifact.set(artifact);
-    }
-  };
 
   const target = () => `tasks.${props.taskId}`;
   follow(target);
@@ -172,144 +108,48 @@ export function NextTaskDetailModal(props: {
   const detail = () => host.section<BoardTaskDetail>(target(), "task");
   const activity = () => host.list<TaskActivityView>(target(), "activity");
   const summary = () => host.tasks().find((t) => t.id === props.taskId);
-  const task = () => detail() ?? summary();
+
+  const ctrl = useNextTaskDetailController({
+    host,
+    taskId: () => props.taskId,
+    detail,
+    summary,
+    onClose: props.onClose,
+    onOpenArtifact: props.onOpenArtifact,
+    descriptionMutation: "updateAfterAnswer",
+  });
+  const {
+    task,
+    editingTitle,
+    titleDraft,
+    editingDesc,
+    descDraft,
+    depPickerOpen,
+    replacingBlock,
+    confirmDelete,
+    confirmArchive,
+    confirmCancel,
+    returning,
+    previewArtifact,
+    openArtifact,
+    updateStatus,
+    activeArchiveTargets,
+    archiveConfirmed,
+    toggleArchive,
+    saveTitle,
+    saveDescription,
+    clearCancelledWaits,
+    openReplaceWait,
+    addDependency,
+    removeDependency,
+    cancelWatch,
+    canRerun,
+    rerunTask,
+    stopRun,
+  } = ctrl;
+  const { wait } = ctrl.mutations;
 
   const shadowSet = () => nextShadowFor(c());
-
-  /**
-   * Moves the status ahead of the host: every place that shows the task shows it at once, and the
-   * old status comes back if the host refuses it. `true` once the move was asked for.
-   */
-  async function updateStatus(nextStatus: BoardTaskStatus): Promise<boolean> {
-    const currentTask = detail() ?? summary();
-    if (!currentTask || currentTask.status === nextStatus) return false;
-    const execId = taskExecutorId(currentTask);
-    const executorName = execId
-      ? (host.agent(execId)?.name ?? uiText("taskDeletedAgent"))
-      : uiText("theExecutor");
-    const res = await confirmNextTaskMove({
-      host,
-      task: currentTask,
-      targetStatus: nextStatus,
-      targetStatusLabel: taskStatusLabel(nextStatus),
-      executorName,
-    });
-    if (!res.confirmed) return false;
-    await update.run({
-      taskId: props.taskId,
-      status: nextStatus,
-      ...res.choices,
-    });
-    return true;
-  }
-
-  /** Archiving stops these runs, and that cannot be taken back: the dialog says so first. */
-  const activeArchiveTargets = () =>
-    tasksRunningUnder(host.tasks(), props.taskId);
-
-  /** What the archive dialog's confirm does: stop runs through the host, or go ahead undoably. */
-  function archiveConfirmed(stopRuns: boolean) {
-    confirmArchive.set(false);
-    if (stopRuns) {
-      void archive.run({ taskId: props.taskId, stopRuns });
-      props.onClose();
-      return;
-    }
-    archiveAhead(props.taskId);
-    props.onClose();
-  }
-
-  async function toggleArchive(isArchived: boolean) {
-    if (isArchived) {
-      await unarchive.run({ taskId: props.taskId });
-      return;
-    }
-    confirmArchive.set(true);
-  }
-
-  async function saveTitle() {
-    const next = titleDraft().trim();
-    editingTitle.set(false);
-    if (!next || next === task()?.title) return;
-    await update.run({ taskId: props.taskId, title: next });
-  }
-
-  async function saveDescription() {
-    const next = descDraft().trim();
-    editingDesc.set(false);
-    if (next === (detail()?.description ?? "").trim()) return;
-    await describe.run({ taskId: props.taskId, description: next });
-  }
-
-  function directCancelledWaits() {
-    return (task()?.waitingOn ?? []).filter(
-      (edge) => edge.state === "cancelled" && edge.via === null,
-    );
-  }
-
-  async function clearCancelledWaits() {
-    const edges = directCancelledWaits();
-    if (!edges.length) return;
-    await changeWaits.run({
-      taskId: props.taskId,
-      remove: edges.map((edge) => edge.taskId),
-    });
-  }
-
-  function openReplaceWait() {
-    replacingBlock.set(true);
-    depPickerOpen.set(true);
-  }
-
-  async function addDependency(dependsOnId: string) {
-    const replace = replacingBlock();
-    replacingBlock.set(false);
-    depPickerOpen.set(false);
-    const edges = replace ? directCancelledWaits() : [];
-    await changeWaits.run({
-      taskId: props.taskId,
-      add: dependsOnId,
-      remove: edges.map((edge) => edge.taskId),
-    });
-  }
-
-  async function removeDependency(dependsOnId: string) {
-    await unwait.run({ taskId: props.taskId, dependsOn: dependsOnId });
-  }
-
-  async function cancelWatch() {
-    await stopWatching.run({ taskId: props.taskId });
-  }
-
-  /** The host starts a run over only where the task runs itself and nothing of it is going. */
-  const canRerun = () => {
-    const current = task();
-    return (
-      !!current &&
-      !followsSubtasks(current) &&
-      !(current.runStatus && isActiveRunStatus(current.runStatus))
-    );
-  };
-
-  async function rerunTask() {
-    const currentTask = detail() ?? summary();
-    if (!currentTask) return;
-    const execId = taskExecutorId(currentTask);
-    const executorName = execId
-      ? (host.agent(execId)?.name ?? uiText("taskDeletedAgent"))
-      : uiText("theExecutor");
-    const confirmed = await confirmNextTaskRerun({
-      task: currentTask,
-      executorName,
-    });
-    if (!confirmed) return;
-    await rerun.run({ taskId: props.taskId });
-    props.onClose();
-  }
-
-  async function stopRun(runId: string) {
-    await interrupt.run({ taskId: props.taskId, runId });
-  }
 
   function navigateToTask(id: string) {
     if (props.onSelectTask) {
@@ -320,19 +160,24 @@ export function NextTaskDetailModal(props: {
   return (
     <If when={task()}>
       {(item) => {
-        const execId = () => taskExecutorId(item());
-        const assigneeName = () =>
-          execId()
-            ? (host.agent(execId())?.name ?? uiText("taskDeletedAgent"))
-            : text("nextUnassigned");
-        /** The agent whose run failed, when one did: a failure reads as its runner's. */
-        const failedByName = () => {
-          const id = failedRunAgentId(item(), detail());
-          return id === null
-            ? undefined
-            : (host.agent(id)?.name ?? uiText("taskDeletedAgent"));
-        };
-        const runTag = () => taskRunTag(item(), Date.now(), failedByName());
+        const {
+          execId,
+          assigneeName,
+          failedByName,
+          runTag,
+          blockError,
+          watch,
+          taskSummary,
+          deliverables,
+          primaryRepo,
+        } = deriveTaskDetailFacts({
+          item,
+          detail,
+          activity,
+          host,
+          unassignedLabel: () => text("nextUnassigned"),
+          blockedFallbackLabel: () => text("nextBlocked"),
+        });
         const usageText = () => formatTaskUsage(item()) || "—";
         const subtasksText = () =>
           item().subtasks?.total
@@ -347,27 +192,10 @@ export function NextTaskDetailModal(props: {
           }
           return "";
         };
-        const activeRuns = () => (detail()?.runs ?? []).filter(isRunActive);
+        const activeRuns = () => (detail()?.runs ?? []).filter(isTaskRunActive);
         const dependsOn = () => detail()?.dependsOn ?? item().dependsOn ?? [];
         const dependents = () => detail()?.dependents ?? [];
         const artifacts = () => detail()?.artifacts ?? [];
-        const taskSummary = () => extractTaskSummaryComment(activity(), item());
-        const pullGroups = () => {
-          const summaryId = taskSummary()?.id;
-          const otherComments = activity()
-            .filter((ev) => ev.kind === "comment" && ev.id !== summaryId)
-            .map((ev) => ev.body);
-          return extractTaskPulls({
-            detail: detail(),
-            summary: taskSummary()?.body,
-            description: detail()?.description,
-            comments: otherComments,
-          });
-        };
-        const deliverables = () => pullGroups().deliverables;
-        const primaryRepo = () => deliverables()[0]?.repo;
-        const watch = () => detail()?.watchDetail ?? activeExternalWait(item());
-        const blockError = () => taskBlockReason(item(), detail());
         const stuckEdges = () =>
           (item().waitingOn ?? []).filter(
             (edge) => edge.state === "cancelled" && edge.via === null,
