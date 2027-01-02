@@ -137,6 +137,7 @@ import {
   shownProcessSteps,
 } from "../../../shared/process-helpers";
 import {
+  autoCollapseLongReplies,
   canvasFadeGradient,
   collapsedReplyMaxHeight,
   isCollapsibleAgentReply,
@@ -1382,6 +1383,7 @@ function AgentMessageRow(props: {
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const replyFiles = () => attachedFilesOf(props.message);
   const replyCollapsible = () =>
+    autoCollapseLongReplies() &&
     isCollapsibleAgentReply({
       text: displayedText(),
       status: props.message.status,

@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import {
+  autoCollapseLongReplies,
   canvasFadeGradient,
   COLLAPSED_REPLY_DESKTOP_MAX_HEIGHT,
   COLLAPSED_REPLY_PHONE_MAX_HEIGHT,
@@ -8,6 +9,7 @@ import {
   isCollapsibleAgentReply,
   replyExpanded,
   resetReplyCollapses,
+  setAutoCollapseLongReplies,
   setReplyExpanded,
   toggleReplyExpanded,
 } from "../src/shared/reply-collapse";
@@ -75,18 +77,32 @@ test("reply-collapse threshold, CJK width, streaming guard, and state helpers wo
     ).toBe(false);
   }
 
-  // The default is expanded. Manually folding one message leaves the others alone.
+  // Default is off: replies are always expanded.
+  expect(autoCollapseLongReplies()).toBe(false);
   expect(replyExpanded("m-1")).toBe(true);
-  setReplyExpanded("m-1", false);
+
+  // When enabled, untouched replies start collapsed and per-reply toggles are isolated.
+  setAutoCollapseLongReplies(true);
   expect(replyExpanded("m-1")).toBe(false);
-  expect(replyExpanded("m-2")).toBe(true);
-  expect(toggleReplyExpanded("m-1")).toBe(true);
+  expect(replyExpanded("m-2")).toBe(false);
+  setReplyExpanded("m-1", true);
+  expect(replyExpanded("m-1")).toBe(true);
+  expect(replyExpanded("m-2")).toBe(false);
+  expect(toggleReplyExpanded("m-1")).toBe(false);
+
+  // Disabling restores expanded state and clears stale manual choices.
+  setAutoCollapseLongReplies(false);
+  expect(replyExpanded("m-1")).toBe(true);
+  setAutoCollapseLongReplies(true);
+  expect(replyExpanded("m-1")).toBe(false);
+
+  setAutoCollapseLongReplies(false);
   resetReplyCollapses();
 });
 
 test("Appearance saves the opt-in locally and shares it between both skins", async () => {
   const size = { width: 1280, height: 1500, locale: "en-US" };
-  const toggle = "label:Auto-collapse long replies";
+  const toggle = "label:Collapse long replies";
   const next = await open("./fixtures/next-settings.tsx", size);
   await next.waitFor(toggle);
   expect(next.accessibility(toggle)?.checked).toBe("false");
@@ -108,22 +124,70 @@ test("Appearance saves the opt-in locally and shares it between both skins", asy
 });
 
 for (const skin of ["legacy", "next"] as const) {
-  test(`${skin} leaves long replies open by default and allows manual collapse`, async () => {
+  const toggleId =
+    skin === "next"
+      ? "id:next-reply-collapse-toggle"
+      : "id:reply-collapse-toggle";
+  const fadeId =
+    skin === "next" ? "id:next-reply-collapse-fade" : "id:reply-collapse-fade";
+  const bodyId = skin === "next" ? "id:next-reply-body" : "id:reply-body";
+
+  test(`${skin} disables reply collapsing by default and restores direct rendering when toggled off`, async () => {
     const app = await open(fixture, {
       width: 1280,
       height: 800,
       locale: "en-US",
       urlScheme: `eta://reply-collapse/${skin}`,
     });
-    await app.waitFor("label:Collapse");
-    expect(app.shows("text:FINAL_SECTION_MARKER")).toBe(true);
-    await app.press("label:Collapse");
-    await app.waitFor("label:Expand");
+
+    // Default OFF: full reply renders directly with no Expand/Collapse button, fade, or wrapper.
+    await app.waitFor("text:FINAL_SECTION_MARKER");
+    expect(app.shows("label:Expand")).toBe(false);
+    expect(app.shows("label:Collapse")).toBe(false);
+    expect(app.shows(toggleId)).toBe(false);
+    expect(app.shows(fadeId)).toBe(false);
+    expect(app.shows(bodyId)).toBe(false);
+
+    // Finishing a streaming long reply while OFF also renders directly with no toggle.
     await app.press("id:test-mode-streaming");
     await app.press("id:test-finish-stream");
-    await app.waitFor("label:Collapse");
-    expect(app.shows("text:STREAM_END_MARKER")).toBe(true);
+    await app.waitFor("text:STREAM_END_MARKER");
+    expect(app.shows("label:Expand")).toBe(false);
+    expect(app.shows("label:Collapse")).toBe(false);
+    expect(app.shows(toggleId)).toBe(false);
     expect(app.storage()[key]).toBeUndefined();
+
+    // Switch back to completed mode and toggle setting ON: long reply collapses with Expand button.
+    await app.press("id:test-mode-completed");
+    await app.waitFor("text:FINAL_SECTION_MARKER");
+    await app.press("id:test-toggle-collapse-setting");
+    await app.waitFor("label:Expand");
+    expect(app.shows(toggleId)).toBe(true);
+    expect(app.shows(fadeId)).toBe(true);
+    expect(app.shows(bodyId)).toBe(true);
+
+    // Expand manually, then toggle setting OFF -> restores direct full rendering with no toggle.
+    await app.press("label:Expand");
+    await app.waitFor("label:Collapse");
+    await app.press("id:test-toggle-collapse-setting");
+    await app.waitUntil(() => !app.shows(toggleId));
+    expect(app.shows("label:Expand")).toBe(false);
+    expect(app.shows("label:Collapse")).toBe(false);
+    expect(app.shows(fadeId)).toBe(false);
+    expect(app.shows(bodyId)).toBe(false);
+    expect(app.shows("text:FINAL_SECTION_MARKER")).toBe(true);
+
+    // Toggle setting ON again (collapsed), then OFF while collapsed -> restores direct full rendering.
+    await app.press("id:test-toggle-collapse-setting");
+    await app.waitFor("label:Expand");
+    expect(app.shows(fadeId)).toBe(true);
+    await app.press("id:test-toggle-collapse-setting");
+    await app.waitUntil(() => !app.shows(toggleId));
+    expect(app.shows("label:Expand")).toBe(false);
+    expect(app.shows("label:Collapse")).toBe(false);
+    expect(app.shows(fadeId)).toBe(false);
+    expect(app.shows(bodyId)).toBe(false);
+    expect(app.shows("text:FINAL_SECTION_MARKER")).toBe(true);
   });
 }
 
