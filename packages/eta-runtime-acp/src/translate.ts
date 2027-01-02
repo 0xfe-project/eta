@@ -30,7 +30,7 @@ import type {
   RunDelegateContext,
   Usage,
 } from "@eta/core";
-import { unreportedUsage, withUsageEvidence } from "@eta/core";
+import { emptyUsage, unreportedUsage, withUsageEvidence } from "@eta/core";
 
 type Block = AssistantMessage["content"][number];
 
@@ -126,17 +126,6 @@ export function usageOfTurn(reported: AcpUsage): Usage {
       cacheWrite: reported.cachedWriteTokens,
     },
   );
-}
-
-function emptyUsage(): Usage {
-  return {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  };
 }
 
 /** A call's raw input as an object. */

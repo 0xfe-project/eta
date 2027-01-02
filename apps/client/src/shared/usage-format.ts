@@ -16,6 +16,7 @@ import type {
   UsageWindow,
 } from "@eta/client-contracts";
 import {
+  BUILTIN_RUNTIME_LABELS,
   LLM_PROVIDER_ID,
   modelSource,
   providerLabel,
@@ -55,30 +56,8 @@ const PROVIDER_TONES: readonly PaletteColorKey[] = [
 ];
 
 const RUNTIME_LABELS: Readonly<Record<string, string>> = {
+  ...BUILTIN_RUNTIME_LABELS,
   claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-  pi: "Pi",
-  antigravity: "Antigravity",
-  grok: "Grok Build",
-  qwen: "Qwen Code",
-  qoder: "Qoder",
-  codebuddy: "CodeBuddy Code",
-  devin: "Devin",
-  dsh: "DeepSeek Harness",
-  factory: "Factory Droid",
-  kimi: "Kimi Code",
-  muse: "Muse Code",
-  bottega: "Bottega",
-  "minimax-code": "MiniMax Code",
-  bub: "Bub",
-  cybion: "Cybion",
-  dim: "Dim",
-  fx: "fx",
-  morph: "Mister Morph",
-  oi: "oi",
-  omp: "Oh My Pi",
-  vibe: "Mistral Vibe",
   gemini: "Gemini",
 };
 

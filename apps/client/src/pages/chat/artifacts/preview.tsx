@@ -1,14 +1,11 @@
 import type { ArtifactView } from "@eta/client-contracts";
-import type { PressEvent, ViewRef, WebViewRef } from "nsh";
+import type { ViewRef, WebViewRef } from "nsh";
 import type { Layout } from "../../../components";
-import type { ProgressHandle } from "../../../components/progress-notification";
-import type { CaptureArtifactPdf } from "../../../shared/artifact-preview";
 import {
   cleanup,
   Clipboard,
   computed,
   effect,
-  platform,
   signal,
   View,
   WebView,
@@ -17,7 +14,6 @@ import {
 import { artifactsApi } from "../../../api/domains/artifacts";
 import { useRead } from "../../../api/use-read";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
-import { createArtifactFileSaver } from "../../../app/artifact-file-saver";
 import { ArtifactPdfPreview } from "../../../app/artifact-pdf-preview";
 import {
   ActionItem,
@@ -33,31 +29,22 @@ import {
 } from "../../../components";
 import { EmptyState } from "../../../components/empty-state";
 import { settled } from "../../../components/pending";
-import { startProgress } from "../../../components/progress-notification";
 import { overlaySafeInsets } from "../../../components/safe-area";
-import { showToast } from "../../../components/toast";
 import { icon, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import {
-  ArtifactPdfResourcesError,
   artifactPreviewBackdrop,
   artifactPreviewPlatform,
   previewDocument,
-  readResponseBytes,
-  savedNotice,
 } from "../../../shared/artifact-preview";
 import {
-  openExternalLink,
-  openLinkOrPickBrowser,
-} from "../../../shared/browsers";
-import {
   canShareArtifact,
-  hostArtifactUrl,
   validateArtifactShareUrl,
 } from "../../../shared/preview-url";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
+import { useArtifactPreviewController } from "../../../shared/use-artifact-preview-controller";
 import { CopyButton } from "../../../ui";
 
 import { ArtifactToolbar } from "./toolbar";
@@ -125,12 +112,6 @@ export function ArtifactPreview(props: {
   const publicShare = computed(() =>
     canShareArtifact(host.address()?.origin, item()?.shareUrl),
   );
-  const files = createArtifactFileSaver();
-  const saveArtifactFile = files.save;
-  const downloading = signal(false);
-  const downloadProblem = signal("");
-  let downloadRequest: AbortController | undefined;
-  let downloadProgress: ProgressHandle | undefined;
   const viewer = computed(() => item()?.viewer);
   let addresses = 0;
   const addressed = computed(() => {
@@ -161,84 +142,51 @@ export function ArtifactPreview(props: {
   const previewSettled = settled(
     () => Boolean(url()) || Boolean(problem()) || viewer() === "download",
   );
-  const pdfCapture = signal<CaptureArtifactPdf>();
-  const exportingPdf = signal(false);
-  const reloadingPdf = signal(false);
-  let exportController: AbortController | undefined;
-  let exportProgress: ProgressHandle | undefined;
   let exportBtnRef: ViewRef | undefined;
   let downloadBtnRef: ViewRef | undefined;
   let phoneMenuRef: ViewRef | undefined;
   let shareLinkBtnRef: ViewRef | undefined;
   let frame: WebViewRef | undefined;
-  /** The renderer is mounted for an export (`rendersOnDemand`). */
-  const rendering = signal(false);
-  let rendererWaiting:
-    | {
-        resolve: (capture: CaptureArtifactPdf) => void;
-        reject: (error: Error) => void;
-      }
-    | undefined;
-  function captureReady(capture?: CaptureArtifactPdf) {
-    pdfCapture.set(capture);
-    if (capture) rendererWaiting?.resolve(capture);
-  }
-  function rendererFailed(message: string) {
-    if (rendererWaiting) rendererWaiting.reject(new Error(message));
-    else rendererProblem.set(message);
-  }
-  /** The renderer's capture, mounting it first where it renders only for an export. */
-  async function openCapture(abort: AbortSignal) {
-    const ready = pdfCapture();
-    if (ready || !rendersOnDemand) return ready;
-    return new Promise<CaptureArtifactPdf>((resolve, reject) => {
-      function cancel() {
-        settle();
-        reject(new Error(uiText("cancel")));
-      }
-      function settle() {
-        rendererWaiting = undefined;
-        abort.removeEventListener("abort", cancel);
-      }
-      rendererWaiting = {
-        resolve(capture) {
-          settle();
-          resolve(capture);
-        },
-        reject(error) {
-          settle();
-          reject(error);
-        },
-      };
-      abort.addEventListener("abort", cancel, { once: true });
-      rendering.set(true);
-    });
-  }
-  cleanup(() => {
-    exportController?.abort();
-    exportProgress?.dismiss();
-    downloadRequest?.abort();
-    downloadProgress?.dismiss();
+
+  const ctrl = useArtifactPreviewController({
+    host,
+    artifactId: () => props.artifact.id,
+    title: () => props.artifact.title,
+    version,
+    item,
+    url,
+    mode,
+    printsInPage,
+    rendersOnDemand,
+    onRetry: () => retry.update((attempt) => attempt + 1),
+    onRendererError: (message) => rendererProblem.set(message),
+    getFrame: () => frame,
+    getExportAnchor: () => exportBtnRef,
+    getDownloadAnchor: () => downloadBtnRef ?? phoneMenuRef,
   });
-  function hostUrl(value: string, prefix: string): URL {
-    return hostArtifactUrl(host, value, prefix);
-  }
+  const {
+    files,
+    downloading,
+    downloadProblem,
+    pdfCapture,
+    exportingPdf,
+    rendering,
+    captureReady,
+    rendererFailed,
+    openPreview,
+    exportPdf,
+    download,
+  } = ctrl;
+
   effect(() => {
     retry();
     version();
     viewer();
     host.address();
-    cleanup(() => {
-      downloadRequest?.abort();
-      downloadProgress?.dismiss();
-    });
+    cleanup(() => ctrl.abortDownloads());
     rendererProblem.set(undefined);
     copied.set(false);
-    pdfCapture.set(undefined);
-    downloadProblem.set("");
-    files.savedPath.set("");
-    exportController?.abort();
-    exportProgress?.dismiss();
+    ctrl.resetForTarget();
   });
   async function share() {
     const number = version();
@@ -255,209 +203,6 @@ export function ArtifactPreview(props: {
       { artifactId: props.artifact.id, version: number },
       { onSettled: () => copied.set(false) },
     );
-  }
-  function openPreview(event?: PressEvent) {
-    const current = url();
-    if (current)
-      void host.action(() =>
-        openLinkOrPickBrowser(current.href, { modifiers: event?.modifiers }),
-      );
-  }
-
-  function retryPdf() {
-    if (!reloadingPdf()) {
-      void exportPdf();
-      return;
-    }
-    exportController?.abort();
-    exportingPdf.set(false);
-    retry.update((attempt) => attempt + 1);
-  }
-
-  async function exportPdf() {
-    if (downloading()) return;
-    if (mode === "frame") {
-      frame?.postMessage("eta:print");
-      return;
-    }
-    if (printsInPage) {
-      frame?.injectJavaScript("print()");
-      return;
-    }
-    const number = version();
-    if (
-      (!pdfCapture() && !rendersOnDemand) ||
-      number === undefined ||
-      exportController
-    )
-      return;
-    const controller = new AbortController();
-    exportController = controller;
-    exportingPdf.set(true);
-    reloadingPdf.set(false);
-    const progress = startProgress({
-      id: `artifact-pdf-${props.artifact.id}-${number}`,
-      icon: "file",
-      title: uiText("exportPdf"),
-      detail: props.artifact.title,
-      onCancel: () => controller.abort(),
-    });
-    exportProgress = progress;
-    try {
-      const capture = await openCapture(controller.signal);
-      if (!capture) throw new Error(uiText("artifactPdfRenderError"));
-      const bytes = await capture(controller.signal);
-      if (controller.signal.aborted) {
-        progress.dismiss();
-        return;
-      }
-      const savedFile = await saveArtifactFile(
-        bytes,
-        props.artifact.title,
-        number,
-        "pdf",
-        controller.signal,
-        exportBtnRef,
-      );
-      if (controller.signal.aborted) {
-        progress.dismiss();
-        return;
-      }
-      const notice = savedNotice(savedFile);
-      if (notice) {
-        progress.complete(notice);
-        return;
-      }
-      const saved = files.savedPath();
-      progress.complete({
-        title: uiText("exportPdf"),
-        detail: saved
-          ? uiText("artifactSavedTo", { path: saved })
-          : props.artifact.title,
-        onOpen: saved
-          ? () =>
-              void host.action(async () => {
-                await Clipboard.writeText(saved);
-                showToast({ title: uiText("copied") });
-              })
-          : undefined,
-        showWhenQuick: Boolean(saved),
-      });
-    } catch (error) {
-      if (controller.signal.aborted) {
-        progress.dismiss();
-      } else {
-        reloadingPdf.set(error instanceof ArtifactPdfResourcesError);
-        progress.fail({
-          title: uiText("exportPdf"),
-          detail:
-            error instanceof Error && error.message
-              ? error.message
-              : uiText("artifactPdfRenderError"),
-          onRetry: retryPdf,
-        });
-      }
-    } finally {
-      exportingPdf.set(false);
-      if (rendersOnDemand) rendering.set(false);
-      if (exportController === controller) exportController = undefined;
-      if (exportProgress === progress) exportProgress = undefined;
-    }
-  }
-  async function download() {
-    const current = item();
-    const address = host.address();
-    if (!current || !address || downloading() || exportingPdf()) return;
-    const request = new AbortController();
-    downloadRequest = request;
-    downloading.set(true);
-    downloadProblem.set("");
-    const progress = startProgress({
-      id: `artifact-zip-${props.artifact.id}-${current.number}`,
-      icon: "download",
-      title: uiText("download"),
-      detail: props.artifact.title,
-      onCancel: () => request.abort(),
-    });
-    downloadProgress = progress;
-    try {
-      const link = hostUrl(current.archiveUrl, "/artifacts/");
-      if (platform.os === "web") {
-        await openExternalLink(link.href);
-        progress.dismiss();
-        return;
-      }
-      const response = await fetch(link.href, {
-        signal: request.signal,
-        redirect: "error",
-        headers: address.token
-          ? { Authorization: `Bearer ${address.token}` }
-          : undefined,
-      });
-      if (!response.ok)
-        throw new Error(
-          uiText("artifactDownloadFailed", { status: String(response.status) }),
-        );
-      if (!response.headers.get("content-type")?.includes("application/zip"))
-        throw new Error(uiText("artifactUnexpectedDownload"));
-      const bytes = await readResponseBytes(response, (fraction) =>
-        progress.update({ progress: fraction }),
-      );
-      if (request.signal.aborted) {
-        progress.dismiss();
-        return;
-      }
-      const savedFile = await saveArtifactFile(
-        bytes,
-        props.artifact.title,
-        current.number,
-        "zip",
-        request.signal,
-        downloadBtnRef ?? phoneMenuRef,
-      );
-      if (request.signal.aborted) {
-        progress.dismiss();
-        return;
-      }
-      const notice = savedNotice(savedFile);
-      if (notice) {
-        progress.complete(notice);
-        return;
-      }
-      const saved = files.savedPath();
-      progress.complete({
-        title: uiText("download"),
-        detail: saved
-          ? uiText("artifactSavedTo", { path: saved })
-          : props.artifact.title,
-        onOpen: saved
-          ? () =>
-              void host.action(async () => {
-                await Clipboard.writeText(saved);
-                showToast({ title: uiText("copied") });
-              })
-          : undefined,
-        showWhenQuick: Boolean(saved),
-      });
-    } catch (error) {
-      if (request.signal.aborted) {
-        progress.dismiss();
-      } else {
-        const message = problemText(error);
-        downloadProblem.set(message);
-        progress.fail({
-          title: uiText("download"),
-          detail: message,
-          onRetry: () => void download(),
-        });
-      }
-    } finally {
-      if (downloadRequest === request) {
-        downloadRequest = undefined;
-        downloading.set(false);
-      }
-      if (downloadProgress === progress) downloadProgress = undefined;
-    }
   }
   function phoneMenu() {
     return (

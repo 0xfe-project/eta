@@ -26,6 +26,11 @@ export function screenInsets(): () => Edges {
   };
 }
 
+/** Height of the background visible behind Android's status bar. */
+export function androidStatusBarHeight(): number {
+  return platform.os === "android" ? safeArea().top : 0;
+}
+
 /**
  * Top height reserved by the hidden macOS window title bar (native traffic lights).
  * Returns 0 off macOS, on web/mobile, in native full screen, or when the system title bar is shown.

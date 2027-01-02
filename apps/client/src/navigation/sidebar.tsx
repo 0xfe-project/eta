@@ -6,6 +6,7 @@ import type { Destination, Navigation } from "./routes";
 import { View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { paneWidth } from "../app/pane-width";
+import { StatusBarBackground } from "../app/status-bar-background";
 import {
   colors,
   focusRing,
@@ -240,6 +241,12 @@ export function DesktopSidebar(
         backgroundColor: navigationFill(c().surface),
       }}
     >
+      <StatusBarBackground
+        testID="desktop-sidebar-status-bar"
+        color={c().surface}
+        divider={c().border}
+        left
+      />
       <If when={embedded() && props.collapsed}>
         <WindowBar embedded rail height={sizes.header} />
       </If>

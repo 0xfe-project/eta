@@ -55,7 +55,7 @@ async function pending(w: World): Promise<InteractionView> {
   return rows(w).find((row) => row.status === "pending")!;
 }
 
-// TOBEREFR: see packages/TOBEREFR/TODO.md
+// Skipped pending approval policy wiring on realm binding() authorize (#186, #285).
 describe.skip("a tool on the approval list", () => {
   it("asks before it runs, and runs when the user allows it", async () => {
     const { models } = touching();
@@ -139,7 +139,7 @@ describe.skip("a tool on the approval list", () => {
   });
 });
 
-// TOBEREFR: see packages/TOBEREFR/TODO.md
+// Skipped pending approval policy wiring on realm binding() authorize (#186, #285).
 describe.skip("a tool that is not on the list", () => {
   it("never asks", async () => {
     const { models } = touching();
@@ -155,7 +155,7 @@ describe.skip("a tool that is not on the list", () => {
 });
 
 describe("the list", () => {
-  // TOBEREFR: see packages/TOBEREFR/TODO.md
+  // Skipped pending approval policy wiring on realm binding() authorize (#186, #285).
   it.skip("applies to a session that is already open, and stops applying when it is emptied", async () => {
     const { models } = touching();
     const w = await world({ models });

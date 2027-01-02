@@ -24,8 +24,10 @@ bun run --cwd apps/client test test/host-update.test.tsx
 bun run --cwd apps/client test test/next-settings-updates.test.tsx
 ```
 
+- In Settings → Appearance, search for Collapse long replies (折叠长回复). Verify it defaults to off (disabling long-reply collapsing and toggle controls in chat completely), then toggle it on, reload, and switch skins. Both skins read the same device preference (`eta.messages.autoCollapseLongReplies`). Turning it off restores direct full replies with no collapse toggle.
 - Toggle theme, `chatWidth`, `iconVariant`, `eta.messages.pictures` (`Expanded` default vs `Compact`), and `uiVersion` (Colorful ↔ Minimalist), reload, and confirm `Storage` keys and active shell persist.
 - Exercise `NextFontPicker` and Minimalist `FontRow` list/manual fallback, confirming each font option and selected trigger previews its resolved `fontFamily`; in Diagnostics → Data, run DB check + manual backup and verify `.sqlite`/`.json`/`.config.json` files under `$HOME/.eta/backups/`.
+- With dummy provider and search keys and a custom header, back up to a second folder. Check both `.config.json` files retain model IDs and omit the dummy values. Repeat with an older unfiltered snapshot. Verify the original files are unchanged.
 - Export a diagnostics bundle and verify `config.json` values are scrubbed.
 - In Settings → Tasks → Task follow-up, switch from creator review (on by default) to Captain acceptance and back in both shells. Reload and restart the host. Verify `tasks.captainAcceptance` and `tasks.reactToResults` in `setting` are never both true. Both can be off. Older hosts omit the Captain switch.
 - In Settings → Tasks → Task follow-up, verify `Cross-group coordination` (`Steward` default / `Captain`) persists as `tasks.crossGroupMode` in `setting` across both shells without affecting open tickets or session tool pins.

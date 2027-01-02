@@ -22,6 +22,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { startServer } from "@cpajs/cpa-lite/server";
+import { retryDelayMs } from "@eta/core";
 import { ETA_USER_AGENT } from "@eta/server";
 import { embeddedFiles, unpack } from "../resources";
 
@@ -118,7 +119,12 @@ export class Cpa {
 
   async #respawn(): Promise<void> {
     while (!this.#stopping) {
-      await Bun.sleep(Math.min(30_000, 250 * 2 ** this.#backoff));
+      await Bun.sleep(
+        retryDelayMs(
+          { baseDelayMs: 250, maxAgentDelayMs: 30_000 },
+          this.#backoff + 1,
+        ),
+      );
       if (this.#stopping) return;
       try {
         const server = await launch(this.#options, this.accessKey);

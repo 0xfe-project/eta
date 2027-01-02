@@ -21,6 +21,7 @@ bun run --cwd apps/client test test/next-tasks-inbox-stack4.test.tsx
 bun run --cwd apps/eta test test/task-graph.test.ts
 ```
 
+- In Colorful, open a task on a phone and go back. The list row, board card or plan node should have its resting appearance. Desktop selection and drag targets still have their highlights.
 - Create a parent task, subtask, and dependency edge; confirm `task` rows in `eta.sqlite` and SVG edge rendering in Plan view.
 - Drag a card across Board columns (confirming `NextTaskRunConfirm` if prompted), reload, and verify updated `status` in `eta.sqlite`.
 - Attempt a cyclic dependency and verify host `graph.ts` rejects cleanly with no corrupt edge persisted.

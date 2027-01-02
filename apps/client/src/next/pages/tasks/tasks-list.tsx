@@ -248,6 +248,7 @@ export function NextTasksList(props: {
                       <Each of={grp().items} key={(t) => t.id}>
                         {(t) => {
                           const active = () => props.selectedTaskId === t().id;
+                          const highlighted = () => active() && !isPhone();
                           const execId = () => taskExecutorId(t());
                           const ownerName = () =>
                             execId()
@@ -271,7 +272,7 @@ export function NextTasksList(props: {
                               accessibilityState={{ selected: active() }}
                               onPress={() => props.onSelectTask(t().id)}
                               hoverStyle={{
-                                backgroundColor: active()
+                                backgroundColor: highlighted()
                                   ? nextElevation(c()).cardActive
                                   : nextElevation(c()).cardHover,
                               }}
@@ -291,12 +292,12 @@ export function NextTasksList(props: {
                                 paddingRight: space[8],
                                 gap: space[8],
                                 borderRadius: radius.lg,
-                                backgroundColor: active()
+                                backgroundColor: highlighted()
                                   ? nextElevation(c()).cardActive
                                   : "transparent",
                                 borderWidth: border.hair,
                                 borderColor:
-                                  active() && nextElevation(c()).isDark
+                                  highlighted() && nextElevation(c()).isDark
                                     ? nextElevation(c()).cardBorder
                                     : "transparent",
                                 cursor: "pointer",

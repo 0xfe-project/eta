@@ -96,10 +96,16 @@ export function sshArgs(
   target: SshTarget,
   control?: { path: string; persist: boolean },
 ): string[] {
-  const args = [
-    "-T",
-    // Never fall back to a prompt: a missing key or a changed host key must be an
-    // error the caller can report, not a hang nobody can see.
+  const args = ["-T"];
+  // OpenSSH uses first-option-wins semantics, so caller-supplied `-o` options
+  // must precede defaults to allow overrides (e.g. ConnectTimeout,
+  // ServerAliveInterval, or BatchMode when explicitly requested).
+  for (const [name, value] of Object.entries(target.options ?? {}))
+    args.push("-o", `${name}=${value}`);
+  // Defaults (applied whenever not explicitly overridden in `target.options`):
+  // never fall back to a prompt, so a missing key or changed host key fails fast
+  // instead of hanging invisibly.
+  args.push(
     "-o",
     "BatchMode=yes",
     "-o",
@@ -110,10 +116,7 @@ export function sshArgs(
     "ServerAliveInterval=15",
     "-o",
     "ServerAliveCountMax=3",
-  ];
-  const options = { ...target.options };
-  for (const [name, value] of Object.entries(options))
-    args.push("-o", `${name}=${value}`);
+  );
   if (control === undefined) {
     args.push("-o", "ControlMaster=no", "-o", "ControlPath=none");
   } else {

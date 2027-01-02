@@ -42,7 +42,7 @@ test("browses directories, filters entries, previews files, and mentions into co
   await app.waitFor("text:README.md");
 });
 
-test("shows binary refusal and truncation notice in file preview", async () => {
+test("shows binary refusal, video player, and truncation notice in file preview", async () => {
   const app = await open(fixture, {
     width: 1440,
     height: 900,
@@ -50,6 +50,12 @@ test("shows binary refusal and truncation notice in file preview", async () => {
   });
   await app.press("label:Files");
   await app.waitFor("text:logo.bin");
+
+  await app.press("label:demo.mp4");
+  await app.waitFor("id:file-video-player");
+  expect(app.shows("text:Binary file")).toBe(false);
+  await app.press("label:Close");
+  await app.waitFor("id:file-video-player", { state: "gone" });
 
   await app.press("label:logo.bin");
   await app.waitFor("text:Binary file");

@@ -20,6 +20,10 @@ export interface ViewDeps {
   timeline: Timeline;
   /** What members' sessions run in the background; without it, members show none. */
   pending?: MemberPending;
+  movingToTaskReplyId?: (
+    conversationId: string,
+    agentId: string,
+  ) => string | undefined;
   /** Active conversation watches (`wait_for`); without it, conversations expose `[]`. */
   watches?: Pick<WatchStore, "activeForOwner" | "onChange">;
 }
@@ -69,12 +73,17 @@ export function membersOf(
   return deps.conversations.participants(conversationId).map((member) => {
     // Background work does not make a member busy: it is free, with a badge.
     const pending = deps.pending?.of(member.sessionId);
+    const movingToTaskReplyId = deps.movingToTaskReplyId?.(
+      conversationId,
+      member.agentId,
+    );
     return {
       agentId: member.agentId,
       sessionId: member.sessionId,
       lastSeq: member.lastSeq,
       ...(activity.get(member.agentId) ?? { status: "idle" }),
       ...(pending === undefined ? {} : { pending }),
+      ...(movingToTaskReplyId === undefined ? {} : { movingToTaskReplyId }),
     };
   });
 }

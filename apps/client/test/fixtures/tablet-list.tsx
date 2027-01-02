@@ -1,7 +1,8 @@
 import type { ConversationSummary } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
-import { mount, View, windowSize } from "nsh";
+import { mount, windowSize } from "nsh";
 import { Workspace } from "../../src/app/workspace";
+import { SafeArea } from "../../src/components/safe-area";
 import { createHost, Host } from "../../src/services/host";
 
 // The whole workspace on a host with one group, the layout picked by the window width as the app
@@ -56,7 +57,7 @@ function Fixture() {
   const noop = () => {};
   return (
     <Host.Provider value={host}>
-      <View style={{ flex: 1 }}>
+      <SafeArea testID="app-safe-area">
         <Workspace
           layout={layout()}
           theme="light"
@@ -72,7 +73,7 @@ function Fixture() {
           onFonts={noop}
           onConnect={noop}
         />
-      </View>
+      </SafeArea>
     </Host.Provider>
   );
 }

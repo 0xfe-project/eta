@@ -1,4 +1,11 @@
-import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -155,6 +162,9 @@ describe("envLayers", () => {
       const cap = verifyFile.capability("longFunc");
       expect(cap?.source).toContain("x * 2");
       expect(cap?.source).toContain("result + 100");
+      expect(
+        readdirSync(projectDir).filter((name) => name.endsWith(".tmp")),
+      ).toEqual([]);
     });
   });
 });

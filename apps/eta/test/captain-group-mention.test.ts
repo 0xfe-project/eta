@@ -170,6 +170,7 @@ describe("singleton global Captain invariant", () => {
     const scopedCaptainTools = captainSessionTools({
       service: w.host.product.captain,
       agents: new AgentStore(w.host.db),
+      machines: new MachineStore(w.host.db),
       projects: new ProjectStore(w.host.db),
       conversations: new ConversationStore(w.host.db),
       timeline: new Timeline(w.host.db),

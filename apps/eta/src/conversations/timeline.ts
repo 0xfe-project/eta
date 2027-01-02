@@ -17,6 +17,7 @@ import type { PasteRange } from "@eta/client-contracts/composer-draft";
  * decides what is allowed.
  */
 import type { Database } from "bun:sqlite";
+import { Buffer } from "node:buffer";
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { previewText } from "./preview";
 
@@ -116,6 +117,122 @@ export interface HistoryPage {
   hasMore: boolean;
   hasNewer: boolean;
   held: MessageView[];
+}
+
+/**
+ * Byte budgets (UTF-8) for timeline windows and history pages so `conversations.<id>` state
+ * frames and `conversations.history` replies stay well under the client WebSocket runtime's 8 MiB
+ * per-message limit (#1872). Older rows trimmed from a page remain accessible via `beforeSeq`
+ * (`hasMore: true`).
+ */
+const TIMELINE_PAGE_MAX_BYTES = 2 * 1024 * 1024;
+const TIMELINE_ROW_MAX_BYTES = 512 * 1024;
+const TRUNCATED_SUFFIX = "\n… [truncated]";
+
+function truncateUtf8(value: string, maxBytes: number): string {
+  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
+  const suffixBytes = Buffer.byteLength(TRUNCATED_SUFFIX, "utf8");
+  const budget = Math.max(0, maxBytes - suffixBytes);
+  const buf = Buffer.from(value, "utf8");
+  let end = Math.min(buf.byteLength, budget);
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) end -= 1;
+  return `${buf.subarray(0, end).toString("utf8")}${TRUNCATED_SUFFIX}`;
+}
+
+function clampTimelineRow(row: MessageView): MessageView {
+  if (Buffer.byteLength(JSON.stringify(row), "utf8") <= TIMELINE_ROW_MAX_BYTES)
+    return row;
+  const fieldBudget = Math.floor(TIMELINE_ROW_MAX_BYTES * 0.4);
+  const { process: _droppedProcess, ...restData } = row.data;
+  const nextData =
+    Buffer.byteLength(JSON.stringify(restData), "utf8") <= fieldBudget
+      ? restData
+      : {};
+  return {
+    ...row,
+    text: truncateUtf8(row.text, fieldBudget),
+    thinking: truncateUtf8(row.thinking, Math.floor(fieldBudget / 2)),
+    data: nextData,
+  };
+}
+
+function boundTimelinePage(
+  rows: readonly MessageView[],
+  anchor: HistoryAnchor,
+): MessageView[] {
+  if (rows.length === 0) return [];
+  if (anchor.kind === "after") {
+    const kept: MessageView[] = [];
+    let totalBytes = 0;
+    for (const row of rows) {
+      const clamped = clampTimelineRow(row);
+      const rowBytes = Buffer.byteLength(JSON.stringify(clamped), "utf8") + 1;
+      if (kept.length > 0 && totalBytes + rowBytes > TIMELINE_PAGE_MAX_BYTES)
+        break;
+      kept.push(clamped);
+      totalBytes += rowBytes;
+    }
+    return kept;
+  }
+  if (anchor.kind === "around") {
+    let center = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < rows.length; i += 1) {
+      const dist = Math.abs(rows[i]!.seq - anchor.seq);
+      if (dist < bestDist) {
+        bestDist = dist;
+        center = i;
+      }
+    }
+    const centerRow = clampTimelineRow(rows[center]!);
+    let totalBytes = Buffer.byteLength(JSON.stringify(centerRow), "utf8") + 1;
+    const before: MessageView[] = [];
+    const after: MessageView[] = [];
+    let left = center - 1;
+    let right = center + 1;
+    while (left >= 0 || right < rows.length) {
+      let progressed = false;
+      if (left >= 0) {
+        const clamped = clampTimelineRow(rows[left]!);
+        const rowBytes = Buffer.byteLength(JSON.stringify(clamped), "utf8") + 1;
+        if (totalBytes + rowBytes <= TIMELINE_PAGE_MAX_BYTES) {
+          before.push(clamped);
+          totalBytes += rowBytes;
+          left -= 1;
+          progressed = true;
+        } else {
+          left = -1;
+        }
+      }
+      if (right < rows.length) {
+        const clamped = clampTimelineRow(rows[right]!);
+        const rowBytes = Buffer.byteLength(JSON.stringify(clamped), "utf8") + 1;
+        if (totalBytes + rowBytes <= TIMELINE_PAGE_MAX_BYTES) {
+          after.push(clamped);
+          totalBytes += rowBytes;
+          right += 1;
+          progressed = true;
+        } else {
+          right = rows.length;
+        }
+      }
+      if (!progressed) break;
+    }
+    before.reverse();
+    return [...before, centerRow, ...after];
+  }
+  const kept: MessageView[] = [];
+  let totalBytes = 0;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const clamped = clampTimelineRow(rows[i]!);
+    const rowBytes = Buffer.byteLength(JSON.stringify(clamped), "utf8") + 1;
+    if (kept.length > 0 && totalBytes + rowBytes > TIMELINE_PAGE_MAX_BYTES)
+      break;
+    kept.push(clamped);
+    totalBytes += rowBytes;
+  }
+  kept.reverse();
+  return kept;
 }
 
 export class Timeline {
@@ -465,7 +582,10 @@ export class Timeline {
     anchor: HistoryAnchor,
     limit: number,
   ): HistoryPage {
-    const messages = this.#pageRows(conversationId, anchor, limit);
+    const messages = boundTimelinePage(
+      this.#pageRows(conversationId, anchor, limit),
+      anchor,
+    );
     const { hasMore, hasNewer } = this.#flags(conversationId, anchor, messages);
     return { messages, hasMore, hasNewer, held: this.held(conversationId) };
   }

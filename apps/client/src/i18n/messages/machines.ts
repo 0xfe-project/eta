@@ -270,6 +270,16 @@ export const machinesMessages = {
     "只在这次安装中使用，不会保存，也不会写进日志。",
   ],
   sshInstall: ["Install", "安装"],
+  sshConfigHosts: ["Hosts from SSH config", "SSH 配置中的主机"],
+  sshConfigHostsHint: [
+    "Aliases from ~/.ssh/config on this host",
+    "来自本机 ~/.ssh/config 的主机别名",
+  ],
+  sshDeploySelected: [
+    "Deploy to {{count}} selected",
+    "部署到已选的 {{count}} 台",
+  ],
+  sshAlreadyMachine: ["Already a machine", "已是机器"],
   taskRunsAtOnce: ["Task runs at once", "同时运行的任务"],
   thisOneTimeCommandIsValid: [
     "This one-time command is valid until {{toLocaleString}}.",

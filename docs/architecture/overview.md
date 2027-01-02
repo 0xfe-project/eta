@@ -6,7 +6,7 @@ eta is a workbench for one person to direct multiple agents. The server is **a s
 Client (apps/client)
    │  One WebSocket: /ws (pipe protocol)          HTTP: static pages, /up, /version, /preview, /share
    ▼
-Main node  apps/eta                              ← the only process; SQLite + files in one data directory
+Main node  apps/eta                              ← SQLite + files in one data directory
    ├─ Upstream floor  packages/eta-server: sessions, providers, settings, personas
    ├─ Product plugins  agents machines projects conversations inbox usage diagnostics tasks artifacts routines [llm]
    ├─ LLM gateway  apps/eta/src/llm: CLIProxyAPI child process (@cpajs/cpa-lite) with accounts, directories, and quotas (subscription accounts, Gemini key)
@@ -18,11 +18,12 @@ Main node  apps/eta                              ← the only process; SQLite + 
 
 ## Processes
 
-| Processes  | Location      | Purpose                                                                                                                                                                                                                            |
-| ---------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| host       | `apps/eta`    | The only required process. `bun apps/eta/src/main.ts`; for development, `bun run dev`                                                                                                                                              |
-| eta-daemon | `apps/daemon` | Optional, one per additional machine. A single file produced by `bun build --compile`, without Web, database, product plugins, or model configuration                                                                              |
-| eta (TUI)  | `apps/tui`    | Optional, the terminal interface. A single file produced by `bun build --compile`, and compiled into `eta-host` as `eta-host tui`; connects to a host over `/ws`, or starts a temporary host that exits with it, see [TUI](tui.md) |
+| Processes     | Location         | Purpose                                                                                                                                                                                                                            |
+| ------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| host          | `apps/eta`       | The only required process. `bun apps/eta/src/main.ts`; for development, `bun run dev`                                                                                                                                              |
+| eta-bootstrap | `apps/bootstrap` | Packaged desktops only. Finds a running host or installs and supervises a local one. The host can ask it to run an upgrade worker and restart on the same port.                                                                    |
+| eta-daemon    | `apps/daemon`    | Optional, one per additional machine. A single file produced by `bun build --compile`, without Web, database, product plugins, or model configuration                                                                              |
+| eta (TUI)     | `apps/tui`       | Optional, the terminal interface. A single file produced by `bun build --compile`, and compiled into `eta-host` as `eta-host tui`; connects to a host over `/ws`, or starts a temporary host that exits with it, see [TUI](tui.md) |
 
 There are no other services: no control plane, message queue, container orchestration, or primary database. The LLM gateway is not a standalone service: CLIProxyAPI is a child process started and supervised by host, and exits with host (see [LLM gateway](llm-gateway.md)). SearXNG for search is the same: when no external address is provided, it is a child process started by host on the first search and exits with host (see [Web reading and search](web.md)).
 
@@ -34,17 +35,20 @@ apps/
               db.ts + migrations/ (SQLite), plus agents, machines, projects, conversations, inbox, usage,
               tasks, artifacts, routines, plugins, and web, one directory each
   daemon/     eta-daemon：setup / run / install-service
-  web/        React UI, reads and writes over WebSocket
+  client/     Native Shell client for desktop, web and mobile
+  bootstrap/  desktop launcher: src/main.ts handles discovery and first download, src/service.ts supervises the host
   tui/        terminal interface (React + Ink), reads and writes over the same WebSocket, see [TUI](tui.md)
 packages/
   eta-core, eta-harness, eta-compaction, eta-execution(-node), eta-storage-jsonl   kernel and session runtime
   eta-server, eta-plugin-sdk     upstream server floor: WebSocket pipeline, registry, state push, sessions, and other bundled plugins
   eta-ssh             transport: run `sh` locally or over SSH (task worktrees, remote machines)
-  eta-plugin-akhook   declarative rules (akhook configuration) and streaming rules, see [akhook](akhook.md)
   eta-mcp             MCP library: proxy tools, lazy connections, metadata cache, direct tools, OAuth, see [MCP](mcp.md)
   client-wire-proto, client-contracts   wire frames and product target types (shared by Web and host)
+  releases            host release selection, download and verification for first install and upgrades
 deploy/       Dockerfile、memory.Dockerfile、compose.yaml
 ```
+
+The desktop shell locates the launcher through `@eta/client-contracts/host-launcher`, which also defines the host's discovery record and connection response. The launcher prints progress and connection details as JSON lines. A reused host keeps its own supervisor. For a host the launcher starts, `apps/eta/src/upgrade/desktop.ts` controls it over an authenticated loopback endpoint. See [desktop packaging and upgrades](../release.md#the-host-machine-in-the-desktop-app).
 
 `packages/eta-*` comes from upstream eta-old (migrated via subtree and converted to this repository's format and lint). host runs these packages directly from source; no prior build is needed.
 

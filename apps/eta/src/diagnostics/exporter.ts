@@ -18,6 +18,7 @@ import type { SettingStore } from "../settings/store";
 import type { Resource } from "./otlp";
 import type { DiagnosticsStore, DiagnosticsTable } from "./store";
 import { randomBytes } from "node:crypto";
+import { retryDelayMs } from "@eta/core";
 import { logsRequest, tracesRequest } from "./otlp";
 
 const SETTING = "diagnostics.export";
@@ -284,9 +285,9 @@ export class Exporter {
   #schedule(): void {
     clearTimeout(this.#timer);
     if (this.#closed || !this.#settings.enabled) return;
-    const wait = Math.min(
-      this.#interval * 2 ** Math.min(this.#failures, 10),
-      MAX_INTERVAL_MS,
+    const wait = retryDelayMs(
+      { baseDelayMs: this.#interval, maxAgentDelayMs: MAX_INTERVAL_MS },
+      this.#failures + 1,
     );
     this.#timer = setTimeout(() => {
       void this.flush().finally(() => this.#schedule());

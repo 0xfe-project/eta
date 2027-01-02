@@ -2,19 +2,18 @@ import type { ConversationSummary } from "@eta/client-contracts";
 import type { JSX, Point } from "nsh";
 import type { Layout } from "../components";
 import { View } from "nsh";
-import { colors, focusRing, Label, row, RowChevron } from "../components";
-import { AgentFace } from "../components/agent-face";
+import { GroupAvatarCollage } from "../app/group-avatar-collage";
+import { colors, focusRing, Icon, Label, row, RowChevron } from "../components";
 import { pickerTarget } from "../components/element-picker";
 import { canHover, touchScreen } from "../components/menu";
 import { StatusDot } from "../components/status-dot";
-import { avatar, space } from "../components/tokens";
+import { avatar, control, icon, radius, space } from "../components/tokens";
 import { relativeTime, useHost } from "../services/host";
 import { memberFaceState } from "../shared/avatar-state";
+import { resolveAgentAvatarSeed } from "../shared/etavatar";
 import { RailEntry } from "./rail-controls";
 
 const groupRowHeight = { phone: 64, regular: 52 } as const;
-/** A phone's group row: its members' faces, overlapped. */
-const facesWidth = 36;
 
 export function GroupRow(props: {
   group: ConversationSummary;
@@ -42,7 +41,11 @@ export function GroupRow(props: {
     { touch: false },
   );
   const phone = () => props.layout === "phone";
-  const people = () => props.group.participants.slice(0, 3);
+  const faces = () =>
+    props.group.participants.slice(0, 4).map((person) => ({
+      seed: resolveAgentAvatarSeed(host, person.agentId),
+      state: memberFaceState(person.status),
+    }));
   const project = () =>
     host.projects().find((project) => project.id === props.group.projectId);
   const time = () =>
@@ -61,44 +64,38 @@ export function GroupRow(props: {
       activeStyle={{ backgroundColor: c().selected }}
       focusVisibleStyle={focusRing(c())}
       style={{
+        ...row,
         minHeight: phone() ? groupRowHeight.phone : groupRowHeight.regular,
         flexShrink: 0,
         paddingLeft: space[16],
         paddingRight: phone() ? space[12] : space[16],
         paddingTop: phone() ? 0 : space[8],
         paddingBottom: phone() ? 0 : space[8],
-        gap: phone() ? space[12] : space[2],
+        gap: phone() ? space[12] : space[8],
         borderBottomWidth: 1,
         borderColor: c().border,
         cursor: "pointer",
         backgroundColor: props.selected ? c().selected : "transparent",
-        ...(phone() ? row : {}),
       }}
     >
       <If when={phone()}>
-        <View
-          style={{
-            ...row,
-            width: facesWidth,
-            paddingLeft: space[2],
-            flexShrink: 0,
-          }}
-        >
-          <Each of={people()}>
-            {(person, index) => (
-              <View style={{ marginLeft: index() ? -space[4] : 0 }}>
-                <AgentFace
-                  id={person().agentId}
-                  size={avatar.sm}
-                  state={memberFaceState(person().status)}
-                />
-              </View>
-            )}
-          </Each>
-        </View>
+        <GroupAvatarCollage
+          testID={`legacy-phone-conv-avatars-${props.group.id}`}
+          faces={faces()}
+          size={avatar.xl}
+          tileRadius={radius.none}
+          emptyFallback={<Icon name="chat" size={icon.md} tone="muted" />}
+        />
         <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-          <Label lines={1}>{props.group.name}</Label>
-          <Label variant="caption" tone="muted" lines={1}>
+          <Label testID={`legacy-phone-conv-title-${props.group.id}`} lines={1}>
+            {props.group.name}
+          </Label>
+          <Label
+            testID={`legacy-phone-conv-preview-${props.group.id}`}
+            variant="caption"
+            tone="muted"
+            lines={1}
+          >
             {props.group.preview}
           </Label>
         </View>
@@ -116,33 +113,41 @@ export function GroupRow(props: {
         <RowChevron />
       </If>
       <If when={!phone()}>
-        <View style={{ ...row, gap: space[4] }}>
-          <View style={{ ...row, flexShrink: 0 }}>
-            <Each of={people()}>
-              {(person) => (
-                <AgentFace
-                  id={person().agentId}
-                  size={avatar.sm}
-                  state={memberFaceState(person().status)}
-                />
-              )}
-            </Each>
+        <GroupAvatarCollage
+          testID={`legacy-conv-avatars-${props.group.id}`}
+          faces={faces()}
+          size={control.md}
+          tileRadius={radius.none}
+          emptyFallback={<Icon name="chat" size={icon.sm} tone="muted" />}
+        />
+        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <View style={{ ...row, gap: space[4] }}>
+            <Label
+              testID={`legacy-conv-title-${props.group.id}`}
+              variant="subtitle"
+              lines={1}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {props.group.name}
+            </Label>
+            <Label
+              variant="caption"
+              tone="muted"
+              lines={1}
+              style={{ flexShrink: 0 }}
+            >
+              {time()}
+            </Label>
           </View>
-          <Label variant="subtitle" lines={1} style={{ flex: 1, minWidth: 0 }}>
-            {props.group.name}
-          </Label>
           <Label
+            testID={`legacy-conv-preview-${props.group.id}`}
             variant="caption"
             tone="muted"
             lines={1}
-            style={{ flexShrink: 0 }}
           >
-            {time()}
+            {project()?.display ?? ""}
           </Label>
         </View>
-        <Label variant="caption" tone="muted" lines={1}>
-          {project()?.display ?? ""}
-        </Label>
       </If>
     </View>
   );
@@ -158,19 +163,12 @@ export function GroupRow(props: {
           )}
           onPress={props.onPress}
         >
-          <View style={{ ...row, height: avatar.sm }}>
-            <Each of={people()} key={(person) => person.agentId}>
-              {(person, index) => (
-                <View style={{ marginLeft: index() ? -space[4] : 0 }}>
-                  <AgentFace
-                    id={person().agentId}
-                    size={avatar.sm}
-                    state={memberFaceState(person().status)}
-                  />
-                </View>
-              )}
-            </Each>
-          </View>
+          <GroupAvatarCollage
+            faces={faces()}
+            size={avatar.md}
+            tileRadius={radius.none}
+            emptyFallback={<Icon name="chat" size={icon.sm} tone="muted" />}
+          />
         </RailEntry>
       </If>
       {props.children}

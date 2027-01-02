@@ -38,7 +38,7 @@ import type {
   Usage,
 } from "@eta/core";
 import type { HostCalls } from "./host-calls";
-import { unreportedUsage, withUsageEvidence } from "@eta/core";
+import { emptyUsage, unreportedUsage, withUsageEvidence } from "@eta/core";
 import { ClaudeTurnContext } from "./claude-context";
 
 type Block = AssistantMessage["content"][number];
@@ -157,16 +157,7 @@ export interface TranslatorIdentity {
   model: string;
 }
 
-export function emptyUsage(): Usage {
-  return {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  };
-}
+export { emptyUsage };
 
 /**
  * What the running total grew by: the usage of whatever happened in between. A runtime that has not

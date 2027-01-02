@@ -17,6 +17,7 @@ import { draftStatus } from "@eta/client-contracts";
 import {
   Clipboard,
   effect,
+  fontScale,
   keymap,
   openUrl,
   signal,
@@ -119,7 +120,8 @@ import {
 } from "../chat/decision-cards";
 import { NextSpinner } from "../chat/process-step";
 
-const previewBarHeight = 44;
+// Budget for Pending, Tasks and Open at the default text size, including touch padding.
+const phoneLabelWidth = 256;
 /** A check's outcome; GitHub's own word for it ("TIMED_OUT") is not for people. */
 const checkText = {
   pass: "checkPassed",
@@ -1305,6 +1307,7 @@ function InboxRoutinePreviewBody(props: {
 
 export function NextInboxPreview(props: {
   item: NextInboxItem;
+  onBack?: () => void;
   onOpenTarget: (item: NextInboxItem) => void;
   onOpenTaskPage: (taskId: string) => void;
   onOpenRoutines: (target?: RoutineDeepLink) => void;
@@ -1387,8 +1390,8 @@ export function NextInboxPreview(props: {
   const routineItems = () =>
     props.item.variant === "routine" ? [props.item] : [];
 
-  // Reset per-item local drafts and readiness when switching items
-  let lastItemId = "";
+  // A cached detail can report ready on mount. Only reset when changing items.
+  let lastItemId = props.item.id;
   effect(() => {
     const cur = props.item;
     if (cur.id !== lastItemId) {
@@ -1617,22 +1620,30 @@ export function NextInboxPreview(props: {
   const taskPageId = () =>
     props.item.variant === "question" ? null : props.item.taskId;
 
-  function renderPreviewBar() {
+  const phoneHeader = () =>
+    Boolean(props.onBack) && windowSize().width < NEXT_PHONE_WIDTH;
+  const hasTarget = () =>
+    props.item.taskId ||
+    props.item.conversationId ||
+    props.item.routineId ||
+    (props.item.variant === "proposal" && host.captainConversation()?.id);
+
+  function renderPreviewActions(phone: boolean) {
+    const iconsOnly = () =>
+      phone && windowSize().width < phoneLabelWidth * fontScale();
+    const buttonStyle = () => ({
+      ...row,
+      gap: space[4],
+      height: phone ? control.touch : control.sm,
+      paddingHorizontal: space[8],
+      borderRadius: radius.md,
+      ...(phone
+        ? { minWidth: control.touch, justifyContent: "center" as const }
+        : nextElevation(c()).cardStyle),
+      cursor: "pointer" as const,
+    });
     return (
-      <View
-        testID="next-inbox-preview-bar"
-        style={{
-          ...row,
-          justifyContent: "flex-end",
-          gap: space[8],
-          height: previewBarHeight,
-          paddingHorizontal: space[20],
-          borderBottomWidth: border.hair,
-          borderColor: c().border,
-          backgroundColor: c().canvas,
-          flexShrink: 0,
-        }}
-      >
+      <>
         <If when={taskPageId()}>
           {(tid) => (
             <View
@@ -1642,23 +1653,24 @@ export function NextInboxPreview(props: {
               accessibilityLabel={text("nextTasksPageBtn")}
               onPress={() => props.onOpenTaskPage(tid())}
               hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+              activeStyle={
+                phone ? { backgroundColor: c().selected } : undefined
+              }
               focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.sm,
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                ...nextElevation(c()).cardStyle,
-                cursor: "pointer",
-              }}
+              style={buttonStyle()}
             >
-              <NextText variant="caption" tone="ink" weight={weight.medium}>
-                {text("nextTasksPageBtn")}
-              </NextText>
+              <If when={!iconsOnly()} else={<KubaiIcon name="tasks" />}>
+                <NextText
+                  variant={phone ? "small" : "caption"}
+                  weight={weight.medium}
+                  lines={1}
+                >
+                  {text("nextTasksPageBtn")}
+                </NextText>
+              </If>
             </View>
           )}
         </If>
-
         <View
           testID="next-inbox-open-btn"
           role="button"
@@ -1670,23 +1682,22 @@ export function NextInboxPreview(props: {
           }
           onPress={() => props.onOpenTarget(props.item)}
           hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+          activeStyle={phone ? { backgroundColor: c().selected } : undefined}
           focusVisibleStyle={focusRing(c())}
-          style={{
-            ...row,
-            gap: space[4],
-            height: control.sm,
-            paddingHorizontal: space[8],
-            borderRadius: radius.md,
-            ...nextElevation(c()).cardStyle,
-            cursor: "pointer",
-          }}
+          style={buttonStyle()}
         >
-          <NextText variant="caption" tone="ink" weight={weight.medium}>
-            {text("nextOpen")}
-          </NextText>
-          <KubaiIcon name="external" sm tone="mutedInk" />
+          <If when={!iconsOnly()}>
+            <NextText
+              variant={phone ? "small" : "caption"}
+              weight={weight.medium}
+              lines={1}
+            >
+              {text("nextOpen")}
+            </NextText>
+          </If>
+          <KubaiIcon name="external" sm={!iconsOnly()} tone="mutedInk" />
         </View>
-      </View>
+      </>
     );
   }
 
@@ -1699,10 +1710,77 @@ export function NextInboxPreview(props: {
         overflow: "hidden",
       }}
     >
-      <If when={!taskPageId() || !isTablet()}>{renderPreviewBar()}</If>
+      <If when={props.onBack}>
+        <View
+          testID="next-inbox-phone-back-bar"
+          style={{
+            ...row,
+            justifyContent: "space-between",
+            height: control.touch,
+            paddingHorizontal: space[8],
+            backgroundColor: c().canvas,
+            borderBottomWidth: border.hair,
+            borderColor: nextElevation(c()).railBorder,
+            flexShrink: 0,
+          }}
+        >
+          <View
+            role="button"
+            focusable
+            accessibilityLabel={text("back")}
+            onPress={props.onBack}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              height: control.touch,
+              paddingHorizontal: space[8],
+              flexShrink: 1,
+              minWidth: control.touch,
+              gap: space[4],
+              borderRadius: radius.md,
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="back" sm />
+            <NextText
+              variant="small"
+              weight={weight.medium}
+              lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            >
+              {text("pending")}
+            </NextText>
+          </View>
+          <If when={phoneHeader() && hasTarget()}>
+            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+              {renderPreviewActions(true)}
+            </View>
+          </If>
+        </View>
+      </If>
+      <If when={!phoneHeader() && (!taskPageId() || !isTablet())}>
+        <View
+          testID="next-inbox-preview-bar"
+          style={{
+            ...row,
+            justifyContent: "flex-end",
+            gap: space[8],
+            height: control.touch,
+            paddingHorizontal: space[20],
+            borderBottomWidth: border.hair,
+            borderColor: c().border,
+            backgroundColor: c().canvas,
+            flexShrink: 0,
+          }}
+        >
+          {renderPreviewActions(false)}
+        </View>
+      </If>
 
       {/* Scrollable Preview Body */}
       <NextScroll
+        testID="next-inbox-preview-body"
         style={{
           ...grow,
           paddingVertical: space[24],

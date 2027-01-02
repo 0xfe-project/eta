@@ -31,6 +31,8 @@ export interface PushStackProps {
   open: boolean;
   /** Whether push/pop transitions animate (e.g. `isPhone()`). Default `true`. */
   animated?: boolean;
+  /** A static split view can paint its panes behind the status bar. */
+  clip?: boolean;
   /** The pushed page paints its own ground, so the window material can show through it. */
   clear?: boolean;
   /** Horizontal slide distance in px (defaults to viewport width). */
@@ -156,17 +158,23 @@ function NativePushStack(props: PushStackProps) {
  *   `registerBackHandler` when `onBack` is supplied.
  */
 export function PushStack(props: PushStackProps) {
-  const useNative =
-    isNativeMobilePlatform() &&
-    props.native !== false &&
-    !props.fade &&
-    props.travel === undefined;
+  if (!isNativeMobilePlatform() || props.fade || props.travel !== undefined)
+    return <CompositorPushStack {...props} />;
 
-  if (useNative) {
-    return <NativePushStack {...props} />;
+  // Android's native stack clips to the safe content. When a foldable opens
+  // into a split workspace, switch stacks so the panes can paint above it.
+  if (platform.os === "android" && props.native !== undefined) {
+    return (
+      <If when={props.native} else={<CompositorPushStack {...props} />}>
+        <NativePushStack {...props} />
+      </If>
+    );
   }
-
-  return <CompositorPushStack {...props} />;
+  return props.native === false ? (
+    <CompositorPushStack {...props} />
+  ) : (
+    <NativePushStack {...props} />
+  );
 }
 
 function CompositorPushStack(props: PushStackProps) {
@@ -249,7 +257,7 @@ function CompositorPushStack(props: PushStackProps) {
       style={{
         ...grow,
         position: "relative",
-        overflow: "hidden",
+        overflow: props.clip === false ? "visible" : "hidden",
         minHeight: 0,
       }}
     >

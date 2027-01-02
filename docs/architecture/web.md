@@ -85,7 +85,9 @@ Self-hosted users want agents to read intranet documentation (issue #634). `web_
 
 ## Proxy
 
-eta's network setup (`initializeNetwork` in `@eta/server`) writes the proxy into environment variables. Scraping reads `HTTPS_PROXY` / `HTTP_PROXY` on each call and passes it to the library as `proxyUrl`; the managed SearXNG is created on the first search and receives the same proxy (written to its temporary settings.yml, mode 0600, deleted once it starts). When going through a proxy, requests can no longer be pinned to the validated address; the hostname is still resolved and validated first, and rebinding protection is left to the proxy.
+eta's network setup (`initializeNetwork` in `@eta/server`) defaults to the system settings and writes the proxy into environment variables before the model layer is built. macOS is read with `scutil --proxy`, Windows with its Internet Settings, and Linux with GNOME's `gsettings`; only enabled manual HTTP/HTTPS proxies are supported. Their request paths pick the variables up as Bun `fetch` clients. The CLI upgrade command reads the same saved network config and runs the setup in its own process, and the detached worker it starts does the same, so an update check and download do not depend on the host's environment being passed through.
+
+Scraping reads `HTTPS_PROXY` / `HTTP_PROXY` on each call and passes it to the library as `proxyUrl`; the managed SearXNG is created on the first search and receives the same proxy (written to its temporary settings.yml, mode 0600, deleted once it starts). When going through a proxy, requests can no longer be pinned to the validated address; the hostname is still resolved and validated first, and rebinding protection is left to the proxy.
 
 ## Runtime
 

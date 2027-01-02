@@ -18,10 +18,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path \
     --target wasm32-unknown-unknown
-# nsh names the wasm-bindgen CLI its web runtime links (0.2.131): the nshms' glue is built with it.
-# That must be the wasm-bindgen crate the pinned nsh-extra resolves, or nsh refuses the build. The CI
-# jobs take the same version from the prebuilt archive in .github/actions/setup-nsh: move both together.
-RUN cargo install wasm-bindgen-cli --version 0.2.131 --locked
+# Match the wasm-bindgen crate linked through nsh-extra. The release, nightly
+# and host-upgrade-e2e workflows install the same CLI via setup-nsh.
+RUN cargo install wasm-bindgen-cli --version 0.2.132 --locked
 # The nsh version pinned in .nsh_version (also read by .github/actions/setup-nsh).
 COPY .nsh_version /tmp/.nsh_version
 RUN case "${TARGETARCH:-amd64}" in amd64) arch=x86_64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac \

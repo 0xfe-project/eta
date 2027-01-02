@@ -5,10 +5,30 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
+  symlinkSync,
 } from "node:fs";
 import { availableParallelism, homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+
+/** Compile the same standalone launcher for desktop packages and the smoke test. */
+export function bootstrapBuildArgs(
+  outfile: string,
+  upstream: string | undefined,
+): string[] {
+  const entry = join(import.meta.dirname, "../apps/bootstrap/src/main.ts");
+  return [
+    "build",
+    "--compile",
+    entry,
+    "--outfile",
+    outfile,
+    ...(upstream
+      ? ["--define", `ETA_HOST_UPSTREAM=${JSON.stringify(upstream)}`]
+      : []),
+  ];
+}
 
 /**
  * Returns whether the current environment represents CI (`process.env.CI` set
@@ -78,24 +98,44 @@ export const HARMONYOS_RUNNER_LOCK_FILE = "harmonyos-runner.Cargo.lock";
  */
 export function seedHarmonyosRunnerCargoLock(
   clientDir: string,
+  staging: string,
 ): string | undefined {
   const source = join(clientDir, HARMONYOS_RUNNER_LOCK_FILE);
   if (!existsSync(source)) return undefined;
-  const runnerDir = join(clientDir, ".nsh", "harmonyos", "runner");
+  const runnerDir = join(staging, ".nsh", "harmonyos", "runner");
   mkdirSync(runnerDir, { recursive: true });
+  const cache = join(clientDir, ".nsh", "harmonyos", "runner", "target");
+  mkdirSync(cache, { recursive: true });
+  symlinkSync(cache, join(runnerDir, "target"), "junction");
   const target = join(runnerDir, "Cargo.lock");
   copyFileSync(source, target);
   return target;
 }
 
-function cargoLockStringField(line: string, key: string): string | undefined {
-  if (!line.startsWith(key)) return undefined;
-  const rest = line.slice(key.length).trimStart();
-  if (!rest.startsWith("=")) return undefined;
-  const value = rest.slice(1).trim();
-  return value.startsWith('"') && value.endsWith('"') && value.length >= 2
-    ? value.slice(1, -1)
-    : undefined;
+/** Keep an updated lock for review before the temporary stage is removed. */
+export function verifyHarmonyosRunnerCargoLock(
+  clientDir: string,
+  stagedLock: string,
+): void {
+  const resolved = readFileSync(stagedLock, "utf8");
+  assertUniqueHarmonyosCargoCrates(resolved);
+  const pinned = readFileSync(
+    join(clientDir, HARMONYOS_RUNNER_LOCK_FILE),
+    "utf8",
+  );
+  if (resolved !== pinned) {
+    const generated = join(
+      clientDir,
+      ".nsh",
+      "harmonyos",
+      "runner",
+      "Cargo.lock",
+    );
+    copyFileSync(stagedLock, generated);
+    throw new Error(
+      `HarmonyOS runner dependencies changed. Review ${generated} and update ${HARMONYOS_RUNNER_LOCK_FILE}.`,
+    );
+  }
 }
 
 /** Returns every resolved `version` recorded for `packageName` in a Cargo.lock file. */
@@ -103,38 +143,16 @@ export function cargoLockVersionsOf(
   lockText: string,
   packageName: string,
 ): string[] {
-  const versions: string[] = [];
-  let inPackage = false;
-  let name: string | undefined;
-  let version: string | undefined;
-
-  const flush = () => {
-    if (name === packageName && version !== undefined) {
-      versions.push(version);
-    }
-    name = undefined;
-    version = undefined;
+  const parsed = Bun.TOML.parse(lockText) as {
+    package?: Array<{ name?: unknown; version?: unknown }>;
   };
-
-  for (const rawLine of lockText.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.startsWith("[")) {
-      flush();
-      inPackage = line === "[[package]]";
-      continue;
-    }
-    if (!inPackage) continue;
-    const parsedName = cargoLockStringField(line, "name");
-    if (parsedName !== undefined) {
-      name = parsedName;
-      continue;
-    }
-    const parsedVersion = cargoLockStringField(line, "version");
-    if (parsedVersion !== undefined) {
-      version = parsedVersion;
+  if (!Array.isArray(parsed.package)) return [];
+  const versions: string[] = [];
+  for (const pkg of parsed.package) {
+    if (pkg?.name === packageName && typeof pkg.version === "string") {
+      versions.push(pkg.version);
     }
   }
-  flush();
   return versions;
 }
 
@@ -271,6 +289,10 @@ export function assertUniqueHarmonyosCargoCrates(
   lockText: string,
   crateNames: readonly string[] = [
     "nsh-platform-harmonyos",
+    "nsh-core",
+    "nsh-base",
+    "nsh-engine",
+    "nsh-js",
     "ohos-xcomponent-binding",
     "ohos-arkui-binding",
   ],
@@ -324,11 +346,12 @@ export function buildHarmonyosDependencies(
   metaDependencies: Record<string, unknown>,
 ): Record<string, unknown> {
   const deps: Record<string, unknown> = {
-    // Pinned to a verified NSH 0.11 commit until huacnlee/nsh-platform-harmonyos
-    // cuts a v0.11.x release tag. harmonyos.nsh.lock pins the same commit.
+    // Keep huacnlee/nsh-platform-harmonyos#107 available on our fork until
+    // the NSH 0.12 port ships upstream.
     "nsh-platform-harmonyos": {
-      github: "huacnlee/nsh-platform-harmonyos",
-      rev: "f80bbdac925997f037681f1d1b6962f85d3b2d33",
+      github: "AkaraChen/nsh-platform-harmonyos",
+      rev: "735b82db22eb922b453e1694545a48bededbbaa9",
+      version: "=0.12.0",
     },
   };
   for (const [name, spec] of Object.entries(metaDependencies)) {

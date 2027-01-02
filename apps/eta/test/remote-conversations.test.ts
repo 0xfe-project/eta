@@ -192,7 +192,7 @@ describe("a reply on a remote machine", () => {
     });
   });
 
-  // TOBEREFR: see packages/TOBEREFR/TODO.md
+  // Skipped pending daemon shell tool support.
   it.skip("its file and shell tools work on the daemon's machine", async () => {
     const { models } = scriptedModels((request) => {
       if (request.lastRole === "toolResult") return say(`saw: ${request.last}`);
@@ -880,7 +880,7 @@ describe("questions from a remote session", () => {
     await until(() => list(r).some((row) => row.status === "answered"));
   });
 
-  // TOBEREFR: see packages/TOBEREFR/TODO.md
+  // Skipped pending approval policy wiring on realm binding() authorize (#186, #285).
   it.skip("a tool on the approval list asks before it runs on the daemon", async () => {
     const { models } = scriptedModels((request) =>
       request.lastRole === "toolResult"

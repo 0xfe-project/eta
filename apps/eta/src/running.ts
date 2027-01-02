@@ -10,6 +10,7 @@
  * say it listens. That service keeps its data in the account's own home, so it is only looked for
  * there: a host started with another home has a data directory of its own.
  */
+import type { RunningRecord } from "@eta/client-contracts/host-launcher";
 import type { ServiceStatus } from "@eta/daemon";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -20,19 +21,6 @@ import { RUN_OPTIONS } from "./cli";
 import { resolveDataDir } from "./data-dir";
 import { accountHome } from "./program";
 import { askUp, installedManager, sameFile, upUrl } from "./upgrade/service";
-
-/** What a running host writes about itself. */
-export interface RunningRecord {
-  pid: number;
-  /** The address it listens on, a tailnet address already resolved. */
-  hostname: string;
-  port: number;
-  /** Where its token is, when it asks for one. */
-  tokenFile: string | null;
-  /** The active managed tunnel's external HTTPS URL, when present. */
-  tunnelUrl?: string | null;
-  version: string;
-}
 
 /** A host to open, as `eta-host running` says it. */
 export interface RunningHost {

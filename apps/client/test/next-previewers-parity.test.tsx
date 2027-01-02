@@ -164,6 +164,14 @@ test("NextFilesTab opens unified NextFilePreviewModal with Markdown preview, cop
   await app.waitFor("id:next-local-file-viewer");
   await app.waitFor("label:diagram.png >> nth=1");
   await app.press("label:Close");
+  await app.waitFor("id:next-local-file-viewer", { state: "gone" });
+
+  // Open demo.mp4 -> renders streaming video player instead of Binary file
+  await app.press("id:next-file-node-demo.mp4");
+  await app.waitFor("id:next-local-file-viewer");
+  await app.waitFor("id:file-video-player");
+  expect(app.shows("text:Binary file")).toBe(false);
+  await app.press("label:Close");
 });
 
 test("ArtifactPreviewModal keeps an opaque light canvas behind direct WebView previews in Dark mode", async () => {

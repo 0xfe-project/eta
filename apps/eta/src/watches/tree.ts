@@ -42,6 +42,7 @@ import type {
   WatchAdapterDeps,
   WatchProbeResult,
 } from "./adapters";
+import { retryDelayMs } from "@eta/core";
 import { probeGithubPr, probeHttp } from "./adapters";
 import { validateWatchUrl } from "./link";
 
@@ -924,8 +925,13 @@ export function watchProbeBackoffMs(
 ): number {
   if (failures <= 0) return baseIntervalMs;
   const cap = Math.max(baseIntervalMs, capMs);
-  const scaled = baseIntervalMs * 2 ** Math.min(failures, 30);
-  return Math.min(cap, Math.max(baseIntervalMs, scaled));
+  return Math.max(
+    baseIntervalMs,
+    retryDelayMs(
+      { baseDelayMs: baseIntervalMs, maxAgentDelayMs: cap },
+      failures + 1,
+    ),
+  );
 }
 
 /**

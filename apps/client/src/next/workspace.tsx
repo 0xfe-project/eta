@@ -42,6 +42,7 @@ import {
   setActiveIconVariant,
 } from "../app/appearance-preferences";
 import { NextEditorSkinScope } from "../app/editor-skin";
+import { StatusBarBackground } from "../app/status-bar-background";
 import { desktopWindow, materialPalette } from "../desktop/material";
 import { WindowBar } from "../desktop/window";
 import { useText } from "../i18n";
@@ -52,7 +53,7 @@ import { motion } from "../shared/motion";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { createLeavingSnapshot } from "../shared/push-transition";
 import { link, linkAutomation, workspaceLocation } from "../shared/routes";
-import { keyboardShown } from "../shared/safe-area";
+import { androidStatusBarHeight, keyboardShown } from "../shared/safe-area";
 import { rememberPlace } from "../shared/search/recent";
 import { bindSystemNotifications } from "../shared/system-notifications";
 import { TaskSourceNavigation } from "../shared/task-source";
@@ -195,10 +196,10 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     });
   const isPhone = () => responsive().phone;
   /**
-   * Scrollable Tiling on a wide screen: the sidebar is the strip's tab bar, and Captain opens as a
-   * column of the strip instead of a page of its own.
+   * Scrollable Tiling: the sidebar (a phone's list of groups) is the strip's tab bar, and Captain
+   * opens as a column of the strip instead of a page of its own.
    */
-  const tiling = () => Boolean(props.scrollableTiling) && !isPhone();
+  const tiling = () => Boolean(props.scrollableTiling);
   /** Captain asked for while tiling: the strip opens (or scrolls back to) Captain's column. */
   const captainWanted = signal(false);
   /** Bumped on every group pick outside the strip, so the strip scrolls to that group's column. */
@@ -365,6 +366,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
 
   function showCaptainInTiling() {
     openCaptain();
+    phoneChatOpen.set(true);
     if (page() !== "chat") navigate("chat");
     captainWanted.set(true);
   }
@@ -645,6 +647,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     isPhone() &&
     ((workspacePage() === "chat" && phoneChatOpen()) ||
       workspacePage() === "captain");
+  const showingTiles = () =>
+    tiling() &&
+    (isPhone()
+      ? page() !== "settings" && showPhoneChatDetail()
+      : page() === "chat");
   const isPhoneMoreSubpage = () =>
     isPhone() && isMoreSubpageOf(workspacePage());
   const activeMoreSubpage = createLeavingSnapshot(() =>
@@ -763,6 +770,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   });
   const pendingCount = () => inboxItemsFromHost(host).length;
 
+  const backToPhoneChats = () => {
+    phoneChatOpen.set(false);
+    navigate("chat");
+  };
+
   const renderChatPage = () => (
     <NextChatPage
       conversationId={activeChatConversation()}
@@ -770,14 +782,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       dockedTaskId={dockedTask()}
       focusMessage={chatFocus()}
       phone={isPhone()}
-      onBack={
-        isPhone()
-          ? () => {
-              phoneChatOpen.set(false);
-              navigate("chat");
-            }
-          : undefined
-      }
+      onBack={isPhone() ? backToPhoneChats : undefined}
       captainMode={
         workspacePage() === "captain" ||
         (!conversation() && Boolean(resolvedCaptainId()))
@@ -791,6 +796,29 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         phoneChatOpen.set(true);
         navigate("captain");
       }}
+      onNewConversation={() => newGroup.set(true)}
+      onPending={openPending}
+      onOpenRoutines={openRoutines}
+    />
+  );
+
+  const renderTiling = () => (
+    <NextTilingWorkspace
+      selectedConversation={conversation()}
+      chatWidth={props.chatWidth}
+      phone={isPhone()}
+      onBack={isPhone() ? backToPhoneChats : undefined}
+      dockedTaskId={dockedTask()}
+      focusMessage={chatFocus()}
+      captainId={resolvedCaptainId() || undefined}
+      captainProblem={captainProblem()}
+      onRetryCaptain={() => openCaptain()}
+      captainWanted={captainWanted()}
+      onCaptainShown={() => captainWanted.set(false)}
+      selectRequest={selectRequest()}
+      onSelectConversation={(id) => selectConversation(id, undefined, false)}
+      onTilesChange={tiles.set}
+      onDockedTaskChange={dockedTask.set}
       onNewConversation={() => newGroup.set(true)}
       onPending={openPending}
       onOpenRoutines={openRoutines}
@@ -928,7 +956,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
                 />
               ))
             }
-            pushed={renderChatPage}
+            pushed={() => (
+              <If when={tiling()} else={renderChatPage()}>
+                {renderTiling()}
+              </If>
+            )}
           />
         </If>
 
@@ -1020,31 +1052,10 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             when={workspacePage() === "chat" || workspacePage() === "captain"}
           >
             <If
-              when={
-                Boolean(props.scrollableTiling) && workspacePage() === "chat"
-              }
+              when={tiling() && workspacePage() === "chat"}
               else={renderChatPage()}
             >
-              <NextTilingWorkspace
-                selectedConversation={conversation()}
-                chatWidth={props.chatWidth}
-                dockedTaskId={dockedTask()}
-                focusMessage={chatFocus()}
-                captainId={resolvedCaptainId() || undefined}
-                captainProblem={captainProblem()}
-                onRetryCaptain={() => openCaptain()}
-                captainWanted={captainWanted()}
-                onCaptainShown={() => captainWanted.set(false)}
-                selectRequest={selectRequest()}
-                onSelectConversation={(id) =>
-                  selectConversation(id, undefined, false)
-                }
-                onTilesChange={tiles.set}
-                onDockedTaskChange={dockedTask.set}
-                onNewConversation={() => newGroup.set(true)}
-                onPending={openPending}
-                onOpenRoutines={openRoutines}
-              />
+              {renderTiling()}
             </If>
           </If>
           <If when={workspacePage() === "pending"}>
@@ -1093,8 +1104,21 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           />
         </If>
 
+        {/* The native phone stacks clip to their pages. Keep the page ground
+            outside them, with the tablet's individual panes painting over it. */}
+        <StatusBarBackground
+          testID="next-status-bar"
+          left
+          right
+          color={
+            page() === "tasks" || showingTiles()
+              ? nextElevation(c()).recessed
+              : c().canvas
+          }
+        />
         <PushStack
           testID="next-settings-stack"
+          clip={isPhone() || !androidStatusBarHeight()}
           open={page() === "settings"}
           animated={isPhone()}
           native={isPhone()}

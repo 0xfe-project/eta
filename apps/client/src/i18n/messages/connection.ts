@@ -162,7 +162,6 @@ export const connectionMessages = {
     "Scan the code on your computer",
     "扫电脑上的二维码",
   ],
-  startingTheNewVersion: ["Starting the new version", "正在启动新版本"],
   switchHost: ["Switch host", "切换主机"],
   switchHostCurrent: [
     "Switch host, current: {{name}}",
@@ -191,7 +190,6 @@ export const connectionMessages = {
     "令牌包含在电脑上的二维码里：设置 → 机器 → 连接手机。",
   ],
   updatingTheHost: ["Updating the host", "正在更新主机"],
-  updatingTo: ["Updating to {{to}}", "正在更新到 {{to}}"],
   useAnotherHost: ["Use another host", "使用其他主机"],
   whereShouldEtaRun: ["Where should eta run?", "你想在哪里运行 Eta？"],
   yourMachinesInYourPocket: [

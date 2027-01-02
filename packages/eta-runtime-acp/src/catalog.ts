@@ -17,6 +17,7 @@ import type {
 import type { RuntimeCapabilities } from "@eta/server";
 import type { AcpConfigFile } from "./config";
 import type { AcpChoices, AcpModelCapabilityLookup } from "./models";
+import { randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
@@ -795,12 +796,17 @@ export class AcpCatalog {
       version: 1,
       agents: Object.fromEntries(this.#learned.entries()),
     };
-    const tmp = `${path}.${pid}.${Date.now()}.tmp`;
+    const tmp = `${path}.${pid}.${randomUUID()}.tmp`;
     try {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(tmp, JSON.stringify(data), "utf8");
       renameSync(tmp, path);
     } catch (error) {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        // Ignore cleanup failure on best-effort cache persist.
+      }
       this.#warn(
         `[eta-runtime-acp] could not persist thought-level cache ${path}: ${messageOf(error)}`,
       );

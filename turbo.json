@@ -64,9 +64,7 @@
         "scripts/**/*.ts",
         "apps/eta/scripts/notices.ts",
         "apps/tui/scripts/native-platform.ts",
-        "apps/eta/src/running.ts",
-        "packages/client-contracts/src/host-launcher.ts",
-        "packages/releases/src/**/*.ts"
+        "packages/client-contracts/src/host-launcher.ts"
       ],
       "outputs": []
     },
@@ -77,6 +75,15 @@
         "turbo.json",
         ".github/workflows/ci.yml",
         ".github/workflows/release.yml",
+        ".github/workflows/nightly.yml",
+        ".github/workflows/host-upgrade-e2e.yml",
+        ".github/workflows/client-package.yml",
+        "deploy/Dockerfile",
+        ".nsh_version",
+        "apps/client/nsh.json",
+        "apps/client/nsh.lock",
+        "apps/client/harmonyos.nsh.lock",
+        "apps/client/harmonyos-runner.Cargo.lock",
         "apps/tui/scripts/native-platform.ts",
         "apps/*/package.json",
         "packages/*/package.json"

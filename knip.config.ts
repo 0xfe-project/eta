@@ -5,8 +5,7 @@ export default {
   // System tools the code runs at run time: eta-mcp resolves `uvx` MCP servers through uv,
   // and eta-screenshot video helpers invoke ffmpeg/ffprobe for H.264 transcoding & keyframes.
   ignoreBinaries: ["uv", "uvx", "ffmpeg", "ffprobe"],
-  // `packages/TOBEREFR` holds plugins parked until the ESM rework is done (TODO.md there).
-  ignore: ["**/test/**/fixtures/**", "packages/TOBEREFR/**", "taste/**"],
+  ignore: ["**/test/**/fixtures/**", "taste/**"],
   // CSS files are part of the module graph: their @imports reference
   // packages (fonts, tw-animate-css, shadcn) and other stylesheets.
   compilers: {
@@ -15,35 +14,18 @@ export default {
         .map(([, specifier]) => `import "${specifier}";`)
         .join("\n"),
   },
-  // Re-exports and plugin-facing API of the eta packages that nothing in this
-  // repository imports yet; the host and the plugins consume them later.
-  ignoreIssues: {
-    // The design tokens (#356): the client moves onto them batch by batch, so most are not
-    // imported yet.
-    "apps/client/src/components/tokens.ts": ["exports", "types"],
-    "apps/client/src/shared/tokens.ts": ["exports", "types"],
-    "apps/client/src/shared/theme.ts": ["exports", "types"],
-    "apps/client/src/shared/palettes.ts": ["exports", "types"],
-    "packages/eta-core/src/types/events.ts": ["types"],
-    "packages/eta-harness/src/skills.ts": ["exports"],
-    "packages/eta-harness/src/tools/edit.ts": ["exports"],
-    "packages/eta-server/src/bundled/providers.ts": ["exports"],
-    "packages/eta-server/src/bundled/sessions.ts": ["types"],
-    "packages/eta-server/src/transport.ts": ["exports"],
-  },
   workspaces: {
     // Run by the upgrade workflows, and `drive.ts` starts the servers as files.
     ".": {
       entry: [
         ".agents/skills/*/scripts/*.ts",
         "scripts/upgrade-e2e/*.ts",
-        "scripts/nsh-host-bootstrap.ts",
-        "scripts/host-launcher/test/*.test.ts",
         "scripts/test/*.test.ts",
       ],
       // Installed by that workflow for its run, to press the real button.
       ignoreDependencies: ["playwright-core"],
     },
+    "apps/bootstrap": { entry: ["src/main.ts"] },
     // `apps/eta/scripts/embed.ts` writes the import of this into a compiled host's entry.
     "apps/daemon": {
       entry: ["src/windows-shell.ts"],
@@ -83,6 +65,8 @@ export default {
     "apps/client": {
       entry: [
         "App.tsx",
+        // Web loads this declaration through typeRoots when NSH omits native mDNS.
+        "types/nsh-mdns/index.d.ts",
         "test/**/*.test.{ts,tsx}",
         "test/composer-fixture.tsx",
         "test/fixtures/*.tsx",

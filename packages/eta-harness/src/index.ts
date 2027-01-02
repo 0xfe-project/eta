@@ -34,6 +34,7 @@ export {
   type CutPointResult,
   DEFAULT_MAX_CONTEXT_TOKENS,
   estimateContextTokens,
+  estimateTextTokens,
   estimateTokens,
   findCutPoint,
   fitCompactionSettings,
@@ -206,6 +207,7 @@ export {
   type TranscriptRepair,
 } from "./transcript-repair";
 export {
+  boundTranscriptWindow,
   builtinViewContributions,
   queuedText,
   signatureOf,

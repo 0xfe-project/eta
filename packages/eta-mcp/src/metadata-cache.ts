@@ -10,7 +10,14 @@
  * processes sharing a file lose nothing.
  */
 import type { MetadataCacheFile, ServerCacheEntry } from "./types";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import process from "node:process";
 
@@ -81,12 +88,17 @@ export class MetadataCache {
   private write(servers: Record<string, ServerCacheEntry>): void {
     this.servers = servers;
     const payload: MetadataCacheFile = { version: CACHE_VERSION, servers };
+    const temporary = `${this.path}.${process.pid}.${randomUUID()}.tmp`;
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      const temporary = `${this.path}.${process.pid}.tmp`;
       writeFileSync(temporary, JSON.stringify(payload), "utf8");
       renameSync(temporary, this.path);
     } catch {
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // Ignore cleanup failure on best-effort cache write.
+      }
       // The cache is an optimisation; the in-memory copy still serves this process.
     }
   }

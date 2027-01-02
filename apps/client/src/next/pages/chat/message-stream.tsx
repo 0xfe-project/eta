@@ -54,6 +54,7 @@ import {
   reduceMotion,
   signal,
   View,
+  windowSize,
 } from "nsh";
 import { onWindows } from "../../../app/platform";
 import { createQuoteSelection } from "../../../app/quote-selection";
@@ -77,6 +78,7 @@ import {
 } from "../../../shared/avatar-state";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { reviewItemsOf } from "../../../shared/captain-review";
+import { cardOpen, setCardOpen } from "../../../shared/card-folds";
 import {
   channelAccountName,
   channelMessageParts,
@@ -114,7 +116,10 @@ import {
   isSystemNotice,
   systemNoticeText,
 } from "../../../shared/chat-timeline";
-import { useStopReply } from "../../../shared/conversation-actions";
+import {
+  useMoveToTask,
+  useStopReply,
+} from "../../../shared/conversation-actions";
 import {
   draftAsDrafted,
   settledDraftMessage,
@@ -128,12 +133,22 @@ import {
 import { indexInserts } from "../../../shared/insert-message";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { canHover, touchScreen } from "../../../shared/pointer";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   processStepCount,
   shownProcessSteps,
 } from "../../../shared/process-helpers";
+import {
+  autoCollapseLongReplies,
+  canvasFadeGradient,
+  collapsedReplyMaxHeight,
+  isCollapsibleAgentReply,
+  keepCollapsedReplyInView,
+  replyExpanded,
+  toggleReplyExpanded,
+} from "../../../shared/reply-collapse";
 import { routineReportDeliveryOf } from "../../../shared/routines/automations";
 import { animateFollow } from "../../../shared/scroll-follow";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
@@ -142,6 +157,7 @@ import { showToast } from "../../../shared/toast-store";
 import {
   border,
   control,
+  icon,
   opacity,
   radius,
   space,
@@ -165,7 +181,6 @@ import {
   NextPictureLightbox,
 } from "../../ui/markdown-pictures";
 import { NextCaptainReview } from "./captain-review";
-import { cardOpen, setCardOpen } from "./card-folds";
 import {
   NextProposalCard,
   NextQuestionCard,
@@ -203,6 +218,7 @@ const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
 const noticeMaxWidth = 560;
 const autoLoadScrollThreshold = 120;
+const touchReplyToggleHitSlop = (control.touch - control.sm) / 2;
 
 /** Test-only hook observing `AttachmentTile` view mount/unmount and node reference identity. */
 export const AttachmentTileRefProbe = context<
@@ -1126,6 +1142,40 @@ function NextChannelMessageRow(props: {
   );
 }
 
+function ProcessButton(props: {
+  testID: string;
+  label: string;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  const c = colors();
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ disabled: props.disabled }}
+      onPress={props.disabled ? undefined : props.onPress}
+      hoverStyle={
+        props.disabled
+          ? undefined
+          : { backgroundColor: nextElevation(c()).cardHover }
+      }
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        paddingHorizontal: space[12],
+        opacity: props.disabled ? opacity.disabled : 1,
+        cursor: props.disabled ? "default" : "pointer",
+      }}
+    >
+      <NextText variant="caption" tone="mutedInk" weight={weight.strong} mono>
+        {props.label}
+      </NextText>
+    </View>
+  );
+}
+
 function AgentMessageRow(props: {
   message: MessageView;
   members: MemberView[];
@@ -1166,9 +1216,11 @@ function AgentMessageRow(props: {
   const processOpen = signal(false);
   const processCollapsed = signal(false);
   const stopReply = useStopReply();
+  const moveToTask = useMoveToTask(() => props.message);
   const rawFailureOpen = signal(false);
   const hovered = signal(false);
   const focusWithin = signal(false);
+  const replyToggleHovered = signal(false);
   const compactMediaRoom = signal(0);
   const openedMedia = signal<number | undefined>(undefined);
   const mediaCache = new Map<string, ShownPicture>();
@@ -1184,6 +1236,7 @@ function AgentMessageRow(props: {
       rawFailureOpen.set(false);
       hovered.set(false);
       focusWithin.set(false);
+      replyToggleHovered.set(false);
       openedMedia.set(undefined);
       mediaCache.clear();
     }
@@ -1365,6 +1418,19 @@ function AgentMessageRow(props: {
     props.message.status !== "failed" &&
     ((props.message.text ?? "").trim() !== "" ||
       attachedFilesOf(props.message).length > 0);
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const replyFiles = () => attachedFilesOf(props.message);
+  const replyCollapsible = () =>
+    autoCollapseLongReplies() &&
+    isCollapsibleAgentReply({
+      text: displayedText(),
+      status: props.message.status,
+      phone: isPhone(),
+    });
+  const isReplyExpanded = () =>
+    !replyCollapsible() || replyExpanded(props.message.id);
+  const isReplyCollapsed = () =>
+    replyCollapsible() && !replyExpanded(props.message.id);
   const actionsRevealed = () => !canHover || hovered() || focusWithin();
   const canCopyAnswer = () =>
     !props.hideBody &&
@@ -1674,7 +1740,7 @@ function AgentMessageRow(props: {
                           ? uiText("queued")
                           : props.message.status === "stopping"
                             ? uiText("stopping")
-                            : uiText("working")}
+                            : uiText("workingProgress")}
                     </NextText>
                   }
                 >
@@ -1694,51 +1760,27 @@ function AgentMessageRow(props: {
                   />
                 </If>
               </View>
-              <View
+              <If when={moveToTask.visible()}>
+                <ProcessButton
+                  testID="next-process-move-to-task-btn"
+                  label={moveToTask.label()}
+                  disabled={moveToTask.disabled()}
+                  onPress={moveToTask.move}
+                />
+              </If>
+              <ProcessButton
                 testID="next-process-stop-btn"
-                role="button"
-                accessibilityLabel={uiText("stop")}
-                accessibilityState={{
-                  disabled:
-                    props.message.status === "stopping" || stopReply.asked(),
-                }}
-                onPress={
+                label={uiText("stop")}
+                disabled={
                   props.message.status === "stopping" || stopReply.asked()
-                    ? undefined
-                    : () =>
-                        stopReply.stop({
-                          conversationId: props.message.conversationId,
-                          messageId: props.message.id,
-                        })
                 }
-                hoverStyle={
-                  props.message.status === "stopping" || stopReply.asked()
-                    ? undefined
-                    : { backgroundColor: nextElevation(c()).cardHover }
+                onPress={() =>
+                  stopReply.stop({
+                    conversationId: props.message.conversationId,
+                    messageId: props.message.id,
+                  })
                 }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  paddingHorizontal: space[12],
-                  opacity:
-                    props.message.status === "stopping" || stopReply.asked()
-                      ? opacity.disabled
-                      : 1,
-                  cursor:
-                    props.message.status === "stopping" || stopReply.asked()
-                      ? "default"
-                      : "pointer",
-                }}
-              >
-                <NextText
-                  variant="caption"
-                  tone="mutedInk"
-                  weight={weight.strong}
-                  mono
-                >
-                  {uiText("stop")}
-                </NextText>
-              </View>
+              />
             </View>
 
             <If
@@ -1878,29 +1920,155 @@ function AgentMessageRow(props: {
       </If>
 
       <If when={showAnswer()}>
-        <View
-          testID="next-reply-answer"
-          style={{ minWidth: 0 }}
-          ref={(node) => {
-            replyRef = node ?? undefined;
-          }}
+        <If
+          when={replyCollapsible()}
+          else={
+            <View
+              testID="next-reply-answer"
+              style={{ minWidth: 0 }}
+              ref={(node) => {
+                replyRef = node ?? undefined;
+              }}
+            >
+              <NextMarkdown
+                proseMaxWidth={props.proseMaxWidth}
+                text={{
+                  text: displayedText(),
+                  blocks: pasteBlocksOf(
+                    props.message.data ?? {},
+                    displayedText(),
+                  ),
+                  mentions: props.mentionRefs,
+                  files: replyFiles(),
+                }}
+                onDraft={props.onWidgetDraft}
+                onSelectionChange={
+                  props.onSelectionChange
+                    ? (event) => props.onSelectionChange?.(event, replyRef)
+                    : undefined
+                }
+              />
+            </View>
+          }
         >
-          <NextMarkdown
-            proseMaxWidth={props.proseMaxWidth}
-            text={{
-              text: displayedText(),
-              blocks: pasteBlocksOf(props.message.data ?? {}, displayedText()),
-              mentions: props.mentionRefs,
-              files: attachedFilesOf(props.message),
+          <View
+            testID="next-reply-answer"
+            style={{ minWidth: 0, gap: space[4] }}
+            ref={(node) => {
+              replyRef = node ?? undefined;
             }}
-            onDraft={props.onWidgetDraft}
-            onSelectionChange={
-              props.onSelectionChange
-                ? (event) => props.onSelectionChange?.(event, replyRef)
-                : undefined
-            }
-          />
-        </View>
+          >
+            <View
+              testID="next-reply-body"
+              style={{
+                minWidth: 0,
+                position: "relative",
+                ...(isReplyCollapsed()
+                  ? {
+                      maxHeight: collapsedReplyMaxHeight(isPhone()),
+                      overflow: "hidden",
+                    }
+                  : {}),
+              }}
+            >
+              <NextMarkdown
+                proseMaxWidth={props.proseMaxWidth}
+                text={{
+                  text: displayedText(),
+                  blocks: pasteBlocksOf(
+                    props.message.data ?? {},
+                    displayedText(),
+                  ),
+                  mentions: props.mentionRefs,
+                  files: [],
+                }}
+                onDraft={props.onWidgetDraft}
+                onSelectionChange={
+                  props.onSelectionChange
+                    ? (event) => props.onSelectionChange?.(event, replyRef)
+                    : undefined
+                }
+              />
+              <If when={isReplyCollapsed()}>
+                <View
+                  testID="next-reply-collapse-fade"
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: space[48],
+                    pointerEvents: "none",
+                    backgroundImage: canvasFadeGradient(
+                      props.highlightedMessage ? c().selected : c().canvas,
+                    ),
+                  }}
+                />
+              </If>
+            </View>
+            <View
+              testID="next-reply-collapse-toggle"
+              role="button"
+              focusable
+              accessibilityLabel={uiText(
+                isReplyCollapsed() ? "expandReply" : "collapseReply",
+              )}
+              accessibilityState={{ expanded: isReplyExpanded() }}
+              hitSlop={
+                touchScreen || isPhone() ? touchReplyToggleHitSlop : undefined
+              }
+              onMouseEnter={() => {
+                if (canHover) replyToggleHovered.set(true);
+              }}
+              onMouseLeave={() => replyToggleHovered.set(false)}
+              onPress={() => {
+                const nextOpen = toggleReplyExpanded(props.message.id);
+                if (!nextOpen) keepCollapsedReplyInView(replyRef);
+              }}
+              hoverStyle={
+                canHover
+                  ? {
+                      backgroundColor: nextElevation(c()).isDark
+                        ? nextElevation(c()).cardHover
+                        : c().selected,
+                    }
+                  : undefined
+              }
+              activeStyle={{ opacity: opacity.hover }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                alignSelf: "flex-start",
+                height: control.sm,
+                paddingHorizontal: space[8],
+                gap: space[4],
+                borderRadius: radius.md,
+                ...nextElevation(c()).surfaceStyle,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon
+                name="down"
+                size={icon.sm}
+                tone={replyToggleHovered() ? "ink" : "muted"}
+                rotateDeg={isReplyCollapsed() ? 0 : 180}
+              />
+              <NextText
+                variant="caption"
+                tone={replyToggleHovered() ? "ink" : "mutedInk"}
+                weight={weight.medium}
+              >
+                {uiText(isReplyCollapsed() ? "expandReply" : "collapseReply")}
+              </NextText>
+            </View>
+            <If when={replyFiles().length > 0}>
+              <NextMarkdown
+                proseMaxWidth={props.proseMaxWidth}
+                text={{ text: "", files: replyFiles() }}
+              />
+            </If>
+          </View>
+        </If>
       </If>
 
       <If when={props.message.status === "stopped"}>

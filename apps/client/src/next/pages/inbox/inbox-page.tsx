@@ -6,6 +6,7 @@ import type {
 } from "../../../shared/inbox-items";
 import { computed, effect, keymap, signal, View, windowSize } from "nsh";
 import { PaneHandle } from "../../../app/split-pane";
+import { StatusBarBackground } from "../../../app/status-bar-background";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -30,6 +31,7 @@ import {
 } from "../../../shared/next-sidebar-width";
 import { canHover } from "../../../shared/pointer";
 import { createLeavingSnapshot } from "../../../shared/push-transition";
+import { androidStatusBarHeight } from "../../../shared/safe-area";
 import { pendingTaskRunConfirm } from "../../../shared/task-run-confirm";
 import {
   colors,
@@ -85,6 +87,8 @@ function InboxListRow(props: {
   const c = colors();
   const text = useText();
   const hovered = signal(false);
+  const highlighted = () =>
+    props.active && windowSize().width >= NEXT_PHONE_WIDTH;
   const kind = () => inboxKindSpec(props.item, text, c());
 
   const prBadge = () =>
@@ -119,13 +123,13 @@ function InboxListRow(props: {
           paddingHorizontal: itemPadX,
           borderRadius: radius.lg,
           gap: space[4],
-          ...(props.active
+          ...(highlighted()
             ? nextElevation(c()).cardStyle
             : {
                 ...nextElevation(c()).cardGhostStyle,
                 backgroundColor: hovered() ? c().selectedSoft : "transparent",
               }),
-          ...(props.active && props.keyboardFocused
+          ...(highlighted() && props.keyboardFocused
             ? {
                 outlineWidth: border.thick,
                 outlineOffset: -border.thick,
@@ -241,7 +245,7 @@ function InboxListRow(props: {
                     paddingVertical: space[1],
                     paddingHorizontal: space[4],
                     borderRadius: radius.sm,
-                    backgroundColor: props.active
+                    backgroundColor: highlighted()
                       ? nextElevation(c()).recessed
                       : c().selected,
                     flexShrink: 0,
@@ -529,6 +533,10 @@ export function NextInboxPage(props: {
       }}
     >
       <If when={!isStacked()}>
+        <StatusBarBackground
+          testID="next-inbox-status-bar"
+          color={nextElevation(c()).recessed}
+        />
         <PaneHandle
           pane="sidebar"
           testID="pane-handle-inbox"
@@ -683,46 +691,11 @@ export function NextInboxPage(props: {
     </View>
   );
 
-  const renderPreviewPane = (phoneMode: boolean) => (
+  const closePreview = () => phoneDetailOpen.set(false);
+  const renderPreviewPane = (stacked: boolean) => (
     <View style={{ ...grow, backgroundColor: c().canvas, minHeight: 0 }}>
-      <If when={phoneMode}>
-        <View
-          testID="next-inbox-phone-back-bar"
-          style={{
-            ...row,
-            height: control.touch,
-            paddingHorizontal: space[8],
-            backgroundColor: c().canvas,
-            borderBottomWidth: border.hair,
-            borderColor: nextElevation(c()).railBorder,
-            flexShrink: 0,
-          }}
-        >
-          <View
-            role="button"
-            focusable
-            accessibilityLabel={text("back")}
-            onPress={() => phoneDetailOpen.set(false)}
-            hoverStyle={{ backgroundColor: c().selectedSoft }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              height: control.touch,
-              paddingHorizontal: space[8],
-              gap: space[4],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="back" sm />
-            <NextText variant="small" weight={weight.medium}>
-              {text("pending")}
-            </NextText>
-          </View>
-        </View>
-      </If>
       <If
-        when={phoneMode ? leavingPreviewItem() : current()}
+        when={stacked ? leavingPreviewItem() : current()}
         else={
           <View
             testID="next-inbox-empty"
@@ -761,6 +734,7 @@ export function NextInboxPage(props: {
         {(item) => (
           <NextInboxPreview
             item={item()}
+            onBack={stacked ? closePreview : undefined}
             onOpenTarget={openTarget}
             onOpenTaskPage={props.onOpenTaskPage}
             onOpenRoutines={props.onOpenRoutines}
@@ -780,7 +754,8 @@ export function NextInboxPage(props: {
         ...grow,
         alignItems: "stretch",
         backgroundColor: c().canvas,
-        overflow: "hidden",
+        overflow:
+          !isStacked() && androidStatusBarHeight() ? "visible" : "hidden",
       }}
     >
       <If when={isStacked()}>
@@ -788,7 +763,7 @@ export function NextInboxPage(props: {
           testID="next-inbox-phone-stack"
           open={showPhonePreview()}
           animated
-          onBack={() => phoneDetailOpen.set(false)}
+          onBack={closePreview}
           backPriority="detail"
           base={renderListColumn}
           pushed={() => renderPreviewPane(true)}

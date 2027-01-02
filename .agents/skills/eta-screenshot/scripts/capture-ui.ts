@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { spawn, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -33,7 +34,8 @@ type SeedPreset =
   | "markdown-blocks"
   | "reply-watches"
   | "plugins"
-  | "typography";
+  | "typography"
+  | "long-reply";
 
 interface ViewportSpec {
   width: number;
@@ -95,6 +97,7 @@ interface CliConfig {
   port: number;
   timeoutMs: number;
   keepHome: boolean;
+  sshConfig?: string;
 }
 
 interface SeedSummary {
@@ -262,7 +265,7 @@ function usageText(): string {
     "  --type <spec>             Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
     "  --storage <spec>          Repeatable localStorage init entry: [shotName:]key=value",
     "  --scale <number>          Device scale factor (default: 2)",
-    "  --seed <preset>           Seed preset: none | basic | rich | inbox | markdown-blocks | reply-watches | plugins | typography (default: basic)",
+    "  --seed <preset>           Seed preset: none | basic | rich | inbox | markdown-blocks | reply-watches | plugins | typography | long-reply (default: basic)",
     "  --html                    Generate self-contained <out>/index.html for publish_artifact",
     '  --title <text>            HTML gallery title (default: "Eta UI Captures")',
     "  --full-page               Capture full scrollable page instead of viewport",
@@ -270,6 +273,7 @@ function usageText(): string {
     "  --port <number>           Host port, 0 for ephemeral free port (default: 0)",
     "  --timeout-ms <ms>         Startup & render timeout in ms (default: 30000)",
     "  --keep-home               Keep temporary isolated HOME directory on exit",
+    "  --ssh-config <path>       Copy an SSH config into the isolated host's ~/.ssh/config",
     "  --attach-pr <number>      Merge ## Screenshots table into PR and upload PNGs via gh pr edit --attach",
     `  --pr-repo <owner/repo>    Target GitHub repo for --attach-pr (default: ${DEFAULT_PR_REPO})`,
     `  --pr-section-title <text> Heading title for --attach-pr (default: "${DEFAULT_PR_SECTION_TITLE}")`,
@@ -343,12 +347,13 @@ function parseSeedPreset(raw: string): SeedPreset {
     token === "markdown-blocks" ||
     token === "reply-watches" ||
     token === "plugins" ||
-    token === "typography"
+    token === "typography" ||
+    token === "long-reply"
   ) {
     return token;
   }
   failCli(
-    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, markdown-blocks, reply-watches, plugins, or typography)`,
+    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, markdown-blocks, reply-watches, plugins, typography, or long-reply)`,
   );
 }
 
@@ -591,6 +596,7 @@ function parseCli(argv: string[]): CliConfig {
     port?: string;
     "timeout-ms"?: string;
     "keep-home"?: boolean;
+    "ssh-config"?: string;
     "attach-pr"?: string;
     "pr-repo"?: string;
     "pr-section-title"?: string;
@@ -628,6 +634,7 @@ function parseCli(argv: string[]): CliConfig {
         port: { type: "string" },
         "timeout-ms": { type: "string" },
         "keep-home": { type: "boolean", default: false },
+        "ssh-config": { type: "string" },
         "attach-pr": { type: "string" },
         "pr-repo": { type: "string" },
         "pr-section-title": { type: "string" },
@@ -730,6 +737,7 @@ function parseCli(argv: string[]): CliConfig {
     port,
     timeoutMs,
     keepHome: values["keep-home"] ?? false,
+    sshConfig: values["ssh-config"]?.trim() || undefined,
   };
 }
 
@@ -917,6 +925,11 @@ async function startIsolatedHost(options: {
       env: {
         ...process.env,
         HOME: options.shotHome,
+        // Node's homedir() on Windows reads USERPROFILE, not HOME: without this the
+        // isolated host would open the user's real ~/.eta instead of the shot's home.
+        ...(process.platform === "win32"
+          ? { USERPROFILE: options.shotHome }
+          : {}),
         NSH_HOME: options.nshHome,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -2154,6 +2167,162 @@ async function seedHostData(
     return { summary };
   }
 
+  if (preset === "long-reply") {
+    const dbPath = join(shotHome, ".eta", "eta.sqlite");
+    const db = new Database(dbPath);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000;");
+      const ts = Date.now();
+      const msgStmt = db.query(
+        `INSERT INTO message
+           (id, conversation_id, seq, kind, author, agent_id, text, thinking, status, revision,
+            mentions, root_message_id, reply_to_id, data, created_at, updated_at)
+         VALUES (?, ?, ?, 'message', ?, ?, ?, '', 'done', 1, '[]', ?, ?, ?, ?, ?)`,
+      );
+      const takeSeqStmt = db.query<{ last_seq: number }, [number, string]>(
+        "UPDATE conversation SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
+      );
+      const shortPrompt = "Confirm short replies stay unchanged.";
+      const shortReply =
+        "Short replies render in full with zero expand or collapse chrome.";
+      const longPrompt =
+        "Share the full migration verification report and checklist.";
+      const longReply = [
+        "# Release Verification Report",
+        "",
+        "This completed Agent reply exceeds the default visual-line threshold so reviewers can inspect both collapsed and expanded states across Colorful and Minimalist skins.",
+        "",
+        "## Summary of Changes",
+        "",
+        "- Added a deterministic visual-line threshold in `apps/client/src/shared/reply-collapse.ts`.",
+        "- Added an option in Settings → Appearance to collapse long replies when the agent finishes.",
+        "- Placed the **Expand / Collapse** (`展开全文` / `收起回复`) control directly below the prose body.",
+        "- Kept streaming replies, process windows, task cards, attachments, and widgets uncollapsed.",
+        "- Added EN and ZH strings using characters already covered by the bundled font subsets.",
+        "",
+        "## Verification Checklist",
+        "",
+        "1. Short replies stay DOM-identical with zero toggle chrome.",
+        "2. Long replies start expanded unless auto-collapse is enabled on desktop (`1280x800`) and phone (`390x844`).",
+        "3. Expanding reveals every section, list item, and code block cleanly.",
+        "4. Collapsing restores the height cap and keeps the reply top in view when scrolled down.",
+        "5. Light and dark themes use pure canvas-alpha gradients with no muddy gray band.",
+        "6. Keyboard focus rings and `aria-expanded` attributes update consistently.",
+        "",
+        "```ts",
+        "export function checkReplyCollapse(lines: number, phone: boolean): boolean {",
+        "  return lines >= (phone ? 16 : 18);",
+        "}",
+        "```",
+        "",
+        "### Follow-up Notes",
+        "",
+        "No database migrations or wire contract changes were required. The default is saved on this device. Manual changes apply to individual replies in this session.",
+        "",
+        "All checks are ready for final visual review.",
+      ].join("\n");
+      const longData = JSON.stringify({
+        activity: [
+          {
+            id: "tool-shot-1",
+            name: "read_file",
+            input: { path: "apps/client/src/shared/reply-collapse.ts" },
+            output: "export function isCollapsibleAgentReply(...)",
+            status: "completed",
+          },
+          {
+            id: "tool-shot-2",
+            name: "run_command",
+            input: {
+              command:
+                "bun run --cwd apps/client test test/reply-collapse.test.tsx",
+            },
+            output: "All tests passed.",
+            status: "completed",
+          },
+        ],
+        process: [
+          {
+            type: "thinking",
+            text: "Reviewing desktop and phone collapse thresholds.",
+          },
+          { type: "tool", id: "tool-shot-1" },
+          { type: "tool", id: "tool-shot-2" },
+          { type: "text", text: longReply },
+        ],
+      });
+      db.transaction(() => {
+        const s1 = takeSeqStmt.get(ts, conversation.id);
+        if (!s1)
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        msgStmt.run(
+          "msg-shot-lr-u1",
+          conversation.id,
+          s1.last_seq,
+          "user",
+          null,
+          shortPrompt,
+          null,
+          null,
+          "{}",
+          ts,
+          ts,
+        );
+        const s2 = takeSeqStmt.get(ts + 1, conversation.id);
+        if (!s2)
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        msgStmt.run(
+          "msg-shot-lr-a1",
+          conversation.id,
+          s2.last_seq,
+          "agent",
+          ada.id,
+          shortReply,
+          "msg-shot-lr-u1",
+          "msg-shot-lr-u1",
+          "{}",
+          ts + 1,
+          ts + 1,
+        );
+        const s3 = takeSeqStmt.get(ts + 2, conversation.id);
+        if (!s3)
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        msgStmt.run(
+          "msg-shot-lr-u2",
+          conversation.id,
+          s3.last_seq,
+          "user",
+          null,
+          longPrompt,
+          null,
+          null,
+          "{}",
+          ts + 2,
+          ts + 2,
+        );
+        const s4 = takeSeqStmt.get(ts + 3, conversation.id);
+        if (!s4)
+          throw new Error(`missing seeded conversation: ${conversation.id}`);
+        msgStmt.run(
+          "msg-shot-lr-a2",
+          conversation.id,
+          s4.last_seq,
+          "agent",
+          ada.id,
+          longReply,
+          "msg-shot-lr-u2",
+          "msg-shot-lr-u2",
+          longData,
+          ts + 3,
+          ts + 3,
+        );
+      })();
+    } finally {
+      db.close();
+    }
+    return { summary };
+  }
+
   const sampleMessages = [
     "Review the Pure Graphite surface contrast and compact spacing across desktop and phone viewports.",
     [
@@ -2827,6 +2996,12 @@ async function main(): Promise<void> {
   mkdirSync(config.outDir, { recursive: true });
 
   const shotHome = mkdtempSync(join(tmpdir(), "eta-capture-home-"));
+  if (config.sshConfig !== undefined) {
+    if (!existsSync(config.sshConfig))
+      failCli(`--ssh-config does not exist: ${config.sshConfig}`);
+    mkdirSync(join(shotHome, ".ssh"), { recursive: true });
+    copyFileSync(config.sshConfig, join(shotHome, ".ssh", "config"));
+  }
   const preservedNshHome =
     process.env.NSH_HOME?.trim() || join(homedir(), ".nsh");
 
@@ -2845,7 +3020,24 @@ async function main(): Promise<void> {
     await stopChildProcess(child);
     child = undefined;
     if (!config.keepHome) {
-      rmSync(shotHome, { recursive: true, force: true });
+      // Windows briefly holds locks on SQLite/journal files after the host exits.
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          rmSync(shotHome, { recursive: true, force: true });
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (
+            process.platform !== "win32" ||
+            !["EBUSY", "EPERM", "ENOTEMPTY"].includes(code ?? "") ||
+            attempt >= 20
+          ) {
+            if (attempt === 0) throw error;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }
     }
   };
 
@@ -2944,7 +3136,9 @@ async function main(): Promise<void> {
                 ? "Armed four background triggers"
                 : config.seed === "typography"
                   ? "Release v0.6.0-rc.21 Audit Summary"
-                  : "Pure Graphite"
+                  : config.seed === "long-reply"
+                    ? "Release Verification Report"
+                    : "Pure Graphite"
             : undefined;
         await waitForAppReady(
           page,
@@ -2962,6 +3156,12 @@ async function main(): Promise<void> {
             .first()
             .click({ timeout: config.timeoutMs });
           await page.waitForTimeout(350);
+          if (config.seed === "long-reply") {
+            await page.evaluate(
+              `document.querySelector('[aria-label="Collapse"], [aria-label="收起回复"]')?.scrollIntoView({ block: "nearest" })`,
+            );
+            await page.waitForTimeout(200);
+          }
         }
         if (config.clicks.some((a) => !a.shot || a.shot === shot.name)) {
           try {

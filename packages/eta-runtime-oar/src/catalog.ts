@@ -11,66 +11,20 @@ import type {
  * the answer is kept and asked again only when it is old. `peek` is the synchronous read a model
  * lookup needs; `list` is the fresh-enough read a settings screen needs.
  */
+import type { AgentRuntimeModel, OarRuntime } from "@eta/client-contracts";
 import type { RuntimeCapabilities } from "@eta/server";
 import { createHash } from "node:crypto";
 import { installedSessionCapabilities } from "@botiverse/oar";
+import {
+  BUILTIN_RUNTIME_LABELS,
+  isOarRuntime,
+  OAR_RUNTIMES,
+} from "@eta/client-contracts";
 
 /** The runtimes eta offers, in the order a picker shows them. */
-export const RUNTIME_IDS = [
-  "claude",
-  "codex",
-  "opencode",
-  "pi",
-  "antigravity",
-  "grok",
-  "qwen",
-  "qoder",
-  "codebuddy",
-  "devin",
-  "dsh",
-  "factory",
-  "kimi",
-  "muse",
-  "bottega",
-  "minimax-code",
-  "bub",
-  "cybion",
-  "dim",
-  "fx",
-  "morph",
-  "oi",
-  "omp",
-  "vibe",
-] as const;
+export const RUNTIME_IDS = OAR_RUNTIMES;
 
-export type RuntimeId = (typeof RUNTIME_IDS)[number];
-
-const LABELS: Record<RuntimeId, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  opencode: "OpenCode",
-  pi: "Pi",
-  antigravity: "Antigravity",
-  grok: "Grok Build",
-  qwen: "Qwen Code",
-  qoder: "Qoder",
-  codebuddy: "CodeBuddy Code",
-  devin: "Devin",
-  dsh: "DeepSeek Harness",
-  factory: "Factory Droid",
-  kimi: "Kimi Code",
-  muse: "Muse Code",
-  bottega: "Bottega",
-  "minimax-code": "MiniMax Code",
-  bub: "Bub",
-  cybion: "Cybion",
-  dim: "Dim",
-  fx: "fx",
-  morph: "Mister Morph",
-  oi: "oi",
-  omp: "Oh My Pi",
-  vibe: "Mistral Vibe",
-};
+export type RuntimeId = OarRuntime;
 
 /**
  * The runtimes whose model listing answers signed out as well (Grok Build 1.0.89, Factory Droid
@@ -83,24 +37,9 @@ const LISTS_SIGNED_OUT: ReadonlySet<RuntimeId> = new Set([
   "muse",
 ]);
 
-export function isRuntimeId(value: string): value is RuntimeId {
-  return (RUNTIME_IDS as readonly string[]).includes(value);
-}
+export const isRuntimeId = isOarRuntime;
 
-export interface RuntimeModel {
-  /** The runtime's own id for it: what `--model` takes. */
-  id: string;
-  name: string;
-  /** The model the runtime runs when it is told none. */
-  default: boolean;
-  /**
-   * The reasoning-effort levels it takes, in the runtime's spelling; empty when the runtime has no
-   * effort setting for it (oar leaves `effortLevels` out).
-   */
-  efforts: string[];
-  /** The runtime has one but could not say its levels this time (`effortUnavailableReason`). */
-  effortsUnknown?: boolean;
-}
+export type RuntimeModel = AgentRuntimeModel;
 
 export interface RuntimeInfo {
   id: RuntimeId;
@@ -277,7 +216,7 @@ export class RuntimeCatalog {
 
   /** What the user calls a runtime. */
   label(id: RuntimeId): string {
-    return LABELS[id];
+    return BUILTIN_RUNTIME_LABELS[id];
   }
 
   /** What is known about a runtime now, without asking; undefined before the first answer. */
@@ -398,7 +337,11 @@ export class RuntimeCatalog {
 
   async #ask(id: RuntimeId): Promise<Entry> {
     const at = Date.now();
-    const base = { id, label: LABELS[id], models: [] as RuntimeModel[] };
+    const base = {
+      id,
+      label: BUILTIN_RUNTIME_LABELS[id],
+      models: [] as RuntimeModel[],
+    };
     try {
       const runtime = this.#registry.require(id);
       const snapshot = await runtime.installation?.();

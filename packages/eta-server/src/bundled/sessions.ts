@@ -64,12 +64,7 @@ import { formatModelId, parseModelId } from "../model-id";
 import { firstHit, historyPageOf } from "../search";
 import { compactionState } from "../session-compaction";
 
-export {
-  type PromptImage,
-  type PromptInput,
-  SESSION_ACTIONS,
-  type SessionAction,
-} from "@eta/client-contracts";
+export { type PromptInput, SESSION_ACTIONS } from "@eta/client-contracts";
 
 /**
  * The seam for sessions that live on another machine: this server is only where the user looks
@@ -101,7 +96,7 @@ export interface SessionsPluginOptions {
   warn?: ((message: string) => void) | undefined;
 }
 
-export type { SessionFacts, SessionsListener } from "@eta/plugin-sdk";
+export type { SessionsListener } from "@eta/plugin-sdk";
 
 /** One open session, as this plugin tracks it. */
 interface Attached {
@@ -275,7 +270,7 @@ export class SessionsService extends Service implements SessionsApi {
     const { kernel, runner } = attached.managed.session;
     // Checked and enqueued in the same tick, on the machine that runs the session: no turn can
     // end between the two.
-    if (input.ifRunning === true && !runner.running)
+    if (input.ifRunning === true && !runner.canSteer)
       throw new Error(`session ${id} has no run to take the words`);
     const images = (input.images ?? []).map(toImageContent);
     const attachedImages = images.length === 0 ? undefined : images;

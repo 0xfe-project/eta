@@ -2,21 +2,18 @@
  * Map ACP `elicitation/create` (`mode: "form"`) requests onto Eta's `AskPayload` / Inbox channel
  * and turn user responses back into `CreateElicitationResponse`.
  *
- * Agent-neutral and pure except for `executeElicitationPlan` / `runElicitation`, which step
- * sequentially through the session's `RuntimeAsk` accessor.
+ * Schema parsing and response validation are powered by `zod`.
  */
 import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
   ElicitationContentValue,
-  ElicitationPropertySchema,
-  ElicitationSchema,
-  EnumOption,
   StringFormat,
 } from "@agentclientprotocol/sdk";
 import type { InboxResponse } from "@eta/client-contracts";
 import type { AskPayload } from "@eta/core/session";
 import type { RuntimeAsk } from "@eta/server";
+import * as z from "zod";
 
 export type AskQuestion = Omit<AskPayload, "questionId">;
 
@@ -41,14 +38,6 @@ interface Choice {
   readonly description?: string;
 }
 
-interface StringConstraints {
-  readonly minLength: number | undefined;
-  readonly maxLength: number | undefined;
-  readonly pattern: RegExp | undefined;
-  readonly patternSource: string | undefined;
-  readonly format: StringFormat | undefined;
-}
-
 const CONFIRM_LABEL = "Confirm";
 const DENY_LABEL = "Deny";
 
@@ -62,31 +51,166 @@ const AFFIRMATIVE = new Set([
   "ok",
 ]);
 const NEGATIVE = new Set(["deny", "no", "n", "false", "0", "reject", "cancel"]);
-
 const DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
-const EMAIL_RE = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
-const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const DATE_TIME_RE =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
 
 const CANCELLED: CreateElicitationResponse = { action: "cancel" };
 const DECLINED = { ok: false as const, action: "decline" as const };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+/* ----------------------------------------------------------------- schemas */
 
-function optionalString(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed === "" ? undefined : trimmed;
-}
+const optionalTrimmedText = z
+  .unknown()
+  .optional()
+  .transform((value): string | undefined => {
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    return trimmed === "" ? undefined : trimmed;
+  });
 
-function optionalNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
+const optionalFiniteNumber = z
+  .unknown()
+  .optional()
+  .transform((value): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined,
+  );
+
+const enumOptionSchema = z.object({
+  const: z.string(),
+  title: z.string(),
+  description: optionalTrimmedText,
+});
+
+const stringFormatSchema = z.enum(["email", "uri", "date", "date-time"]);
+
+const baseMetaShape = {
+  title: optionalTrimmedText,
+  description: optionalTrimmedText,
+};
+
+const booleanPropSchema = z.object({
+  ...baseMetaShape,
+  type: z.literal("boolean"),
+});
+
+const stringPropSchema = z
+  .object({
+    ...baseMetaShape,
+    type: z.literal("string"),
+    minLength: optionalFiniteNumber,
+    maxLength: optionalFiniteNumber,
+    pattern: z.string().nullish(),
+    format: stringFormatSchema.nullish(),
+    default: optionalTrimmedText,
+    oneOf: z.array(enumOptionSchema).min(1).optional(),
+    enum: z.array(z.string()).min(1).optional(),
+  })
+  .superRefine((prop, ctx) => {
+    if (
+      prop.minLength !== undefined &&
+      prop.maxLength !== undefined &&
+      prop.minLength > prop.maxLength
+    ) {
+      ctx.addIssue({ code: "custom", message: "minLength > maxLength" });
+    }
+    if (prop.pattern != null) {
+      try {
+        // eslint-disable-next-line no-new
+        new RegExp(prop.pattern);
+      } catch {
+        ctx.addIssue({ code: "custom", message: "invalid pattern" });
+      }
+    }
+  });
+
+const arrayItemsSchema = z.union([
+  z.object({ anyOf: z.array(enumOptionSchema).min(1) }),
+  z.object({ oneOf: z.array(enumOptionSchema).min(1) }),
+  z.object({
+    type: z.literal("string"),
+    enum: z.array(z.string()).min(1),
+  }),
+]);
+
+const arrayPropSchema = z
+  .object({
+    ...baseMetaShape,
+    type: z.literal("array"),
+    items: arrayItemsSchema,
+    minItems: optionalFiniteNumber,
+    maxItems: optionalFiniteNumber,
+  })
+  .superRefine((prop, ctx) => {
+    const count =
+      "anyOf" in prop.items
+        ? prop.items.anyOf.length
+        : "oneOf" in prop.items
+          ? prop.items.oneOf.length
+          : prop.items.enum.length;
+    if (
+      (prop.minItems !== undefined &&
+        prop.maxItems !== undefined &&
+        prop.minItems > prop.maxItems) ||
+      (prop.minItems !== undefined && prop.minItems > count)
+    ) {
+      ctx.addIssue({ code: "custom", message: "invalid item bounds" });
+    }
+  });
+
+const numberPropSchema = z
+  .object({
+    ...baseMetaShape,
+    type: z.enum(["number", "integer"]),
+    minimum: optionalFiniteNumber,
+    maximum: optionalFiniteNumber,
+    exclusiveMinimum: optionalFiniteNumber,
+    exclusiveMaximum: optionalFiniteNumber,
+    default: optionalFiniteNumber,
+  })
+  .superRefine((prop, ctx) => {
+    if (
+      prop.minimum !== undefined &&
+      prop.maximum !== undefined &&
+      prop.minimum > prop.maximum
+    ) {
+      ctx.addIssue({ code: "custom", message: "minimum > maximum" });
+    }
+  });
+
+const propertySchema = z.union([
+  booleanPropSchema,
+  stringPropSchema,
+  arrayPropSchema,
+  numberPropSchema,
+]);
+
+type ParsedProperty = z.infer<typeof propertySchema>;
+
+const requestedSchemaParser = z
+  .object({
+    type: z.literal("object").optional(),
+    title: optionalTrimmedText,
+    description: optionalTrimmedText,
+    properties: z.record(z.string(), propertySchema).optional(),
+    required: z.array(z.string()).nullish(),
+  })
+  .superRefine((schema, ctx) => {
+    const props = schema.properties ?? {};
+    for (const name of schema.required ?? []) {
+      if (!Object.hasOwn(props, name)) {
+        ctx.addIssue({ code: "custom", message: `missing required ${name}` });
+      }
+    }
+  });
+
+const formRequestSchema = z.object({
+  mode: z.literal("form"),
+  message: z.string(),
+  requestedSchema: requestedSchemaParser,
+});
+
+type ParsedRequestedSchema = z.infer<typeof requestedSchemaParser>;
+
+/* ----------------------------------------------------------------- helpers */
 
 function uniqueContext(
   prompt: string,
@@ -106,157 +230,57 @@ function uniqueContext(
   return out.length === 0 ? undefined : out.join("\n\n");
 }
 
-function isValidCalendarDate(
-  year: number,
-  month: number,
-  day: number,
-): boolean {
-  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
-}
+function buildStringValidator(prop: z.infer<typeof stringPropSchema>) {
+  let schema: z.ZodType<string> = z.string();
+  const format: StringFormat | undefined = prop.format ?? undefined;
+  if (format === "email") schema = z.email();
+  else if (format === "uri") schema = z.url();
+  else if (format === "date") schema = z.iso.date();
+  else if (format === "date-time") schema = z.iso.datetime({ offset: true });
 
-function isValidStringFormat(value: string, format: StringFormat): boolean {
-  switch (format) {
-    case "email":
-      return EMAIL_RE.test(value);
-    case "uri":
-      try {
-        return new URL(value).protocol.length > 0;
-      } catch {
-        return false;
-      }
-    case "date": {
-      const match = DATE_RE.exec(value);
-      if (match === null) return false;
-      return isValidCalendarDate(
-        Number(match[1]),
-        Number(match[2]),
-        Number(match[3]),
-      );
-    }
-    case "date-time": {
-      const match = DATE_TIME_RE.exec(value);
-      if (match === null) return false;
-      const year = Number(match[1]);
-      const month = Number(match[2]);
-      const day = Number(match[3]);
-      const hour = Number(match[4]);
-      const minute = Number(match[5]);
-      const second = Number(match[6]);
-      if (!isValidCalendarDate(year, month, day)) return false;
-      if (hour > 23 || minute > 59 || second > 59) return false;
-      if (match[8] !== undefined && match[9] !== undefined) {
-        if (Number(match[8]) > 23 || Number(match[9]) > 59) return false;
-      }
-      return !Number.isNaN(Date.parse(value));
-    }
-    default:
-      return false;
+  if (prop.minLength !== undefined) {
+    const min = prop.minLength;
+    schema = schema.refine((value) => value.length >= min);
   }
-}
-
-function compileStringConstraints(
-  prop: Record<string, unknown>,
-): StringConstraints | undefined {
-  const minLength = optionalNumber(prop.minLength);
-  const maxLength = optionalNumber(prop.maxLength);
-  if (
-    minLength !== undefined &&
-    maxLength !== undefined &&
-    minLength > maxLength
-  )
-    return undefined;
-  let pattern: RegExp | undefined;
-  let patternSource: string | undefined;
-  if (prop.pattern !== undefined && prop.pattern !== null) {
-    if (typeof prop.pattern !== "string") return undefined;
-    try {
-      pattern = new RegExp(prop.pattern);
-      patternSource = prop.pattern;
-    } catch {
-      return undefined;
-    }
+  if (prop.maxLength !== undefined) {
+    const max = prop.maxLength;
+    schema = schema.refine((value) => value.length <= max);
   }
-  let format: StringFormat | undefined;
-  if (prop.format !== undefined && prop.format !== null) {
-    if (
-      prop.format !== "email" &&
-      prop.format !== "uri" &&
-      prop.format !== "date" &&
-      prop.format !== "date-time"
-    )
-      return undefined;
-    format = prop.format;
+  if (prop.pattern != null) {
+    const re = new RegExp(prop.pattern);
+    schema = schema.refine((value) => re.test(value));
   }
-  return { minLength, maxLength, pattern, patternSource, format };
+  return schema;
 }
 
-function matchesStringConstraints(
-  value: string,
-  constraints: StringConstraints,
-): boolean {
-  if (
-    constraints.minLength !== undefined &&
-    value.length < constraints.minLength
-  )
-    return false;
-  if (
-    constraints.maxLength !== undefined &&
-    value.length > constraints.maxLength
-  )
-    return false;
-  if (constraints.pattern !== undefined && !constraints.pattern.test(value))
-    return false;
-  if (
-    constraints.format !== undefined &&
-    !isValidStringFormat(value, constraints.format)
-  )
-    return false;
-  return true;
+function buildNumberValidator(prop: z.infer<typeof numberPropSchema>) {
+  let schema = prop.type === "integer" ? z.number().int() : z.number();
+  if (prop.minimum !== undefined) schema = schema.gte(prop.minimum);
+  if (prop.maximum !== undefined) schema = schema.lte(prop.maximum);
+  if (prop.exclusiveMinimum !== undefined)
+    schema = schema.gt(prop.exclusiveMinimum);
+  if (prop.exclusiveMaximum !== undefined)
+    schema = schema.lt(prop.exclusiveMaximum);
+  return schema;
 }
 
-function choicesFromEnumOptions(raw: unknown): Choice[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  const parsed: { value: string; title: string; description?: string }[] = [];
+function choicesFromEnumOptions(
+  options: readonly z.infer<typeof enumOptionSchema>[],
+): Choice[] {
   const counts = new Map<string, number>();
-  for (const item of raw) {
-    if (!isRecord(item)) return undefined;
-    const option = item as unknown as EnumOption;
-    if (typeof option.const !== "string" || typeof option.title !== "string")
-      return undefined;
-    const description = optionalString(option.description);
-    parsed.push({
-      value: option.const,
-      title: option.title,
-      ...(description === undefined ? {} : { description }),
-    });
+  for (const option of options) {
     counts.set(option.title, (counts.get(option.title) ?? 0) + 1);
   }
-  return parsed.map((option) => ({
-    value: option.value,
+  return options.map((option) => ({
+    value: option.const,
     label:
       (counts.get(option.title) ?? 0) > 1
-        ? `${option.title} (${option.value})`
+        ? `${option.title} (${option.const})`
         : option.title,
     ...(option.description === undefined
       ? {}
       : { description: option.description }),
   }));
-}
-
-function choicesFromStringEnum(raw: unknown): Choice[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  const out: Choice[] = [];
-  for (const item of raw) {
-    if (typeof item !== "string") return undefined;
-    out.push({ value: item, label: item });
-  }
-  return out;
 }
 
 function matchChoice(
@@ -293,13 +317,6 @@ function singleRawText(response: InboxResponse): string | undefined {
   return undefined;
 }
 
-function parseBooleanWord(raw: string): boolean | undefined {
-  const word = raw.trim().toLowerCase();
-  if (AFFIRMATIVE.has(word)) return true;
-  if (NEGATIVE.has(word)) return false;
-  return undefined;
-}
-
 function parseBooleanResponse(response: InboxResponse): boolean | undefined {
   if (response.kind === "none") return undefined;
   if (response.kind === "selection") {
@@ -309,67 +326,35 @@ function parseBooleanResponse(response: InboxResponse): boolean | undefined {
     if (lowered === "deny") return false;
     return undefined;
   }
-  return parseBooleanWord(response.text);
-}
-
-function stringHint(
-  constraints: StringConstraints,
-  defaultValue: string | undefined,
-): string | undefined {
-  const parts: string[] = [];
-  if (constraints.format !== undefined)
-    parts.push(`format: ${constraints.format}`);
-  if (constraints.minLength !== undefined)
-    parts.push(`min length: ${constraints.minLength}`);
-  if (constraints.maxLength !== undefined)
-    parts.push(`max length: ${constraints.maxLength}`);
-  if (constraints.patternSource !== undefined)
-    parts.push(`pattern: ${constraints.patternSource}`);
-  if (defaultValue !== undefined) parts.push(`default: ${defaultValue}`);
-  return parts.length === 0 ? undefined : parts.join(", ");
-}
-
-function numberHint(
-  kind: "number" | "integer",
-  min: number | undefined,
-  max: number | undefined,
-  defaultValue: number | undefined,
-): string | undefined {
-  const parts: string[] = [kind === "integer" ? "integer" : "number"];
-  if (min !== undefined) parts.push(`min: ${min}`);
-  if (max !== undefined) parts.push(`max: ${max}`);
-  if (defaultValue !== undefined) parts.push(`default: ${defaultValue}`);
-  return parts.join(", ");
+  const word = response.text.trim().toLowerCase();
+  if (AFFIRMATIVE.has(word)) return true;
+  if (NEGATIVE.has(word)) return false;
+  return undefined;
 }
 
 function headerFor(
   message: string,
-  schema: ElicitationSchema,
+  schema: ParsedRequestedSchema,
   key: string,
-  prop: Record<string, unknown>,
+  prop: ParsedProperty,
   multiField: boolean,
-  isBoolean: boolean,
 ): { prompt: string; baseContext: (string | undefined)[] } {
   const trimmedMessage = message.trim();
-  const schemaTitle = optionalString(schema.title);
-  const schemaDesc = optionalString(schema.description);
-  const propTitle = optionalString(prop.title);
-  const propDesc = optionalString(prop.description);
   if (!multiField) {
-    const prompt = trimmedMessage || propTitle || key;
+    const prompt = trimmedMessage || prop.title || key;
     const redundantConfirmTitle =
-      isBoolean && propTitle?.toLowerCase() === "confirm";
+      prop.type === "boolean" && prop.title?.toLowerCase() === "confirm";
     return {
       prompt,
       baseContext: [
-        schemaTitle,
-        schemaDesc,
-        redundantConfirmTitle ? undefined : propTitle,
-        propDesc,
+        schema.title,
+        schema.description,
+        redundantConfirmTitle ? undefined : prop.title,
+        prop.description,
       ],
     };
   }
-  const label = propTitle || key;
+  const label = prop.title || key;
   const lines = trimmedMessage === "" ? [] : trimmedMessage.split(/\r?\n/);
   const headline = lines[0]?.trim() ?? "";
   const prompt = headline !== "" ? `${headline} — ${label}` : label;
@@ -377,32 +362,28 @@ function headerFor(
     prompt,
     baseContext: [
       lines.length > 1 ? trimmedMessage : undefined,
-      schemaDesc,
-      propDesc,
+      schema.description,
+      prop.description,
     ],
   };
 }
 
 function stepForProperty(
   message: string,
-  schema: ElicitationSchema,
+  schema: ParsedRequestedSchema,
   key: string,
-  rawProp: ElicitationPropertySchema,
+  prop: ParsedProperty,
   multiField: boolean,
-): ElicitationStep | undefined {
-  if (!isRecord(rawProp)) return undefined;
-  const prop = rawProp as Record<string, unknown>;
-  const propType = prop.type;
+): ElicitationStep {
   const { prompt, baseContext } = headerFor(
     message,
     schema,
     key,
     prop,
     multiField,
-    propType === "boolean",
   );
 
-  switch (propType) {
+  switch (prop.type) {
     case "boolean": {
       const context = uniqueContext(prompt, baseContext);
       return {
@@ -421,14 +402,12 @@ function stepForProperty(
     }
 
     case "string": {
-      const constraints = compileStringConstraints(prop);
-      if (constraints === undefined) return undefined;
-      const isEnum = Array.isArray(prop.oneOf) || Array.isArray(prop.enum);
-      if (isEnum) {
-        const choices = Array.isArray(prop.oneOf)
-          ? choicesFromEnumOptions(prop.oneOf)
-          : choicesFromStringEnum(prop.enum);
-        if (choices === undefined) return undefined;
+      const validator = buildStringValidator(prop);
+      if (prop.oneOf !== undefined || prop.enum !== undefined) {
+        const choices =
+          prop.oneOf !== undefined
+            ? choicesFromEnumOptions(prop.oneOf)
+            : prop.enum!.map((value) => ({ value, label: value }));
         const context = uniqueContext(prompt, [
           ...baseContext,
           optionDescriptions(choices),
@@ -447,16 +426,23 @@ function stepForProperty(
             if (raw === undefined) return DECLINED;
             const matched = matchChoice(raw.trim(), choices);
             if (matched === undefined) return DECLINED;
-            if (!matchesStringConstraints(matched.value, constraints))
-              return DECLINED;
-            return { ok: true, value: matched.value };
+            return validator.safeParse(matched.value).success
+              ? { ok: true, value: matched.value }
+              : DECLINED;
           },
         };
       }
-      const defaultValue = optionalString(prop.default);
+      const hints: string[] = [];
+      if (prop.format != null) hints.push(`format: ${prop.format}`);
+      if (prop.minLength !== undefined)
+        hints.push(`min length: ${prop.minLength}`);
+      if (prop.maxLength !== undefined)
+        hints.push(`max length: ${prop.maxLength}`);
+      if (prop.pattern != null) hints.push(`pattern: ${prop.pattern}`);
+      if (prop.default !== undefined) hints.push(`default: ${prop.default}`);
       const context = uniqueContext(prompt, [
         ...baseContext,
-        stringHint(constraints, defaultValue),
+        hints.length === 0 ? undefined : hints.join(", "),
       ]);
       return {
         key,
@@ -468,36 +454,29 @@ function stepForProperty(
           if (response.kind === "none") return DECLINED;
           const raw = singleRawText(response);
           if (raw === undefined) return DECLINED;
-          const value = constraints.format === undefined ? raw : raw.trim();
-          if (!matchesStringConstraints(value, constraints)) return DECLINED;
-          return { ok: true, value };
+          const value = prop.format == null ? raw : raw.trim();
+          return validator.safeParse(value).success
+            ? { ok: true, value }
+            : DECLINED;
         },
       };
     }
 
     case "array": {
-      if (!isRecord(prop.items)) return undefined;
-      const items = prop.items;
-      const choices = Array.isArray(items.anyOf)
-        ? choicesFromEnumOptions(items.anyOf)
-        : Array.isArray(items.oneOf)
-          ? choicesFromEnumOptions(items.oneOf)
-          : items.type === "string" && Array.isArray(items.enum)
-            ? choicesFromStringEnum(items.enum)
-            : undefined;
-      if (choices === undefined) return undefined;
-      const minItems = optionalNumber(prop.minItems);
-      const maxItems = optionalNumber(prop.maxItems);
-      if (
-        (minItems !== undefined &&
-          maxItems !== undefined &&
-          minItems > maxItems) ||
-        (minItems !== undefined && minItems > choices.length)
-      )
-        return undefined;
+      const choices =
+        "anyOf" in prop.items
+          ? choicesFromEnumOptions(prop.items.anyOf)
+          : "oneOf" in prop.items
+            ? choicesFromEnumOptions(prop.items.oneOf)
+            : prop.items.enum.map((value) => ({ value, label: value }));
+      let validator = z.array(z.string());
+      if (prop.minItems !== undefined) validator = validator.min(prop.minItems);
+      if (prop.maxItems !== undefined) validator = validator.max(prop.maxItems);
       const hints: string[] = [];
-      if (minItems !== undefined) hints.push(`min selections: ${minItems}`);
-      if (maxItems !== undefined) hints.push(`max selections: ${maxItems}`);
+      if (prop.minItems !== undefined)
+        hints.push(`min selections: ${prop.minItems}`);
+      if (prop.maxItems !== undefined)
+        hints.push(`max selections: ${prop.maxItems}`);
       const context = uniqueContext(prompt, [
         ...baseContext,
         optionDescriptions(choices),
@@ -531,27 +510,21 @@ function stepForProperty(
               values.push(matched.value);
             }
           }
-          if (minItems !== undefined && values.length < minItems)
-            return DECLINED;
-          if (maxItems !== undefined && values.length > maxItems)
-            return DECLINED;
-          return { ok: true, value: values };
+          return validator.safeParse(values).success
+            ? { ok: true, value: values }
+            : DECLINED;
         },
       };
     }
 
     case "number":
     case "integer": {
-      const min = optionalNumber(prop.minimum);
-      const max = optionalNumber(prop.maximum);
-      const exclusiveMin = optionalNumber(prop.exclusiveMinimum);
-      const exclusiveMax = optionalNumber(prop.exclusiveMaximum);
-      if (min !== undefined && max !== undefined && min > max) return undefined;
-      const defaultValue = optionalNumber(prop.default);
-      const context = uniqueContext(prompt, [
-        ...baseContext,
-        numberHint(propType, min, max, defaultValue),
-      ]);
+      const validator = buildNumberValidator(prop);
+      const hints: string[] = [prop.type];
+      if (prop.minimum !== undefined) hints.push(`min: ${prop.minimum}`);
+      if (prop.maximum !== undefined) hints.push(`max: ${prop.maximum}`);
+      if (prop.default !== undefined) hints.push(`default: ${prop.default}`);
+      const context = uniqueContext(prompt, [...baseContext, hints.join(", ")]);
       return {
         key,
         question: {
@@ -565,23 +538,13 @@ function stepForProperty(
           const trimmed = raw.trim();
           if (!DECIMAL_RE.test(trimmed)) return DECLINED;
           const parsed = Number(trimmed);
-          if (!Number.isFinite(parsed)) return DECLINED;
           const value = Object.is(parsed, -0) ? 0 : parsed;
-          if (propType === "integer" && !Number.isInteger(value))
-            return DECLINED;
-          if (min !== undefined && value < min) return DECLINED;
-          if (max !== undefined && value > max) return DECLINED;
-          if (exclusiveMin !== undefined && value <= exclusiveMin)
-            return DECLINED;
-          if (exclusiveMax !== undefined && value >= exclusiveMax)
-            return DECLINED;
-          return { ok: true, value };
+          return validator.safeParse(value).success
+            ? { ok: true, value }
+            : DECLINED;
         },
       };
     }
-
-    default:
-      return undefined;
   }
 }
 
@@ -589,31 +552,13 @@ function stepForProperty(
 export function planElicitation(
   request: CreateElicitationRequest,
 ): ElicitationPlan {
-  if (request.mode !== "form") return { ok: false, response: CANCELLED };
-  const rawSchema = (request as { requestedSchema?: unknown }).requestedSchema;
-  if (!isRecord(rawSchema)) return { ok: false, response: CANCELLED };
-  const schema = rawSchema as ElicitationSchema;
-  if (schema.type !== undefined && schema.type !== "object")
-    return { ok: false, response: CANCELLED };
-  if (schema.properties !== undefined && !isRecord(schema.properties))
-    return { ok: false, response: CANCELLED };
-  const properties = schema.properties ?? {};
-  if (schema.required !== undefined && schema.required !== null) {
-    if (!Array.isArray(schema.required))
-      return { ok: false, response: CANCELLED };
-    for (const name of schema.required) {
-      if (typeof name !== "string" || !Object.hasOwn(properties, name))
-        return { ok: false, response: CANCELLED };
-    }
-  }
-  const entries = Object.entries(properties);
+  const parsed = formRequestSchema.safeParse(request);
+  if (!parsed.success) return { ok: false, response: CANCELLED };
+  const { message, requestedSchema: schema } = parsed.data;
+  const entries = Object.entries(schema.properties ?? {});
   if (entries.length === 0) {
-    const prompt =
-      request.message.trim() || optionalString(schema.title) || "Confirm?";
-    const context = uniqueContext(prompt, [
-      optionalString(schema.title),
-      optionalString(schema.description),
-    ]);
+    const prompt = message.trim() || schema.title || "Confirm?";
+    const context = uniqueContext(prompt, [schema.title, schema.description]);
     return {
       ok: true,
       steps: [
@@ -632,19 +577,12 @@ export function planElicitation(
     };
   }
   const multiField = entries.length > 1;
-  const steps: ElicitationStep[] = [];
-  for (const [key, prop] of entries) {
-    const step = stepForProperty(
-      request.message,
-      schema,
-      key,
-      prop,
-      multiField,
-    );
-    if (step === undefined) return { ok: false, response: CANCELLED };
-    steps.push(step);
-  }
-  return { ok: true, steps };
+  return {
+    ok: true,
+    steps: entries.map(([key, prop]) =>
+      stepForProperty(message, schema, key, prop, multiField),
+    ),
+  };
 }
 
 /** Purely fold pre-collected Inbox answers back into a `CreateElicitationResponse`. */

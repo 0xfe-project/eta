@@ -7,6 +7,7 @@ import type { light, TextFace } from "../../../shared/theme";
 import { View, windowSize } from "nsh";
 import { Input } from "nsh/base";
 import { PaneHandle } from "../../../app/split-pane";
+import { StatusBarBackground } from "../../../app/status-bar-background";
 import { navigationFill } from "../../../desktop/material";
 import { formatLocale, useText } from "../../../i18n";
 import {
@@ -86,6 +87,7 @@ export function SettingsNav(props: {
   phone?: boolean;
 }) {
   const c = colors();
+  const el = () => nextElevation(c());
   const fonts = Fonts();
   const text = useText();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
@@ -108,6 +110,14 @@ export function SettingsNav(props: {
         gap: space[12],
       }}
     >
+      <If when={!props.phone}>
+        <StatusBarBackground
+          testID="next-settings-status-bar"
+          color={el().recessed}
+          divider={el().isDark ? el().railBorder : undefined}
+          left
+        />
+      </If>
       {/* Back button: ← 设置 */}
       <View
         testID="next-settings-back-btn"

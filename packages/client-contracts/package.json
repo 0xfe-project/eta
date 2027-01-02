@@ -34,7 +34,9 @@
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint ."
   },
   "dependencies": {
+    "@botiverse/oar": "0.161.0",
     "@eta/client-wire-proto": "*",
+    "@noble/hashes": "^2.5.1",
     "@trpc/server": "11.36.15",
     "diff": "^9.0.0",
     "git-url-parse": "16.1.0",

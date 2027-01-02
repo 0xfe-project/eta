@@ -13,6 +13,7 @@
 import type { MemoryNote, MemorySection } from "./memory-document";
 import type { MemoryFs } from "./memory-file";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { splitFrontmatter } from "./frontmatter";
 import {
   flattenMemoryText,
   isMemorySection,
@@ -171,12 +172,8 @@ export function parseFrontmatter(raw: string): {
   meta: Record<string, unknown>;
   body: string;
 } {
-  const normalized = raw.replaceAll("\r\n", "\n");
-  if (!normalized.startsWith("---\n")) return { meta: {}, body: normalized };
-  const end = normalized.indexOf("\n---\n", 4);
-  if (end < 0) return { meta: {}, body: normalized };
-  const yamlText = normalized.slice(4, end);
-  const body = normalized.slice(end + 5);
+  const { yamlText, body } = splitFrontmatter(raw);
+  if (yamlText === undefined) return { meta: {}, body };
   try {
     const parsed = parseYaml(yamlText);
     return {

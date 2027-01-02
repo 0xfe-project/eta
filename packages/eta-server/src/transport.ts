@@ -31,7 +31,6 @@
 import type {
   CallFrame,
   ClientFrame,
-  OpDescriptor,
   PingFrame,
   ServerFrame,
 } from "@eta/client-wire-proto";
@@ -558,9 +557,4 @@ export function serveWire(
       server.stop(true);
     },
   };
-}
-
-/** Op descriptors, for a caller that wants to log what a server offers. */
-export function describeOps(ops: readonly OpDescriptor[]): string {
-  return ops.map((op) => op.name).join(", ");
 }

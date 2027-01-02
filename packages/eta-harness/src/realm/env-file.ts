@@ -1,14 +1,16 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import process from "node:process";
 
 export interface CapabilityMeta {
   desc?: string;
@@ -200,14 +202,7 @@ export class EnvFile {
       this.#generated = `${this.#generated.trimEnd()}\n\n${renderBlock(name, source, meta)}`;
       this.#syncMetaLine();
 
-      // Ensure directory exists
-      const dir = dirname(this.#path);
-      mkdirSync(dir, { recursive: true });
-
-      // Write to temp file then atomic rename
-      const tmpPath = `${this.#path}.tmp`;
-      writeFileSync(tmpPath, this.source, "utf8");
-      renameSync(tmpPath, this.#path);
+      this.#writeAtomic();
     });
   }
 
@@ -229,12 +224,7 @@ export class EnvFile {
       );
       this.#syncMetaLine();
 
-      // Write to disk
-      const dir = dirname(this.#path);
-      mkdirSync(dir, { recursive: true });
-      const tmpPath = `${this.#path}.tmp`;
-      writeFileSync(tmpPath, this.source, "utf8");
-      renameSync(tmpPath, this.#path);
+      this.#writeAtomic();
 
       return replaced;
     });
@@ -255,15 +245,27 @@ export class EnvFile {
       );
       this.#syncMetaLine();
 
-      // Write to disk
-      const dir = dirname(this.#path);
-      mkdirSync(dir, { recursive: true });
-      const tmpPath = `${this.#path}.tmp`;
-      writeFileSync(tmpPath, this.source, "utf8");
-      renameSync(tmpPath, this.#path);
+      this.#writeAtomic();
 
       return removed;
     });
+  }
+
+  #writeAtomic(): void {
+    const dir = dirname(this.#path);
+    mkdirSync(dir, { recursive: true });
+    const tmpPath = `${this.#path}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(tmpPath, this.source, "utf8");
+      renameSync(tmpPath, this.#path);
+    } catch (error) {
+      try {
+        rmSync(tmpPath, { force: true });
+      } catch {
+        // Ignore cleanup failure while propagating the original write error.
+      }
+      throw error;
+    }
   }
 
   /**

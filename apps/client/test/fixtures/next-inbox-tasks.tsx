@@ -387,7 +387,7 @@ function Fixture(props: { mode?: string }) {
         path: "~/Developer/nsh-file-dialogs",
         memberIds: ["neon", "hydrogen"],
         stewardId: "neon",
-        originConversationId: "conv-eta",
+        originConversationId: props.mode === "no-source" ? null : "conv-eta",
       },
       result: null,
       error: null,

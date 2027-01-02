@@ -1,8 +1,9 @@
 /**
  * Built-in Webpage / JSON API change-monitoring `TriggerProvider` (`provider = "web-monitor"`).
  *
- * - Zero new dependencies: lightweight HTML DOM + CSS selector engine and JSONPath evaluator
- *   producing a canonical content digest (`sha256`) and bounded excerpt payload.
+ * - Uses `htmlparser2` + `css-select` for HTML/CSS selector extraction and `json-p3` (RFC 9535)
+ *   for JSONPath evaluation, producing a canonical content digest (`sha256`) and bounded excerpt
+ *   payload.
  * - Baseline seeding on `provision()`: validates URL, selector/jsonPath, method, and headers,
  *   performs an initial fetch, and persists the baseline digest into `SettingStore`
  *   (`web-monitor.trigger.<routineId>`) without firing an event on creation.
@@ -17,6 +18,7 @@ import type {
   TriggerProviderStatus,
 } from "@eta/client-contracts";
 import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";
+import type { JSONPathQuery, JSONValue } from "json-p3";
 import type { SettingStore } from "../settings/store";
 import type {
   TriggerProvider,
@@ -31,6 +33,9 @@ import {
   parseHttpUrl,
   safeFetch,
 } from "@searxng-js/sex-egress";
+import { compile as compileCssSelector, selectAll } from "css-select";
+import { parseDocument } from "htmlparser2";
+import { compile as compileJsonPath } from "json-p3";
 import pLimit from "p-limit";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 
@@ -1127,8 +1132,9 @@ export function extractWebMonitorContent(
   }
 
   if (selector !== null) {
-    const doc = parseHtml(text);
-    const matches = queryCssSelector(doc, selector);
+    const doc = parseDocument(text);
+    const compiled = parseCssSelector(selector);
+    const matches = selectAll(compiled, doc);
     if (matches.length === 0) {
       throw new Error(`CSS selector "${selector}" matched no elements`);
     }
@@ -1160,7 +1166,7 @@ export function extractWebMonitorContent(
       trimmed,
     );
   if (looksHtml) {
-    const doc = parseHtml(text);
+    const doc = parseDocument(text);
     const normalized = elementText(doc);
     return finalizeTextContent("html", normalized);
   }
@@ -1247,223 +1253,102 @@ function stripBom(text: string): string {
 
 /* --------------------------------------------------------------- JSONPath */
 
-type JsonPathSegment =
-  | { kind: "prop"; key: string }
-  | { kind: "index"; index: number }
-  | { kind: "wildcard" };
-
-interface ParsedJsonPath {
-  segments: JsonPathSegment[];
-  hasWildcard: boolean;
-}
-
-export function parseJsonPath(raw: string): ParsedJsonPath {
+export function parseJsonPath(raw: string): JSONPathQuery {
   const input = raw.trim();
   if (input === "") {
     throw new Error("JSON path cannot be empty");
   }
-
-  let pos = 0;
-  if (input.startsWith("$")) {
-    pos = 1;
-    if (pos === input.length) {
-      return { segments: [], hasWildcard: false };
-    }
-    if (input[pos] !== "." && input[pos] !== "[") {
-      throw new Error(
-        `Invalid JSON path "${raw}": expected "." or "[" after "$"`,
-      );
-    }
+  const rooted = input.startsWith("$")
+    ? input
+    : input.startsWith("[") || input.startsWith(".")
+      ? `$${input}`
+      : `$.${input}`;
+  const normalized = rewriteHyphenatedDotSegments(rooted);
+  try {
+    return compileJsonPath(normalized);
+  } catch (error) {
+    throw new Error(`Invalid JSON path "${raw}": ${errorMessage(error)}`);
   }
+}
 
-  const segments: JsonPathSegment[] = [];
-  let hasWildcard = false;
-
-  while (pos < input.length) {
-    const ch = input[pos]!;
-    if (ch === ".") {
-      pos++;
-      if (pos >= input.length || input[pos] === ".") {
-        throw new Error(`Invalid JSON path "${raw}" near offset ${pos}`);
+/**
+ * Rewrites legacy dot-notation segments containing hyphens (e.g. `$.data-test`)
+ * into RFC 9535 bracket notation (`$['data-test']`) outside `[...]`, preserving
+ * compatibility with saved Web Monitor rules while delegating parsing to `json-p3`.
+ */
+function rewriteHyphenatedDotSegments(path: string): string {
+  let out = "";
+  let bracketDepth = 0;
+  let quote: string | null = null;
+  let i = 0;
+  while (i < path.length) {
+    const ch = path[i]!;
+    if (quote !== null) {
+      out += ch;
+      if (ch === "\\" && i + 1 < path.length) {
+        out += path[++i]!;
+      } else if (ch === quote) {
+        quote = null;
       }
-      if (input[pos] === "*") {
-        pos++;
-        if (pos < input.length && input[pos] !== "." && input[pos] !== "[") {
-          throw new Error(`Invalid JSON path "${raw}" after "*"`);
-        }
-        segments.push({ kind: "wildcard" });
-        hasWildcard = true;
-        continue;
-      }
-      const start = pos;
-      while (pos < input.length && input[pos] !== "." && input[pos] !== "[") {
-        if (/\s/.test(input[pos]!)) {
-          throw new Error(
-            `Invalid whitespace in JSON path "${raw}"; use ['key'] for spaced keys`,
-          );
-        }
-        pos++;
-      }
-      const key = input.slice(start, pos);
-      if (key === "") {
-        throw new Error(`Invalid JSON path "${raw}" near offset ${start}`);
-      }
-      segments.push({ kind: "prop", key });
+      i++;
       continue;
     }
-
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
     if (ch === "[") {
-      pos++;
-      while (pos < input.length && /\s/.test(input[pos]!)) pos++;
-      if (pos >= input.length) {
-        throw new Error(`Unclosed "[" in JSON path "${raw}"`);
-      }
-      const quote = input[pos];
-      if (quote === "'" || quote === '"') {
-        pos++;
-        let key = "";
-        let closed = false;
-        while (pos < input.length) {
-          const cur = input[pos]!;
-          if (cur === "\\") {
-            pos++;
-            if (pos >= input.length) {
-              throw new Error(`Unterminated escape in JSON path "${raw}"`);
-            }
-            key += input[pos]!;
-            pos++;
-            continue;
-          }
-          if (cur === quote) {
-            pos++;
-            closed = true;
-            break;
-          }
-          key += cur;
-          pos++;
-        }
-        if (!closed) {
-          throw new Error(`Unclosed quoted key in JSON path "${raw}"`);
-        }
-        while (pos < input.length && /\s/.test(input[pos]!)) pos++;
-        if (input[pos] !== "]") {
-          throw new Error(`Expected "]" in JSON path "${raw}"`);
-        }
-        pos++;
-        segments.push({ kind: "prop", key });
+      bracketDepth++;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "]") {
+      if (bracketDepth > 0) bracketDepth--;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (bracketDepth === 0 && ch === "." && path[i + 1] !== ".") {
+      let end = i + 1;
+      while (end < path.length && /[\w$-]/.test(path[end]!)) end++;
+      const seg = path.slice(i + 1, end);
+      if (seg.includes("-")) {
+        out += `['${seg}']`;
+        i = end;
         continue;
       }
-
-      const close = input.indexOf("]", pos);
-      if (close === -1) {
-        throw new Error(`Unclosed "[" in JSON path "${raw}"`);
-      }
-      const inner = input.slice(pos, close).trim();
-      pos = close + 1;
-      if (inner === "*") {
-        segments.push({ kind: "wildcard" });
-        hasWildcard = true;
-      } else if (/^-?\d+$/.test(inner)) {
-        segments.push({ kind: "index", index: Number.parseInt(inner, 10) });
-      } else {
-        throw new Error(`Invalid JSON path bracket segment "[${inner}]"`);
-      }
-      continue;
     }
-
-    // Bare root property without leading "$" or "." (e.g., "data.version" or "0")
-    if (segments.length === 0) {
-      const start = pos;
-      while (pos < input.length && input[pos] !== "." && input[pos] !== "[") {
-        if (/\s/.test(input[pos]!)) {
-          throw new Error(
-            `Invalid whitespace in JSON path "${raw}"; use ['key'] for spaced keys`,
-          );
-        }
-        pos++;
-      }
-      const key = input.slice(start, pos);
-      segments.push({ kind: "prop", key });
-      continue;
-    }
-
-    throw new Error(`Unexpected character "${ch}" in JSON path "${raw}"`);
+    out += ch;
+    i++;
   }
-
-  return { segments, hasWildcard };
+  return out;
 }
 
 function evaluateJsonPath(root: unknown, rawPath: string): unknown {
-  const parsed = parseJsonPath(rawPath);
-  let current: unknown[] = [root];
-
-  for (const segment of parsed.segments) {
-    const next: unknown[] = [];
-    for (const node of current) {
-      if (segment.kind === "prop") {
-        if (isPlain(node) && Object.hasOwn(node, segment.key)) {
-          next.push(node[segment.key]);
-        }
-      } else if (segment.kind === "index") {
-        if (Array.isArray(node)) {
-          const index =
-            segment.index < 0 ? node.length + segment.index : segment.index;
-          if (index >= 0 && index < node.length) {
-            next.push(node[index]);
-          }
-        }
-      } else {
-        if (Array.isArray(node)) {
-          next.push(...node);
-        } else if (isPlain(node)) {
-          next.push(...Object.values(node));
-        }
-      }
-    }
-    current = next;
-    if (current.length === 0) break;
-  }
-
-  if (current.length === 0) {
+  const query = parseJsonPath(rawPath);
+  const matches = query.findAll(root as JSONValue);
+  if (matches.length === 0) {
     throw new Error(`JSON path "${rawPath}" not found`);
   }
-  return parsed.hasWildcard ? current : current[0];
+  // Return a scalar/single value for singular paths (only child name/index steps),
+  // and an array for wildcards, slices, filters, unions, or descendant segments.
+  const isSingular = query.segments.every(
+    (seg) =>
+      seg.kind === 1 &&
+      seg.selectors.length === 1 &&
+      (seg.selectors[0]!.kind === 4 || seg.selectors[0]!.kind === 8),
+  );
+  return isSingular ? matches[0] : matches;
 }
 
-/* ----------------------------------------------------- lightweight HTML DOM */
+/* --------------------------------------------------- HTML & CSS selectors */
 
-interface HtmlNode {
-  tagName: string;
-  attrs: Record<string, string>;
-  parent: HtmlNode | null;
-  parts: Array<string | HtmlNode>;
-  children: HtmlNode[];
-}
-
-const VOID_HTML_TAGS = new Set([
-  "area",
-  "base",
-  "br",
-  "col",
-  "embed",
-  "hr",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "param",
-  "source",
-  "track",
-  "wbr",
-]);
-
-const RAW_TEXT_HTML_TAGS = new Set([
-  "script",
-  "style",
-  "noscript",
-  "textarea",
-  "title",
-]);
+type DomNode =
+  | ReturnType<typeof parseDocument>
+  | ReturnType<typeof parseDocument>["children"][number];
 
 const SKIP_HTML_TEXT_TAGS = new Set([
   "script",
@@ -1503,836 +1388,53 @@ const BLOCK_HTML_TAGS = new Set([
   "dd",
 ]);
 
-function parseHtml(html: string): HtmlNode {
-  const root: HtmlNode = {
-    tagName: "#document",
-    attrs: {},
-    parent: null,
-    parts: [],
-    children: [],
-  };
-  const stack: HtmlNode[] = [root];
-  let pos = 0;
-
-  while (pos < html.length) {
-    const lt = html.indexOf("<", pos);
-    if (lt === -1) {
-      appendHtmlText(
-        stack[stack.length - 1]!,
-        decodeHtmlEntities(html.slice(pos)),
-      );
-      break;
-    }
-
-    if (lt > pos) {
-      appendHtmlText(
-        stack[stack.length - 1]!,
-        decodeHtmlEntities(html.slice(pos, lt)),
-      );
-    }
-
-    if (html.startsWith("<!--", lt)) {
-      const end = html.indexOf("-->", lt + 4);
-      pos = end === -1 ? html.length : end + 3;
-      continue;
-    }
-
-    if (html.startsWith("<![CDATA[", lt)) {
-      const end = html.indexOf("]]>", lt + 9);
-      if (end === -1) {
-        appendHtmlText(stack[stack.length - 1]!, html.slice(lt + 9));
-        break;
-      }
-      appendHtmlText(stack[stack.length - 1]!, html.slice(lt + 9, end));
-      pos = end + 3;
-      continue;
-    }
-
-    if (html.startsWith("<?", lt)) {
-      const end = html.indexOf("?>", lt + 2);
-      pos = end === -1 ? html.length : end + 2;
-      continue;
-    }
-
-    if (html.startsWith("<!", lt)) {
-      const end = html.indexOf(">", lt + 2);
-      pos = end === -1 ? html.length : end + 1;
-      continue;
-    }
-
-    if (html.startsWith("</", lt)) {
-      const end = html.indexOf(">", lt + 2);
-      if (end === -1) break;
-      const closeName = html
-        .slice(lt + 2, end)
-        .trim()
-        .toLowerCase();
-      for (let i = stack.length - 1; i >= 1; i--) {
-        if (stack[i]!.tagName === closeName) {
-          stack.length = i;
-          break;
-        }
-      }
-      pos = end + 1;
-      continue;
-    }
-
-    const parsedTag = parseHtmlStartTag(html, lt);
-    if (parsedTag === null) {
-      appendHtmlText(stack[stack.length - 1]!, "<");
-      pos = lt + 1;
-      continue;
-    }
-
-    const parent = stack[stack.length - 1]!;
-    const node: HtmlNode = {
-      tagName: parsedTag.tagName,
-      attrs: parsedTag.attrs,
-      parent,
-      parts: [],
-      children: [],
-    };
-    parent.parts.push(node);
-    parent.children.push(node);
-
-    pos = parsedTag.nextPos;
-    if (parsedTag.selfClosing || VOID_HTML_TAGS.has(node.tagName)) {
-      continue;
-    }
-
-    if (RAW_TEXT_HTML_TAGS.has(node.tagName)) {
-      const closeRe = new RegExp(`</${node.tagName}\\s*>`, "i");
-      const tail = html.slice(pos);
-      const match = closeRe.exec(tail);
-      if (match === null) {
-        appendHtmlText(node, tail);
-        pos = html.length;
-      } else {
-        const inner = tail.slice(0, match.index);
-        appendHtmlText(
-          node,
-          node.tagName === "title" || node.tagName === "textarea"
-            ? decodeHtmlEntities(inner)
-            : inner,
-        );
-        pos += match.index + match[0].length;
-      }
-      continue;
-    }
-
-    stack.push(node);
-  }
-
-  return root;
-}
-
-function parseHtmlStartTag(
-  html: string,
-  start: number,
-): {
-  tagName: string;
-  attrs: Record<string, string>;
-  selfClosing: boolean;
-  nextPos: number;
-} | null {
-  let i = start + 1;
-  while (i < html.length && !/[\s/>]/.test(html[i]!)) i++;
-  const rawName = html.slice(start + 1, i);
-  if (!/^[a-z][\w:-]*$/i.test(rawName)) return null;
-
-  const tagName = rawName.toLowerCase();
-  const attrs: Record<string, string> = {};
-
-  while (i < html.length) {
-    while (i < html.length && /\s/.test(html[i]!)) i++;
-    if (i >= html.length) break;
-    if (html[i] === ">") {
-      return { tagName, attrs, selfClosing: false, nextPos: i + 1 };
-    }
-    if (html.startsWith("/>", i)) {
-      return { tagName, attrs, selfClosing: true, nextPos: i + 2 };
-    }
-
-    const attrStart = i;
-    while (i < html.length && !/[\s=/>]/.test(html[i]!)) i++;
-    const attrName = html.slice(attrStart, i).toLowerCase();
-    if (attrName === "") {
-      i++;
-      continue;
-    }
-
-    while (i < html.length && /\s/.test(html[i]!)) i++;
-    if (html[i] !== "=") {
-      attrs[attrName] = "";
-      continue;
-    }
-    i++;
-    while (i < html.length && /\s/.test(html[i]!)) i++;
-
-    const quote = html[i];
-    if (quote === '"' || quote === "'") {
-      i++;
-      const valStart = i;
-      const close = html.indexOf(quote, i);
-      if (close === -1) {
-        attrs[attrName] = decodeHtmlEntities(html.slice(valStart));
-        return { tagName, attrs, selfClosing: false, nextPos: html.length };
-      }
-      attrs[attrName] = decodeHtmlEntities(html.slice(valStart, close));
-      i = close + 1;
-    } else {
-      const valStart = i;
-      while (i < html.length && !/[\s>]/.test(html[i]!)) i++;
-      attrs[attrName] = decodeHtmlEntities(html.slice(valStart, i));
-    }
-  }
-
-  return { tagName, attrs, selfClosing: false, nextPos: html.length };
-}
-
-function appendHtmlText(node: HtmlNode, text: string): void {
-  if (text === "") return;
-  const last = node.parts[node.parts.length - 1];
-  if (typeof last === "string") node.parts[node.parts.length - 1] = last + text;
-  else node.parts.push(text);
-}
-
-function elementText(node: HtmlNode): string {
-  return collectNodeText(node).replace(/\s+/g, " ").trim();
-}
-
-function collectNodeText(node: HtmlNode): string {
+function elementText(node: DomNode): string {
   const out: string[] = [];
-  for (const part of node.parts) {
-    if (typeof part === "string") {
-      out.push(part);
-    } else {
-      if (SKIP_HTML_TEXT_TAGS.has(part.tagName)) continue;
-      const isBlock = BLOCK_HTML_TAGS.has(part.tagName);
-      if (isBlock) out.push(" ");
-      out.push(collectNodeText(part));
-      if (isBlock) out.push(" ");
-    }
+  collectDomText(node, out);
+  return out.join("").replace(/\s+/g, " ").trim();
+}
+
+function collectDomText(node: DomNode, out: string[]): void {
+  if (node.type === "text") {
+    out.push(node.data);
+    return;
   }
-  return out.join("");
+  if (node.type === "script" || node.type === "style") return;
+  if ("name" in node && typeof node.name === "string") {
+    const tag = node.name.toLowerCase();
+    if (SKIP_HTML_TEXT_TAGS.has(tag)) return;
+    const isBlock = BLOCK_HTML_TAGS.has(tag);
+    if (isBlock) out.push(" ");
+    if ("children" in node) {
+      for (const child of node.children) collectDomText(child, out);
+    }
+    if (isBlock) out.push(" ");
+    return;
+  }
+  if ("children" in node) {
+    for (const child of node.children) collectDomText(child, out);
+  }
 }
 
-/* ----------------------------------------------------------- CSS selectors */
-
-type Combinator = " " | ">" | "+" | "~";
-type AttrOperator = "=" | "~=" | "|=" | "^=" | "$=" | "*=" | undefined;
-
-interface AttrSelector {
-  name: string;
-  operator: AttrOperator;
-  value: string;
-  caseInsensitive: boolean;
-}
-
-type PseudoSelector =
-  | { kind: "first-child" }
-  | { kind: "last-child" }
-  | { kind: "only-child" }
-  | { kind: "empty" }
-  | { kind: "nth-child"; step: number; offset: number }
-  | { kind: "not"; selectors: ComplexSelector[] };
-
-interface CompoundSelector {
-  tag: string | null;
-  id: string | null;
-  classes: string[];
-  attrs: AttrSelector[];
-  pseudos: PseudoSelector[];
-}
-
-interface ComplexSelectorPart {
-  compound: CompoundSelector;
-  combinator: Combinator | null;
-}
-
-type ComplexSelector = ComplexSelectorPart[];
-
-export function parseCssSelector(raw: string): ComplexSelector[] {
+export function parseCssSelector(
+  raw: string,
+): ReturnType<typeof compileCssSelector> {
   const trimmed = raw.trim();
   if (trimmed === "") {
     throw new Error("CSS selector cannot be empty");
   }
-  const branches = splitTopLevelCommas(trimmed);
-  if (branches.includes("")) {
-    throw new Error(`Invalid CSS selector "${raw}": empty selector branch`);
-  }
-  return branches.map((branch) => parseComplexSelector(branch, raw));
-}
-
-function splitTopLevelCommas(input: string): string[] {
-  const parts: string[] = [];
-  let bracketDepth = 0;
-  let parenDepth = 0;
-  let quote: string | null = null;
-  let start = 0;
-
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i]!;
-    if (quote !== null) {
-      if (ch === "\\" && i + 1 < input.length) {
-        i++;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === "[") {
-      bracketDepth++;
-    } else if (ch === "]") {
-      if (bracketDepth === 0) throw new Error(`Unexpected "]" in "${input}"`);
-      bracketDepth--;
-    } else if (ch === "(") {
-      parenDepth++;
-    } else if (ch === ")") {
-      if (parenDepth === 0) throw new Error(`Unexpected ")" in "${input}"`);
-      parenDepth--;
-    } else if (ch === "," && bracketDepth === 0 && parenDepth === 0) {
-      parts.push(input.slice(start, i).trim());
-      start = i + 1;
-    }
-  }
-  if (quote !== null) throw new Error(`Unclosed string in "${input}"`);
-  if (bracketDepth !== 0) throw new Error(`Unclosed "[" in "${input}"`);
-  if (parenDepth !== 0) throw new Error(`Unclosed "(" in "${input}"`);
-  parts.push(input.slice(start).trim());
-  return parts;
-}
-
-function parseComplexSelector(
-  input: string,
-  fullSelector: string,
-): ComplexSelector {
-  const parts: ComplexSelector = [];
-  let pos = 0;
-
-  const skipWs = () => {
-    while (pos < input.length && /\s/.test(input[pos]!)) pos++;
-  };
-
-  skipWs();
-  if (pos >= input.length) {
-    throw new Error(`Invalid CSS selector "${fullSelector}"`);
-  }
-  if (">~+".includes(input[pos]!)) {
-    throw new Error(
-      `Invalid CSS selector "${fullSelector}": unexpected leading combinator "${input[pos]}"`,
-    );
-  }
-
-  while (pos < input.length) {
-    const { compound, nextPos } = parseCompoundSelector(
-      input,
-      pos,
-      fullSelector,
-    );
-    pos = nextPos;
-    const hadWs = pos < input.length && /\s/.test(input[pos]!);
-    skipWs();
-    if (pos >= input.length) {
-      parts.push({ compound, combinator: null });
-      break;
-    }
-    const ch = input[pos]!;
-    let combinator: Combinator | null = null;
-    if (ch === ">" || ch === "+" || ch === "~") {
-      combinator = ch;
-      pos++;
-      skipWs();
-      if (pos >= input.length || ">+~".includes(input[pos]!)) {
-        throw new Error(
-          `Invalid CSS selector "${fullSelector}": expected selector after "${combinator}"`,
-        );
-      }
-    } else if (hadWs) {
-      combinator = " ";
-    } else {
-      throw new Error(
-        `Invalid CSS selector "${fullSelector}" near "${input.slice(pos)}"`,
-      );
-    }
-    parts.push({ compound, combinator });
-  }
-
-  return parts;
-}
-
-function parseCompoundSelector(
-  input: string,
-  start: number,
-  fullSelector: string,
-): { compound: CompoundSelector; nextPos: number } {
-  let pos = start;
-  let tag: string | null = null;
-  let id: string | null = null;
-  const classes: string[] = [];
-  const attrs: AttrSelector[] = [];
-  const pseudos: PseudoSelector[] = [];
-
-  if (input[pos] === "*") {
-    tag = "*";
-    pos++;
-  } else if (/[a-z_-]/i.test(input[pos] ?? "")) {
-    const tagStart = pos;
-    while (pos < input.length && /[\w-]/.test(input[pos]!)) pos++;
-    tag = input.slice(tagStart, pos).toLowerCase();
-  }
-
-  while (pos < input.length && !/[\s>+~]/.test(input[pos]!)) {
-    const ch = input[pos]!;
-    if (ch === "#") {
-      pos++;
-      const ident = readCssIdent(input, pos);
-      if (ident === null) {
-        throw new Error(`Invalid ID selector in "${fullSelector}"`);
-      }
-      id = ident.value;
-      pos = ident.nextPos;
-      continue;
-    }
-    if (ch === ".") {
-      pos++;
-      const ident = readCssIdent(input, pos);
-      if (ident === null) {
-        throw new Error(`Invalid class selector in "${fullSelector}"`);
-      }
-      classes.push(ident.value);
-      pos = ident.nextPos;
-      continue;
-    }
-    if (ch === "[") {
-      const parsedAttr = parseAttrSelector(input, pos, fullSelector);
-      attrs.push(parsedAttr.attr);
-      pos = parsedAttr.nextPos;
-      continue;
-    }
-    if (ch === ":") {
-      if (input[pos + 1] === ":") {
-        throw new Error(
-          `Unsupported pseudo-element in CSS selector "${fullSelector}"`,
-        );
-      }
-      pos++;
-      const ident = readCssIdent(input, pos);
-      if (ident === null) {
-        throw new Error(`Invalid pseudo-class in "${fullSelector}"`);
-      }
-      const pseudoName = ident.value.toLowerCase();
-      pos = ident.nextPos;
-      if (input[pos] === "(") {
-        const argEnd = findMatchingParen(input, pos, fullSelector);
-        const rawArg = input.slice(pos + 1, argEnd).trim();
-        pos = argEnd + 1;
-        if (pseudoName === "nth-child") {
-          const nth = parseNthExpression(rawArg, fullSelector);
-          pseudos.push({
-            kind: "nth-child",
-            step: nth.step,
-            offset: nth.offset,
-          });
-        } else if (pseudoName === "not") {
-          if (rawArg === "") {
-            throw new Error(`Empty :not() in "${fullSelector}"`);
-          }
-          pseudos.push({
-            kind: "not",
-            selectors: parseCssSelector(rawArg),
-          });
-        } else {
-          throw new Error(
-            `Unsupported pseudo-class ":${pseudoName}()" in "${fullSelector}"`,
-          );
-        }
-      } else if (
-        pseudoName === "first-child" ||
-        pseudoName === "last-child" ||
-        pseudoName === "only-child" ||
-        pseudoName === "empty"
-      ) {
-        pseudos.push({ kind: pseudoName });
-      } else {
-        throw new Error(
-          `Unsupported pseudo-class ":${pseudoName}" in "${fullSelector}"`,
-        );
-      }
-      continue;
-    }
-
-    throw new Error(
-      `Unexpected token "${ch}" in CSS selector "${fullSelector}"`,
-    );
-  }
-
-  if (
-    tag === null &&
-    id === null &&
-    classes.length === 0 &&
-    attrs.length === 0 &&
-    pseudos.length === 0
-  ) {
-    throw new Error(`Empty selector segment in "${fullSelector}"`);
-  }
-
-  return {
-    compound: { tag, id, classes, attrs, pseudos },
-    nextPos: pos,
-  };
-}
-
-function readCssIdent(
-  input: string,
-  start: number,
-): { value: string; nextPos: number } | null {
-  let pos = start;
-  while (pos < input.length && /[\w:-]/.test(input[pos]!)) pos++;
-  if (pos === start) return null;
-  return { value: input.slice(start, pos), nextPos: pos };
-}
-
-function findMatchingParen(
-  input: string,
-  openPos: number,
-  fullSelector: string,
-): number {
-  let depth = 0;
-  let quote: string | null = null;
-  for (let i = openPos; i < input.length; i++) {
-    const ch = input[i]!;
-    if (quote !== null) {
-      if (ch === "\\" && i + 1 < input.length) {
-        i++;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === "(") depth++;
-    else if (ch === ")") {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  throw new Error(`Unclosed "(" in CSS selector "${fullSelector}"`);
-}
-
-function parseAttrSelector(
-  input: string,
-  openPos: number,
-  fullSelector: string,
-): { attr: AttrSelector; nextPos: number } {
-  let pos = openPos + 1;
-  const skipWs = () => {
-    while (pos < input.length && /\s/.test(input[pos]!)) pos++;
-  };
-  skipWs();
-  const ident = readCssIdent(input, pos);
-  if (ident === null) {
-    throw new Error(`Invalid attribute name in "${fullSelector}"`);
-  }
-  const name = ident.value.toLowerCase();
-  pos = ident.nextPos;
-  skipWs();
-
-  if (input[pos] === "]") {
-    return {
-      attr: { name, operator: undefined, value: "", caseInsensitive: false },
-      nextPos: pos + 1,
-    };
-  }
-
-  let operator: AttrOperator;
-  if (input[pos] === "=") {
-    operator = "=";
-    pos++;
-  } else if ("~|^$*".includes(input[pos] ?? "") && input[pos + 1] === "=") {
-    operator = input.slice(pos, pos + 2) as AttrOperator;
-    pos += 2;
-  } else {
-    throw new Error(`Invalid attribute operator in "${fullSelector}"`);
-  }
-
-  skipWs();
-  let value = "";
-  const quote = input[pos];
-  if (quote === '"' || quote === "'") {
-    pos++;
-    let closed = false;
-    while (pos < input.length) {
-      const ch = input[pos]!;
-      if (ch === "\\" && pos + 1 < input.length) {
-        value += input[pos + 1]!;
-        pos += 2;
-        continue;
-      }
-      if (ch === quote) {
-        pos++;
-        closed = true;
-        break;
-      }
-      value += ch;
-      pos++;
-    }
-    if (!closed) {
-      throw new Error(`Unclosed attribute value in "${fullSelector}"`);
-    }
-  } else {
-    const valStart = pos;
-    while (pos < input.length && !/[\s\]]/.test(input[pos]!)) pos++;
-    value = input.slice(valStart, pos);
-    if (value === "") {
-      throw new Error(`Missing attribute value in "${fullSelector}"`);
-    }
-  }
-
-  skipWs();
-  let caseInsensitive = false;
-  if (input[pos] === "i" || input[pos] === "I") {
-    caseInsensitive = true;
-    pos++;
-    skipWs();
-  } else if (input[pos] === "s" || input[pos] === "S") {
-    pos++;
-    skipWs();
-  }
-  if (input[pos] !== "]") {
-    throw new Error(`Unclosed "[" in CSS selector "${fullSelector}"`);
-  }
-  return {
-    attr: { name, operator, value, caseInsensitive },
-    nextPos: pos + 1,
-  };
-}
-
-function parseNthExpression(
-  raw: string,
-  fullSelector: string,
-): { step: number; offset: number } {
-  const normalized = raw.replace(/\s+/g, "").toLowerCase();
-  if (normalized === "odd") return { step: 2, offset: 1 };
-  if (normalized === "even") return { step: 2, offset: 0 };
-  if (/^[+-]?\d+$/.test(normalized)) {
-    return { step: 0, offset: Number.parseInt(normalized, 10) };
-  }
-  const match = /^([+-]?\d*)n([+-]\d+)?$/.exec(normalized);
-  if (match === null) {
-    throw new Error(
-      `Invalid :nth-child(${raw}) expression in "${fullSelector}"`,
-    );
-  }
-  const stepRaw = match[1]!;
-  const step =
-    stepRaw === "" || stepRaw === "+"
-      ? 1
-      : stepRaw === "-"
-        ? -1
-        : Number.parseInt(stepRaw, 10);
-  const offset = match[2] ? Number.parseInt(match[2], 10) : 0;
-  return { step, offset };
-}
-
-function queryCssSelector(root: HtmlNode, rawSelector: string): HtmlNode[] {
-  const selectors = parseCssSelector(rawSelector);
-  const allElements: HtmlNode[] = [];
-  const collect = (node: HtmlNode) => {
-    for (const child of node.children) {
-      allElements.push(child);
-      collect(child);
-    }
-  };
-  collect(root);
-
-  return allElements.filter((el) =>
-    selectors.some((complex) => matchesComplex(el, complex)),
+  const withoutStrings = trimmed.replace(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g,
+    '""',
   );
-}
-
-function matchesComplex(el: HtmlNode, complex: ComplexSelector): boolean {
-  return matchesComplexAt(el, complex, complex.length - 1);
-}
-
-function matchesComplexAt(
-  el: HtmlNode,
-  complex: ComplexSelector,
-  index: number,
-): boolean {
-  const part = complex[index]!;
-  if (!matchesCompound(el, part.compound)) return false;
-  if (index === 0) return true;
-
-  const prevCombinator = complex[index - 1]!.combinator;
-  if (prevCombinator === ">") {
-    return (
-      el.parent !== null &&
-      el.parent.tagName !== "#document" &&
-      matchesComplexAt(el.parent, complex, index - 1)
-    );
+  if (/(?:^|,)\s*(?:$|[>+~])|[>+~]\s*(?:$|,)/.test(withoutStrings)) {
+    throw new Error(`Invalid CSS selector "${raw}"`);
   }
-  if (prevCombinator === " ") {
-    let ancestor = el.parent;
-    while (ancestor !== null && ancestor.tagName !== "#document") {
-      if (matchesComplexAt(ancestor, complex, index - 1)) return true;
-      ancestor = ancestor.parent;
-    }
-    return false;
+  try {
+    return compileCssSelector(trimmed);
+  } catch (error) {
+    throw new Error(`Invalid CSS selector "${raw}": ${errorMessage(error)}`);
   }
-  if (prevCombinator === "+") {
-    const siblings = el.parent?.children ?? [];
-    const idx = siblings.indexOf(el);
-    return idx > 0 && matchesComplexAt(siblings[idx - 1]!, complex, index - 1);
-  }
-  if (prevCombinator === "~") {
-    const siblings = el.parent?.children ?? [];
-    const idx = siblings.indexOf(el);
-    for (let i = idx - 1; i >= 0; i--) {
-      if (matchesComplexAt(siblings[i]!, complex, index - 1)) return true;
-    }
-    return false;
-  }
-  return false;
-}
-
-function matchesCompound(el: HtmlNode, compound: CompoundSelector): boolean {
-  if (
-    compound.tag !== null &&
-    compound.tag !== "*" &&
-    el.tagName !== compound.tag
-  ) {
-    return false;
-  }
-  if (compound.id !== null && el.attrs.id !== compound.id) {
-    return false;
-  }
-  if (compound.classes.length > 0) {
-    const classList = (el.attrs.class ?? "")
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
-    for (const cls of compound.classes) {
-      if (!classList.includes(cls)) return false;
-    }
-  }
-  for (const attr of compound.attrs) {
-    if (!matchesAttr(el, attr)) return false;
-  }
-  for (const pseudo of compound.pseudos) {
-    if (!matchesPseudo(el, pseudo)) return false;
-  }
-  return true;
-}
-
-function matchesAttr(el: HtmlNode, attr: AttrSelector): boolean {
-  if (!Object.hasOwn(el.attrs, attr.name)) return false;
-  if (attr.operator === undefined) return true;
-  const rawActual = el.attrs[attr.name]!;
-  const actual = attr.caseInsensitive ? rawActual.toLowerCase() : rawActual;
-  const expected = attr.caseInsensitive ? attr.value.toLowerCase() : attr.value;
-  switch (attr.operator) {
-    case "=":
-      return actual === expected;
-    case "~=":
-      return expected !== "" && actual.trim().split(/\s+/).includes(expected);
-    case "|=":
-      return actual === expected || actual.startsWith(`${expected}-`);
-    case "^=":
-      return expected !== "" && actual.startsWith(expected);
-    case "$=":
-      return expected !== "" && actual.endsWith(expected);
-    case "*=":
-      return expected !== "" && actual.includes(expected);
-  }
-}
-
-function matchesPseudo(el: HtmlNode, pseudo: PseudoSelector): boolean {
-  const siblings = el.parent?.children ?? [];
-  const index = siblings.indexOf(el);
-  switch (pseudo.kind) {
-    case "first-child":
-      return index === 0;
-    case "last-child":
-      return index >= 0 && index === siblings.length - 1;
-    case "only-child":
-      return index === 0 && siblings.length === 1;
-    case "empty":
-      return (
-        el.children.length === 0 &&
-        el.parts.every((p) => typeof p === "string" && p === "")
-      );
-    case "nth-child": {
-      if (index < 0) return false;
-      const position = index + 1;
-      if (pseudo.step === 0) return position === pseudo.offset;
-      const diff = position - pseudo.offset;
-      return diff / pseudo.step >= 0 && diff % pseudo.step === 0;
-    }
-    case "not":
-      return !pseudo.selectors.some((complex) => matchesComplex(el, complex));
-  }
-}
-
-/* ----------------------------------------------------------- HTML entities */
-
-const HTML_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  ensp: " ",
-  emsp: " ",
-  thinsp: " ",
-  ndash: "–",
-  mdash: "—",
-  lsquo: "‘",
-  rsquo: "’",
-  ldquo: "“",
-  rdquo: "”",
-  hellip: "…",
-  copy: "©",
-  reg: "®",
-  trade: "™",
-  bull: "•",
-  middot: "·",
-  laquo: "«",
-  raquo: "»",
-  times: "×",
-  divide: "÷",
-  euro: "€",
-  pound: "£",
-  yen: "¥",
-  cent: "¢",
-};
-
-function decodeHtmlEntities(raw: string): string {
-  return raw.replace(
-    /&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g,
-    (full, token: string) => {
-      if (token.startsWith("#")) {
-        const isHex = token[1]?.toLowerCase() === "x";
-        const code = Number.parseInt(
-          isHex ? token.slice(2) : token.slice(1),
-          isHex ? 16 : 10,
-        );
-        if (
-          Number.isInteger(code) &&
-          code > 0 &&
-          code <= 0x10ffff &&
-          (code < 0xd800 || code > 0xdfff)
-        ) {
-          return String.fromCodePoint(code);
-        }
-        return full;
-      }
-      return HTML_ENTITIES[token.toLowerCase()] ?? full;
-    },
-  );
 }
 
 function isPlain(value: unknown): value is Record<string, unknown> {

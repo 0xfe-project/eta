@@ -76,7 +76,12 @@ export {
   type ServiceStatus,
   type ServiceUnit,
 } from "./service";
-export { detachedRunner, serviceManager } from "./service-manager";
+export {
+  detachedRunner,
+  installedDetachedRunner,
+  installedServiceManager,
+  serviceManager,
+} from "./service-manager";
 export type { WindowsOptions } from "./service-windows";
 export {
   type TaskManager,

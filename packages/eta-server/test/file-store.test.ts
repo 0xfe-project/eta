@@ -217,4 +217,25 @@ describe("what only a real directory tree gives", () => {
     expect(await store.list()).toEqual([]);
     expect(await readdir(root)).toEqual([]);
   });
+
+  it("handles concurrent metadata updates without temp-file collisions or residue", async () => {
+    const root = await tempRoot();
+    const store = fileStore({ root });
+    await store.create({ id: "eta-race", createdAt: 0, cwd: "/work" });
+    await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        store.save({
+          id: "eta-race",
+          createdAt: 0,
+          cwd: "/work",
+          title: `title-${index}`,
+        }),
+      ),
+    );
+    const entries = await readdir(join(root, "eta-race"));
+    expect(entries.filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    const listed = await store.list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.ok).toBe(true);
+  });
 });

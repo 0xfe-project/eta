@@ -76,7 +76,7 @@ export interface CaptainToolDeps {
   attachments: AttachmentStore;
   memory: CaptainMemory;
   server: () => AssembledServer | undefined;
-  machines?: MachineStore | undefined;
+  machines: MachineStore;
   transport?:
     | ((machine: NonNullable<ReturnType<MachineStore["get"]>>) => SshTransport)
     | undefined;
@@ -111,6 +111,25 @@ export function captainSessionTools(
       deps.conversations.get(meta.conversationId)?.kind === "group"
     )
       return [];
+
+    const listMachines = defineTool({
+      name: "list_machines",
+      description:
+        "List machines, including those with no projects or agents. For propose_group, pass the target online machine's id as machineId with an absolute path on that machine. Omit machineId to use the primary machine.",
+      parameters: Type.Object({}),
+      execute() {
+        return text(
+          json(
+            deps.machines.list().map(({ id, name, kind, status }) => ({
+              id,
+              name,
+              primary: kind === "primary",
+              status,
+            })),
+          ),
+        );
+      },
+    });
 
     const listAgents = defineTool({
       name: "list_agents",
@@ -646,7 +665,7 @@ export function captainSessionTools(
         machineId: Type.Optional(
           Type.String({
             description:
-              "The machine path is on; the primary machine if left out.",
+              "The id from list_machines for the machine where the directory exists. Defaults to the primary machine.",
           }),
         ),
         memberIds: Type.Array(Type.String(), { minItems: 1 }),
@@ -2103,7 +2122,7 @@ export function captainSessionTools(
     });
 
     const workspaceInfoTool =
-      deps.machines === undefined || deps.transport === undefined
+      deps.transport === undefined
         ? undefined
         : createWorkspaceInfoTool({
             conversations: deps.conversations,
@@ -2116,6 +2135,7 @@ export function captainSessionTools(
           });
 
     return [
+      listMachines,
       listAgents,
       readAgent,
       listConversations,
@@ -2222,7 +2242,7 @@ export async function availableRuntimeModels(
   const machine =
     machineId === undefined || machineId === ""
       ? undefined
-      : deps.machines?.get(machineId);
+      : deps.machines.get(machineId);
   if (machineId !== undefined && machineId !== "" && machine === undefined)
     throw new Error(`no such machine: ${machineId}`);
   if (

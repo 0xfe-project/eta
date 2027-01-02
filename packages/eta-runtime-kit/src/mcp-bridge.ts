@@ -22,6 +22,7 @@ import { constants as osConstants } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { createParser } from "eventsource-parser";
 
 export const HOST_MCP_URL_ENV = "ETA_HOST_MCP_URL";
 export const HOST_MCP_TOKEN_ENV = "ETA_HOST_MCP_TOKEN";
@@ -539,14 +540,8 @@ function writeErrorResponses(
   write(rpcErrorResponse(ids[0]!, code, message));
 }
 
-function forwardSseBlock(block: string, write: (line: string) => void): void {
-  const dataLines: string[] = [];
-  for (const rawLine of block.split(/\r?\n/u)) {
-    if (rawLine.startsWith("data:")) {
-      dataLines.push(rawLine.slice(5).replace(/^ /u, ""));
-    }
-  }
-  const payload = dataLines.join("\n").trim();
+function emitSsePayload(data: string, write: (line: string) => void): void {
+  const payload = data.trim();
   if (payload === "") return;
   try {
     write(JSON.stringify(JSON.parse(payload)));
@@ -559,30 +554,26 @@ async function forwardSseResponse(
   response: Response,
   write: (line: string) => void,
 ): Promise<void> {
+  const parser = createParser({
+    onEvent: (event) => emitSsePayload(event.data, write),
+  });
   if (response.body === null) {
-    const text = await response.text();
-    for (const block of text.split(/\r?\n\r?\n/u)) {
-      forwardSseBlock(block, write);
-    }
+    parser.feed(await response.text());
+    parser.feed("\n\n");
+    parser.reset({ consume: true });
     return;
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let buffer = "";
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let match = /\r?\n\r?\n/u.exec(buffer);
-    while (match !== null) {
-      const block = buffer.slice(0, match.index);
-      buffer = buffer.slice(match.index + match[0].length);
-      forwardSseBlock(block, write);
-      match = /\r?\n\r?\n/u.exec(buffer);
-    }
+    parser.feed(decoder.decode(value, { stream: true }));
   }
-  buffer += decoder.decode();
-  if (buffer.trim() !== "") forwardSseBlock(buffer, write);
+  const trailing = decoder.decode();
+  if (trailing !== "") parser.feed(trailing);
+  parser.feed("\n\n");
+  parser.reset({ consume: true });
 }
 
 async function runExecBridge(

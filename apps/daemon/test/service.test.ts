@@ -8,12 +8,8 @@ import {
   loadIdentity,
   saveIdentity,
 } from "../src/identity";
-import {
-  installedEnv,
-  launchdArgv,
-  serviceArgv,
-  serviceDefinition,
-} from "../src/service";
+import { installedEnv, launchdArgv, serviceArgv } from "../src/service";
+import { serviceDefinition } from "../src/service-manager";
 
 const command = { program: "/opt/eta daemon/eta-daemon", args: [] };
 

@@ -4,6 +4,7 @@ import type {
   SkillSummary,
   SkillTarget,
 } from "@eta/client-contracts";
+import { isMap, parse, parseDocument } from "yaml";
 
 export interface SkillFrontmatterFields {
   name?: string;
@@ -71,34 +72,27 @@ export function sortSkillEntries(
   });
 }
 
-function unquoteYaml(value: string): string {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1).replace(/\\(["'\\])/g, "$1");
-  }
-  return trimmed;
-}
-
-function parseInlineArray(raw: string): string[] {
-  const inner = raw.trim().slice(1, -1).trim();
-  if (!inner) return [];
-  return inner
-    .split(",")
-    .map((part) => unquoteYaml(part))
-    .filter(Boolean);
-}
-
 /**
- * Lightweight, fault-tolerant YAML frontmatter parser for display & structured editing.
+ * Fault-tolerant YAML frontmatter parser for display & structured editing.
  * Never throws on comments, nested objects, or folded blocks.
  */
-export function parseSkillFrontmatter(
-  metadata: string,
-): SkillFrontmatterFields {
-  const lines = metadata.replace(/\r\n/g, "\n").split("\n");
+export function parseSkillFrontmatter(raw: string): SkillFrontmatterFields {
+  const empty: SkillFrontmatterFields = {
+    disableModelInvocation: false,
+    allowedTools: [],
+    raw,
+  };
+  if (!raw.trim()) return empty;
+  let parsed: unknown;
+  try {
+    parsed = parse(raw);
+  } catch {
+    return empty;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return empty;
+  }
+
   let name: string | undefined;
   let description: string | undefined;
   let disableModelInvocation = false;
@@ -106,54 +100,34 @@ export function parseSkillFrontmatter(
   let license: string | undefined;
   let model: string | undefined;
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.trim() || line.trim().startsWith("#")) continue;
-    const colon = line.indexOf(":");
-    if (colon <= 0) continue;
-    const rawKey = line.slice(0, colon);
-    if (!/^[\w-]+$/.test(rawKey)) continue;
+  for (const [rawKey, value] of Object.entries(
+    parsed as Record<string, unknown>,
+  )) {
     const key = rawKey.toLowerCase();
-    const rawValue = line.slice(colon + 1).trim();
-
-    if (key === "name") {
-      name = unquoteYaml(rawValue);
-    } else if (key === "description") {
-      if (
-        rawValue === ">" ||
-        rawValue === "|" ||
-        rawValue === ">-" ||
-        rawValue === "|-"
-      ) {
-        const parts: string[] = [];
-        while (i + 1 < lines.length && /^[ \t]+/.test(lines[i + 1]!)) {
-          parts.push(lines[++i]!.trim());
-        }
-        description = parts.join(" ").trim();
-      } else {
-        description = unquoteYaml(rawValue);
-      }
+    if (key === "name" && typeof value === "string") {
+      name = value.trim();
+    } else if (key === "description" && typeof value === "string") {
+      description = value.trim();
     } else if (key === "disable-model-invocation") {
-      disableModelInvocation = rawValue.toLowerCase() === "true";
-    } else if (key === "license") {
-      license = unquoteYaml(rawValue);
-    } else if (key === "model") {
-      model = unquoteYaml(rawValue);
+      disableModelInvocation =
+        value === true ||
+        (typeof value === "string" && value.trim().toLowerCase() === "true");
+    } else if (key === "license" && typeof value === "string") {
+      license = value.trim();
+    } else if (key === "model" && typeof value === "string") {
+      model = value.trim();
     } else if (key === "allowed-tools") {
-      if (rawValue.startsWith("[") && rawValue.endsWith("]")) {
-        allowedTools.push(...parseInlineArray(rawValue));
-      } else if (!rawValue) {
-        while (i + 1 < lines.length && /^[ \t]*-\s+/.test(lines[i + 1]!)) {
-          const item = lines[++i]!.replace(/^[ \t]*-\s+/, "");
-          const cleaned = unquoteYaml(item);
-          if (cleaned) allowedTools.push(cleaned);
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (typeof item === "string" && item.trim()) {
+            allowedTools.push(item.trim());
+          }
         }
-      } else {
-        // Space or comma separated list
+      } else if (typeof value === "string") {
         allowedTools.push(
-          ...rawValue
+          ...value
             .split(/[,\s]+/)
-            .map((part) => unquoteYaml(part))
+            .map((part) => part.trim())
             .filter(Boolean),
         );
       }
@@ -167,7 +141,7 @@ export function parseSkillFrontmatter(
     allowedTools,
     license,
     model,
-    raw: metadata.trim(),
+    raw,
   };
 }
 
@@ -175,74 +149,57 @@ export function splitMarkdownFrontmatter(fullText: string): {
   metadata: string;
   body: string;
 } {
-  const normalized = fullText.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) {
-    return { metadata: "", body: normalized };
-  }
-  const end = normalized.indexOf("\n---", 4);
-  if (end < 0) return { metadata: "", body: normalized };
-  const after = normalized.slice(end + 4);
-  const body = after.startsWith("\n") ? after.slice(1) : after;
+  // Invalid YAML has no server preview. Match the harness's fences so the
+  // editor still sees the original metadata and cannot save over it.
+  const normalized = fullText.replace(/\r\n?/g, "\n");
+  const opening = /^---[ \t]*\n/.exec(normalized);
+  if (!opening) return { metadata: "", body: normalized };
+  const rest = normalized.slice(opening[0].length);
+  const closing = /^---[ \t]*$/m.exec(rest);
+  if (!closing) return { metadata: "", body: normalized };
   return {
-    metadata: normalized.slice(4, end).trim(),
-    body: body.replace(/^\n+/, ""),
+    metadata: rest.slice(0, closing.index).replace(/\n$/, ""),
+    body: rest.slice(closing.index + closing[0].length).replace(/^\n+/, ""),
   };
 }
 
-function yamlScalar(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return '""';
-  if (/[:#[\]{}&*!|>'"%@`]|^\s|\s$/.test(trimmed)) {
-    return JSON.stringify(trimmed);
-  }
-  return trimmed;
-}
-
-export function buildSkillMarkdown(input: {
+interface SkillMarkdownInput {
   name: string;
   description: string;
   disableModelInvocation?: boolean;
   body: string;
   extraRawMetadata?: string;
-}): string {
-  const managedKeys = new Set([
-    "name",
-    "description",
-    "disable-model-invocation",
-  ]);
-  const preservedLines: string[] = [];
-  if (input.extraRawMetadata) {
-    const lines = input.extraRawMetadata.replace(/\r\n/g, "\n").split("\n");
-    let skipIndented = false;
-    for (const line of lines) {
-      const m = /^([\w-]+)\s*:/.exec(line);
-      if (m) {
-        if (managedKeys.has(m[1]!.toLowerCase())) {
-          skipIndented = true;
-          continue;
-        }
-        skipIndented = false;
-        preservedLines.push(line);
-      } else if (skipIndented && /^[ \t]+/.test(line)) {
-        continue;
-      } else if (line.trim()) {
-        skipIndented = false;
-        preservedLines.push(line);
-      }
+}
+
+export function buildSkillMarkdown(
+  input: SkillMarkdownInput & { extraRawMetadata?: undefined },
+): string;
+/** Refuse an edit if we cannot preserve the existing frontmatter. */
+export function buildSkillMarkdown(
+  input: SkillMarkdownInput,
+): string | undefined;
+export function buildSkillMarkdown(
+  input: SkillMarkdownInput,
+): string | undefined {
+  const raw = input.extraRawMetadata ?? "";
+  try {
+    const doc = parseDocument(raw);
+    if (doc.errors.length || (raw.trim() && !isMap(doc.contents))) {
+      return undefined;
     }
+    doc.set("name", input.name.trim());
+    doc.set("description", input.description.trim());
+    if (input.disableModelInvocation) {
+      doc.set("disable-model-invocation", true);
+    } else {
+      doc.delete("disable-model-invocation");
+    }
+    const cleanBody = input.body.replace(/\r\n/g, "\n").replace(/^\n+/, "");
+    return `---\n${doc.toString().trimEnd()}\n---\n\n${cleanBody}\n`;
+  } catch {
+    // Unresolved aliases, for example, can fail only when stringifying.
+    return undefined;
   }
-
-  const frontmatter: string[] = [
-    `name: ${yamlScalar(input.name)}`,
-    `description: ${yamlScalar(input.description)}`,
-  ];
-  if (input.disableModelInvocation) {
-    frontmatter.push("disable-model-invocation: true");
-  }
-  frontmatter.push(...preservedLines);
-
-  const cleanBody = input.body.replace(/\r\n/g, "\n").replace(/^\n+/, "");
-  return `---\n${frontmatter.join("\n")}\n---\n\n${cleanBody}\n`;
 }
 
 export function skillSlug(input: string): string {

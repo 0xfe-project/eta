@@ -34,7 +34,6 @@ Connections are keyed by (agent, server name): all sessions of the same agent on
 
 - **Approval**: when `approveTools` (`true`, a tool name or wildcard, `"destructive"`) matches, it asks in the session's ask channel (options `allow` / `deny`), i.e. a card in the inbox, regardless of which machine the session is on.
 - **Forms (elicitation)**: when a server asks for input mid-call, flat forms ask field by field: enums are options, booleans are yes/no, and text and numbers are free input (answer `-` to skip optional fields). A user refusal is `decline`; nested, multi-select, and URL-mode forms are cancelled, and a reason sentence is appended to the result of this call so the model knows.
-- **akhook**: every call made via the proxy or a direct tool is passed to akhook's tool-call middleware as `mcp__<server>__<tool>` plus the tool arguments, so `on: tool_call` rules (`tools: ["mcp__github__*"]`), `ask` rules, and approval lists can all match the underlying MCP tools; a blocked call returns the rule's message to the model, and the server never receives the request.
 
 ## OAuth
 

@@ -74,18 +74,29 @@ import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
 import { createReplyOutcome, replyFaceState } from "../../shared/avatar-state";
 import { reviewItemsOf } from "../../shared/captain-review";
+import { cardOpen, setCardOpen } from "../../shared/card-folds";
 import {
   routineCardData,
   routineDraftData,
   routineDraftTitle,
 } from "../../shared/chat-helpers";
-import { useStopReply } from "../../shared/conversation-actions";
+import { useMoveToTask, useStopReply } from "../../shared/conversation-actions";
 import { useRoutineDraftSubmits } from "../../shared/decision-submits";
 import { resolveCaptainAvatarSeed } from "../../shared/etavatar";
+import { canHover, touchScreen } from "../../shared/pointer";
 import {
   processStepCount,
   shownProcessSteps,
 } from "../../shared/process-helpers";
+import {
+  autoCollapseLongReplies,
+  canvasFadeGradient,
+  collapsedReplyMaxHeight,
+  isCollapsibleAgentReply,
+  keepCollapsedReplyInView,
+  replyExpanded,
+  toggleReplyExpanded,
+} from "../../shared/reply-collapse";
 import { routineModeBadgeLabel } from "../../shared/routines/automations";
 import { buildRoutineDraftDryRunSpine } from "../../shared/routines/spine";
 import { showShare, useShareAvailable } from "../../shared/system-share";
@@ -96,7 +107,6 @@ import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
 import { ArtifactRow } from "./artifacts/row";
 import { CaptainReview } from "./captain-review";
-import { cardOpen, setCardOpen } from "./card-folds";
 import { DeliveryLine } from "./composer-delivery";
 import { activeReply } from "./member-status";
 import { messageTime } from "./message-time";
@@ -122,6 +132,7 @@ const bubbleWidth = {
   desktop: `${bubbleShare.desktop * 100}%`,
 } as const;
 const draftTitleWidth = 200;
+const touchReplyToggleHitSlop = (control.touch - control.sm) / 2;
 const EMPTY_WATCHES: readonly ConversationWatchView[] = [];
 
 /** How each code the host fails a reply with is said. */
@@ -315,6 +326,7 @@ export function Message(props: {
   const process = signal(false);
   /** The live process window can be collapsed by the reader. */
   const processCollapsed = signal(false);
+  const replyToggleHovered = signal(false);
   const openedMedia = signal<number | undefined>(undefined);
   const mediaCache = new Map<string, ShownPicture>();
   const ofFile = useAttachmentPictures();
@@ -350,6 +362,7 @@ export function Message(props: {
     if (id !== previousId) {
       process.set(false);
       processCollapsed.set(false);
+      replyToggleHovered.set(false);
       openedMedia.set(undefined);
       mediaCache.clear();
     }
@@ -572,6 +585,7 @@ export function Message(props: {
   const routineDraft = useRoutineDraftSubmits();
   const routineBusy = routineDraft.busy;
   const stopReply = useStopReply();
+  const moveToTask = useMoveToTask(item);
   const rowWidth = signal(0);
   const share = () => (props.phone ? bubbleShare.phone : bubbleShare.desktop);
   const bubbleBorderAndPadding = 2 * (1 + space[12]);
@@ -1546,7 +1560,7 @@ export function Message(props: {
                           ? uiText("queued")
                           : item().status === "stopping"
                             ? uiText("stopping")
-                            : uiText("working")}
+                            : uiText("workingProgress")}
                     </Label>
                   }
                 >
@@ -1561,6 +1575,19 @@ export function Message(props: {
                   />
                 </If>
               </View>
+              <If when={moveToTask.visible()}>
+                <Button
+                  label={moveToTask.label()}
+                  tone="ghost"
+                  size={control.sm}
+                  labelVariant="caption"
+                  labelWeight={weight.strong}
+                  focusRingKind="inset"
+                  style={{ alignSelf: "stretch", height: "auto" }}
+                  disabled={moveToTask.disabled()}
+                  onPress={moveToTask.move}
+                />
+              </If>
               <Button
                 label={uiText("stop")}
                 tone="ghost"
@@ -1660,31 +1687,186 @@ export function Message(props: {
           when={review()}
           else={
             <If when={shownAnswer()}>
-              {(finished) => (
-                <View
-                  testID="reply-answer"
-                  ref={(node) => {
-                    reply = node;
-                  }}
-                  style={{ paddingHorizontal: space[2] }}
-                >
-                  <chatText.View
-                    text={{
-                      text: finished().text,
-                      mentions: mentionRefs(),
-                      files: attached(),
-                    }}
-                    plugins={shown}
-                    label={uiText("replyOf", {
-                      name: host.agent(item().agentId)?.name ?? uiText("agent"),
-                    })}
-                    onDraft={props.onWidgetDraft}
-                    onSelectionChange={(event) =>
-                      props.onSelectionChange?.(event, reply)
+              {(finished) => {
+                const collapsible = () =>
+                  autoCollapseLongReplies() &&
+                  isCollapsibleAgentReply({
+                    text: finished().text,
+                    status: item().status,
+                    phone: props.phone,
+                  });
+                const expanded = () =>
+                  !collapsible() || replyExpanded(item().id);
+                const collapsed = () =>
+                  collapsible() && !replyExpanded(item().id);
+                return (
+                  <If
+                    when={collapsible()}
+                    else={
+                      <View
+                        testID="reply-answer"
+                        ref={(node) => {
+                          reply = node;
+                        }}
+                        style={{ paddingHorizontal: space[2] }}
+                      >
+                        <chatText.View
+                          text={{
+                            text: finished().text,
+                            mentions: mentionRefs(),
+                            files: attached(),
+                          }}
+                          plugins={shown}
+                          label={uiText("replyOf", {
+                            name:
+                              host.agent(item().agentId)?.name ??
+                              uiText("agent"),
+                          })}
+                          onDraft={props.onWidgetDraft}
+                          onSelectionChange={(event) =>
+                            props.onSelectionChange?.(event, reply)
+                          }
+                        />
+                      </View>
                     }
-                  />
-                </View>
-              )}
+                  >
+                    <View
+                      testID="reply-answer"
+                      ref={(node) => {
+                        reply = node;
+                      }}
+                      style={{
+                        paddingHorizontal: space[2],
+                        gap: space[8],
+                      }}
+                    >
+                      <View
+                        testID="reply-body"
+                        style={{
+                          position: "relative",
+                          ...(collapsed()
+                            ? {
+                                maxHeight: collapsedReplyMaxHeight(props.phone),
+                                overflow: "hidden",
+                                borderBottomWidth: 1,
+                                borderColor: c().border,
+                              }
+                            : {}),
+                        }}
+                      >
+                        <chatText.View
+                          text={{
+                            text: finished().text,
+                            mentions: mentionRefs(),
+                            files: [],
+                          }}
+                          plugins={shown}
+                          label={uiText("replyOf", {
+                            name:
+                              host.agent(item().agentId)?.name ??
+                              uiText("agent"),
+                          })}
+                          onDraft={props.onWidgetDraft}
+                          onSelectionChange={(event) =>
+                            props.onSelectionChange?.(event, reply)
+                          }
+                        />
+                        <If when={collapsed()}>
+                          <View
+                            testID="reply-collapse-fade"
+                            style={{
+                              position: "absolute",
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height: space[48],
+                              pointerEvents: "none",
+                              backgroundImage: canvasFadeGradient(c().canvas),
+                            }}
+                          />
+                        </If>
+                      </View>
+                      <View
+                        testID="reply-collapse-toggle"
+                        role="button"
+                        focusable
+                        accessibilityLabel={uiText(
+                          collapsed() ? "expandReply" : "collapseReply",
+                        )}
+                        accessibilityState={{ expanded: expanded() }}
+                        hitSlop={
+                          props.phone || touchScreen
+                            ? touchReplyToggleHitSlop
+                            : undefined
+                        }
+                        onMouseEnter={() => {
+                          if (canHover) replyToggleHovered.set(true);
+                        }}
+                        onMouseLeave={() => replyToggleHovered.set(false)}
+                        onPress={() => {
+                          const nextOpen = toggleReplyExpanded(item().id);
+                          if (!nextOpen) keepCollapsedReplyInView(reply);
+                        }}
+                        hoverStyle={
+                          canHover
+                            ? {
+                                backgroundColor: c().selected,
+                                borderColor: c().strong,
+                              }
+                            : undefined
+                        }
+                        activeStyle={{ opacity: opacity.hover }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          ...row,
+                          alignSelf: "flex-start",
+                          height: control.sm,
+                          paddingHorizontal: space[8],
+                          gap: space[4],
+                          borderWidth: 1,
+                          borderColor: c().border,
+                          backgroundColor: c().surface,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <View
+                          style={{
+                            transform: [
+                              { rotate: collapsed() ? "0deg" : "180deg" },
+                            ],
+                          }}
+                        >
+                          <Icon
+                            name="down"
+                            size={icon.sm}
+                            tone={replyToggleHovered() ? "ink" : "muted"}
+                          />
+                        </View>
+                        <Label
+                          variant="caption"
+                          tone={replyToggleHovered() ? "ink" : "mutedInk"}
+                          weight={weight.regular}
+                        >
+                          {uiText(
+                            collapsed() ? "expandReply" : "collapseReply",
+                          )}
+                        </Label>
+                      </View>
+                      <If when={attached().length > 0}>
+                        <chatText.View
+                          text={{ text: "", files: attached() }}
+                          plugins={shown}
+                          label={uiText("replyOf", {
+                            name:
+                              host.agent(item().agentId)?.name ??
+                              uiText("agent"),
+                          })}
+                        />
+                      </If>
+                    </View>
+                  </If>
+                );
+              }}
             </If>
           }
         >

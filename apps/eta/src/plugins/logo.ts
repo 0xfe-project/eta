@@ -17,6 +17,7 @@ import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
 import { extname, isAbsolute, resolve, sep } from "node:path";
+import { LRUCache } from "lru-cache";
 import { fitImage } from "../images/fit";
 import { viaProxy } from "./git";
 import { fitIco } from "./ico";
@@ -273,6 +274,8 @@ const MAX_ICON_BYTES = 16 * 1024;
 export const MAX_CACHED_LOGOS = 200;
 /** The most picture data (base64) one `cached` answer carries; hits past it are answered "unknown". */
 export const MAX_CACHED_BYTES = 2 * 1024 * 1024;
+/** Maximum in-memory logo entries per cache tier before LRU eviction. */
+const MAX_MEM_LOGOS = 2_000;
 
 export type CachedLogo =
   | { status: "hit"; logo: Logo }
@@ -281,14 +284,33 @@ export type CachedLogo =
 
 export class Logos {
   readonly #options: LogoOptions;
-  readonly #kept = new Map<string, { at: number; logo: Logo | null }>();
-  readonly #repoKept = new Map<string, { until: number; logo: Logo | null }>();
-  readonly #repoBackoff = new Map<string, number>();
+  readonly #kept: LRUCache<string, { logo: Logo | null }>;
+  readonly #repoKept: LRUCache<string, { logo: Logo | null }>;
+  readonly #repoBackoff: LRUCache<string, true>;
   #active = 0;
   readonly #waiting: (() => void)[] = [];
 
   constructor(options: LogoOptions = {}) {
     this.#options = options;
+    const perf = { now: () => (this.#options.now ?? Date.now)() };
+    this.#kept = new LRUCache({
+      max: MAX_MEM_LOGOS,
+      ttl: KEEP_MS,
+      ttlResolution: 0,
+      perf,
+    });
+    this.#repoKept = new LRUCache({
+      max: MAX_MEM_LOGOS,
+      ttlResolution: 0,
+      noDeleteOnStaleGet: true,
+      perf,
+    });
+    this.#repoBackoff = new LRUCache({
+      max: MAX_MEM_LOGOS,
+      ttl: RETRY_MS,
+      ttlResolution: 0,
+      perf,
+    });
   }
 
   /**
@@ -303,7 +325,7 @@ export class Logos {
     const key = `${own ?? ""}\n${homepage ?? ""}\n${origin ?? ""}`;
     const now = (this.#options.now ?? Date.now)();
     const hit = this.#kept.get(key);
-    if (hit && now - hit.at < KEEP_MS) return hit.logo;
+    if (hit !== undefined) return hit.logo;
     // Then what the database kept, checked again as if it had just come: a restart starts from it,
     // not from nothing. An answer past its time is asked for again.
     const stored = [
@@ -338,7 +360,7 @@ export class Logos {
     } catch (error) {
       logo = asked(error);
     }
-    this.#kept.set(key, { at: now, logo });
+    this.#kept.set(key, { logo });
     if (logo || !seen.failed)
       this.#options.store?.put(
         ...stored,
@@ -364,7 +386,7 @@ export class Logos {
     const key = `https\n${address}`;
     const now = (this.#options.now ?? Date.now)();
     const hit = this.#kept.get(key);
-    if (hit && now - hit.at < KEEP_MS) return hit.logo;
+    if (hit !== undefined) return hit.logo;
     const stored = [FROM_URL, address, address] as const;
     const row = this.#options.store?.get(...stored, now);
     if (row !== undefined) {
@@ -372,7 +394,7 @@ export class Logos {
         row.status === "miss" ? null : this.#checked(row.mime, row.bytes);
       if (kept === undefined) this.#options.store?.delete(...stored);
       else if (now < row.expiresAt) {
-        this.#kept.set(key, { at: now, logo: kept });
+        this.#kept.set(key, { logo: kept });
         return kept;
       }
     }
@@ -382,7 +404,7 @@ export class Logos {
       return null;
     });
     if (failed) return null;
-    this.#kept.set(key, { at: now, logo });
+    this.#kept.set(key, { logo });
     this.#options.store?.put(
       ...stored,
       logo
@@ -409,9 +431,10 @@ export class Logos {
     const key = `${repo}\n${ref}\n${path}`;
     const now = (this.#options.now ?? Date.now)();
     const hit = this.#repoKept.get(key);
-    if (hit && now < hit.until) return hit.logo;
+    if (hit !== undefined) return hit.logo;
+    const stale = this.#repoKept.get(key, { allowStale: true });
     // After a failed lookup, wait before asking again; what was known before (even stale) still shows.
-    if ((this.#repoBackoff.get(key) ?? 0) > now) return hit?.logo ?? null;
+    if (this.#repoBackoff.has(key)) return stale?.logo ?? null;
     // Then what the database kept, checked again as if it had just come.
     const row = this.#options.store?.get(repo, ref, path, now);
     let old: Logo | null | undefined;
@@ -419,7 +442,7 @@ export class Logos {
       old = row.status === "miss" ? null : this.#checked(row.mime, row.bytes);
       if (old === undefined) this.#options.store?.delete(repo, ref, path);
       else if (now < row.expiresAt) {
-        this.#repoKept.set(key, { until: row.expiresAt, logo: old });
+        this.#repoKept.set(key, { logo: old }, { ttl: row.expiresAt - now });
         return old;
       }
     }
@@ -443,13 +466,13 @@ export class Logos {
     }
     if (failed) {
       // Not "no picture": a short backoff, and an earlier hit is neither dropped nor overwritten.
-      this.#repoBackoff.set(key, now + RETRY_MS);
-      return hit?.logo ?? old ?? null;
+      this.#repoBackoff.set(key, true);
+      return stale?.logo ?? old ?? null;
     }
     this.#repoBackoff.delete(key);
     // A commit's content cannot change: "no logo of its own there" is as lasting as a picture there.
     const keep = COMMIT.test(ref) ? PINNED_MS : logo ? KEEP_MS : MISS_MS;
-    this.#repoKept.set(key, { until: now + keep, logo });
+    this.#repoKept.set(key, { logo }, { ttl: keep });
     this.#options.store?.put(
       repo,
       ref,
@@ -486,14 +509,14 @@ export class Logos {
     }
     // A short wait after a failed ask; a failure is never kept as "no picture".
     const waitKey = `${site}\n${repo}\n${ref}`;
-    if ((this.#repoBackoff.get(waitKey) ?? 0) > now) return null;
+    if (this.#repoBackoff.has(waitKey)) return null;
     const seen = { failed: false };
     const logo = await this.#fromHomepage(homepage, seen).catch((error) => {
       if (failure(error)) seen.failed = true;
       return null;
     });
     if (!logo && seen.failed) {
-      this.#repoBackoff.set(waitKey, now + RETRY_MS);
+      this.#repoBackoff.set(waitKey, true);
       return null;
     }
     this.#repoBackoff.delete(waitKey);
@@ -566,8 +589,8 @@ export class Logos {
   /** What `fromUrl` kept for an address, read the same way as `fromUrl` does but never asked for. */
   #peekUrl(address: string, now: number): Logo | null | undefined {
     if (address === "") return undefined;
-    const hit = this.#kept.get(`https\n${address}`);
-    if (hit && now - hit.at < KEEP_MS) return hit.logo;
+    const hit = this.#kept.peek(`https\n${address}`);
+    if (hit !== undefined) return hit.logo;
     const row = this.#options.store?.peek(FROM_URL, address, address);
     if (row === undefined) return undefined;
     if (row.status === "miss") return now < row.expiresAt ? null : undefined;
@@ -581,8 +604,8 @@ export class Logos {
     path: string,
     now: number,
   ): Logo | null | undefined {
-    const hit = this.#repoKept.get(`${repo}\n${ref}\n${path}`);
-    if (hit && now < hit.until) return hit.logo;
+    const hit = this.#repoKept.peek(`${repo}\n${ref}\n${path}`);
+    if (hit !== undefined) return hit.logo;
     const row = this.#options.store?.peek(repo, ref, path);
     if (row === undefined) return undefined;
     if (row.status === "miss") return now < row.expiresAt ? null : undefined;

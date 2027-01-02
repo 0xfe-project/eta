@@ -19,6 +19,7 @@ import {
   Scroll,
   signal,
   untracked,
+  Video,
   View,
 } from "nsh";
 import { TextView } from "nsh/base";
@@ -58,6 +59,7 @@ import {
   fontFamily,
   Fonts,
   grow,
+  light,
   monoFontFamily,
   nextElevation,
   nextMonoFont,
@@ -846,6 +848,53 @@ function NextMarkdownPreview(props: {
   );
 }
 
+function NextVideoPreview(props: {
+  video: Extract<ProjectFileContent, { kind: "video" }>;
+  origin?: string;
+}) {
+  const failed = signal(false);
+  effect(() => {
+    void props.video.url;
+    failed.set(false);
+  });
+  const src = () =>
+    props.origin
+      ? new URL(props.video.url, props.origin).toString()
+      : props.video.url;
+
+  return (
+    <View
+      style={{
+        flex: 1,
+        minHeight: 0,
+        borderRadius: radius.lg,
+        overflow: "hidden",
+        backgroundColor: failed() ? "transparent" : light.ink,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <If
+        when={!failed()}
+        else={
+          <NextText variant="small" tone="muted" style={{ padding: space[16] }}>
+            {uiText("videoFailed")}
+          </NextText>
+        }
+      >
+        <Video
+          testID="file-video-player"
+          src={src()}
+          controls
+          paused
+          onError={() => failed.set(true)}
+          style={{ ...fill, backgroundColor: light.ink, objectFit: "contain" }}
+        />
+      </If>
+    </View>
+  );
+}
+
 export function NextFilePreviewModal(props: {
   path: string;
   projectId?: string;
@@ -1142,87 +1191,107 @@ export function NextFilePreviewModal(props: {
                   }
                   else={
                     <If
-                      when={loaded().kind === "text"}
-                      else={
-                        <NextEmptyState
-                          size="page"
-                          status="empty"
-                          loading={null}
-                          error={null}
-                          empty={{
-                            title: uiText("fileBinaryTitle"),
-                            description: uiText("fileBinaryHint"),
-                          }}
-                          style={{ padding: space[16] }}
-                        />
+                      when={
+                        loaded().kind === "video"
+                          ? (loaded() as Extract<
+                              ProjectFileContent,
+                              { kind: "video" }
+                            >)
+                          : undefined
                       }
-                    >
-                      {() => {
-                        const textFile = () =>
-                          loaded() as Extract<
-                            ProjectFileContent,
-                            { kind: "text" }
-                          >;
-                        return (
-                          <View style={grow}>
-                            <If
-                              when={textFile().text.length > 0}
-                              else={
-                                <NextEmptyState
-                                  size="page"
-                                  status="empty"
-                                  loading={null}
-                                  error={null}
-                                  empty={{ title: uiText("fileEmpty") }}
-                                  style={{ padding: space[16] }}
-                                />
-                              }
-                            >
-                              {() => (
+                      else={
+                        <If
+                          when={loaded().kind === "text"}
+                          else={
+                            <NextEmptyState
+                              size="page"
+                              status="empty"
+                              loading={null}
+                              error={null}
+                              empty={{
+                                title: uiText("fileBinaryTitle"),
+                                description: uiText("fileBinaryHint"),
+                              }}
+                              style={{ padding: space[16] }}
+                            />
+                          }
+                        >
+                          {() => {
+                            const textFile = () =>
+                              loaded() as Extract<
+                                ProjectFileContent,
+                                { kind: "text" }
+                              >;
+                            return (
+                              <View style={grow}>
                                 <If
-                                  when={mode() === "preview"}
+                                  when={textFile().text.length > 0}
                                   else={
-                                    <NextSourceView
-                                      text={textFile().text}
-                                      path={activePath()}
-                                      line={line()}
+                                    <NextEmptyState
+                                      size="page"
+                                      status="empty"
+                                      loading={null}
+                                      error={null}
+                                      empty={{ title: uiText("fileEmpty") }}
+                                      style={{ padding: space[16] }}
                                     />
                                   }
                                 >
                                   {() => (
-                                    <NextMarkdownPreview
-                                      projectId={projectId()}
-                                      machine={onMachine()}
-                                      path={shownPath()}
-                                      text={textFile().text}
-                                      onOpenPath={openLinked}
-                                    />
+                                    <If
+                                      when={mode() === "preview"}
+                                      else={
+                                        <NextSourceView
+                                          text={textFile().text}
+                                          path={activePath()}
+                                          line={line()}
+                                        />
+                                      }
+                                    >
+                                      {() => (
+                                        <NextMarkdownPreview
+                                          projectId={projectId()}
+                                          machine={onMachine()}
+                                          path={shownPath()}
+                                          text={textFile().text}
+                                          onOpenPath={openLinked}
+                                        />
+                                      )}
+                                    </If>
                                   )}
                                 </If>
-                              )}
-                            </If>
-                            <If when={textFile().truncated}>
-                              <View
-                                style={{
-                                  marginTop: space[8],
-                                  paddingHorizontal: space[12],
-                                  paddingVertical: space[8],
-                                  borderRadius: radius.md,
-                                  ...el().surfaceStyle,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                <NextText variant="caption" tone="muted">
-                                  {uiText("fileTruncatedNotice", {
-                                    shown: formatFileSize(MAX_PREVIEW_BYTES),
-                                    total: formatFileSize(textFile().size),
-                                  })}
-                                </NextText>
+                                <If when={textFile().truncated}>
+                                  <View
+                                    style={{
+                                      marginTop: space[8],
+                                      paddingHorizontal: space[12],
+                                      paddingVertical: space[8],
+                                      borderRadius: radius.md,
+                                      ...el().surfaceStyle,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <NextText variant="caption" tone="muted">
+                                      {uiText("fileTruncatedNotice", {
+                                        shown:
+                                          formatFileSize(MAX_PREVIEW_BYTES),
+                                        total: formatFileSize(textFile().size),
+                                      })}
+                                    </NextText>
+                                  </View>
+                                </If>
                               </View>
-                            </If>
-                          </View>
-                        );
-                      }}
+                            );
+                          }}
+                        </If>
+                      }
+                    >
+                      {(video) => (
+                        <NextVideoPreview
+                          video={video()}
+                          origin={host.address()?.origin}
+                        />
+                      )}
                     </If>
                   }
                 >

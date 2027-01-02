@@ -118,15 +118,20 @@ export async function claimServiceFile(
     return {
       kind: "claimed",
       async publish(descriptor) {
-        const temp = `${path}.${randomUUID()}.tmp`;
-        await writeFile(
-          temp,
-          `${JSON.stringify({ state: "ready", pid, startedAt, ...descriptor }, null, "\t")}\n`,
-          {
-            mode: 0o600,
-          },
-        );
-        await rename(temp, path);
+        const temp = `${path}.${pid}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(
+            temp,
+            `${JSON.stringify({ state: "ready", pid, startedAt, ...descriptor }, null, "\t")}\n`,
+            {
+              mode: 0o600,
+            },
+          );
+          await rename(temp, path);
+        } catch (error) {
+          await rm(temp, { force: true }).catch(() => undefined);
+          throw error;
+        }
       },
       async release() {
         if (await owns()) await rm(path, { force: true });

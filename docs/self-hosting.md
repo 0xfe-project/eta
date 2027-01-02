@@ -125,6 +125,11 @@ repository under Settings → Update source) and checks its hash, so that machin
 release itself, and the repository has to be readable without a login. A host installed from a
 checkout (`bun run host:install`) serves the daemons it was built with.
 
+In Settings → Machines → Add machine → Install over SSH, pick an alias from the Eta
+host’s `~/.ssh/config` to fill Target, or select several and choose “Deploy to N selected”.
+You can also type a target manually. The host runs `ssh` with the alias you choose, so your
+keys, jump hosts and other SSH options still apply.
+
 1. In the main node: Settings → Machines, add a machine, and get a command (the install code is valid
    for 24 hours and works once).
 2. On that machine run `eta-daemon setup <main node address> <install code>`. It generates a key
