@@ -6,6 +6,8 @@
 import type {
   DetachedRunner,
   Exec,
+  PlatformServiceAdapter,
+  ServiceCommand,
   ServiceDefinition,
   ServiceManager,
   ServiceUnit,
@@ -14,13 +16,45 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, posix } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
-import { serviceArgv, serviceDefinition } from "./service";
+import { serviceArgv } from "./service";
 
 /** A stop can take as long as systemd gives the service before it kills it. */
 const SYSTEMCTL_TIMEOUT_MS = 120_000;
+
+/** Quoted for a systemd `ExecStart`, where `%` and `\` and `"` are special. */
+const quote = (value: string): string =>
+  `"${value.replace(/%/g, "%%").replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+
+function systemdDefinition(
+  command: ServiceCommand,
+  home: string,
+  unit: ServiceUnit,
+): ServiceDefinition {
+  const { name } = unit;
+  const argv = [command.program, ...command.args, ...unit.args];
+  const env = Object.entries(unit.env ?? {});
+  return {
+    name,
+    path: posix.join(home, ".config", "systemd", "user", `${name}.service`),
+    content: `[Unit]
+Description=${unit.description}
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=${argv.map(quote).join(" ")}
+${env.map(([key, value]) => `Environment=${quote(`${key}=${value}`)}\n`).join("")}Restart=on-failure
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target
+`,
+  };
+}
 
 export function systemdManager(
   unit: ServiceUnit,
@@ -60,10 +94,8 @@ export function systemdManager(
     );
   }
 
-  const definition = (command: {
-    program: string;
-    args: string[];
-  }): ServiceDefinition => serviceDefinition(command, "linux", home, unit);
+  const definition = (command: ServiceCommand): ServiceDefinition =>
+    systemdDefinition(command, home, unit);
 
   return {
     name,
@@ -154,3 +186,12 @@ export function systemdRunner(run: Exec = promisify(execFile)): DetachedRunner {
     },
   };
 }
+
+export const systemdAdapter: PlatformServiceAdapter<undefined> = {
+  id: "systemd",
+  platform: "linux",
+  definition: systemdDefinition,
+  createManager: (unit) => systemdManager(unit),
+  createRunner: () => systemdRunner(),
+  detectsProcess: (env) => (env.INVOCATION_ID ?? "") !== "",
+};

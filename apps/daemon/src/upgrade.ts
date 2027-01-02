@@ -37,6 +37,8 @@ import process from "node:process";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { DAEMON_DOWNLOAD_PATH } from "@eta/client-contracts";
+import { DAEMON_UNIT } from "./service";
+import { isManagedServiceProcess } from "./service-manager";
 import { dropStaged, previousPath, stagedPath, swapIn, tryBuild } from "./swap";
 
 /** The exit that asks the service manager for a restart: EX_TEMPFAIL. */
@@ -54,19 +56,17 @@ export function daemonPlatform(): DaemonPlatform {
 }
 
 /**
- * How this process was started. A service manager sets something in the environment of what it
- * starts: systemd an `INVOCATION_ID`, launchd the job's label as `XPC_SERVICE_NAME`.
+ * How this process was started. Each registered platform service adapter recognizes its own
+ * launch environment: systemd (`INVOCATION_ID`), launchd (`XPC_SERVICE_NAME`), and Windows
+ * services / scheduled tasks (`ETA_STOP_PIPE`).
  */
 export function installKind(
   env: NodeJS.ProcessEnv = process.env,
   execPath: string = process.execPath,
 ): DaemonInstall {
-  if (basename(execPath).startsWith("bun")) return "source";
-  if (
-    (env.INVOCATION_ID ?? "") !== "" ||
-    env.XPC_SERVICE_NAME === "io.eta.daemon"
-  )
-    return "service";
+  const exeName = basename(execPath.replaceAll("\\", "/")).toLowerCase();
+  if (exeName.startsWith("bun")) return "source";
+  if (isManagedServiceProcess(env, DAEMON_UNIT.name)) return "service";
   return "binary";
 }
 
