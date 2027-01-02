@@ -1258,16 +1258,73 @@ export function parseJsonPath(raw: string): JSONPathQuery {
   if (input === "") {
     throw new Error("JSON path cannot be empty");
   }
-  const normalized = input.startsWith("$")
+  const rooted = input.startsWith("$")
     ? input
     : input.startsWith("[") || input.startsWith(".")
       ? `$${input}`
       : `$.${input}`;
+  const normalized = rewriteHyphenatedDotSegments(rooted);
   try {
     return compileJsonPath(normalized);
   } catch (error) {
     throw new Error(`Invalid JSON path "${raw}": ${errorMessage(error)}`);
   }
+}
+
+/**
+ * Rewrites legacy dot-notation segments containing hyphens (e.g. `$.data-test`)
+ * into RFC 9535 bracket notation (`$['data-test']`) outside `[...]`, preserving
+ * compatibility with saved Web Monitor rules while delegating parsing to `json-p3`.
+ */
+function rewriteHyphenatedDotSegments(path: string): string {
+  let out = "";
+  let bracketDepth = 0;
+  let quote: string | null = null;
+  let i = 0;
+  while (i < path.length) {
+    const ch = path[i]!;
+    if (quote !== null) {
+      out += ch;
+      if (ch === "\\" && i + 1 < path.length) {
+        out += path[++i]!;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      bracketDepth++;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "]") {
+      if (bracketDepth > 0) bracketDepth--;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (bracketDepth === 0 && ch === "." && path[i + 1] !== ".") {
+      let end = i + 1;
+      while (end < path.length && /[\w$-]/.test(path[end]!)) end++;
+      const seg = path.slice(i + 1, end);
+      if (seg.includes("-")) {
+        out += `['${seg}']`;
+        i = end;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
 }
 
 function evaluateJsonPath(root: unknown, rawPath: string): unknown {
