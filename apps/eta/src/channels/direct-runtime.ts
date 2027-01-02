@@ -1,20 +1,16 @@
 /** One isolated context per channel. Eta owns retries, permissions and command dispatch. */
 import type { DirectPlatform } from "@eta/client-contracts";
 import type { ChannelSession } from "./adapter";
-import type { DirectInput } from "./direct";
+import type { DirectConnectionStage, DirectInput } from "./direct-drivers";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { Context, Universal } from "@koishijs/core";
 import { ChannelAuthError, ChannelTimeoutError } from "./adapter";
-import {
-  directConnectionError,
-  FeishuConnectionError,
-  KookConnectionError,
-} from "./direct";
 import {
   lineEndpoint,
   openCallback,
   whatsAppEndpoint,
 } from "./direct-callback";
+import { DIRECT_DRIVERS, directConnectionError } from "./direct-drivers";
 import { directInbox } from "./direct-inbox";
 import { connectDirect, directHttp } from "./direct-network";
 import { openMatrix } from "./matrix";
@@ -42,7 +38,7 @@ type Open = (
   input: DirectInput,
   connect: typeof connectDirect,
 ) => Promise<ChannelSession>;
-const registry: Record<DirectPlatform, Open> = {
+const openers: Record<DirectPlatform, Open> = {
   feishu: streamReader("feishu", feishuStream),
   kook: streamReader("kook", kookStream),
   qq: streamReader("qq", qqStream),
@@ -54,12 +50,13 @@ const registry: Record<DirectPlatform, Open> = {
   whatsapp: openCallback("whatsapp", whatsAppEndpoint, true),
   teams: openCallback("teams", teamsEndpoint),
 };
+
 export async function openDirect(
   platform: DirectPlatform,
   input: DirectInput,
   connect = connectDirect,
 ) {
-  return registry[platform](input, connect);
+  return openers[platform](input, connect);
 }
 function streamReader(
   platform: Exclude<Parameters<typeof connectDirect>[0], "wecom">,
@@ -67,11 +64,11 @@ function streamReader(
 ): Open {
   return async (input, connect) => {
     const spec = DIRECT_PLATFORMS[platform];
+    const platformDriver = DIRECT_DRIVERS[platform];
     const account = input.accountId!;
     const ctx = new Context();
 
-    let stage: "gateway" | "handshake" | "hello" | "identity" | "stream" =
-      "gateway";
+    let stage: DirectConnectionStage = "gateway";
     let helloTimer: ReturnType<typeof setTimeout> | undefined;
     let failure: Error | undefined;
     const inbox = directInbox(platform, input, () => failure, fail);
@@ -82,17 +79,11 @@ function streamReader(
       if (failure || closed) return;
       if (
         error instanceof ChannelAuthError ||
-        error instanceof KookConnectionError ||
-        error instanceof FeishuConnectionError
+        platformDriver.isSafeOpenError?.(error)
       )
-        failure = error;
-      else if (platform === "kook")
-        failure = new KookConnectionError(
-          stage,
-          error instanceof ChannelTimeoutError,
-        );
-      else if (platform === "feishu")
-        failure = new FeishuConnectionError(stage, error);
+        failure = error as Error;
+      else if (platformDriver.formatConnectionError)
+        failure = platformDriver.formatConnectionError(stage, error, spec.name);
       else
         failure = directConnectionError(
           spec.name,
@@ -159,10 +150,9 @@ function streamReader(
         const raw = await stream.prepare();
         raw.addEventListener("open", () => {
           if (closed) return;
-          if (platform === "kook") {
+          if (platformDriver.helloTimeoutMs !== undefined) {
             stage = "hello";
-            // KOOK requires a HELLO within six seconds of opening the socket.
-            helloTimer = setTimeout(timeout, 6000);
+            helloTimer = setTimeout(timeout, platformDriver.helloTimeoutMs);
           }
           // Forward just the socket methods the adapters consume, catching async decoder errors.
           stream.socket = {

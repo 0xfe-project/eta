@@ -9,8 +9,8 @@ import type {
 import type { DirectInput } from "./direct";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError, ChannelSenderNotReachableError } from "./adapter";
+import { DIRECT_DRIVERS } from "./direct-drivers";
 import { media } from "./direct-files";
-import { FeishuContentError } from "./direct-network";
 
 export function escapeMarkup(text: string) {
   return text
@@ -23,14 +23,6 @@ export interface Contact {
   avatar?: string | undefined;
 }
 export type Lookup = (sender: string) => Promise<Contact>;
-const avatars: Partial<Record<DirectPlatform, RegExp>> = {
-  feishu: /(^|\.)(?:feishu\.cn|feishucdn\.com|larksuite\.com|byteimg\.com)$/,
-  kook: /(^|\.)(?:kookapp\.cn|kookapp\.com|kaiheila\.cn)$/,
-  qq: /^q\.qlogo\.cn$/,
-  slack: /(^|\.)slack-edge\.com$/,
-  line: /(^|\.)(?:line-scdn\.net|line-apps\.com)$/,
-  dingtalk: /(^|\.)(?:alicdn\.com|dingtalk\.com)$/,
-};
 export type Command = (
   id: string,
   sender: string,
@@ -78,6 +70,8 @@ export function directInbox(
   fail: (error?: unknown) => void,
 ) {
   const spec = DIRECT_PLATFORMS[platform];
+  const inboxPolicy = DIRECT_DRIVERS[platform].inbox;
+  const menuCommands = inboxPolicy?.menuCommands ?? ["menu"];
   // Only routing identifiers, deadlines and reservations survive the connection.
   // The credential table seals each sender's history under the channel ID.
   const contacts = new Map<string, Contact>();
@@ -105,7 +99,10 @@ export function directInbox(
   function route(sender: string, id?: string) {
     if (!input.allowed?.(sender) || failure()) return;
     const history = histories.get(sender);
-    if (id === undefined && (!history?.size || platform === "qq"))
+    if (
+      id === undefined &&
+      (!history?.size || inboxPolicy?.alwaysPushUnsolicited)
+    )
       return push?.(sender);
     if (!history) return;
     // Unsolicited messages have no thread. Never guess between private rooms.
@@ -120,15 +117,9 @@ export function directInbox(
     const context =
       id !== undefined
         ? route
-        : platform === "slack"
-          ? { room: route.room! }
-          : platform === "whatsapp"
-            ? {
-                expires: Math.max(
-                  ...Array.from(history.values(), (r) => r.expires ?? 0),
-                ),
-              }
-            : route;
+        : inboxPolicy?.unsolicitedContext
+          ? inboxPolicy.unsolicitedContext(route, history)
+          : route;
     const reply = bind(sender, id ?? "", context, () => save(sender));
     if (reply.available()) return reply;
   }
@@ -217,9 +208,9 @@ export function directInbox(
     recent.push(id);
     if (recent.length > 128) recent.shift();
 
-    // Slack consumes slash commands before they reach message.im.
-    const typed =
-      platform === "slack" ? text.trim().replace(/^!/, "/") : text.trim();
+    const typed = inboxPolicy?.normalizeCommandText
+      ? inboxPolicy.normalizeCommandText(text)
+      : text.trim();
     const match = !transcript && /^\/(\w{1,32})(?:\s([\s\S]*))?$/.exec(typed);
     queue.push({
       kind: "message",
@@ -240,12 +231,7 @@ export function directInbox(
         : {}),
     });
     if (input.allowed?.(senderId)) {
-      if (
-        match &&
-        (match[1] === "menu" ||
-          ((platform === "line" || platform === "whatsapp") &&
-            match[1] === "help"))
-      ) {
+      if (match && menuCommands.includes(match[1]!)) {
         showMenu.add(id);
         if (showMenu.size > 256)
           showMenu.delete(showMenu.values().next().value!);
@@ -315,7 +301,7 @@ export function directInbox(
             nonce: crypto.randomUUID(),
             values: flat.map((b) => b.data),
             expires: Date.now() + 86400000,
-            ...(platform === "slack" && chat && ref.thread
+            ...(inboxPolicy?.threadScopedActions && chat && ref.thread
               ? { thread: ref.thread }
               : {}),
           };
@@ -339,7 +325,10 @@ export function directInbox(
             ref.actions = ref.actions.filter((a) => a !== action);
             save(to);
             if (error instanceof ChannelAuthError) throw error;
-            if (platform === "feishu" && !(error instanceof FeishuContentError))
+            if (
+              inboxPolicy?.fallbackToTextOnCardError &&
+              !inboxPolicy.fallbackToTextOnCardError(error)
+            )
               throw error;
           }
         }
@@ -388,7 +377,7 @@ export function directInbox(
       }
       const name = user?.name || known?.name;
       const avatar = user?.avatar || known?.avatar;
-      const hosts = avatars[platform];
+      const hosts = inboxPolicy?.avatarHosts;
       if (!avatar || !hosts || !input.allowed?.(sender)) return { name };
       try {
         const image = await media(
