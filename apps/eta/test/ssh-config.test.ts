@@ -4,7 +4,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readSshConfigHosts } from "../src/machines/ssh-config";
 import { tempDir } from "./support/host";
 
@@ -99,7 +99,7 @@ Host main
         mkdirSync(included, { recursive: true });
         writeFileSync(
           join(included, "a.conf"),
-          `Include ../config\nHost laptop\n  User alice\n  HostName laptop.local\n`,
+          `Include config\nHost laptop\n  User alice\n  HostName laptop.local\n`,
         );
         writeFileSync(join(included, "b.conf"), `Host edge\n  Port 4422\n`);
       },
@@ -131,5 +131,110 @@ Host *
     expect(found.hosts).toEqual([
       { alias: "safe", hostname: "shared.example", user: "alice", port: null },
     ]);
+  });
+
+  it("only offers valid aliases and never evaluates Match or imports its targets", async () => {
+    const found = await withConfig(
+      `
+Host *.lab !excluded.lab
+  User runner
+Host "build.lab" excluded.lab build.lab # repeated
+  User fallback
+Match exec "exit 0"
+  Include hidden
+  Port 2222
+Host -oProxyCommand=calc !ignored ? [ab] "two words" user@box
+Host = after
+  Port 65536
+`,
+      (dir) => writeFileSync(join(dir, "hidden"), "Host hidden\n"),
+    );
+    expect(found.hosts).toEqual([
+      { alias: "build.lab", hostname: null, user: "runner", port: null },
+      { alias: "excluded.lab", hostname: null, user: "fallback", port: null },
+      { alias: "after", hostname: null, user: null, port: null },
+    ]);
+  });
+
+  it("resolves quoted and nested Includes from ~/.ssh and scopes per-host defaults", async () => {
+    const found = await withConfig(
+      `
+Include "conf.d/shared hosts"
+Host local
+  Include defaults
+Host another
+  User someone
+`,
+      (dir) => {
+        mkdirSync(join(dir, "conf.d"));
+        writeFileSync(join(dir, "conf.d", "shared hosts"), "Include common\n");
+        writeFileSync(
+          join(dir, "common"),
+          'hOsT "test"\n  HostName = %h.example\n',
+        );
+        writeFileSync(join(dir, "defaults"), "User deploy\nHost hidden\n");
+      },
+    );
+    expect(found.hosts).toEqual([
+      { alias: "test", hostname: "test.example", user: null, port: null },
+      { alias: "local", hostname: null, user: "deploy", port: null },
+      { alias: "another", hostname: null, user: "someone", port: null },
+    ]);
+  });
+
+  it("limits the include depth, number of files and number of unique hosts", async () => {
+    const nested = await withConfig("Include file1\n", (dir) => {
+      for (let i = 1; i <= 6; i++)
+        writeFileSync(
+          join(dir, `file${i}`),
+          `Include file${i + 1}\nHost box${i}\n`,
+        );
+    });
+    expect(nested.hosts.map((h) => h.alias)).toEqual([
+      "box5",
+      "box4",
+      "box3",
+      "box2",
+      "box1",
+    ]);
+    const many = await withConfig("Include *.conf\n", (dir) => {
+      for (let i = 0; i < 66; i++)
+        writeFileSync(join(dir, `${i}.conf`), `Host node${i}\n`);
+    });
+    expect(many.hosts).toHaveLength(64);
+    const hosts = await withConfig(
+      Array.from({ length: 501 }, (_, i) => `Host node${i}\n`).join(""),
+    );
+    expect(hosts.hosts).toHaveLength(500);
+    expect(hosts.hosts.at(-1)?.alias).toBe("node499");
+  });
+
+  it("skips oversized includes and returns no targets for oversized or malformed configs", async () => {
+    const large = "#".repeat(1024 * 1024 + 1);
+    const found = await withConfig("Include large\nHost local\n", (dir) =>
+      writeFileSync(join(dir, "large"), large),
+    );
+    expect(found.hosts.map((h) => h.alias)).toEqual(["local"]);
+    expect(await withConfig(large)).toMatchObject({
+      available: false,
+      hosts: [],
+    });
+    expect(await withConfig('Host "unclosed\n')).toMatchObject({
+      available: false,
+      hosts: [],
+    });
+  });
+
+  it("falls back to manual entry when the host has no ssh executable", async () => {
+    vi.stubEnv("PATH", await tempDir("eta-empty-path-"));
+    try {
+      expect(await withConfig("Host dev\n")).toMatchObject({
+        available: false,
+        reason: expect.stringContaining("SSH"),
+        hosts: [],
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

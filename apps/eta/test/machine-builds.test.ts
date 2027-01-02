@@ -546,22 +546,20 @@ describe("installing over SSH", () => {
   it.skipIf(process.platform === "win32")(
     "deploys to an alias from ~/.ssh/config",
     async () => {
-      const seen = {
-        scripts: [] as string[],
-        passwords: [] as (string | undefined)[],
-      } as {
-        scripts: string[];
-        sent?: string;
-        passwords: (string | undefined)[];
-      };
+      const seen: Parameters<typeof laptop>[0] = { scripts: [], passwords: [] };
       const w = await world({
         home: await sshHome(),
         daemonBuilds: await builds(),
         ssh: await laptop(seen, "laptop"),
       });
       w.client.subscribe("machines");
+      const { hosts } = (await w.client.call(
+        "machines",
+        "sshHosts",
+        {},
+      )) as MachineResults["sshHosts"];
       const { installId } = (await w.client.call("machines", "install", {
-        host: "laptop",
+        host: hosts[0]!.alias,
         url: `http://127.0.0.1:${w.host.port}`,
       })) as MachineResults["install"];
       await until(() => installOf(w, installId)?.step === "done", 10_000);

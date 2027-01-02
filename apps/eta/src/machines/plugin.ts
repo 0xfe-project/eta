@@ -60,7 +60,7 @@ export interface MachinesDeps {
   /** How `install` reaches a computer. */
   ssh: SshRunner;
   /** The host's `~/.ssh/config` aliases, for `sshHosts`. */
-  sshConfig?: (() => Promise<SshConfigDiscovery>) | undefined;
+  sshConfig: () => Promise<SshConfigDiscovery>;
   /** The live token a client needs, when the host asks for one. */
   accessToken?: string | (() => string | undefined) | undefined;
   now?: (() => number) | undefined;
@@ -329,14 +329,7 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
           return { result: { installId: install.id } };
         }),
         wire.handle("machines", "sshHosts", async () => {
-          const found = await (
-            deps.sshConfig ??
-            (async () => ({
-              available: false,
-              reason: "SSH config discovery is not available on this host",
-              hosts: [],
-            }))
-          )();
+          const found = await deps.sshConfig();
           // Mark aliases that are already machines here, by alias or by HostName.
           const names = new Map<string, string>();
           for (const machine of deps.machines.list()) {
