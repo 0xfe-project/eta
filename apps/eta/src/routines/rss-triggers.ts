@@ -1,8 +1,9 @@
 /**
  * Built-in RSS 2.0 / Atom 1.0 / JSON Feed 1.1 polling `TriggerProvider` (`provider = "rss"`).
  *
- * - Zero new dependencies: lightweight stack-based XML parser + JSON Feed 1.1 parser producing a
- *   normalized, HTML-stripped payload within `runPrompt`'s single-event character budget.
+ * - Uses `feedsmith` for RSS 2.0 / Atom 1.0 / RDF / JSON Feed 1.1 parsing and `htmlparser2` for
+ *   HTML text extraction, producing a normalized, HTML-stripped payload within `runPrompt`'s
+ *   single-event character budget.
  * - Baseline seeding on `provision()`: validates URL & feed format immediately and records
  *   existing entry IDs (`seeded: true`) into `SettingStore` (`rss.trigger.<routineId>`) so
  *   historical articles never fire on creation or after `eta-host` restarts.
@@ -30,6 +31,8 @@ import {
   parseHttpUrl,
   safeFetch,
 } from "@searxng-js/sex-egress";
+import { parseFeed } from "feedsmith";
+import { parseDocument } from "htmlparser2";
 import pLimit from "p-limit";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 
@@ -965,7 +968,9 @@ function headerValue(headers: Headers, name: string): string | null {
 
 /* ------------------------------------------------------------ feed parsing */
 
-/** Parses RSS 2.0, Atom 1.0, or JSON Feed 1.1 into normalized feed items. */
+type FeedResult = ReturnType<typeof parseFeed>;
+
+/** Parses RSS 2.0, Atom 1.0, RDF, or JSON Feed 1.1 into normalized feed items. */
 export function parseRssFeed(
   rawBody: Uint8Array | string,
   feedUrl: string,
@@ -981,22 +986,26 @@ export function parseRssFeed(
   }
 
   const looksJson = /json/i.test(contentType) || trimmed.startsWith("{");
-  if (looksJson) {
-    return parseJsonFeed(trimmed, feedUrl);
+  let parsed: FeedResult;
+  try {
+    parsed = parseFeed(trimmed);
+  } catch {
+    throw new Error(
+      looksJson
+        ? "Response is not a valid JSON Feed"
+        : "Response is not a valid RSS, Atom, or JSON Feed",
+    );
   }
 
-  const root = parseXml(trimmed);
-  const rootName = root.localName.toLowerCase();
-  if (rootName === "rss") {
-    return parseRssXmlFeed(root, feedUrl);
+  switch (parsed.format) {
+    case "json":
+      return normalizeJsonFeed(parsed.feed, feedUrl);
+    case "atom":
+      return normalizeAtomFeed(parsed.feed, feedUrl);
+    case "rss":
+    case "rdf":
+      return normalizeRssOrRdfFeed(parsed.feed, feedUrl);
   }
-  if (rootName === "feed") {
-    return parseAtomXmlFeed(root, feedUrl);
-  }
-  if (rootName === "rdf" && directChild(root, "channel") !== undefined) {
-    return parseRssXmlFeed(root, feedUrl);
-  }
-  throw new Error("Response is not a valid RSS, Atom, or JSON Feed");
 }
 
 function decodeFeedBody(body: Uint8Array, contentType: string): string {
@@ -1013,59 +1022,23 @@ function stripBom(text: string): string {
   return text.startsWith("\uFEFF") ? text.slice(1) : text;
 }
 
-function parseJsonFeed(text: string, feedUrl: string): ParsedRssFeed {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error("Invalid JSON Feed payload");
-  }
-  if (!isPlain(parsed)) {
-    throw new TypeError("Response is not a valid JSON Feed");
-  }
-  if (parsed.version !== undefined) {
-    if (typeof parsed.version !== "string") {
-      throw new TypeError("JSON Feed version must be a string");
-    }
-    if (!/jsonfeed\.org\/version\//i.test(parsed.version)) {
-      throw new Error("Unsupported JSON Feed version");
-    }
-  } else if (typeof parsed.title !== "string") {
-    throw new TypeError("Response is not a valid JSON Feed");
-  }
-  if (!Array.isArray(parsed.items)) {
-    throw new TypeError("JSON Feed is missing items array");
-  }
-
-  const feedTitle =
-    typeof parsed.title === "string"
-      ? cleanHtmlText(parsed.title) || null
-      : null;
-  const feedAuthor = jsonFeedAuthors(parsed.authors, parsed.author);
+function normalizeJsonFeed(
+  feed: Extract<FeedResult, { format: "json" }>["feed"],
+  feedUrl: string,
+): ParsedRssFeed {
+  const feedTitle = feed.title ? cleanHtmlText(feed.title) || null : null;
+  const feedAuthor = joinNamedAuthors(feed.authors);
   const items: RssParsedItem[] = [];
   const seen = new Set<string>();
 
-  for (const entry of parsed.items) {
-    if (!isPlain(entry)) {
-      throw new Error("JSON Feed contains a non-object item");
-    }
-    const title =
-      typeof entry.title === "string" ? cleanHtmlText(entry.title) : "";
-    const explicitId =
-      typeof entry.id === "string"
-        ? entry.id.trim()
-        : typeof entry.id === "number"
-          ? String(entry.id)
-          : "";
+  for (const entry of feed.items ?? []) {
+    const title = entry.title ? cleanHtmlText(entry.title) : "";
+    const explicitId = entry.id ? entry.id.trim() : "";
     const rawUrl =
       nonEmptyString(entry.url) ?? nonEmptyString(entry.external_url) ?? "";
     const url = resolveHttpUrl(rawUrl, feedUrl);
-    const author =
-      jsonFeedAuthors(entry.authors, entry.author) ?? feedAuthor ?? null;
-    const rawDate =
-      nonEmptyString(entry.date_published) ??
-      nonEmptyString(entry.date_modified) ??
-      "";
+    const author = joinNamedAuthors(entry.authors) ?? feedAuthor ?? null;
+    const rawDate = rawDateOf(entry.date_published ?? entry.date_modified);
     const { publishedAt, occurredAt } = normalizeDate(rawDate);
     const rawSummary =
       nonEmptyString(entry.summary) ??
@@ -1076,70 +1049,28 @@ function parseJsonFeed(text: string, feedUrl: string): ParsedRssFeed {
     const id = itemDedupeId(explicitId, url ?? rawUrl, title, publishedAt);
     if (seen.has(id)) continue;
     seen.add(id);
-    items.push({
-      id,
-      title,
-      url,
-      author,
-      publishedAt,
-      occurredAt,
-      summary,
-    });
+    items.push({ id, title, url, author, publishedAt, occurredAt, summary });
   }
 
   return { format: "json", title: feedTitle, items };
 }
 
-function jsonFeedAuthors(
-  authorsRaw: unknown,
-  authorRaw: unknown,
-): string | null {
-  const names: string[] = [];
-  if (Array.isArray(authorsRaw)) {
-    for (const entry of authorsRaw) {
-      if (isPlain(entry) && typeof entry.name === "string") {
-        const cleaned = cleanHtmlText(entry.name);
-        if (cleaned !== "") names.push(cleaned);
-      }
-    }
-  }
-  if (
-    names.length === 0 &&
-    isPlain(authorRaw) &&
-    typeof authorRaw.name === "string"
-  ) {
-    const cleaned = cleanHtmlText(authorRaw.name);
-    if (cleaned !== "") names.push(cleaned);
-  }
-  return names.length > 0 ? names.join(", ") : null;
-}
-
-function parseRssXmlFeed(root: XmlNode, feedUrl: string): ParsedRssFeed {
-  const channel = directChild(root, "channel");
-  if (channel === undefined) {
-    throw new Error("RSS feed is missing <channel>");
-  }
-  const titleNode = directChild(channel, "title");
-  const feedTitle =
-    titleNode !== undefined ? cleanHtmlText(nodeText(titleNode)) || null : null;
-
-  const rawItems = [
-    ...directChildren(channel, "item"),
-    ...(root.localName.toLowerCase() === "rdf"
-      ? directChildren(root, "item")
-      : []),
-  ];
+function normalizeRssOrRdfFeed(
+  feed: Extract<FeedResult, { format: "rss" | "rdf" }>["feed"],
+  feedUrl: string,
+): ParsedRssFeed {
+  const feedTitle = feed.title ? cleanHtmlText(feed.title) || null : null;
   const items: RssParsedItem[] = [];
   const seen = new Set<string>();
 
-  for (const itemNode of rawItems) {
-    const title = cleanHtmlText(childText(itemNode, "title"));
-    const guidNode = directChild(itemNode, "guid");
-    const guid = guidNode ? nodeText(guidNode).trim() : "";
-    const isPermaLink = guidNode?.attrs.isPermaLink?.toLowerCase() !== "false";
+  for (const item of feed.items ?? []) {
+    const title = item.title ? cleanHtmlText(item.title) : "";
+    const guidObj = "guid" in item ? item.guid : undefined;
+    const guid = guidObj?.value?.trim() ?? "";
+    const isPermaLink = guidObj?.isPermaLink !== false;
 
     const rawLink =
-      childText(itemNode, "link").trim() || atomEntryLink(itemNode);
+      nonEmptyString(item.link) ?? pickAtomLink(item.atom?.links) ?? "";
     const fallbackLink =
       rawLink === "" && guid !== "" && isPermaLink && /^https?:\/\//i.test(guid)
         ? guid
@@ -1147,139 +1078,143 @@ function parseRssXmlFeed(root: XmlNode, feedUrl: string): ParsedRssFeed {
     const linkCandidate = rawLink || fallbackLink;
     const url = resolveHttpUrl(linkCandidate, feedUrl);
 
-    const creatorText = cleanHtmlText(
-      childTextByExactOrLocal(itemNode, "dc:creator", "creator"),
-    );
-    const authorNode = directChild(itemNode, "author");
-    const authorNameNode = authorNode
-      ? directChild(authorNode, "name")
-      : undefined;
-    const authorText = cleanHtmlText(
-      authorNameNode
-        ? nodeText(authorNameNode)
-        : authorNode
-          ? nodeText(authorNode)
-          : "",
-    );
-    const author = creatorText || authorText || null;
+    const creatorText = joinStrings(item.dc?.creators);
+    const authorText = "authors" in item ? joinRssAuthors(item.authors) : "";
+    const atomAuthorText = joinNamedAuthors(item.atom?.authors) ?? "";
+    const author = creatorText || authorText || atomAuthorText || null;
 
-    const rawDate = (
-      childText(itemNode, "pubDate") ||
-      childTextByExactOrLocal(itemNode, "dc:date", "date") ||
-      childText(itemNode, "published") ||
-      childText(itemNode, "updated")
-    ).trim();
+    const rawDate = rawDateOf(
+      ("pubDate" in item ? item.pubDate : undefined) ??
+        item.dc?.dates?.[0] ??
+        item.atom?.published ??
+        item.atom?.updated,
+    );
     const { publishedAt, occurredAt } = normalizeDate(rawDate);
 
     const cleanedSummary =
-      cleanHtmlText(
-        childTextByExactOrLocal(itemNode, "content:encoded", "encoded"),
-      ) ||
-      cleanHtmlText(childText(itemNode, "description")) ||
-      cleanHtmlText(childText(itemNode, "summary"));
+      cleanHtmlText(item.content?.encoded ?? "") ||
+      cleanHtmlText(item.description ?? "") ||
+      cleanHtmlText(textValue(item.atom?.summary));
     const summary = truncateSummary(cleanedSummary);
     const id = itemDedupeId(guid, url ?? linkCandidate, title, publishedAt);
 
     if (seen.has(id)) continue;
     seen.add(id);
-    items.push({
-      id,
-      title,
-      url,
-      author,
-      publishedAt,
-      occurredAt,
-      summary,
-    });
+    items.push({ id, title, url, author, publishedAt, occurredAt, summary });
   }
 
   return { format: "rss", title: feedTitle, items };
 }
 
-function parseAtomXmlFeed(root: XmlNode, feedUrl: string): ParsedRssFeed {
-  const xmlns = root.attrs.xmlns?.toLowerCase() ?? "";
-  if (xmlns.includes("xhtml")) {
-    throw new Error("Response is XHTML, not an Atom feed");
-  }
-  const titleNode = directChild(root, "title");
-  const feedTitle =
-    titleNode !== undefined ? cleanHtmlText(nodeText(titleNode)) || null : null;
-  const feedAuthor = atomAuthors(root);
-
+function normalizeAtomFeed(
+  feed: Extract<FeedResult, { format: "atom" }>["feed"],
+  feedUrl: string,
+): ParsedRssFeed {
+  const feedTitle = cleanHtmlText(textValue(feed.title)) || null;
+  const feedAuthor = joinNamedAuthors(feed.authors);
   const items: RssParsedItem[] = [];
   const seen = new Set<string>();
 
-  for (const entryNode of directChildren(root, "entry")) {
-    const title = cleanHtmlText(childText(entryNode, "title"));
-    const explicitId = childText(entryNode, "id").trim();
-    const rawHref = atomEntryLink(entryNode);
+  for (const entry of feed.entries ?? []) {
+    const title = cleanHtmlText(textValue(entry.title));
+    const explicitId = entry.id?.trim() ?? "";
+    const rawHref = pickAtomLink(entry.links);
     const url = resolveHttpUrl(rawHref, feedUrl);
     const author =
-      atomAuthors(entryNode) ??
-      (cleanHtmlText(
-        childTextByExactOrLocal(entryNode, "dc:creator", "creator"),
-      ) ||
-        null) ??
+      joinNamedAuthors(entry.authors) ??
+      (joinStrings(entry.dc?.creators) || null) ??
       feedAuthor;
 
-    const rawDate = (
-      childText(entryNode, "published") || childText(entryNode, "updated")
-    ).trim();
+    const rawDate = rawDateOf(entry.published ?? entry.updated);
     const { publishedAt, occurredAt } = normalizeDate(rawDate);
 
     const cleanedSummary =
-      cleanHtmlText(childText(entryNode, "summary")) ||
-      cleanHtmlText(childText(entryNode, "content"));
+      cleanHtmlText(textValue(entry.summary)) ||
+      cleanHtmlText(textValue(entry.content));
     const summary = truncateSummary(cleanedSummary);
     const id = itemDedupeId(explicitId, url ?? rawHref, title, publishedAt);
 
     if (seen.has(id)) continue;
     seen.add(id);
-    items.push({
-      id,
-      title,
-      url,
-      author,
-      publishedAt,
-      occurredAt,
-      summary,
-    });
+    items.push({ id, title, url, author, publishedAt, occurredAt, summary });
   }
 
   return { format: "atom", title: feedTitle, items };
 }
 
-function atomAuthors(parent: XmlNode): string | null {
+function textValue(value: string | { value?: string } | undefined): string {
+  if (typeof value === "string") return value;
+  return typeof value?.value === "string" ? value.value : "";
+}
+
+function rawDateOf(value: unknown): string {
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : "";
+  }
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function joinStrings(values: readonly string[] | undefined): string {
+  if (!values || values.length === 0) return "";
+  const cleaned = values
+    .map((entry) => cleanHtmlText(entry))
+    .filter((entry) => entry !== "");
+  return cleaned.join(", ");
+}
+
+function joinRssAuthors(
+  authors: readonly (string | { name?: string; email?: string })[] | undefined,
+): string {
+  if (!authors || authors.length === 0) return "";
+  const out: string[] = [];
+  for (const author of authors) {
+    if (typeof author === "string") {
+      const cleaned = cleanHtmlText(author);
+      if (cleaned !== "") out.push(cleaned);
+      continue;
+    }
+    const email = author.email ? cleanHtmlText(author.email) : "";
+    const name = author.name ? cleanHtmlText(author.name) : "";
+    if (email !== "" && name !== "") out.push(`${email} (${name})`);
+    else if (name !== "") out.push(name);
+    else if (email !== "") out.push(email);
+  }
+  return out.join(", ");
+}
+
+function joinNamedAuthors(
+  authors: readonly { name?: string }[] | undefined,
+): string | null {
+  if (!authors || authors.length === 0) return null;
   const names: string[] = [];
-  for (const authorNode of directChildren(parent, "author")) {
-    const nameNode = directChild(authorNode, "name");
-    const raw = nameNode ? nodeText(nameNode) : nodeText(authorNode);
-    const cleaned = cleanHtmlText(raw);
-    if (cleaned !== "") names.push(cleaned);
+  for (const author of authors) {
+    if (typeof author.name === "string") {
+      const cleaned = cleanHtmlText(author.name);
+      if (cleaned !== "") names.push(cleaned);
+    }
   }
   return names.length > 0 ? names.join(", ") : null;
 }
 
-function atomEntryLink(entryNode: XmlNode): string {
-  const links = directChildren(entryNode, "link").filter(
-    (link) => (link.attrs.href?.trim() ?? "") !== "",
-  );
-  if (links.length === 0) return "";
-  const alternates = links.filter(
+function pickAtomLink(
+  links: readonly { href?: string; rel?: string; type?: string }[] | undefined,
+): string {
+  if (!links || links.length === 0) return "";
+  const withHref = links.filter((link) => (link.href?.trim() ?? "") !== "");
+  if (withHref.length === 0) return "";
+  const alternates = withHref.filter(
     (link) =>
-      link.attrs.rel === undefined ||
-      link.attrs.rel.trim() === "" ||
-      link.attrs.rel.trim().toLowerCase() === "alternate",
+      link.rel === undefined ||
+      link.rel.trim() === "" ||
+      link.rel.trim().toLowerCase() === "alternate",
   );
-  const htmlAlt = alternates.find((link) =>
-    /html/i.test(link.attrs.type ?? ""),
+  const htmlAlt = alternates.find((link) => /html/i.test(link.type ?? ""));
+  if (htmlAlt?.href) return htmlAlt.href.trim();
+  if (alternates[0]?.href) return alternates[0].href.trim();
+  const nonSelf = withHref.find(
+    (link) => link.rel?.trim().toLowerCase() !== "self",
   );
-  if (htmlAlt?.attrs.href) return htmlAlt.attrs.href.trim();
-  if (alternates[0]?.attrs.href) return alternates[0].attrs.href.trim();
-  const nonSelf = links.find(
-    (link) => link.attrs.rel?.trim().toLowerCase() !== "self",
-  );
-  return (nonSelf ?? links[0])?.attrs.href?.trim() ?? "";
+  return (nonSelf ?? withHref[0])?.href?.trim() ?? "";
 }
 
 function itemDedupeId(
@@ -1323,17 +1258,16 @@ function resolveHttpUrl(raw: string, baseUrl: string): string | null {
   }
 }
 
-/* ------------------------------------------------------ lightweight XML DOM */
+/* ----------------------------------------------------- HTML text cleaning */
 
-interface XmlNode {
-  name: string;
-  localName: string;
-  attrs: Record<string, string>;
-  parts: Array<string | XmlNode>;
-  children: XmlNode[];
-}
+const SKIP_HTML_TEXT_TAGS = new Set([
+  "script",
+  "style",
+  "noscript",
+  "template",
+]);
 
-const BLOCK_XML_TAGS = new Set([
+const BLOCK_HTML_TAGS = new Set([
   "p",
   "div",
   "br",
@@ -1355,340 +1289,44 @@ const BLOCK_XML_TAGS = new Set([
   "article",
   "header",
   "footer",
+  "aside",
+  "nav",
+  "figure",
+  "figcaption",
   "hr",
 ]);
 
-function parseXml(xml: string): XmlNode {
-  const stack: XmlNode[] = [];
-  let root: XmlNode | undefined;
-  let pos = 0;
+type DomNode =
+  | ReturnType<typeof parseDocument>
+  | ReturnType<typeof parseDocument>["children"][number];
 
-  while (pos < xml.length) {
-    const lt = xml.indexOf("<", pos);
-    if (lt === -1) {
-      const trailing = xml.slice(pos);
-      if (trailing.trim() !== "") {
-        if (stack.length === 0) {
-          throw new Error("Invalid XML feed: unexpected trailing text");
-        }
-        appendText(stack[stack.length - 1]!, decodeXmlEntities(trailing));
-      }
-      break;
-    }
-
-    if (lt > pos) {
-      const chunk = xml.slice(pos, lt);
-      if (stack.length === 0) {
-        if (chunk.trim() !== "") {
-          throw new Error("Invalid XML feed: unexpected text outside root");
-        }
-      } else {
-        appendText(stack[stack.length - 1]!, decodeXmlEntities(chunk));
-      }
-    }
-
-    if (xml.startsWith("<![CDATA[", lt)) {
-      const end = xml.indexOf("]]>", lt + 9);
-      if (end === -1) throw new Error("Invalid XML feed: unclosed CDATA");
-      if (stack.length === 0) {
-        throw new Error("Invalid XML feed: CDATA outside root element");
-      }
-      appendText(stack[stack.length - 1]!, xml.slice(lt + 9, end));
-      pos = end + 3;
-      continue;
-    }
-
-    if (xml.startsWith("<!--", lt)) {
-      const end = xml.indexOf("-->", lt + 4);
-      if (end === -1) throw new Error("Invalid XML feed: unclosed comment");
-      pos = end + 3;
-      continue;
-    }
-
-    if (xml.startsWith("<?", lt)) {
-      const end = xml.indexOf("?>", lt + 2);
-      if (end === -1) {
-        throw new Error("Invalid XML feed: unclosed processing instruction");
-      }
-      pos = end + 2;
-      continue;
-    }
-
-    if (xml.startsWith("<!", lt)) {
-      pos = skipDeclaration(xml, lt);
-      continue;
-    }
-
-    if (xml.startsWith("</", lt)) {
-      const end = xml.indexOf(">", lt + 2);
-      if (end === -1) throw new Error("Invalid XML feed: unclosed end tag");
-      const closeName = xml.slice(lt + 2, end).trim();
-      const top = stack.pop();
-      if (top === undefined || top.name !== closeName) {
-        throw new Error(
-          `Invalid XML feed: mismatched closing tag </${closeName}>`,
-        );
-      }
-      pos = end + 1;
-      continue;
-    }
-
-    if (root !== undefined && stack.length === 0) {
-      throw new Error("Invalid XML feed: multiple root elements");
-    }
-
-    const parsedTag = parseStartTag(xml, lt);
-    const node: XmlNode = {
-      name: parsedTag.name,
-      localName: localNameOf(parsedTag.name),
-      attrs: parsedTag.attrs,
-      parts: [],
-      children: [],
-    };
-    if (stack.length > 0) {
-      const parent = stack[stack.length - 1]!;
-      parent.parts.push(node);
-      parent.children.push(node);
-    } else {
-      root = node;
-    }
-    if (!parsedTag.selfClosing) stack.push(node);
-    pos = parsedTag.nextPos;
+function collectDomText(node: DomNode, out: string[]): void {
+  if (node.type === "text") {
+    out.push(node.data);
+    return;
   }
-
-  if (root === undefined || stack.length > 0) {
-    throw new Error("Invalid or truncated XML feed");
+  if (node.type === "script" || node.type === "style") return;
+  if ("name" in node && typeof node.name === "string") {
+    const tag = node.name.toLowerCase();
+    if (SKIP_HTML_TEXT_TAGS.has(tag)) return;
+    const isBlock = BLOCK_HTML_TAGS.has(tag);
+    if (isBlock) out.push(" ");
+    if ("children" in node) {
+      for (const child of node.children) collectDomText(child, out);
+    }
+    if (isBlock) out.push(" ");
+    return;
   }
-  return root;
-}
-
-function skipDeclaration(xml: string, start: number): number {
-  let i = start + 2;
-  let quote: string | null = null;
-  let bracketDepth = 0;
-  while (i < xml.length) {
-    const ch = xml[i]!;
-    if (quote !== null) {
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === "[") {
-      bracketDepth++;
-    } else if (ch === "]") {
-      if (bracketDepth > 0) bracketDepth--;
-    } else if (ch === ">" && bracketDepth === 0) {
-      return i + 1;
-    }
-    i++;
+  if ("children" in node) {
+    for (const child of node.children) collectDomText(child, out);
   }
-  throw new Error("Invalid XML feed: unclosed declaration");
-}
-
-function parseStartTag(
-  xml: string,
-  start: number,
-): {
-  name: string;
-  attrs: Record<string, string>;
-  selfClosing: boolean;
-  nextPos: number;
-} {
-  let i = start + 1;
-  while (i < xml.length && !/[\s/>]/.test(xml[i]!)) i++;
-  const name = xml.slice(start + 1, i);
-  if (!/^[a-z_][\w:.-]*$/i.test(name)) {
-    throw new Error(`Invalid XML tag name near offset ${start}`);
-  }
-
-  const attrs: Record<string, string> = {};
-  let selfClosing = false;
-
-  while (i < xml.length) {
-    while (i < xml.length && /\s/.test(xml[i]!)) i++;
-    if (i >= xml.length) break;
-    if (xml[i] === ">")
-      return { name, attrs, selfClosing: false, nextPos: i + 1 };
-    if (xml.startsWith("/>", i)) {
-      selfClosing = true;
-      return { name, attrs, selfClosing, nextPos: i + 2 };
-    }
-
-    const attrStart = i;
-    while (i < xml.length && !/[\s=/>]/.test(xml[i]!)) i++;
-    const attrName = xml.slice(attrStart, i);
-    if (attrName === "") {
-      throw new Error(`Invalid XML attribute near offset ${attrStart}`);
-    }
-
-    while (i < xml.length && /\s/.test(xml[i]!)) i++;
-    if (xml[i] !== "=") {
-      attrs[attrName] = "";
-      continue;
-    }
-    i++; // '='
-    while (i < xml.length && /\s/.test(xml[i]!)) i++;
-
-    const quote = xml[i];
-    if (quote === '"' || quote === "'") {
-      i++;
-      const valStart = i;
-      const close = xml.indexOf(quote, i);
-      if (close === -1) throw new Error("Invalid XML feed: unclosed attribute");
-      attrs[attrName] = decodeXmlEntities(xml.slice(valStart, close));
-      i = close + 1;
-    } else {
-      const valStart = i;
-      while (i < xml.length && !/[\s/>]/.test(xml[i]!)) i++;
-      attrs[attrName] = decodeXmlEntities(xml.slice(valStart, i));
-    }
-  }
-
-  throw new Error("Invalid XML feed: unclosed start tag");
-}
-
-function appendText(node: XmlNode, text: string): void {
-  if (text === "") return;
-  const last = node.parts[node.parts.length - 1];
-  if (typeof last === "string") node.parts[node.parts.length - 1] = last + text;
-  else node.parts.push(text);
-}
-
-function localNameOf(name: string): string {
-  const colon = name.indexOf(":");
-  return colon === -1 ? name : name.slice(colon + 1);
-}
-
-const SKIP_XML_TEXT_TAGS = new Set(["script", "style", "noscript"]);
-
-function directChild(parent: XmlNode, localName: string): XmlNode | undefined {
-  const target = localName.toLowerCase();
-  return (
-    parent.children.find((c) => c.name.toLowerCase() === target) ??
-    parent.children.find((c) => c.localName.toLowerCase() === target)
-  );
-}
-
-function directChildren(parent: XmlNode, localName: string): XmlNode[] {
-  const target = localName.toLowerCase();
-  return parent.children.filter((c) => c.localName.toLowerCase() === target);
-}
-
-function childText(parent: XmlNode, localName: string): string {
-  const child = directChild(parent, localName);
-  return child === undefined ? "" : nodeText(child);
-}
-
-function childTextByExactOrLocal(
-  parent: XmlNode,
-  exactName: string,
-  localName: string,
-): string {
-  const exact = exactName.toLowerCase();
-  const byExact = parent.children.find((c) => c.name.toLowerCase() === exact);
-  if (byExact !== undefined) return nodeText(byExact);
-  return childText(parent, localName);
-}
-
-function nodeText(node: XmlNode): string {
-  const out: string[] = [];
-  for (const part of node.parts) {
-    if (typeof part === "string") {
-      out.push(part);
-    } else {
-      const tag = part.localName.toLowerCase();
-      if (SKIP_XML_TEXT_TAGS.has(tag)) continue;
-      const isBlock = BLOCK_XML_TAGS.has(tag);
-      if (isBlock) out.push(" ");
-      out.push(nodeText(part));
-      if (isBlock) out.push(" ");
-    }
-  }
-  return out.join("");
-}
-
-/* --------------------------------------------------- HTML & entity cleaning */
-
-const XML_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-};
-
-const HTML_ENTITIES: Record<string, string> = {
-  ...XML_ENTITIES,
-  nbsp: " ",
-  ensp: " ",
-  emsp: " ",
-  thinsp: " ",
-  ndash: "–",
-  mdash: "—",
-  lsquo: "‘",
-  rsquo: "’",
-  ldquo: "“",
-  rdquo: "”",
-  hellip: "…",
-  copy: "©",
-  reg: "®",
-  trade: "™",
-  bull: "•",
-  middot: "·",
-  laquo: "«",
-  raquo: "»",
-  times: "×",
-  divide: "÷",
-  euro: "€",
-  pound: "£",
-  yen: "¥",
-  cent: "¢",
-};
-
-function decodeEntities(raw: string, map: Record<string, string>): string {
-  return raw.replace(
-    /&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g,
-    (full, token: string) => {
-      if (token.startsWith("#")) {
-        const isHex = token[1]?.toLowerCase() === "x";
-        const code = Number.parseInt(
-          isHex ? token.slice(2) : token.slice(1),
-          isHex ? 16 : 10,
-        );
-        if (
-          Number.isInteger(code) &&
-          code > 0 &&
-          code <= 0x10ffff &&
-          (code < 0xd800 || code > 0xdfff)
-        ) {
-          return String.fromCodePoint(code);
-        }
-        return full;
-      }
-      return map[token.toLowerCase()] ?? full;
-    },
-  );
-}
-
-function decodeXmlEntities(raw: string): string {
-  return decodeEntities(raw, XML_ENTITIES);
 }
 
 function cleanHtmlText(raw: string): string {
   if (raw === "") return "";
-  const stripped = raw
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(
-      /<\/?(?:br|p|div|li|ul|ol|h[1-6]|blockquote|pre|tr|td|th|section|article|header|footer|aside|nav|figure|figcaption|hr)(?=\s|\/?>)(?:\s(?:"[^"]*"|'[^']*'|[^>"'])*)?\/?>/gi,
-      " ",
-    )
-    .replace(
-      /<\/?[a-z][a-z0-9:-]*(?=\s|\/?>)(?:\s(?:"[^"]*"|'[^']*'|[^>"'])*)?\/?>/gi,
-      "",
-    );
-  return decodeEntities(stripped, HTML_ENTITIES).replace(/\s+/g, " ").trim();
+  const out: string[] = [];
+  collectDomText(parseDocument(raw), out);
+  return out.join("").replace(/\s+/g, " ").trim();
 }
 
 function truncateSummary(text: string): string {

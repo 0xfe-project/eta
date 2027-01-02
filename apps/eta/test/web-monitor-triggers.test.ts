@@ -190,6 +190,74 @@ describe("web monitor content extraction", () => {
     expect(() => parseJsonPath("$.items[bad]")).toThrow();
   });
 
+  it("preserves compatibility for saved hyphenated dot-notation JSONPath rules alongside bracket syntax", async () => {
+    const body = JSON.stringify({ "data-test": 1 });
+    const dot = extractWebMonitorContent(body, "application/json", {
+      jsonPath: "$.data-test",
+    });
+    const bare = extractWebMonitorContent(body, "application/json", {
+      jsonPath: "data-test",
+    });
+    const bracket = extractWebMonitorContent(body, "application/json", {
+      jsonPath: "$['data-test']",
+    });
+    expect(dot.content).toBe("1");
+    expect(bare.content).toBe("1");
+    expect(bracket.content).toBe("1");
+    expect(dot.digest).toBe(bracket.digest);
+
+    // Loading a previously saved rule with `$.data-test` succeeds and triggers on change.
+    const settings = makeMemorySettings();
+    let now = 1_700_000_000_000;
+    let payload: Record<string, unknown> = { "data-test": 1 };
+    const events: IncomingTriggerEvent[] = [];
+    const provider = new WebMonitorTriggerProvider({
+      settings,
+      fetch: async () => jsonResponse(payload),
+      now: () => now,
+      timer: false,
+      warn: () => undefined,
+    });
+    const trigger = {
+      provider: "web-monitor",
+      source: "http",
+      trigger: "WEB_CONTENT_CHANGED",
+      mode: "poll" as const,
+      pollingIntervalMinutes: 5,
+      config: {
+        url: "https://api.example.com/hyphenated",
+        jsonPath: "$.data-test",
+      },
+    };
+    try {
+      const provisioned = await provider.provision({
+        routineId: "r-hyphen",
+        trigger,
+        enabled: true,
+        existingInstanceId: null,
+      });
+      provider.start({
+        bindings: () => [
+          {
+            routineId: "r-hyphen",
+            enabled: true,
+            trigger,
+            instanceId: provisioned.instanceId,
+          },
+        ],
+        onEvent: (event) => events.push(event),
+        onBindingsChanged: () => undefined,
+      });
+      payload = { "data-test": 2 };
+      now += 5 * 60_000;
+      await provider.tick();
+      expect(events).toHaveLength(1);
+      expect((events[0]!.payload as WebMonitorEventPayload).content).toBe("2");
+    } finally {
+      await provider.stop();
+    }
+  });
+
   it("truncates large extracted content to the character budget", () => {
     const longText = "x".repeat(4_000);
     const extracted = extractWebMonitorContent(

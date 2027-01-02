@@ -30,6 +30,7 @@ import { homedir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import process from "node:process";
 import { flavorOf, PathRules } from "@eta/places";
+import { Glob } from "bun";
 import pLimit from "p-limit";
 
 const FILE_WATCH_PROVIDER_ID = "file-watch";
@@ -158,9 +159,7 @@ interface ArmedRoutine {
 interface CompiledGlob {
   raw: string;
   hasSlash: boolean;
-  fullRegex: RegExp;
-  segmentRegex: RegExp | null;
-  prefixRegex: RegExp | null;
+  glob: Glob;
 }
 
 const DEFAULT_FS: FileWatchFs = {
@@ -1169,15 +1168,11 @@ function compileGlob(rawInput: string): CompiledGlob {
     throw new Error(`Invalid glob pattern: "${rawInput}"`);
   }
   validateGlobSyntax(raw, rawInput);
-  const hasSlash = raw.includes("/");
-  const fullRegex = new RegExp(`^${globPatternToRegexBody(raw)}$`);
-  const segmentRegex = hasSlash
-    ? null
-    : new RegExp(`^${globPatternToRegexBody(raw)}$`);
-  const prefixRegex = hasSlash
-    ? null
-    : new RegExp(`(?:^|/)${globPatternToRegexBody(raw)}(?:/.*)?$`);
-  return { raw, hasSlash, fullRegex, segmentRegex, prefixRegex };
+  return {
+    raw,
+    hasSlash: raw.includes("/"),
+    glob: new Glob(raw),
+  };
 }
 
 function validateGlobSyntax(pattern: string, original: string): void {
@@ -1221,136 +1216,6 @@ function validateGlobSyntax(pattern: string, original: string): void {
   }
 }
 
-function globPatternToRegexBody(pattern: string): string {
-  let out = "";
-  let i = 0;
-  while (i < pattern.length) {
-    const ch = pattern[i]!;
-    if (ch === "\\") {
-      const next = pattern[i + 1];
-      if (next !== undefined) {
-        out += escapeRegexChar(next);
-        i += 2;
-      } else {
-        out += "\\\\";
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "*") {
-      if (pattern[i + 1] === "*") {
-        const after = pattern[i + 2];
-        if (after === "/") {
-          out += "(?:.*/)?";
-          i += 3;
-        } else {
-          out += ".*";
-          i += 2;
-        }
-      } else {
-        out += "[^/]*";
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "?") {
-      out += "[^/]";
-      i += 1;
-      continue;
-    }
-    if (ch === "[") {
-      const end = pattern.indexOf("]", i + 1);
-      if (end !== -1) {
-        let body = pattern.slice(i + 1, end);
-        if (body.startsWith("!")) body = `^${body.slice(1)}`;
-        out += `[${body}]`;
-        i = end + 1;
-        continue;
-      }
-    }
-    if (ch === "{") {
-      const close = findMatchingBrace(pattern, i);
-      if (close !== -1) {
-        const inner = pattern.slice(i + 1, close);
-        const branches = splitTopLevelCommas(inner).map((branch) =>
-          globPatternToRegexBody(branch),
-        );
-        out += `(?:${branches.join("|")})`;
-        i = close + 1;
-        continue;
-      }
-    }
-    out += escapeRegexChar(ch);
-    i += 1;
-  }
-  return out;
-}
-
-function findMatchingBrace(text: string, openIndex: number): number {
-  let depth = 0;
-  let inClass = false;
-  let escaped = false;
-  for (let i = openIndex; i < text.length; i++) {
-    const ch = text[i]!;
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (ch === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (ch === "[" && !inClass) inClass = true;
-    else if (ch === "]" && inClass) inClass = false;
-    else if (!inClass) {
-      if (ch === "{") depth += 1;
-      else if (ch === "}") {
-        depth -= 1;
-        if (depth === 0) return i;
-      }
-    }
-  }
-  return -1;
-}
-
-function splitTopLevelCommas(text: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let depth = 0;
-  let inClass = false;
-  let escaped = false;
-  for (const ch of text) {
-    if (escaped) {
-      cur += ch;
-      escaped = false;
-      continue;
-    }
-    if (ch === "\\") {
-      cur += ch;
-      escaped = true;
-      continue;
-    }
-    if (ch === "[" && !inClass) inClass = true;
-    else if (ch === "]" && inClass) inClass = false;
-    else if (!inClass) {
-      if (ch === "{") depth += 1;
-      else if (ch === "}" && depth > 0) depth -= 1;
-      else if (ch === "," && depth === 0) {
-        out.push(cur);
-        cur = "";
-        continue;
-      }
-    }
-    cur += ch;
-  }
-  out.push(cur);
-  return out;
-}
-
-function escapeRegexChar(ch: string): string {
-  return ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function matchesIgnore(
   relPath: string,
   ignorePatterns: readonly CompiledGlob[],
@@ -1359,15 +1224,9 @@ function matchesIgnore(
   if (ignorePatterns.length === 0) return false;
   const segments = relPath.split("/");
   return ignorePatterns.some((pattern) => {
-    if (pattern.fullRegex.test(relPath)) return true;
+    if (pattern.glob.match(relPath)) return true;
     if (!pattern.hasSlash) {
-      if (pattern.prefixRegex?.test(relPath)) return true;
-      if (
-        pattern.segmentRegex !== null &&
-        segments.some((seg) => pattern.segmentRegex!.test(seg))
-      ) {
-        return true;
-      }
+      return segments.some((seg) => pattern.glob.match(seg));
     }
     return false;
   });
@@ -1380,7 +1239,7 @@ function matchesFilters(
 ): boolean {
   if (matchesIgnore(relPath, ignorePatterns)) return false;
   if (includePatterns.length === 0) return true;
-  return includePatterns.some((pattern) => pattern.fullRegex.test(relPath));
+  return includePatterns.some((pattern) => pattern.glob.match(relPath));
 }
 
 function isGitRelativePath(relPath: string): boolean {
