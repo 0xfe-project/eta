@@ -8,8 +8,17 @@ import type {
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
 import type { PaletteId } from "../../src/shared/palettes";
-import { host as nshHost, mount, signal, Storage, Text, View } from "nsh";
+import {
+  colorScheme,
+  host as nshHost,
+  mount,
+  signal,
+  Storage,
+  Text,
+  View,
+} from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
+import { SafeArea } from "../../src/components/safe-area";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
 import { palette, Palette } from "../../src/shared/theme";
@@ -104,7 +113,7 @@ const latest: MessageView = {
 function Fixture(props: { mode?: string; paletteId: PaletteId }) {
   const host = createHost();
   const savedHosts = createSavedHosts({ syncLegacy: false });
-  const theme = signal<Theme>("light");
+  const theme = signal<Theme>(colorScheme());
   const uiVersion = signal<UiVersion>("colorful");
   const taskSourceScenario =
     props.mode === "task-source" || props.mode === "task-source-conversation";
@@ -452,9 +461,11 @@ void Promise.all([
   Storage.getItem("fixturePalette"),
 ]).then(([mode, id]) =>
   mount(() => (
-    <Fixture
-      mode={mode ?? undefined}
-      paletteId={(id ?? "default") as PaletteId}
-    />
+    <SafeArea testID="app-safe-area">
+      <Fixture
+        mode={mode ?? undefined}
+        paletteId={(id ?? "default") as PaletteId}
+      />
+    </SafeArea>
   )),
 );

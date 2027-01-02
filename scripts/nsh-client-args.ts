@@ -5,6 +5,8 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
+  symlinkSync,
 } from "node:fs";
 import { availableParallelism, homedir } from "node:os";
 import { join } from "node:path";
@@ -78,14 +80,44 @@ export const HARMONYOS_RUNNER_LOCK_FILE = "harmonyos-runner.Cargo.lock";
  */
 export function seedHarmonyosRunnerCargoLock(
   clientDir: string,
+  staging: string,
 ): string | undefined {
   const source = join(clientDir, HARMONYOS_RUNNER_LOCK_FILE);
   if (!existsSync(source)) return undefined;
-  const runnerDir = join(clientDir, ".nsh", "harmonyos", "runner");
+  const runnerDir = join(staging, ".nsh", "harmonyos", "runner");
   mkdirSync(runnerDir, { recursive: true });
+  const cache = join(clientDir, ".nsh", "harmonyos", "runner", "target");
+  mkdirSync(cache, { recursive: true });
+  symlinkSync(cache, join(runnerDir, "target"), "junction");
   const target = join(runnerDir, "Cargo.lock");
   copyFileSync(source, target);
   return target;
+}
+
+/** Keep an updated lock for review before the temporary stage is removed. */
+export function verifyHarmonyosRunnerCargoLock(
+  clientDir: string,
+  stagedLock: string,
+): void {
+  const resolved = readFileSync(stagedLock, "utf8");
+  assertUniqueHarmonyosCargoCrates(resolved);
+  const pinned = readFileSync(
+    join(clientDir, HARMONYOS_RUNNER_LOCK_FILE),
+    "utf8",
+  );
+  if (resolved !== pinned) {
+    const generated = join(
+      clientDir,
+      ".nsh",
+      "harmonyos",
+      "runner",
+      "Cargo.lock",
+    );
+    copyFileSync(stagedLock, generated);
+    throw new Error(
+      `HarmonyOS runner dependencies changed. Review ${generated} and update ${HARMONYOS_RUNNER_LOCK_FILE}.`,
+    );
+  }
 }
 
 /** Returns every resolved `version` recorded for `packageName` in a Cargo.lock file. */
@@ -239,6 +271,10 @@ export function assertUniqueHarmonyosCargoCrates(
   lockText: string,
   crateNames: readonly string[] = [
     "nsh-platform-harmonyos",
+    "nsh-core",
+    "nsh-base",
+    "nsh-engine",
+    "nsh-js",
     "ohos-xcomponent-binding",
     "ohos-arkui-binding",
   ],
@@ -292,11 +328,12 @@ export function buildHarmonyosDependencies(
   metaDependencies: Record<string, unknown>,
 ): Record<string, unknown> {
   const deps: Record<string, unknown> = {
-    // Pinned to a verified NSH 0.11 commit until huacnlee/nsh-platform-harmonyos
-    // cuts a v0.11.x release tag. harmonyos.nsh.lock pins the same commit.
+    // Keep huacnlee/nsh-platform-harmonyos#107 available on our fork until
+    // the NSH 0.12 port ships upstream.
     "nsh-platform-harmonyos": {
-      github: "huacnlee/nsh-platform-harmonyos",
-      rev: "f80bbdac925997f037681f1d1b6962f85d3b2d33",
+      github: "AkaraChen/nsh-platform-harmonyos",
+      rev: "735b82db22eb922b453e1694545a48bededbbaa9",
+      version: "=0.12.0",
     },
   };
   for (const [name, spec] of Object.entries(metaDependencies)) {

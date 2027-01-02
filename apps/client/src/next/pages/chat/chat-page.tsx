@@ -39,6 +39,7 @@ import {
   setDesktopPanelOpen,
 } from "../../../app/desktop-panel";
 import { paneWidth } from "../../../app/pane-width";
+import { StatusBarBackground } from "../../../app/status-bar-background";
 import { desktopWindow, materialPalette } from "../../../desktop/material";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
@@ -1257,6 +1258,14 @@ export function NextChatPage(props: {
                 : {}),
             }}
           >
+            <If when={!props.tilingTile && responsive().rightSidebarInline}>
+              <StatusBarBackground
+                testID="next-panel-status-bar"
+                color={el().recessed}
+                leftBorder={el().isDark ? el().railBorder : undefined}
+                right
+              />
+            </If>
             <If when={inlinePanelMounted() || responsive().rightSidebarInline}>
               <Palette.Provider value={() => materialPalette(c())}>
                 {renderRightSidebar()}

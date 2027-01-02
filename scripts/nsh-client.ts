@@ -21,7 +21,6 @@ import {
 } from "../packages/client-contracts/src/host-launcher";
 import { writeClientIcons } from "./client-icons";
 import {
-  assertUniqueHarmonyosCargoCrates,
   buildHarmonyosDependencies,
   HARMONYOS_STUBBED_MODULES,
   HARMONYOS_SYSTEM_SHARE_STUB,
@@ -29,6 +28,7 @@ import {
   resolveNshClientArgs,
   resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
+  verifyHarmonyosRunnerCargoLock,
 } from "./nsh-client-args";
 
 const root = resolve(import.meta.dir, "..");
@@ -211,15 +211,12 @@ try {
       copyFileSync(harmonyosLock, join(staging, "nsh.lock"));
     const stagingNsh = join(staging, ".nsh");
     mkdirSync(stagingNsh, { recursive: true });
-    for (const dir of ["platforms", "harmonyos"]) {
-      const targetDir = join(generated, dir);
-      mkdirSync(targetDir, { recursive: true });
-      symlinkSync(targetDir, join(stagingNsh, dir), "dir");
-    }
-    // Pre-seed `.nsh/harmonyos/runner/Cargo.lock` from the repo-tracked lockfile so
-    // `nsh-platform-harmonyos` builds keep the resolved `ohos-arkui-binding` (0.6.8)
-    // and `ohos-xcomponent-binding` (0.7.0) dependency graph pinned and guarded.
-    harmonyosRunnerLock = seedHarmonyosRunnerCargoLock(cwd);
+    const platforms = join(generated, "platforms");
+    mkdirSync(platforms, { recursive: true });
+    symlinkSync(platforms, join(stagingNsh, "platforms"), "dir");
+    // NSH 0.12 requires real HarmonyOS output directories. Only Cargo's
+    // target cache is shared across staging directories.
+    harmonyosRunnerLock = seedHarmonyosRunnerCargoLock(cwd, staging);
     const entry = command.indexOf("App.tsx", 1);
     if (entry === -1)
       throw new Error(
@@ -291,6 +288,9 @@ try {
     const generated = join(cwd, ".nsh");
     mkdirSync(generated, { recursive: true });
     staging = mkdtempSync(join(generated, "desktop-source-"));
+    // The updater changes app metadata only. Keep the same dependency pins
+    // as regular builds when NSH resolves the staged entry.
+    copyFileSync(join(cwd, "nsh.lock"), join(staging, "nsh.lock"));
     // nsh reads the app of the directory it is given, for a manifest as much as for a
     // package: it wants the App.tsx entry there, not only the nsh.json written below.
     for (const file of readdirSync(cwd)) {
@@ -341,11 +341,8 @@ try {
   }
   const nshEnv = resolveNshClientEnv({ env: process.env, target });
   await run(nsh, command, cwd, nshEnv);
-  if (harmonyos && harmonyosRunnerLock && existsSync(harmonyosRunnerLock)) {
-    assertUniqueHarmonyosCargoCrates(
-      await Bun.file(harmonyosRunnerLock).text(),
-    );
-  }
+  if (harmonyosRunnerLock)
+    verifyHarmonyosRunnerCargoLock(cwd, harmonyosRunnerLock);
 } finally {
   if (staging) rmSync(staging, { recursive: true, force: true });
   if (linuxFlatpak && !hadFlatpakState)

@@ -23,6 +23,7 @@ Open desktop/tablet workspace (`width >= 600px`). Press `Cmd/Ctrl+B` or `Cmd/Ctr
 ## How to verify
 
 ```sh
+bun run --cwd apps/client test test/android-status-bar.test.tsx
 bun run --cwd apps/client test test/captain-context-menu.test.tsx
 bun run --cwd apps/client test test/next-shell-stack2.test.tsx
 bun run --cwd apps/client test test/next-collapsed-sidebar-peek.test.tsx
@@ -52,6 +53,8 @@ bun run --cwd apps/client test test/android-back-navigation.test.tsx
 - Search groups, messages, and actions via `Cmd/Ctrl+K`, and check narrow layouts (`600px–1079px` tablet/foldable default-expanded & collapsible, `< 600px` phone shell).
 
 - Right-click Captain on the expanded sidebar and collapsed rail in both shells. Long-press the phone Captain tab. Only Clear context should appear. Cancel and check that the session stays bound, then confirm and verify `participant.session_id` is null. A running reply blocks confirmation. Reload and send another message to check that the journal starts fresh while chat history stays visible.
+
+- On Android in both styles, switch between Chat, Tasks and Settings, fold the sidebar, rotate and switch to split screen. The status bar follows each pane up to its divider. Only the background extends. Check that the first controls stay below the cutout, the keyboard clears the composer and the system icons remain legible in both themes.
 
 ## Gotchas
 
