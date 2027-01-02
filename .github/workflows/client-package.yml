@@ -22,7 +22,8 @@ jobs:
       matrix:
         include:
           - target: web
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
+            wasm-bindgen: 0.2.132
             file: Eta
           - target: macos
             runner: macos-latest
@@ -49,7 +50,8 @@ jobs:
             file: Eta.aab
             format: aab
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    # As in release-desktop, rebuild the native runner from a cold Rust cache.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -70,11 +72,23 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
       - uses: ./.github/actions/setup-nsh
-      - name: Install Flatpak toolchain
-        if: matrix.target == 'linux' && matrix.format == 'flatpak'
+        with:
+          wasm-bindgen: ${{ matrix.wasm-bindgen }}
+      - name: Rust targets for native modules
+        run: |
+          case "$ETA_CLIENT_TARGET" in
+            web) rustup target add wasm32-unknown-unknown ;;
+            android) rustup target add aarch64-linux-android armv7-linux-androideabi ;;
+            ios-simulator) rustup target add aarch64-apple-ios-sim ;;
+          esac
+      - name: Install Linux runner build dependencies
+        if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder xvfb dbus
+          sudo apt-get install -y pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libjavascriptcoregtk-6.0-dev
+      - name: Install Flatpak toolchain
+        if: matrix.target == 'linux' && matrix.format == 'flatpak'
+        run: sudo apt-get install -y flatpak flatpak-builder xvfb dbus
       - name: Cache Flatpak GNOME 49 runtime
         if: matrix.target == 'linux' && matrix.format == 'flatpak'
         id: flatpak-runtime
@@ -97,6 +111,8 @@ jobs:
                 --build "$ETA_CLIENT_BUILD" --out "$RUNNER_TEMP/eta-client")
           if [[ -n "$ETA_CLIENT_FORMAT" ]]; then args+=(--format "$ETA_CLIENT_FORMAT"); fi
           bun run client:package "${args[@]}"
+      - name: Verify pinned client dependencies
+        run: git diff --exit-code -- apps/client/nsh.json apps/client/nsh.lock
       - name: Verify Linux Flatpak bundle
         if: matrix.target == 'linux' && matrix.format == 'flatpak'
         run: |

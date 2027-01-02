@@ -1,5 +1,6 @@
 {
   "extends": "./.nsh/tsconfig.json",
+  "compilerOptions": { "typeRoots": ["./types"] },
   "include": ["**/*.ts", "**/*.tsx"],
   // Bun scripts run at check time, not in the app.
   "exclude": ["scripts"]
