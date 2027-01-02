@@ -110,8 +110,8 @@ function ensureSupervisedWorkersSchema(db: Database): void {
       task_id TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE,
       base_revision TEXT,
       result_revision TEXT,
-      delivery_state TEXT NOT NULL,
-      cleanup_state TEXT NOT NULL,
+      delivery_state TEXT NOT NULL DEFAULT 'pending' CHECK (delivery_state IN ('pending', 'delivered', 'accepted', 'discarded', 'not_applicable')),
+      cleanup_state TEXT NOT NULL DEFAULT 'retained' CHECK (cleanup_state IN ('retained', 'kept', 'removed', 'absent', 'failed')),
       lease_generation INTEGER NOT NULL DEFAULT 1,
       retain_until INTEGER,
       updated_at INTEGER NOT NULL
@@ -556,7 +556,7 @@ describe("supervised workers M1", () => {
       },
     );
     expect(stopped.status).toBe("stopped");
-    expect(stopped.affected[0]!.cleanupState).toBe("not_applicable");
+    expect(stopped.affected[0]!.cleanupState).toBe("absent");
   });
 
   it("gates tool registration by SessionOwner (excludes Captain, routines, mentioned-only sessions, and hides spawn_worker when revoked)", () => {

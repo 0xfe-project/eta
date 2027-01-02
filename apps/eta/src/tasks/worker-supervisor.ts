@@ -960,7 +960,7 @@ export class WorkerSupervisor {
           `INSERT INTO worker_workspace (
              task_id, base_revision, result_revision,
              delivery_state, cleanup_state, lease_generation, retain_until, updated_at
-           ) VALUES (?, NULL, NULL, 'not_applicable', 'not_applicable', 1, NULL, ?)`,
+           ) VALUES (?, NULL, NULL, 'not_applicable', 'absent', 1, NULL, ?)`,
         )
         .run(workerId, now);
 
@@ -1272,7 +1272,7 @@ export class WorkerSupervisor {
             "SELECT * FROM worker_workspace WHERE task_id = ?",
           )
           .get(node.id);
-        const cleanupState = ws?.cleanup_state ?? "not_applicable";
+        const cleanupState = ws?.cleanup_state ?? "absent";
 
         if (TERMINAL_PHASE_SET.has(phase)) {
           affected.push({
