@@ -1,5 +1,6 @@
 import type { Navigation, Page } from "./routes";
 import { View } from "nsh";
+import { StatusBarBackground } from "../app/status-bar-background";
 import { colors, focusRing, sizes } from "../components";
 import { avatar, space } from "../components/tokens";
 import { useText } from "../i18n";
@@ -40,6 +41,12 @@ export function TabletRail(
         backgroundColor: c().surface,
       }}
     >
+      <StatusBarBackground
+        testID="tablet-rail-status-bar"
+        color={c().surface}
+        divider={c().border}
+        left
+      />
       <View
         {...menu.events}
         role="button"

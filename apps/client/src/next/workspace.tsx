@@ -42,6 +42,7 @@ import {
   setActiveIconVariant,
 } from "../app/appearance-preferences";
 import { NextEditorSkinScope } from "../app/editor-skin";
+import { StatusBarBackground } from "../app/status-bar-background";
 import { desktopWindow, materialPalette } from "../desktop/material";
 import { WindowBar } from "../desktop/window";
 import { useText } from "../i18n";
@@ -52,7 +53,7 @@ import { motion } from "../shared/motion";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { createLeavingSnapshot } from "../shared/push-transition";
 import { link, linkAutomation, workspaceLocation } from "../shared/routes";
-import { keyboardShown } from "../shared/safe-area";
+import { androidStatusBarHeight, keyboardShown } from "../shared/safe-area";
 import { rememberPlace } from "../shared/search/recent";
 import { bindSystemNotifications } from "../shared/system-notifications";
 import { TaskSourceNavigation } from "../shared/task-source";
@@ -646,6 +647,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     isPhone() &&
     ((workspacePage() === "chat" && phoneChatOpen()) ||
       workspacePage() === "captain");
+  const showingTiles = () =>
+    tiling() &&
+    (isPhone()
+      ? page() !== "settings" && showPhoneChatDetail()
+      : page() === "chat");
   const isPhoneMoreSubpage = () =>
     isPhone() && isMoreSubpageOf(workspacePage());
   const activeMoreSubpage = createLeavingSnapshot(() =>
@@ -1098,8 +1104,21 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           />
         </If>
 
+        {/* The native phone stacks clip to their pages. Keep the page ground
+            outside them, with the tablet's individual panes painting over it. */}
+        <StatusBarBackground
+          testID="next-status-bar"
+          left
+          right
+          color={
+            page() === "tasks" || showingTiles()
+              ? nextElevation(c()).recessed
+              : c().canvas
+          }
+        />
         <PushStack
           testID="next-settings-stack"
+          clip={isPhone() || !androidStatusBarHeight()}
           open={page() === "settings"}
           animated={isPhone()}
           native={isPhone()}

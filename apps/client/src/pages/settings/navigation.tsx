@@ -3,6 +3,7 @@ import type { SettingsSectionId } from "../../shared/settings-sections";
 import type { light } from "../../shared/theme";
 import type { SettingsSection, useSettingsOverview } from "./overview";
 import { signal, View } from "nsh";
+import { StatusBarBackground } from "../../app/status-bar-background";
 import {
   Caption,
   colors,
@@ -80,6 +81,14 @@ export function SettingsNavigation(props: {
             : settingsColumn(c())
       }
     >
+      <If when={!props.phone}>
+        <StatusBarBackground
+          testID="settings-status-bar"
+          color={c().surface}
+          divider={c().border}
+          left={!props.tablet}
+        />
+      </If>
       <If when={!props.phone && props.onBack !== undefined}>
         <View
           desktop={{ windowDrag: desktopWindow ? true : undefined }}

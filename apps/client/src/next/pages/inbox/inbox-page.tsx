@@ -6,6 +6,7 @@ import type {
 } from "../../../shared/inbox-items";
 import { computed, effect, keymap, signal, View, windowSize } from "nsh";
 import { PaneHandle } from "../../../app/split-pane";
+import { StatusBarBackground } from "../../../app/status-bar-background";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -30,6 +31,7 @@ import {
 } from "../../../shared/next-sidebar-width";
 import { canHover } from "../../../shared/pointer";
 import { createLeavingSnapshot } from "../../../shared/push-transition";
+import { androidStatusBarHeight } from "../../../shared/safe-area";
 import { pendingTaskRunConfirm } from "../../../shared/task-run-confirm";
 import {
   colors,
@@ -531,6 +533,10 @@ export function NextInboxPage(props: {
       }}
     >
       <If when={!isStacked()}>
+        <StatusBarBackground
+          testID="next-inbox-status-bar"
+          color={nextElevation(c()).recessed}
+        />
         <PaneHandle
           pane="sidebar"
           testID="pane-handle-inbox"
@@ -748,7 +754,8 @@ export function NextInboxPage(props: {
         ...grow,
         alignItems: "stretch",
         backgroundColor: c().canvas,
-        overflow: "hidden",
+        overflow:
+          !isStacked() && androidStatusBarHeight() ? "visible" : "hidden",
       }}
     >
       <If when={isStacked()}>
