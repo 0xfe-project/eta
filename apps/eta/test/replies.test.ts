@@ -3,6 +3,7 @@
  * being stopped, asking the user something, and what a restart does to the ones in flight.
  */
 import type {
+  MemberView,
   MessageView,
   ToolActivity,
   ViewMessageRow,
@@ -26,6 +27,96 @@ async function ada(w: World) {
 }
 
 describe("a message that arrives while the agent is answering", () => {
+  it("moves only the selected reply once through create_task, without a group message or wake", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.index < 2) {
+        await first.opened;
+        return say("Checking");
+      }
+      if (request.last.includes("create_task"))
+        return call("create_task", {
+          title: "Check the report",
+          workspace: "local",
+        });
+      return say("Continuing in task #1.");
+    });
+    const w = await world({ models, tasks: { runs: false } });
+    const agents = [await w.agent("Ada"), await w.agent("Bob")];
+    const mentions = agents.map((agent) => agent.id);
+    const group = await w.group((await w.project()).id, mentions);
+    await w.watch(group.id);
+    const sent = await w.send(group.id, "Check the report", { mentions });
+    const replyId = sent.replies.find((r) => r.agentId === mentions[1])!.id;
+    const move = () =>
+      w.client.call("conversations", "moveToTask", {
+        conversationId: group.id,
+        replyId,
+      });
+    await until(() => requests.length === 2);
+    const moving = () =>
+      w.client
+        .section<MemberView[]>(`conversations.${group.id}`, "members")
+        ?.flatMap((member) => member.movingToTaskReplyId ?? []);
+    await Promise.all([move(), move()]);
+    await until(() => moving()?.length === 1);
+    expect(moving()).toEqual([replyId]);
+    first.open();
+    expect((await w.settled(group.id, replyId)).text).toBe(
+      "Continuing in task #1.",
+    );
+    await until(() => moving()?.length === 0);
+    expect(requests[2]?.agent).toBe("Bob");
+    expect(
+      requests[2]?.transcript.join("\n").match(/create_task/g),
+    ).toHaveLength(1);
+    expect(w.host.db.query("SELECT title FROM task").all()).toEqual([
+      { title: "Check the report" },
+    ]);
+    await expect(move()).rejects.toThrow(/no longer running/);
+    expect(w.rows(group.id).map((r) => r.author)).toEqual([
+      "user",
+      "agent",
+      "agent",
+    ]);
+  });
+
+  it("refuses a move while the finished run is flushing its journal", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async () => {
+      await first.opened;
+      return say("Done");
+    });
+    const w = await world({ models });
+    const { group } = await ada(w);
+    const { replies } = await w.send(group.id, "Check the report");
+    await until(() => requests.length === 1);
+    const { journaling } = w.host.server.sessions.openSessions()[0]!.session;
+    const flushing = gate();
+    const release = gate();
+    const flush = journaling.flush.bind(journaling);
+    journaling.flush = async (id) => {
+      flushing.open();
+      await release.opened;
+      await flush(id);
+    };
+    first.open();
+    await flushing.opened;
+    const replyId = replies[0]!.id;
+    try {
+      await expect(
+        w.client.call("conversations", "moveToTask", {
+          conversationId: group.id,
+          replyId,
+        }),
+      ).rejects.toThrow();
+    } finally {
+      release.open();
+    }
+    await w.settled(group.id, replyId);
+    expect(requests).toHaveLength(1);
+  });
+
   it("steer joins the turn in flight: no second reply, and the model hears it", async () => {
     const first = gate();
     const { models, requests } = scriptedModels(async (request) => {

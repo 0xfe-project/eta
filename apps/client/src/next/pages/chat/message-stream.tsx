@@ -116,7 +116,10 @@ import {
   isSystemNotice,
   systemNoticeText,
 } from "../../../shared/chat-timeline";
-import { useStopReply } from "../../../shared/conversation-actions";
+import {
+  useMoveToTask,
+  useStopReply,
+} from "../../../shared/conversation-actions";
 import {
   draftAsDrafted,
   settledDraftMessage,
@@ -1139,6 +1142,40 @@ function NextChannelMessageRow(props: {
   );
 }
 
+function ProcessButton(props: {
+  testID: string;
+  label: string;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  const c = colors();
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ disabled: props.disabled }}
+      onPress={props.disabled ? undefined : props.onPress}
+      hoverStyle={
+        props.disabled
+          ? undefined
+          : { backgroundColor: nextElevation(c()).cardHover }
+      }
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        paddingHorizontal: space[12],
+        opacity: props.disabled ? opacity.disabled : 1,
+        cursor: props.disabled ? "default" : "pointer",
+      }}
+    >
+      <NextText variant="caption" tone="mutedInk" weight={weight.strong} mono>
+        {props.label}
+      </NextText>
+    </View>
+  );
+}
+
 function AgentMessageRow(props: {
   message: MessageView;
   members: MemberView[];
@@ -1179,6 +1216,7 @@ function AgentMessageRow(props: {
   const processOpen = signal(false);
   const processCollapsed = signal(false);
   const stopReply = useStopReply();
+  const moveToTask = useMoveToTask(() => props.message);
   const rawFailureOpen = signal(false);
   const hovered = signal(false);
   const focusWithin = signal(false);
@@ -1722,51 +1760,27 @@ function AgentMessageRow(props: {
                   />
                 </If>
               </View>
-              <View
+              <If when={moveToTask.visible()}>
+                <ProcessButton
+                  testID="next-process-move-to-task-btn"
+                  label={moveToTask.label()}
+                  disabled={moveToTask.disabled()}
+                  onPress={moveToTask.move}
+                />
+              </If>
+              <ProcessButton
                 testID="next-process-stop-btn"
-                role="button"
-                accessibilityLabel={uiText("stop")}
-                accessibilityState={{
-                  disabled:
-                    props.message.status === "stopping" || stopReply.asked(),
-                }}
-                onPress={
+                label={uiText("stop")}
+                disabled={
                   props.message.status === "stopping" || stopReply.asked()
-                    ? undefined
-                    : () =>
-                        stopReply.stop({
-                          conversationId: props.message.conversationId,
-                          messageId: props.message.id,
-                        })
                 }
-                hoverStyle={
-                  props.message.status === "stopping" || stopReply.asked()
-                    ? undefined
-                    : { backgroundColor: nextElevation(c()).cardHover }
+                onPress={() =>
+                  stopReply.stop({
+                    conversationId: props.message.conversationId,
+                    messageId: props.message.id,
+                  })
                 }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  paddingHorizontal: space[12],
-                  opacity:
-                    props.message.status === "stopping" || stopReply.asked()
-                      ? opacity.disabled
-                      : 1,
-                  cursor:
-                    props.message.status === "stopping" || stopReply.asked()
-                      ? "default"
-                      : "pointer",
-                }}
-              >
-                <NextText
-                  variant="caption"
-                  tone="mutedInk"
-                  weight={weight.strong}
-                  mono
-                >
-                  {uiText("stop")}
-                </NextText>
-              </View>
+              />
             </View>
 
             <If

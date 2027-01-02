@@ -161,6 +161,8 @@ export interface MemberView {
   status: MemberStatus;
   /** The one reply currently running in this conversation, when it can be stopped individually. */
   activeReplyId?: string;
+  /** Only on the live conversation while a reply is being moved to a task. */
+  movingToTaskReplyId?: string;
   /**
    * The work its session's runtime runs in the background, when there is any. It does not make the
    * member busy: with no reply in flight it is `idle` and takes messages. Absent from older hosts.
@@ -1301,6 +1303,7 @@ export const CONVERSATION_ACTIONS = [
   "remove",
   "setSteward",
   "send",
+  "moveToTask",
   "stop",
   "read",
   "history",
@@ -1409,6 +1412,7 @@ export interface ConversationArgs {
   };
   /** One reply (`messageId`), or every reply in flight in the conversation. */
   stop: { conversationId: string; messageId?: string };
+  moveToTask: { conversationId: string; replyId: string };
   /** Moves the user's read mark forward to `seq` (never back, never past the newest row). */
   read: { conversationId: string; seq: number };
   /**
@@ -1529,6 +1533,7 @@ export interface ConversationResults {
   recall: { conversationId: string; recalled: boolean };
   cancelWatch: { conversationId: string; watchId: string; cancelled: boolean };
   stop: { stopped: MessageView[] };
+  moveToTask: Record<string, never>;
   read: { conversation: ConversationSummary };
   history: HistoryResult;
   skills: { skills: SessionSkillView[] };

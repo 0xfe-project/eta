@@ -264,6 +264,7 @@ const answers: Record<string, unknown> = {
   "captain.decideOperation": { operation: {} },
   "captain.direct": { identity: {}, conversationId: "captain-chat" },
   "conversations.stop": { stopped: [] },
+  "conversations.moveToTask": {},
   "sessions.stopTask": { stopped: true },
   "artifacts.preview": { url: "/preview/abc", expiresAt: now + 100_000 },
   "artifacts.share": { artifact: {}, url: "https://share.example.com/a" },
@@ -344,7 +345,7 @@ function Fixture() {
     host.state.update((state) => ({
       ...state,
       status: "open",
-      ops: ["tasks.moveAnswer", "captain.direct"],
+      ops: ["tasks.moveAnswer", "captain.direct", "conversations.moveToTask"],
       targets: {
         ...state.targets,
         agents: section({
