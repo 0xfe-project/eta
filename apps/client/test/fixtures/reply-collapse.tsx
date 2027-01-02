@@ -12,6 +12,10 @@ import { NextMessageStream } from "../../src/next/pages/chat/message-stream";
 import { NextNotificationHost, NextText } from "../../src/next/ui";
 import { ConversationTimeline } from "../../src/pages/chat/conversation-timeline";
 import { createHost, Host } from "../../src/services/host";
+import {
+  autoCollapseLongReplies,
+  setAutoCollapseLongReplies,
+} from "../../src/shared/reply-collapse";
 import { palette, Palette } from "../../src/shared/theme";
 
 const now = Date.UTC(2026, 11, 20, 10, 0);
@@ -322,6 +326,16 @@ function Fixture() {
               onPress={() => mode.set("completed")}
             >
               <NextText variant="caption">Completed</NextText>
+            </View>
+            <View
+              testID="test-toggle-collapse-setting"
+              role="button"
+              accessibilityLabel="Toggle collapse setting"
+              onPress={() =>
+                setAutoCollapseLongReplies(!autoCollapseLongReplies())
+              }
+            >
+              <NextText variant="caption">Toggle Setting</NextText>
             </View>
           </View>
           <If

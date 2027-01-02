@@ -91,10 +91,10 @@ const messages = {
   ],
   picturesCompact: ["Compact", "紧凑"],
   picturesExpanded: ["Expanded", "展开"],
-  autoCollapseLongReplies: ["Auto-collapse long replies", "自动折叠长回复"],
+  autoCollapseLongReplies: ["Collapse long replies", "折叠长回复"],
   autoCollapseLongRepliesHint: [
-    "Show only the beginning of long replies once the agent finishes. You can still expand or collapse each reply.",
-    "智能体回复完成后，长回复只显示开头。你仍可手动展开或收起单条回复。",
+    "Collapse long completed replies in chat with an Expand / Collapse toggle. Saved on this device.",
+    "在聊天中折叠较长的已完成回复，并提供展开与收起按钮。仅保存在此设备。",
   ],
   processDetail: ["Process detail", "过程显示"],
   processDetailHint: [

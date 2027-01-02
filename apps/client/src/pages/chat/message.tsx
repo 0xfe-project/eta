@@ -88,6 +88,7 @@ import {
   shownProcessSteps,
 } from "../../shared/process-helpers";
 import {
+  autoCollapseLongReplies,
   canvasFadeGradient,
   collapsedReplyMaxHeight,
   isCollapsibleAgentReply,
@@ -1674,6 +1675,7 @@ export function Message(props: {
             <If when={shownAnswer()}>
               {(finished) => {
                 const collapsible = () =>
+                  autoCollapseLongReplies() &&
                   isCollapsibleAgentReply({
                     text: finished().text,
                     status: item().status,

@@ -24,7 +24,7 @@ bun run --cwd apps/client test test/host-update.test.tsx
 bun run --cwd apps/client test test/next-settings-updates.test.tsx
 ```
 
-- In Settings → Appearance, search for Auto-collapse long replies (自动折叠长回复). Verify it defaults to off, then toggle it, reload, and switch skins. Both skins read the same device preference (`eta.messages.autoCollapseLongReplies`). Turning it off restores full replies by default.
+- In Settings → Appearance, search for Collapse long replies (折叠长回复). Verify it defaults to off (disabling long-reply collapsing and toggle controls in chat completely), then toggle it on, reload, and switch skins. Both skins read the same device preference (`eta.messages.autoCollapseLongReplies`). Turning it off restores direct full replies with no collapse toggle.
 - Toggle theme, `chatWidth`, `iconVariant`, `eta.messages.pictures` (`Expanded` default vs `Compact`), and `uiVersion` (Colorful ↔ Minimalist), reload, and confirm `Storage` keys and active shell persist.
 - Exercise `NextFontPicker` and Minimalist `FontRow` list/manual fallback, confirming each font option and selected trigger previews its resolved `fontFamily`; in Diagnostics → Data, run DB check + manual backup and verify `.sqlite`/`.json`/`.config.json` files under `$HOME/.eta/backups/`.
 - With dummy provider and search keys and a custom header, back up to a second folder. Check both `.config.json` files retain model IDs and omit the dummy values. Repeat with an older unfiltered snapshot. Verify the original files are unchanged.
