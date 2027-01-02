@@ -205,7 +205,12 @@ function ChangesDialog(props: {
       {body}
     </NextModal>
   ) : (
-    <Modal {...shared} phone={screen() === "phone"} height={height()}>
+    <Modal
+      {...shared}
+      phone={screen() === "phone"}
+      overPhoneNavigation
+      height={height()}
+    >
       {body}
     </Modal>
   );

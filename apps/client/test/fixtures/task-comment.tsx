@@ -9,6 +9,7 @@ import { NotificationHost } from "../../src/components/notifications";
 import { PanelTask } from "../../src/pages/chat/panel-task";
 import { TaskDetail } from "../../src/pages/tasks/task-detail";
 import { createHost, Host } from "../../src/services/host";
+import { Screen } from "../../src/shared/theme";
 
 // One task in the state storage `state` names, opened in the conversation panel or on its page
 // (storage `surface`: "panel" or "page"). A comment the client sends is listed under "Sent:" and
@@ -40,6 +41,16 @@ function run(status: TaskRunView["status"]): TaskRunView {
 }
 
 const states: Record<string, Partial<BoardTaskDetail>> = {
+  review: {
+    status: "in_review",
+    workspace: {
+      mode: "local",
+      base: null,
+      branch: null,
+      path: null,
+      canViewChanges: true,
+    },
+  },
   in_review: { status: "in_review", runs: [run("completed")] },
   done: { status: "done", runs: [run("completed")] },
   blocked: { status: "blocked", runs: [run("completed")] },
@@ -140,7 +151,7 @@ function Fixture(props: {
   host.state.update((state) => ({
     ...state,
     status: "open",
-    ops: props.old ? [] : ["tasks.attach"],
+    ops: props.old ? [] : ["tasks.attach", "tasks.changes"],
     targets: {
       ...state.targets,
       agents: {
@@ -171,6 +182,9 @@ function Fixture(props: {
     };
     if (target === "conversations" && action === "skills") {
       return { skills: [] };
+    }
+    if (action === "changes") {
+      return { scope: "workspace", base: null, files: [], truncated: false };
     }
     if (action === "attach") {
       // One chunk is the whole file here: the upload is done at once.
@@ -307,7 +321,14 @@ function Fixture(props: {
             </View>
           }
         >
-          <TaskDetail id="t2" layout={layout()} onClose={noop} onTask={noop} />
+          <Screen.Provider value={layout}>
+            <TaskDetail
+              id="t2"
+              layout={layout()}
+              onClose={noop}
+              onTask={noop}
+            />
+          </Screen.Provider>
         </If>
         <NotificationHost />
       </View>
