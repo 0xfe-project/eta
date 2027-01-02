@@ -29,6 +29,7 @@ import {
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
 } from "../../../shared/remote-access";
+import { useSshTargets } from "../../../shared/ssh-targets";
 import { useTailscaleServe } from "../../../shared/tailscale-serve";
 import { colors, nextElevation, row } from "../../../shared/theme";
 import { border, radius, space } from "../../../shared/tokens";
@@ -496,9 +497,11 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
   const mode = signal<"command" | "ssh">("command");
   const name = signal("");
   const hostUrl = signal(host.address()?.origin ?? "");
-  const destination = signal("");
   const keyless = signal(false);
   const password = signal("");
+  const canSsh = () => host.can("machines.install");
+  const { destination, selectedHosts, toggleSshHost, editTarget, aliases } =
+    useSshTargets(() => mode() === "ssh" && canSsh());
   const enrollment = signal<MachineResults["enroll"] | undefined>(undefined);
   const installId = signal("");
   const lock = createSubmitLock();
@@ -573,7 +576,24 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
     );
   }
 
-  const canSsh = () => host.can("machines.install");
+  async function deploySelected() {
+    const targets = selectedHosts().slice();
+    if (busy() || installing() || targets.length === 0 || !sshReady()) return;
+    error.set("");
+    const shared = {
+      name: name().trim() || undefined,
+      url: hostUrl().trim() || host.address()?.origin,
+      password: keyless() ? undefined : password() || undefined,
+    };
+    for (const alias of targets) {
+      const ok = await sshInstall.run(
+        { ...shared, host: alias },
+        { onSuccess: (result) => installId.set(result.installId), onError },
+      );
+      if (!ok) break;
+    }
+    password.set("");
+  }
 
   return (
     <Modal
@@ -636,6 +656,18 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
                 onPress={generatePairing}
               />
             </If>
+            <If when={mode() === "ssh" && selectedHosts().length > 0}>
+              <SetButton
+                testID="next-machine-ssh-deploy-selected"
+                label={uiText("sshDeploySelected", {
+                  count: selectedHosts().length,
+                })}
+                tone="secondary"
+                busy={busy() || installing()}
+                disabled={busy() || installing() || !sshReady()}
+                onPress={() => void deploySelected()}
+              />
+            </If>
             <If when={mode() === "ssh"}>
               <SetButton
                 testID="next-machine-ssh-install-btn"
@@ -682,6 +714,35 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
           when={mode() === "command"}
           else={
             <View testID="next-machine-ssh-form" style={{ gap: space[12] }}>
+              <If when={aliases().length > 0}>
+                <View
+                  testID="next-machine-ssh-config-hosts"
+                  style={{ gap: space[8] }}
+                >
+                  <NextText variant="caption" tone="muted">
+                    {uiText("sshConfigHostsHint")}
+                  </NextText>
+                  <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
+                    {aliases().map((item) => (
+                      <SetButton
+                        testID={`next-machine-ssh-config-host-${item.alias}`}
+                        label={
+                          item.machineId === null
+                            ? item.alias
+                            : `${item.alias} · ${uiText("sshAlreadyMachine")}`
+                        }
+                        size="sm"
+                        tone={
+                          selectedHosts().includes(item.alias)
+                            ? "primary"
+                            : "secondary"
+                        }
+                        onPress={() => toggleSshHost(item.alias)}
+                      />
+                    ))}
+                  </View>
+                </View>
+              </If>
               <SetFormField label={uiText("sshTarget")}>
                 <SetInput
                   testID="next-machine-ssh-target"
@@ -689,7 +750,7 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
                   value={destination()}
                   placeholder={uiText("userHostOrSshAlias")}
                   mono
-                  onChange={destination.set}
+                  onChange={editTarget}
                 />
               </SetFormField>
 

@@ -8,6 +8,7 @@ import { DownloadError, downloadHost } from "../packages/releases/src/install";
 import { hostEnvironment } from "./host-launcher/host-env";
 import { hostHome, recordedHost } from "./host-launcher/installed";
 import { LocalHost, startServiceServer } from "./host-launcher/service";
+import { applySystemProxyToDownload } from "./host-launcher/system-proxy";
 
 const executable = process.platform === "win32" ? "eta-host.exe" : "eta-host";
 const home = homedir();
@@ -64,6 +65,8 @@ async function main() {
       return;
     }
     await mkdir(dir, { recursive: true, mode: 0o700 });
+    // Bun's fetch reads the proxy from the environment; a Dock launch carries none.
+    await applySystemProxyToDownload();
     output({ phase: "download" });
     program = await downloadHost({
       dir,

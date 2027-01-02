@@ -51,7 +51,6 @@ import type {
   TurnOutcome,
 } from "@botiverse/oar";
 import type {
-  AgentMessage,
   DelegatedRunResult,
   KernelConfig,
   RunDelegate,
@@ -59,7 +58,11 @@ import type {
   RuntimeBackgroundTask,
   RuntimeTaskStop,
 } from "@eta/core";
-import type { HostToolServer, McpBridgeLauncher } from "@eta/runtime-kit";
+import type {
+  HostToolServer,
+  RuntimePromptInput as Input,
+  McpBridgeLauncher,
+} from "@eta/runtime-kit";
 import type {
   RuntimeCapabilities,
   RuntimeCompaction,
@@ -84,6 +87,9 @@ import {
   HOST_SERVER,
   hostResultOf,
   HostTools,
+  promptInputOf as inputOf,
+  isEmptyPromptInput as isEmpty,
+  joinPromptInputs as joined,
   NO_RUN,
 } from "@eta/runtime-kit";
 import { HostCalls } from "./host-calls";
@@ -189,11 +195,6 @@ function nameOf(event: Extract<Event, { kind: "task_started" }>): string {
 }
 
 /** The text and images of the messages that start a prompt. */
-interface Input {
-  text: string;
-  images: { data: string; mimeType: string }[];
-}
-
 /**
  * The runtimes that keep a conversation's appended prompt across a resume, through compaction
  * too, and refuse it given again (Grok Build 1.0.89: "Omit appendSystemPrompt to retain the saved
@@ -272,40 +273,6 @@ function unavailableResumeError(
     code: reason === "in_use" ? "session_in_use" : "session_archived",
   });
 }
-
-function inputOf(messages: readonly AgentMessage[]): Input {
-  const texts: string[] = [];
-  const images: Input["images"] = [];
-  for (const message of messages) {
-    if (message.role !== "user") continue;
-    const content =
-      typeof message.content === "string"
-        ? [{ type: "text" as const, text: message.content }]
-        : message.content;
-    const words: string[] = [];
-    for (const block of content) {
-      if (block.type === "text") words.push(block.text);
-      else if (block.type === "image")
-        images.push({ data: block.data, mimeType: block.mimeType });
-    }
-    if (words.length > 0) texts.push(words.join(""));
-  }
-  return { text: texts.join("\n\n"), images };
-}
-
-/** Several inputs as one prompt. */
-function joined(inputs: readonly Input[]): Input {
-  return {
-    text: inputs
-      .map((input) => input.text)
-      .filter((text) => text !== "")
-      .join("\n\n"),
-    images: inputs.flatMap((input) => input.images),
-  };
-}
-
-const isEmpty = (input: Input): boolean =>
-  input.text === "" && input.images.length === 0;
 
 /** The facts that say the root agent is working: one seen between runs is a turn of its own. */
 const TURN_SIGNS: ReadonlySet<Event["kind"]> = new Set([

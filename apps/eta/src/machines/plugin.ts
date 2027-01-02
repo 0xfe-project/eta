@@ -4,7 +4,8 @@
  * The list is the database, whose `status` the hub keeps true (a daemon is `online` exactly while
  * its link is up). What can be done: name a machine, make an install code for a new one, approve
  * a pending one by its fingerprint, remove one, bring one's daemon up to date, look at the tailnet
- * for computers to add, and put the daemon on one of them over SSH.
+ * for computers to add, list the aliases in the host's `~/.ssh/config`, and put the daemon on one
+ * or more of them over SSH.
  *
  * An install over SSH takes a while (a build is tens of megabytes): the call returns at once and
  * its steps are the `installs` section, which the page watches.
@@ -20,6 +21,7 @@ import type {
 import type { DaemonBuilds } from "./builds";
 import type { MachineHub } from "./hub";
 import type { SshRunner } from "./install";
+import type { SshConfigDiscovery } from "./ssh-config";
 import type { MachineRecord, MachineStore } from "./store";
 import type { Tailscale } from "./tailscale";
 import { Args, productPlugin, publish } from "../wire";
@@ -57,13 +59,15 @@ export interface MachinesDeps {
   builds?: DaemonBuilds | undefined;
   /** How `install` reaches a computer. */
   ssh: SshRunner;
+  /** The host's `~/.ssh/config` aliases, for `sshHosts`. */
+  sshConfig: () => Promise<SshConfigDiscovery>;
   /** The live token a client needs, when the host asks for one. */
   accessToken?: string | (() => string | undefined) | undefined;
   now?: (() => number) | undefined;
 }
 
-/** The installs kept for the page: enough to see the last few, never a history. */
-const KEEP_INSTALLS = 10;
+/** The installs kept for the page: enough to see a batch of deploys, never a history. */
+const KEEP_INSTALLS = 20;
 
 /** An address a daemon can dial: `http(s)://host[:port]`, and nothing after it. */
 function originOf(url: string, action: string): string {
@@ -323,6 +327,30 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
             },
           );
           return { result: { installId: install.id } };
+        }),
+        wire.handle("machines", "sshHosts", async () => {
+          const found = await deps.sshConfig();
+          // Mark aliases that are already machines here, by alias or by HostName.
+          const names = new Map<string, string>();
+          for (const machine of deps.machines.list()) {
+            if (machine.kind !== "daemon") continue;
+            const key = machine.name.toLowerCase();
+            if (!names.has(key)) names.set(key, machine.id);
+          }
+          return {
+            result: {
+              ...found,
+              hosts: found.hosts.map((host) => ({
+                ...host,
+                machineId:
+                  names.get(host.alias.toLowerCase()) ??
+                  (host.hostname === null
+                    ? undefined
+                    : names.get(host.hostname.toLowerCase())) ??
+                  null,
+              })),
+            },
+          };
         }),
       ];
       return () => {

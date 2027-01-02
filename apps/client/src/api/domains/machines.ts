@@ -25,6 +25,10 @@ export const machinesApi = {
       queryKey: queryKeys.machines.removePreview(vars.machineId),
       queryFn: () => transport.trpc.machines.removePreview.query(vars),
     }),
+    sshHosts: (transport: ApiTransport) => ({
+      queryKey: queryKeys.machines.sshHosts(),
+      queryFn: () => transport.trpc.machines.sshHosts.query({}),
+    }),
   },
 
   mutations: {

@@ -19,10 +19,10 @@ import { get } from "node:http";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import {
-  detachedRunner,
+  installedDetachedRunner,
+  installedServiceManager,
   serviceManager,
   taskManager,
-  taskRunner,
 } from "@eta/daemon";
 import { RUN_OPTIONS } from "../cli";
 import { Tailscale } from "../machines/tailscale";
@@ -70,31 +70,11 @@ export const backgroundManager = (
 export async function installedManager(): Promise<
   { manager: ServiceManager; argv: string[] } | undefined
 > {
-  for (const manager of [
-    hostManager(),
-    ...(process.platform === "win32" ? [backgroundManager()] : []),
-  ]) {
-    const argv = await manager.installed();
-    if (argv !== undefined) return { manager, argv };
-  }
-  return undefined;
+  return installedServiceManager(HOST_UNIT, windows);
 }
 
-/** On Windows a job runs beside whichever of the two runs the host. */
-const windowsRunner = (): DetachedRunner => {
-  const chosen = async (): Promise<DetachedRunner> =>
-    (await hostManager().installed()) === undefined
-      ? taskRunner(windows)
-      : detachedRunner(windows);
-  return {
-    start: async (job) => (await chosen()).start(job),
-    stop: async (name) => (await chosen()).stop(name),
-  };
-};
-
 export const hostRunner = (): DetachedRunner =>
-  desktopRunner() ??
-  (process.platform === "win32" ? windowsRunner() : detachedRunner(windows));
+  desktopRunner() ?? installedDetachedRunner(HOST_UNIT, windows);
 
 /** Whether two paths are one file; Windows's names have no case. */
 export function sameFile(one: string, other: string): boolean {

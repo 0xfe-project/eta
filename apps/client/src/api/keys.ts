@@ -95,6 +95,7 @@ export const queryKeys = {
   machines: {
     all: ["machines"] as const,
     addresses: () => ["machines", "addresses"] as const,
+    sshHosts: () => ["machines", "sshHosts"] as const,
     removePreview: (machineId: string) =>
       ["machines", "removePreview", machineId] as const,
   },

@@ -9,7 +9,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { launchdManager, launchdRunner } from "../src/service-launchd";
-import { detachedRunner, serviceManager } from "../src/service-manager";
+import {
+  detachedRunner,
+  installedDetachedRunner,
+  installedServiceManager,
+  isManagedServiceProcess,
+  serviceManager,
+} from "../src/service-manager";
 import { systemdManager, systemdRunner } from "../src/service-systemd";
 import {
   commandLine,
@@ -668,5 +674,136 @@ describe("choosing", () => {
       );
     }
     expect(serviceManager(unit, windows).name).toBe("io.eta.host");
+  });
+
+  it("distinguishes Windows service from scheduled task in installedServiceManager and installedDetachedRunner", async () => {
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    const home = await mkdtemp(join(tmpdir(), "eta-win-choose-"));
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+
+      const apiCalls: string[] = [];
+      const installedServices = new Set<string>();
+      const api = {
+        queryService: (name: string) =>
+          installedServices.has(name)
+            ? { installed: true, state: "running", pid: 42, account: "PC\\me" }
+            : { installed: false },
+        stopService: (name: string) => {
+          apiCalls.push(`stop ${name}`);
+        },
+      };
+      const taskQueries = new Set<string>();
+      const talked: string[] = [];
+      const run: Exec = async (_file, args) => {
+        if (args[0] === "/Query") {
+          const tn = args[args.indexOf("/TN") + 1] ?? "";
+          if (taskQueries.has(tn)) return { stdout: "", stderr: "" };
+          throw new Error("not found");
+        }
+        return { stdout: "", stderr: "" };
+      };
+      const combined = {
+        ...windows,
+        home,
+        api: api as never,
+        run,
+        sid: () => "S-1-5-21-1",
+        talk: async (pipe: string, line?: string) => {
+          talked.push(`${pipe}:${line ?? ""}`);
+          return true;
+        },
+      };
+
+      // Neither installed
+      expect(await installedServiceManager(unit, combined)).toBeUndefined();
+
+      // Only scheduled task installed
+      const taskDir = join(home, ".eta", "task");
+      await mkdir(taskDir, { recursive: true });
+      await writeFile(
+        join(taskDir, `${unit.name}.json`),
+        JSON.stringify({ argv: ["C:\\eta\\eta-host.exe", "--task"] }),
+      );
+      await writeFile(
+        join(taskDir, `${windows.worker.name}.state.json`),
+        JSON.stringify({
+          state: "running",
+          pid: 100,
+          control: "\\\\.\\pipe\\task-worker",
+        }),
+      );
+      taskQueries.add(`${unit.name}-S-1-5-21-1`);
+
+      const foundTask = await installedServiceManager(unit, combined);
+      expect(foundTask?.argv).toEqual(["C:\\eta\\eta-host.exe", "--task"]);
+      expect(foundTask?.manager.startCommand).toBe(
+        `schtasks.exe /Run /TN ${unit.name}-S-1-5-21-1`,
+      );
+
+      await installedDetachedRunner(unit, combined).stop(windows.worker.name);
+      expect(talked).toEqual(["\\\\.\\pipe\\task-worker:stop\n"]);
+      expect(apiCalls).toEqual([]);
+
+      // Both installed: prefers Windows service over scheduled task
+      const serviceDir = join(home, ".eta", "service");
+      await mkdir(serviceDir, { recursive: true });
+      await writeFile(
+        join(serviceDir, `${unit.name}.json`),
+        JSON.stringify({ argv: ["C:\\eta\\eta-host.exe", "--service"] }),
+      );
+      installedServices.add(unit.name);
+
+      const foundService = await installedServiceManager(unit, combined);
+      expect(foundService?.argv).toEqual([
+        "C:\\eta\\eta-host.exe",
+        "--service",
+      ]);
+      expect(foundService?.manager.startCommand).toBe(
+        `sc.exe start ${unit.name}`,
+      );
+
+      await installedDetachedRunner(unit, combined).stop(windows.worker.name);
+      expect(apiCalls).toEqual([`stop ${windows.worker.name}`]);
+    } finally {
+      Object.defineProperty(
+        process,
+        "platform",
+        original as PropertyDescriptor,
+      );
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("selects launchd on darwin, systemd on linux, and detects managed environments across all platforms", () => {
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    try {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      expect(serviceManager(unit, windows).startCommand).toContain(
+        "launchctl bootstrap",
+      );
+      Object.defineProperty(process, "platform", { value: "linux" });
+      expect(serviceManager(unit, windows).startCommand).toBe(
+        `systemctl --user start ${unit.name}`,
+      );
+    } finally {
+      Object.defineProperty(
+        process,
+        "platform",
+        original as PropertyDescriptor,
+      );
+    }
+
+    expect(isManagedServiceProcess({ INVOCATION_ID: "abc" })).toBe(true);
+    expect(isManagedServiceProcess({ XPC_SERVICE_NAME: "io.eta.daemon" })).toBe(
+      true,
+    );
+    expect(isManagedServiceProcess({ XPC_SERVICE_NAME: "other.service" })).toBe(
+      false,
+    );
+    expect(
+      isManagedServiceProcess({ ETA_STOP_PIPE: "\\\\.\\pipe\\eta-stop-1" }),
+    ).toBe(true);
+    expect(isManagedServiceProcess({})).toBe(false);
   });
 });

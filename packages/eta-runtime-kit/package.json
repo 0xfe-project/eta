@@ -20,7 +20,8 @@
   },
   "dependencies": {
     "@botiverse/oar": "0.161.0",
-    "@eta/core": "*"
+    "@eta/core": "*",
+    "eventsource-parser": "^3.0.8"
   },
   "devDependencies": {
     "@types/node": "22.19.19",
