@@ -831,4 +831,12 @@ export const settingsMessages = {
   browserSystemDefault: ["System default", "系统默认"],
   browserDefaultBadge: ["Default", "默认"],
   browserOpenWith: ["Open with…", "使用其他浏览器打开…"],
+  agentWorkersSection: ["Supervised workers", "临时子工"],
+  agentAllowSpawnWorkers: ["Allow spawning workers", "允许派发子工"],
+  agentAllowSpawnWorkersHint: [
+    "Allow this agent to delegate isolated background work to supervised workers.",
+    "允许该智能体派发受监督的临时子工处理独立后台工作。",
+  ],
+  agentMaxConcurrentWorkers: ["Max concurrent workers", "最大并发子工数"],
+  agentMaxWorkerDepth: ["Max worker depth", "最大嵌套深度"],
 } as const;

@@ -8,6 +8,12 @@ import type {
   TaskResults,
   TaskRunChoices,
 } from "@eta/client-contracts";
+import type {
+  WorkerListArgs,
+  WorkerListResult,
+  WorkerStopArgs,
+  WorkerStopResult,
+} from "../../shared/supervised-workers";
 import type { ApiTransport } from "../transport";
 import type { SubscriptionReader } from "../use-subscription";
 import { queryOptions, skipToken } from "tanstack-query-nsh";
@@ -26,6 +32,30 @@ export const tasksApi = {
         queryFn: taskId
           ? () => transport.trpc.tasks.source.query({ taskId })
           : skipToken,
+        staleTime: 2_000,
+        meta: { errorPolicy: "silent" as const },
+      }),
+
+    workers: (
+      transport: ApiTransport,
+      args: WorkerListArgs,
+      options?: { enabled?: boolean },
+    ) =>
+      queryOptions({
+        queryKey: queryKeys.tasks.workers(
+          args.scope ?? "all",
+          args.originConversationId,
+        ),
+        queryFn:
+          options?.enabled !== false
+            ? () =>
+                transport.host.call<WorkerListResult>(
+                  "tasks",
+                  "listWorkers",
+                  args,
+                  { silent: true },
+                )
+            : skipToken,
         staleTime: 2_000,
         meta: { errorPolicy: "silent" as const },
       }),
@@ -146,6 +176,12 @@ export const tasksApi = {
       }),
 
     cancelWatch: mutationOf((trpc) => trpc.tasks.cancelWatch),
+
+    stopWorker: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: WorkerStopArgs) =>
+          transport.host.call<WorkerStopResult>("tasks", "stopWorker", vars),
+      }),
 
     archive: (transport: ApiTransport) =>
       etaMutationOptions(transport, {

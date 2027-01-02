@@ -95,6 +95,15 @@ export function groupAcpByMachine(
   return groups;
 }
 
+export interface AgentWorkerGuardrails {
+  allowSpawnWorkers?: boolean;
+  maxConcurrentWorkers?: number;
+  maxWorkerDepth?: number;
+}
+
+type AgentViewWithWorkers = AgentView & AgentWorkerGuardrails;
+type AgentFieldsWithWorkers = AgentFields & AgentWorkerGuardrails;
+
 interface AgentDraft {
   name: string;
   instructions: string;
@@ -104,6 +113,9 @@ interface AgentDraft {
   persona: string;
   machineId: string | null;
   thinkingLevel?: ThinkingLevel | null;
+  allowSpawnWorkers?: boolean;
+  maxConcurrentWorkers?: number;
+  maxWorkerDepth?: number;
 }
 
 /**
@@ -125,15 +137,15 @@ export function agentModelChosen(
 export function buildAgentPatch(
   saved: undefined,
   draft: AgentDraft,
-): AgentFields;
+): AgentFieldsWithWorkers;
 export function buildAgentPatch(
-  saved: AgentView | undefined,
+  saved: AgentViewWithWorkers | undefined,
   draft: AgentDraft,
-): AgentFields | Partial<AgentFields>;
+): AgentFieldsWithWorkers | Partial<AgentFieldsWithWorkers>;
 export function buildAgentPatch(
-  saved: AgentView | undefined,
+  saved: AgentViewWithWorkers | undefined,
   draft: AgentDraft,
-): AgentFields | Partial<AgentFields> {
+): AgentFieldsWithWorkers | Partial<AgentFieldsWithWorkers> {
   const rawModel = draft.model.trim();
   const normalizedModel = !rawModel
     ? null
@@ -148,7 +160,19 @@ export function buildAgentPatch(
       ? (draft.thinkingLevel ?? null)
       : (saved?.thinkingLevel ?? null);
 
-  const fields: AgentFields = {
+  const workerGuardrails: AgentWorkerGuardrails = {
+    ...(draft.allowSpawnWorkers !== undefined && {
+      allowSpawnWorkers: draft.allowSpawnWorkers,
+    }),
+    ...(draft.maxConcurrentWorkers !== undefined && {
+      maxConcurrentWorkers: draft.maxConcurrentWorkers,
+    }),
+    ...(draft.maxWorkerDepth !== undefined && {
+      maxWorkerDepth: draft.maxWorkerDepth,
+    }),
+  };
+
+  const fields: AgentFieldsWithWorkers = {
     name: draft.name.trim(),
     instructions: draft.instructions,
     model: normalizedModel,
@@ -157,9 +181,14 @@ export function buildAgentPatch(
     persona: isExternalRuntime(draft.runtime) ? "" : draft.persona,
     machineId: draft.machineId,
     thinkingLevel,
+    ...workerGuardrails,
   };
 
   if (!saved) return fields;
+
+  const savedAllowSpawn = saved.allowSpawnWorkers ?? true;
+  const savedMaxConcurrent = saved.maxConcurrentWorkers ?? 4;
+  const savedMaxDepth = saved.maxWorkerDepth ?? 1;
 
   return {
     ...(fields.name !== saved.name && { name: fields.name }),
@@ -178,6 +207,18 @@ export function buildAgentPatch(
     ...(JSON.stringify(fields.plugins) !== JSON.stringify(saved.plugins) && {
       plugins: fields.plugins,
     }),
+    ...(draft.allowSpawnWorkers !== undefined &&
+      draft.allowSpawnWorkers !== savedAllowSpawn && {
+        allowSpawnWorkers: draft.allowSpawnWorkers,
+      }),
+    ...(draft.maxConcurrentWorkers !== undefined &&
+      draft.maxConcurrentWorkers !== savedMaxConcurrent && {
+        maxConcurrentWorkers: draft.maxConcurrentWorkers,
+      }),
+    ...(draft.maxWorkerDepth !== undefined &&
+      draft.maxWorkerDepth !== savedMaxDepth && {
+        maxWorkerDepth: draft.maxWorkerDepth,
+      }),
   };
 }
 

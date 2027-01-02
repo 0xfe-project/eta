@@ -8,6 +8,7 @@ import type {
   ProvidersView,
   ThinkingLevel,
 } from "@eta/client-contracts";
+import type { AgentWorkerGuardrails } from "../../../shared/settings-builders";
 import {
   agentThinking,
   isExternalRuntime,
@@ -45,6 +46,7 @@ import {
   agentModelChosen,
   buildAgentPatch,
 } from "../../../shared/settings-builders";
+import { AGENT_WORKER_LIMITS } from "../../../shared/supervised-workers";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   avatar,
@@ -76,6 +78,7 @@ import {
   SetSectionIntro,
   SetSelect,
   SetStatusBanner,
+  SetToggle,
 } from "./settings-primitives";
 
 const avatarSize = 28;
@@ -129,6 +132,11 @@ export function AgentsSection(props: {
   const persona = signal("");
   const instructions = signal("");
   const selectedPlugins = signal<string[]>([]);
+  const allowSpawnWorkers = signal(true);
+  const maxConcurrentWorkers = signal<number>(
+    AGENT_WORKER_LIMITS.maxConcurrent.default,
+  );
+  const maxWorkerDepth = signal<number>(AGENT_WORKER_LIMITS.maxDepth.default);
   const avatarPending = signal<string | undefined>(undefined);
   const deletingAgent = signal<AgentView | undefined>(undefined);
   const lock = createSubmitLock();
@@ -387,6 +395,7 @@ export function AgentsSection(props: {
     switchedModelSinceOpen.set(false);
     probingThinkingKey.set(null);
     if (ag) {
+      const agWithWorkers = ag as AgentView & AgentWorkerGuardrails;
       editingId.set(ag.id);
       name.set(ag.name);
       runtime.set(ag.runtime);
@@ -396,6 +405,14 @@ export function AgentsSection(props: {
       persona.set(!isExternalRuntime(ag.runtime) ? ag.persona : "");
       instructions.set(ag.instructions ?? "");
       selectedPlugins.set([...ag.plugins]);
+      allowSpawnWorkers.set(agWithWorkers.allowSpawnWorkers ?? true);
+      maxConcurrentWorkers.set(
+        agWithWorkers.maxConcurrentWorkers ??
+          AGENT_WORKER_LIMITS.maxConcurrent.default,
+      );
+      maxWorkerDepth.set(
+        agWithWorkers.maxWorkerDepth ?? AGENT_WORKER_LIMITS.maxDepth.default,
+      );
     } else {
       editingId.set(undefined);
       name.set("");
@@ -406,6 +423,9 @@ export function AgentsSection(props: {
       persona.set("");
       instructions.set("");
       selectedPlugins.set([]);
+      allowSpawnWorkers.set(true);
+      maxConcurrentWorkers.set(AGENT_WORKER_LIMITS.maxConcurrent.default);
+      maxWorkerDepth.set(AGENT_WORKER_LIMITS.maxDepth.default);
     }
     modalOpen.set(true);
   }
@@ -470,6 +490,7 @@ export function AgentsSection(props: {
   function saveAgent() {
     if (!canSave()) return;
     error.set("");
+    const isCaptain = editingAgent()?.systemRole === "captain";
     const draft = {
       name: name(),
       instructions: instructions(),
@@ -479,6 +500,13 @@ export function AgentsSection(props: {
       persona: isExternalRuntime(runtime()) ? "" : persona(),
       machineId: machineId() || null,
       thinkingLevel: thinkingLevel(),
+      ...(isCaptain
+        ? {}
+        : {
+            allowSpawnWorkers: allowSpawnWorkers(),
+            maxConcurrentWorkers: maxConcurrentWorkers(),
+            maxWorkerDepth: maxWorkerDepth(),
+          }),
     };
     const handlers = {
       onSuccess: () => modalOpen.set(false),
@@ -1018,6 +1046,103 @@ export function AgentsSection(props: {
                         onChange={persona.set}
                       />
                     </SetFormField>
+                  </If>
+                </View>
+              </If>
+
+              <If when={editingAgent()?.systemRole !== "captain"}>
+                <View style={{ gap: space[12] }}>
+                  <View
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: space[12],
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                      <NextText variant="small" weight={weight.medium}>
+                        {uiText("agentAllowSpawnWorkers")}
+                      </NextText>
+                      <NextText variant="caption" tone="muted">
+                        {uiText("agentAllowSpawnWorkersHint")}
+                      </NextText>
+                    </View>
+                    <SetToggle
+                      testID="next-agent-allow-spawn-workers"
+                      label={uiText("agentAllowSpawnWorkers")}
+                      checked={allowSpawnWorkers()}
+                      onChange={allowSpawnWorkers.set}
+                    />
+                  </View>
+
+                  <If when={allowSpawnWorkers()}>
+                    <View
+                      style={{
+                        ...row,
+                        gap: space[12],
+                        alignItems: "flex-start",
+                      }}
+                    >
+                      <SetFormField
+                        label={uiText("agentMaxConcurrentWorkers")}
+                        style={{ flex: 1 }}
+                      >
+                        <SetSelect
+                          testID="next-agent-max-concurrent-workers"
+                          label={uiText("agentMaxConcurrentWorkers")}
+                          value={String(maxConcurrentWorkers())}
+                          fullWidth
+                          options={Array.from(
+                            {
+                              length:
+                                AGENT_WORKER_LIMITS.maxConcurrent.max -
+                                AGENT_WORKER_LIMITS.maxConcurrent.min +
+                                1,
+                            },
+                            (_, i) => {
+                              const n =
+                                AGENT_WORKER_LIMITS.maxConcurrent.min + i;
+                              return { value: String(n), label: String(n) };
+                            },
+                          )}
+                          onChange={(v) =>
+                            maxConcurrentWorkers.set(
+                              Number(v) ||
+                                AGENT_WORKER_LIMITS.maxConcurrent.default,
+                            )
+                          }
+                        />
+                      </SetFormField>
+                      <SetFormField
+                        label={uiText("agentMaxWorkerDepth")}
+                        style={{ flex: 1 }}
+                      >
+                        <SetSelect
+                          testID="next-agent-max-worker-depth"
+                          label={uiText("agentMaxWorkerDepth")}
+                          value={String(maxWorkerDepth())}
+                          fullWidth
+                          options={Array.from(
+                            {
+                              length:
+                                AGENT_WORKER_LIMITS.maxDepth.max -
+                                AGENT_WORKER_LIMITS.maxDepth.min +
+                                1,
+                            },
+                            (_, i) => {
+                              const n = AGENT_WORKER_LIMITS.maxDepth.min + i;
+                              return { value: String(n), label: String(n) };
+                            },
+                          )}
+                          onChange={(v) =>
+                            maxWorkerDepth.set(
+                              Number(v) || AGENT_WORKER_LIMITS.maxDepth.default,
+                            )
+                          }
+                        />
+                      </SetFormField>
+                    </View>
                   </If>
                 </View>
               </If>

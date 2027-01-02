@@ -24,6 +24,7 @@ import type { ChatWidth } from "../../../shared/appearance-types";
 import type { FoldedTimelineMessage } from "../../../shared/chat-timeline";
 import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import type { ShownPicture } from "../../../shared/picture-viewer-state";
+import type { WorkerSummaryView } from "../../../shared/supervised-workers";
 import type { light } from "../../../shared/theme";
 import {
   attachmentVideoType,
@@ -146,6 +147,7 @@ import {
 } from "../../../shared/reply-collapse";
 import { routineReportDeliveryOf } from "../../../shared/routines/automations";
 import { animateFollow } from "../../../shared/scroll-follow";
+import { groupWorkersByOriginMessageId } from "../../../shared/supervised-workers";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { showToast } from "../../../shared/toast-store";
@@ -192,6 +194,7 @@ import {
   NextSpinner,
 } from "./process-step";
 import { NextReplyWatches } from "./reply-watches";
+import { NextReplyWorkers } from "./reply-workers";
 import { NextWidgetCard } from "./widget-card";
 
 // design-value: ~68ch reading measure at 14px Colorful prose in Standard chat width
@@ -210,6 +213,7 @@ const userBubbleMaxWidth = "80%";
 const EMPTY_RECIPIENTS: string[] = [];
 const EMPTY_ADDITIONS: MessageView[] = [];
 const EMPTY_WATCHES: readonly ConversationWatchView[] = [];
+const EMPTY_WORKERS: readonly WorkerSummaryView[] = [];
 const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
 const noticeMaxWidth = 560;
@@ -1148,6 +1152,7 @@ function AgentMessageRow(props: {
   mediaMessages?: readonly MessageView[];
   routineMessages?: readonly MessageView[];
   watches?: readonly ConversationWatchView[];
+  workers?: readonly WorkerSummaryView[];
   questions: InteractionView[];
   isCardHighlighted?: (cardKey: string) => boolean;
   highlightedMessage?: boolean;
@@ -2304,6 +2309,15 @@ function AgentMessageRow(props: {
         />
       </If>
 
+      <If when={(props.workers?.length ?? 0) > 0}>
+        <NextReplyWorkers
+          conversationId={props.message.conversationId}
+          messageId={props.message.id}
+          workers={props.workers ?? EMPTY_WORKERS}
+          onOpenTask={props.onOpenTask}
+        />
+      </If>
+
       <If when={showBottomActions()}>
         <View
           testID={`next-agent-actions-${props.message.id}`}
@@ -2313,7 +2327,8 @@ function AgentMessageRow(props: {
             marginTop:
               props.attachments.length > 0 ||
               mediaPictures().length > 0 ||
-              (props.watches?.length ?? 0) > 0
+              (props.watches?.length ?? 0) > 0 ||
+              (props.workers?.length ?? 0) > 0
                 ? 0
                 : -space[4],
           }}
@@ -2784,6 +2799,22 @@ export function NextMessageStream(props: {
         "watches",
       ) ?? EMPTY_WATCHES;
     return groupWatchesByTurnMessageId(active);
+  });
+
+  follow(() =>
+    props.conversationId
+      ? `tasks.workers.conv.${props.conversationId}`
+      : undefined,
+  );
+
+  const workersByOriginMessageId = computed(() => {
+    const convId = props.conversationId;
+    if (!convId) return new Map<string, WorkerSummaryView[]>();
+    const active = host.list<WorkerSummaryView>(
+      `tasks.workers.conv.${convId}`,
+      "list",
+    );
+    return groupWorkersByOriginMessageId(active);
   });
 
   const streamModel = computed(() => {
@@ -3503,6 +3534,11 @@ export function NextMessageStream(props: {
                                         watches={
                                           watchesByTurnId().get(msg().id) ??
                                           EMPTY_WATCHES
+                                        }
+                                        workers={
+                                          workersByOriginMessageId().get(
+                                            msg().id,
+                                          ) ?? EMPTY_WORKERS
                                         }
                                         questions={
                                           questionsByReplyId().get(msg().id) ??
