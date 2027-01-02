@@ -253,6 +253,33 @@ describe("search", () => {
     expect(found.matches.every((m) => m.git)).toBe(true);
   });
 
+  it.skipIf(isWin)(
+    "leaves macOS protected home folders out of the walk, but still lists them when asked",
+    async () => {
+      const at = await home();
+      await dirs(at, [
+        "Desktop/target-desk",
+        "Desktop/repo/.git",
+        "Documents/target-doc",
+        "Downloads/target-down",
+        "Developer/target-ok",
+        "Developer/Documents/target-nested",
+      ]);
+      const places = new Places({
+        home: at,
+        os: "darwin",
+        run: programs().run,
+      });
+      expect(
+        (await places.search("target")).matches.map((m) => m.name),
+      ).toEqual(["target-ok", "target-nested"]);
+      expect((await places.search("")).matches).toEqual([]);
+      expect(
+        (await places.list("~/Desktop")).entries.map((e) => e.name),
+      ).toEqual(["repo", "target-desk"]);
+    },
+  );
+
   it.skipIf(isWin)("leaves macOS packages out on a Mac", async () => {
     const at = await home();
     await dirs(at, ["Applications/Eta Permissions.app/Contents", "eta"]);

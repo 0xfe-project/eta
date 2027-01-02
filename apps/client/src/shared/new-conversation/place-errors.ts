@@ -18,8 +18,8 @@ export function failureText(failure: PlaceFailure) {
       return localizedText("This machine is offline.", "这台机器已离线。");
     case "timeout":
       return localizedText(
-        "The machine did not answer in time.",
-        "机器响应超时。",
+        "The machine did not answer in time. If macOS is asking on that machine for access to a folder (Desktop, Documents, Downloads), allow it there and try again.",
+        "机器响应超时。如果目标机器上弹出了文件夹访问授权（桌面、文稿、下载），请在那边允许后重试。",
       );
     case "unsupported":
       return localizedText(
@@ -30,8 +30,8 @@ export function failureText(failure: PlaceFailure) {
       return localizedText("That folder does not exist.", "这个文件夹不存在。");
     case "denied":
       return localizedText(
-        "The machine denied access to this folder.",
-        "机器不允许访问这个文件夹。",
+        "The machine denied access to this folder. Allow eta-daemon in System Settings → Privacy & Security → Files and Folders on that machine, or pick another folder.",
+        "机器不允许访问这个文件夹。请在目标机器的「系统设置 → 隐私与安全性 → 文件与文件夹」中允许 eta-daemon，或换一个文件夹。",
       );
     case "not_directory":
       return localizedText(
