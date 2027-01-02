@@ -9,6 +9,7 @@
  * nothing and the original command runs.
  */
 import { Buffer } from "node:buffer";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -18,6 +19,7 @@ import {
   readSync,
   realpathSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -270,11 +272,11 @@ export function writeResolution(
   resolved: ResolvedBin,
 ): void {
   if (!env.cacheFile) return;
+  const temporary = `${env.cacheFile}.${process.pid}.${randomUUID()}.tmp`;
   try {
     const entries = readStore(env.cacheFile);
     entries[key] = { ...resolved, resolvedAt: (env.now ?? Date.now)() };
     mkdirSync(dirname(env.cacheFile), { recursive: true });
-    const temporary = `${env.cacheFile}.${process.pid}.tmp`;
     writeFileSync(
       temporary,
       JSON.stringify({ version: CACHE_VERSION, entries }),
@@ -282,6 +284,11 @@ export function writeResolution(
     );
     renameSync(temporary, env.cacheFile);
   } catch {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // Ignore cleanup failure on best-effort cache write.
+    }
     // Remembering is best effort; the resolution itself already worked.
   }
 }

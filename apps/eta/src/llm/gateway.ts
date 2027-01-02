@@ -19,7 +19,9 @@ import type {
 } from "@eta/client-contracts";
 import type { Connector, KeyGroups } from "./connectors";
 import type { Connection } from "./state";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import process from "node:process";
 import { CpaHttpError } from "@cpajs/cpa-lite/client";
 import { billingRetryAt, isMonthDuration } from "@eta/client-contracts";
 import { excludesAll, updateKeys } from "./connectors";
@@ -481,13 +483,18 @@ export class Gateway {
     const models = [...this.#seen.values()].sort((a, b) =>
       a.id.localeCompare(b.id),
     );
-    const temporary = `${this.#catalogPath}.tmp`;
+    const temporary = `${this.#catalogPath}.${process.pid}.${randomUUID()}.tmp`;
     try {
       writeFileSync(temporary, JSON.stringify(models, null, 2), {
         mode: 0o600,
       });
       renameSync(temporary, this.#catalogPath);
     } catch {
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // Ignore cleanup failure on best-effort catalog save.
+      }
       // Kept in memory; written with the next change.
     }
   }
