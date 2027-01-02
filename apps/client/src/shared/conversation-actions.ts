@@ -87,6 +87,8 @@ export function useMoveToTask(
     key: (vars) => vars.replyId,
   });
   const requested = signal<string | undefined>(undefined);
+  // The first streaming frame may arrive before the reply metadata.
+  const state = () => message().data?.taskHandoff;
   const visible = () => {
     const row = message();
     if (
@@ -94,8 +96,7 @@ export function useMoveToTask(
       !row.agentId ||
       row.status !== "working" ||
       stopping() ||
-      (row.data.taskHandoff !== "available" &&
-        row.data.taskHandoff !== "pending")
+      (state() !== "available" && state() !== "pending")
     )
       return false;
     const group = host.conversation(row.conversationId);
@@ -106,11 +107,11 @@ export function useMoveToTask(
       host.can("tasks.create")
     );
   };
-  const pending = () =>
-    message().data.taskHandoff === "pending" || requested() === message().id;
+  const pending = () => state() === "pending" || requested() === message().id;
   return {
     visible,
     pending,
+    failed: () => state() === "failed",
     label: () => uiText(pending() ? "handingOff" : "moveToTask"),
     move() {
       if (!visible() || pending()) return;

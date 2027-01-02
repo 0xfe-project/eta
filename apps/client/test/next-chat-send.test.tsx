@@ -25,6 +25,8 @@ test("NextChatPage keeps all prior and new messages visible across first send, s
   // 3. Agent starts streaming with partial/undefined fields, then streams text
   await app.press("id:sim-stream-start");
   await app.waitFor("text:Neon");
+  expect(app.shows("label:Move to task")).toBe(false);
+  expect(app.texts()).not.toContain("Handoff ended without creating a task.");
   expect(app.texts()).toContain("First message in empty chat");
 
   await app.press("id:sim-stream-chunk");

@@ -1846,7 +1846,7 @@ function AgentMessageRow(props: {
         </View>
       </If>
 
-      <If when={props.message.data.taskHandoff === "failed"}>
+      <If when={handoff.failed()}>
         <NextText tone="warningInk">{uiText("handoffIncomplete")}</NextText>
       </If>
       <If when={props.message.status === "failed"}>

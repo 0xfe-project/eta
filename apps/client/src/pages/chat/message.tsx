@@ -1665,7 +1665,7 @@ export function Message(props: {
             </View>
           </View>
         </If>
-        <If when={item().data.taskHandoff === "failed"}>
+        <If when={handoff.failed()}>
           <Label tone="warning">{uiText("handoffIncomplete")}</Label>
         </If>
         <If when={item().status === "failed" && !review()}>
