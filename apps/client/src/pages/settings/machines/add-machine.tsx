@@ -28,6 +28,7 @@ import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { registerBackHandler } from "../../../shared/back-handler";
 import { createDismissable } from "../../../shared/dismissable";
+import { useSshTargets } from "../../../shared/ssh-targets";
 import { Tabs } from "../../../ui";
 import { PaneBack } from "../section";
 
@@ -44,9 +45,13 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
   const mode = signal<"command" | "ssh">("command");
   const name = signal("");
   const address = signal("");
-  const destination = signal("");
   const password = signal("");
   const keyless = signal(false);
+  const canSsh = () => host.can("machines.install");
+  const { destination, selectedHosts, toggleSshHost, editTarget, aliases } =
+    useSshTargets(() => mode() === "ssh" && canSsh());
+  const sshReady = () =>
+    !!destination().trim() && (keyless() || password() !== "");
   const enrollment = signal<MachineResults["enroll"] | undefined>(undefined);
   const commandOptions = signal(false);
   const installId = signal("");
@@ -126,6 +131,24 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
       );
     }
   }
+  async function deploySelected() {
+    const targets = selectedHosts().slice();
+    if (busy() || installing() || targets.length === 0 || !sshReady()) return;
+    const shared = {
+      name: name().trim() || undefined,
+      url: address().trim() || host.address()?.origin,
+      password: keyless() ? undefined : password() || undefined,
+    };
+    for (const alias of targets) {
+      const ok = await sshInstall.run(
+        { ...shared, host: alias },
+        { onSuccess: (result) => installId.set(result.installId) },
+      );
+      if (!ok) break;
+    }
+    password.set("");
+  }
+
   const command = () => mode() === "command";
   const warning = () => uiText("agentsRunOnThatMachineWith");
   const title = () => uiText("addMachine");
@@ -141,9 +164,6 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
       borderBottomWidth: 1,
       borderColor: c().border,
     }) as const;
-  const sshReady = () =>
-    !!destination().trim() && (keyless() || password() !== "");
-
   function control() {
     return (
       <Button
@@ -214,9 +234,53 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
     );
   }
 
-  /** Install over SSH: Target, the keyless switch and the password, as the web app asks. */
+  /** Install over SSH: config targets, the target field, the keyless switch and the password. */
   const sshForm = () => (
     <>
+      <If when={aliases().length > 0}>
+        <View
+          style={{
+            paddingHorizontal: space[16],
+            paddingVertical: space[12],
+            gap: space[8],
+            borderBottomWidth: 1,
+            borderColor: c().border,
+          }}
+        >
+          <Label>{uiText("sshConfigHosts")}</Label>
+          <Label variant="small" tone="muted">
+            {uiText("sshConfigHostsHint")}
+          </Label>
+          <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
+            {aliases().map((item) => (
+              <Button
+                testID={`ssh-config-host-${item.alias}`}
+                label={
+                  item.machineId === null
+                    ? item.alias
+                    : `${item.alias} · ${uiText("sshAlreadyMachine")}`
+                }
+                selected={selectedHosts().includes(item.alias)}
+                size={controlHeight.sm}
+                onPress={() => toggleSshHost(item.alias)}
+              />
+            ))}
+          </View>
+          <If when={selectedHosts().length > 0}>
+            <Button
+              testID="ssh-config-deploy-selected"
+              label={uiText("sshDeploySelected", {
+                count: selectedHosts().length,
+              })}
+              tone="primary"
+              size={props.phone ? controlHeight.touch : controlHeight.sm}
+              disabled={busy() || installing() || !sshReady()}
+              busy={busy() || installing()}
+              onPress={() => void deploySelected()}
+            />
+          </If>
+        </View>
+      </If>
       {fieldRow({
         label: uiText("sshTarget"),
         field: (style) => (
@@ -224,7 +288,7 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
             label={uiText("sshTarget")}
             placeholder={uiText("userHostOrSshAlias")}
             value={destination()}
-            onChange={destination.set}
+            onChange={editTarget}
             style={style}
           />
         ),
@@ -436,7 +500,7 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
                 checked={command()}
                 onSelect={() => mode.set("command")}
               />
-              <If when={host.can("machines.install")}>
+              <If when={canSsh()}>
                 <ActionItem
                   label={uiText("installOverSsh")}
                   checked={!command()}
@@ -460,7 +524,7 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
         <Tabs
           value={mode()}
           stretch
-          options={(host.can("machines.install")
+          options={(canSsh()
             ? (["command", "ssh"] as const)
             : (["command"] as const)
           ).map((item) => ({

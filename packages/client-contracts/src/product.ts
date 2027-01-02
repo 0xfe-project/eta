@@ -575,6 +575,7 @@ export const MACHINE_ACTIONS = [
   "setMaxActiveRuns",
   "upgrade",
   "discover",
+  "sshHosts",
   "install",
   "addresses",
   "phoneLink",
@@ -708,9 +709,12 @@ export interface MachineArgs {
   upgrade: { machineId: string };
   /** The nodes of the tailnet this host is on, and which of them are machines here already. */
   discover: Record<string, never>;
+  /** The concrete `Host` aliases in this host's `~/.ssh/config`, for SSH installs. */
+  sshHosts: Record<string, never>;
   /**
    * Put the daemon on a computer over SSH and register it: `host` is what `ssh` is given (a tailnet
-   * node's name, `user@host`, an alias). `url` is the address it should dial, as for `enroll`.
+   * node's name, `user@host`, or an alias from `sshHosts`). `url` is the address it should dial, as
+   * for `enroll`.
    * `password` logs in when the computer has no key for this host; it is used for this install
    * only, never kept or logged. Returns at once; the steps show in the `installs` section.
    */
@@ -723,6 +727,20 @@ export interface MachineArgs {
   rotateAccessToken: Record<string, never>;
   /** Also listen on every interface, so devices on the same network can connect (token gate on). */
   setLanAccess: { enabled: boolean };
+}
+
+/** One concrete alias from the host's `~/.ssh/config`, as `machines.sshHosts` shows it. */
+export interface SshConfigHostView {
+  /** The alias to pass to `machines.install` as `host`. */
+  alias: string;
+  /** Effective `HostName`, with `%h` expanded; null when the config does not set one. */
+  hostname: string | null;
+  /** Effective `User`; null when the config does not set one. */
+  user: string | null;
+  /** Effective `Port`; null when the config does not set one. */
+  port: number | null;
+  /** The machine it already is here, when an existing machine has this name. */
+  machineId: string | null;
 }
 
 /** An install over SSH, as it goes (`machines.installs`). */
@@ -771,6 +789,13 @@ export interface MachineResults {
     peers: TailnetPeerView[];
   };
   install: { installId: string };
+  /** The host's `~/.ssh/config` aliases; `available` is false with `reason` when there is none. */
+  sshHosts: {
+    available: boolean;
+    reason?: string;
+    path?: string;
+    hosts: SshConfigHostView[];
+  };
   /** Reachable routes, listening interface, and Tailscale HTTPS status for this host. */
   addresses: {
     /** Legacy tailnet address (`https://<MagicDNS>` or `http://<MagicDNS>:<port>`), or null. */

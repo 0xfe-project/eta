@@ -85,6 +85,11 @@ const lanRoute: MachineRouteView = {
   reachable: true,
 };
 let token = "first-token";
+let sshConfig: MachineResults["sshHosts"] = {
+  available: false,
+  reason: "No ~/.ssh/config on this host",
+  hosts: [],
+};
 let serveNow = serve;
 let lanOn = false;
 
@@ -120,6 +125,7 @@ function Fixture() {
         "machines.approve",
         "machines.enroll",
         "machines.install",
+        "machines.sshHosts",
       ],
       targets: {
         machines: {
@@ -146,6 +152,7 @@ function Fixture() {
 
   function answer(action: string, args: Record<string, unknown>): unknown {
     if (action === "addresses") return addresses();
+    if (action === "sshHosts") return sshConfig;
     if (action === "setTailscaleServe") {
       const enabled = args.enabled === true;
       serveNow = {
@@ -220,6 +227,10 @@ function Fixture() {
     args: Record<string, unknown>,
     options?: { timeoutMs?: number; silent?: boolean },
   ): Promise<T> => {
+    // The config host list is a read, not a submit: auto-answered without shifting the
+    // numbered submit log that the tests assert on.
+    if (action === "sshHosts" && !holdAddresses)
+      return Promise.resolve(answer(action, args) as T);
     calls.update((all) => [
       ...all,
       `${name}.${action} ${JSON.stringify(args)}${options?.timeoutMs === undefined ? "" : ` timeoutMs=${options.timeoutMs}`}`,
@@ -261,6 +272,28 @@ function Fixture() {
       ?.reject(new WireError("disconnected", "the connection dropped"));
   });
   nshHost.on("reopen", publish);
+  nshHost.on("ssh-config", () => {
+    sshConfig = {
+      available: true,
+      path: "/home/eta/.ssh/config",
+      hosts: [
+        {
+          alias: "laptop",
+          hostname: "10.0.0.9",
+          user: "me",
+          port: 2222,
+          machineId: null,
+        },
+        {
+          alias: "gpu-box",
+          hostname: null,
+          user: "cuda",
+          port: null,
+          machineId: "gpu",
+        },
+      ],
+    };
+  });
   nshHost.on("hold-addresses", () => {
     holdAddresses = true;
   });

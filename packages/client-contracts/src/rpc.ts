@@ -230,6 +230,7 @@ export const RPC_METHOD_KINDS = {
     setMaxActiveRuns: "mutation",
     upgrade: "mutation",
     discover: "query",
+    sshHosts: "query",
     install: "mutation",
     addresses: "query",
     phoneLink: "mutation",

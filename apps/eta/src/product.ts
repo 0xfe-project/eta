@@ -158,6 +158,7 @@ import { RemoteSessionsRouter } from "./machines/remote-sessions";
 import { previewRemoveMachine, removeMachine } from "./machines/remove";
 import { serveLink } from "./machines/service";
 import { transportOn } from "./machines/shell";
+import { readSshConfigHosts } from "./machines/ssh-config";
 import { MachineStore } from "./machines/store";
 import { createWindowsFirewall } from "./machines/windows-firewall";
 import { mcpPlugin } from "./mcp/plugin";
@@ -3205,6 +3206,7 @@ export function createProduct(options: {
             tailscale: options.tailscale,
             builds: options.daemonBuilds,
             ssh: options.ssh ?? sshRunner(join(dataDir, "run")),
+            sshConfig: () => readSshConfigHosts(options.home ?? homedir()),
             accessToken: () => options.access?.token ?? options.accessToken,
           },
           applied("machines"),

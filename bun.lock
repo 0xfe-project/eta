@@ -108,6 +108,7 @@
         "micromark-extension-gfm": "^3.0.0",
         "p-limit": "7.3.3",
         "range-parser": "^2.0.0",
+        "ssh-config": "5.3.3",
         "tla": "^0.0.21",
         "typebox": "1.3.34",
       },
@@ -1873,6 +1874,8 @@
     "spdx-license-ids": ["spdx-license-ids@3.0.24", "", {}, "sha512-cLS9TtWkIQFyLkJ3/5aFQAOHOSKTlOs/7WDut/XPSdjom1fJhUdkepeJAKXa9Y05+FabHd0sti+Et559vDtkpQ=="],
 
     "sprintf-js": ["sprintf-js@1.0.3", "", {}, "sha512-D9cPgkvLlV3t3IzL0D0YLvGA9Ahk4PcvVwUbN0dSGr1aP0Nrt4AEnTUbuGvquEC0mA64Gqt1fzirlRs5ibXx8g=="],
+
+    "ssh-config": ["ssh-config@5.3.3", "", {}, "sha512-wvrNjUzm972ycXCZzt20RxRgrjcvC7qnITEkmsY5vt0+45Nx9jzL+NROLKcWt6uxziHAwIGLmIgIpmvkGoOUFw=="],
 
     "stackback": ["stackback@0.0.2", "", {}, "sha512-1XMJE5fQo1jGH6Y/7ebnwPOBEkIEnT4QF32d5R1+VXdXveM0IBMJt8zfaxX1P3QhVwrYe+576+jkANtSS2mBbw=="],
 
