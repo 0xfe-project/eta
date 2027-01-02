@@ -606,6 +606,10 @@ for (const skin of ["legacy", "next"] as const) {
     await app.press(`${prefix}laptop`);
     await app.waitUntil(() => app.value(target) === "laptop");
     await app.press(`${prefix}gpu-box`);
+    await app.waitUntil(() => app.value(target) === "gpu-box");
+    await app.press(`${prefix}gpu-box`);
+    await app.waitUntil(() => app.value(target) === "laptop");
+    await app.press(`${prefix}gpu-box`);
     await app.type(password, "secret");
     await app.press(deploy);
     await sent(app, 2);

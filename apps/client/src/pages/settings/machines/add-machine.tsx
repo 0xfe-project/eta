@@ -2,7 +2,6 @@ import type { MachineInstallView, MachineResults } from "@eta/client-contracts";
 import type { JSX } from "nsh";
 import { cleanup, Clipboard, effect, signal, View } from "nsh";
 import { machinesApi } from "../../../api/domains/machines";
-import { useRead } from "../../../api/use-read";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import {
   ActionItem,
@@ -29,6 +28,7 @@ import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { registerBackHandler } from "../../../shared/back-handler";
 import { createDismissable } from "../../../shared/dismissable";
+import { useSshTargets } from "../../../shared/ssh-targets";
 import { Tabs } from "../../../ui";
 import { PaneBack } from "../section";
 
@@ -45,17 +45,13 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
   const mode = signal<"command" | "ssh">("command");
   const name = signal("");
   const address = signal("");
-  const destination = signal("");
   const password = signal("");
   const keyless = signal(false);
-  const selectedHosts = signal<string[]>([]);
   const canSsh = () => host.can("machines.install");
+  const { destination, selectedHosts, toggleSshHost, editTarget, aliases } =
+    useSshTargets(() => mode() === "ssh" && canSsh());
   const sshReady = () =>
     !!destination().trim() && (keyless() || password() !== "");
-  const sshConfig = useRead(machinesApi.queries.sshHosts, {
-    errorPolicy: "silent",
-    vars: () => (mode() === "ssh" && canSsh() ? {} : undefined),
-  });
   const enrollment = signal<MachineResults["enroll"] | undefined>(undefined);
   const commandOptions = signal(false);
   const installId = signal("");
@@ -135,17 +131,6 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
       );
     }
   }
-  function toggleSshHost(alias: string) {
-    const selected = selectedHosts().includes(alias);
-    selectedHosts.set(
-      selected
-        ? selectedHosts().filter((item) => item !== alias)
-        : [...selectedHosts(), alias],
-    );
-    if (!selected) destination.set(alias);
-    else if (destination() === alias) destination.set("");
-  }
-
   async function deploySelected() {
     const targets = selectedHosts().slice();
     if (busy() || installing() || targets.length === 0 || !sshReady()) return;
@@ -252,12 +237,7 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
   /** Install over SSH: config targets, the target field, the keyless switch and the password. */
   const sshForm = () => (
     <>
-      <If
-        when={
-          sshConfig.data()?.available &&
-          (sshConfig.data()?.hosts.length ?? 0) > 0
-        }
-      >
+      <If when={aliases().length > 0}>
         <View
           style={{
             paddingHorizontal: space[16],
@@ -272,7 +252,7 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
             {uiText("sshConfigHostsHint")}
           </Label>
           <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
-            {sshConfig.data()!.hosts.map((item) => (
+            {aliases().map((item) => (
               <Button
                 testID={`ssh-config-host-${item.alias}`}
                 label={
@@ -308,7 +288,7 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
             label={uiText("sshTarget")}
             placeholder={uiText("userHostOrSshAlias")}
             value={destination()}
-            onChange={destination.set}
+            onChange={editTarget}
             style={style}
           />
         ),
@@ -520,7 +500,7 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
                 checked={command()}
                 onSelect={() => mode.set("command")}
               />
-              <If when={host.can("machines.install")}>
+              <If when={canSsh()}>
                 <ActionItem
                   label={uiText("installOverSsh")}
                   checked={!command()}
@@ -544,7 +524,7 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
         <Tabs
           value={mode()}
           stretch
-          options={(host.can("machines.install")
+          options={(canSsh()
             ? (["command", "ssh"] as const)
             : (["command"] as const)
           ).map((item) => ({

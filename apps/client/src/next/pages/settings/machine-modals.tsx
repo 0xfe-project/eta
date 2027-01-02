@@ -9,7 +9,6 @@ import type {
 import { cleanup, Clipboard, effect, Image, signal, View } from "nsh";
 import { machinesApi } from "../../../api/domains/machines";
 import { queryErrorText } from "../../../api/eta-query";
-import { useRead } from "../../../api/use-read";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { formatLocale, uiText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
@@ -30,6 +29,7 @@ import {
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
 } from "../../../shared/remote-access";
+import { useSshTargets } from "../../../shared/ssh-targets";
 import { useTailscaleServe } from "../../../shared/tailscale-serve";
 import { colors, nextElevation, row } from "../../../shared/theme";
 import { border, radius, space } from "../../../shared/tokens";
@@ -497,15 +497,11 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
   const mode = signal<"command" | "ssh">("command");
   const name = signal("");
   const hostUrl = signal(host.address()?.origin ?? "");
-  const destination = signal("");
   const keyless = signal(false);
   const password = signal("");
-  const selectedHosts = signal<string[]>([]);
   const canSsh = () => host.can("machines.install");
-  const sshConfig = useRead(machinesApi.queries.sshHosts, {
-    errorPolicy: "silent",
-    vars: () => (mode() === "ssh" && canSsh() ? {} : undefined),
-  });
+  const { destination, selectedHosts, toggleSshHost, editTarget, aliases } =
+    useSshTargets(() => mode() === "ssh" && canSsh());
   const enrollment = signal<MachineResults["enroll"] | undefined>(undefined);
   const installId = signal("");
   const lock = createSubmitLock();
@@ -580,20 +576,10 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
     );
   }
 
-  function toggleSshHost(alias: string) {
-    const selected = selectedHosts().includes(alias);
-    selectedHosts.set(
-      selected
-        ? selectedHosts().filter((item) => item !== alias)
-        : [...selectedHosts(), alias],
-    );
-    if (!selected) destination.set(alias);
-    else if (destination() === alias) destination.set("");
-  }
-
   async function deploySelected() {
     const targets = selectedHosts().slice();
     if (busy() || installing() || targets.length === 0 || !sshReady()) return;
+    error.set("");
     const shared = {
       name: name().trim() || undefined,
       url: hostUrl().trim() || host.address()?.origin,
@@ -602,7 +588,7 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
     for (const alias of targets) {
       const ok = await sshInstall.run(
         { ...shared, host: alias },
-        { onSuccess: (result) => installId.set(result.installId) },
+        { onSuccess: (result) => installId.set(result.installId), onError },
       );
       if (!ok) break;
     }
@@ -728,12 +714,7 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
           when={mode() === "command"}
           else={
             <View testID="next-machine-ssh-form" style={{ gap: space[12] }}>
-              <If
-                when={
-                  sshConfig.data()?.available &&
-                  (sshConfig.data()?.hosts.length ?? 0) > 0
-                }
-              >
+              <If when={aliases().length > 0}>
                 <View
                   testID="next-machine-ssh-config-hosts"
                   style={{ gap: space[8] }}
@@ -742,7 +723,7 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
                     {uiText("sshConfigHostsHint")}
                   </NextText>
                   <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
-                    {sshConfig.data()!.hosts.map((item) => (
+                    {aliases().map((item) => (
                       <SetButton
                         testID={`next-machine-ssh-config-host-${item.alias}`}
                         label={
@@ -769,7 +750,7 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
                   value={destination()}
                   placeholder={uiText("userHostOrSshAlias")}
                   mono
-                  onChange={destination.set}
+                  onChange={editTarget}
                 />
               </SetFormField>
 
