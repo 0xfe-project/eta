@@ -2260,8 +2260,11 @@ export class CaptainService {
     if (input.scopeType === "conversation") {
       const conversation = this.#deps.conversations.get(input.scopeId);
       if (conversation === undefined) throw new Error("no such conversation");
-    } else if (this.#deps.tasks.get(input.scopeId) === undefined) {
-      throw new Error("no such task");
+    } else {
+      const task = this.#deps.tasks.get(input.scopeId);
+      if (task === undefined || task.visibility === "ephemeral") {
+        throw new Error("no such task");
+      }
     }
     const pause = this.#deps.store.setMemoryPaused(input);
     void this.#deps.audit.record({

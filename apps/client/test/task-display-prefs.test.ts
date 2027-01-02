@@ -12,6 +12,7 @@ test("task display prefs keep only valid stored fields and ignore bad ones", () 
         groupBy: "parent",
         showDone: true,
         showArchived: true,
+        showWorkers: true,
         showProps: { run: false, usage: "bad", time: false },
       }),
     ),
@@ -20,6 +21,7 @@ test("task display prefs keep only valid stored fields and ignore bad ones", () 
     groupBy: "parent",
     showDone: true,
     showArchived: true,
+    showWorkers: true,
     showProps: { run: false, time: false },
   });
   expect(
@@ -29,6 +31,7 @@ test("task display prefs keep only valid stored fields and ignore bad ones", () 
         groupBy: "date",
         showDone: "yes",
         showArchived: 1,
+        showWorkers: "true",
         showProps: [],
       }),
     ),

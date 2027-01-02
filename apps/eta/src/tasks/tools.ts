@@ -254,9 +254,13 @@ export function taskSessionTools(
         conversationId: meta.conversationId,
       });
     }
+    // Ephemeral supervised workers do not receive ordinary board task tools (and must never
+    // be misclassified as mentioned-only board sessions).
+    const maybeWorker = deps.board.find(taskId, { includeEphemeral: true });
+    if (maybeWorker?.visibility === "ephemeral") return [];
     // A session of the task that is not its executor's is an agent mentioned on it: the
     // executor is the assignee when one was named, which is not always the maker.
-    const task = deps.board.find(taskId);
+    const task = maybeWorker;
     const executor = task === undefined ? undefined : executorOf(task);
     return executor === meta.agentId
       ? runTools(deps, { agentId: meta.agentId, taskId })

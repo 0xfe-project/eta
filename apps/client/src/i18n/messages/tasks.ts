@@ -765,4 +765,9 @@ export const tasksMessages = {
   activityWatchExecutorWoken: ["executor woken", "已唤醒执行者"],
   dropHere: ["Drop here", "放到此处"],
   subtaskPlan: ["Subtask plan", "子任务计划"],
+  nextShowWorkers: ["Show ephemeral workers", "显示临时子工"],
+  workerAuditSection: ["Ephemeral workers", "临时子工"],
+  workerAuditEmpty: ["No ephemeral workers", "暂无临时子工"],
+  workerAuditLoading: ["Loading ephemeral workers…", "正在加载临时子工…"],
+  workerBadge: ["Worker", "子工"],
 } as const;

@@ -24,6 +24,12 @@ import type { SearchArgs, SearchResult } from "./search";
 /** What an agent is doing, across every conversation it is in. */
 export type AgentStatus = "idle" | "working" | "waiting_for_input";
 
+/** Guardrail bounds for supervised worker spawning on an agent. */
+export const AGENT_WORKER_LIMITS = {
+  maxConcurrent: { min: 1, max: 16, default: 4 },
+  maxDepth: { min: 1, max: 3, default: 1 },
+} as const;
+
 /**
  * An agent: a global configuration, not a container. Its workspace is a directory of its own on
  * the primary machine, and that directory is a project (`homeProjectId`) with the agent as its
@@ -65,6 +71,12 @@ export interface AgentView {
   home: string;
   homeProjectId: string;
   status: AgentStatus;
+  /** Whether this agent may spawn supervised workers. Defaults to true; absent on older hosts. */
+  allowSpawnWorkers?: boolean;
+  /** Maximum concurrent unsettled workers this agent may supervise (1..16, default 4). Absent on older hosts. */
+  maxConcurrentWorkers?: number;
+  /** Maximum worker nesting depth this agent may spawn (1..3, default 1). Absent on older hosts. */
+  maxWorkerDepth?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -516,6 +528,12 @@ export interface AgentFields {
   machineId?: string | null;
   /** The plugins it has enabled. Adding one that cannot be enabled is refused. */
   plugins?: string[];
+  /** Whether this agent may spawn supervised workers (default true). */
+  allowSpawnWorkers?: boolean;
+  /** Maximum concurrent unsettled workers (1..16, default 4). */
+  maxConcurrentWorkers?: number;
+  /** Maximum worker nesting depth (1..3, default 1). */
+  maxWorkerDepth?: number;
 }
 
 /** Valid requests from a client. The server still validates untrusted JSON at runtime. */

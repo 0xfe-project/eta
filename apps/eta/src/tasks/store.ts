@@ -5,7 +5,12 @@ import type {
   TaskActivityView,
   TaskActor,
   TaskRunStatus,
+  TaskVisibility,
   TaskWorkspaceMode,
+  WorkerMode,
+  WorkerOwnerKind,
+  WorkerPhase,
+  WorkerWorkspaceCleanupState,
 } from "@eta/client-contracts";
 /**
  * The task board's rows.
@@ -37,6 +42,46 @@ export interface TaskRecord extends BoardTaskView {
   worktreePath: string | null;
   worktreeBranch: string | null;
   originConversationId: string | null;
+  visibility: TaskVisibility;
+  originAgentId: string | null;
+  originMessageId: string | null;
+  originTaskId: string | null;
+  workerDepth: number;
+  workerMode: WorkerMode | null;
+  workerRole: string | null;
+}
+
+export interface WorkerStoreFilter {
+  originConversationId?: string | undefined;
+  originMessageId?: string | undefined;
+  originTaskId?: string | undefined;
+  originAgentId?: string | undefined;
+  visibility?: "ephemeral" | "all" | undefined;
+}
+
+export interface WorkerRoundSnapshot {
+  taskId: string;
+  generation: number;
+  rootId: string;
+  ownerKind: WorkerOwnerKind;
+  originLane: string | null;
+  executorId: string | null;
+  modelOverride: string | null;
+  currentRunId: string | null;
+  requestId: string | null;
+  ownershipVersion: number;
+  lastConsumedSeq: number;
+  phase: WorkerPhase;
+  deadlineAt: number | null;
+  stopReason: string | null;
+  outcome: string | null;
+  summary: string | null;
+  errorCode: string | null;
+  resultRef: string | null;
+  createdAt: number;
+  updatedAt: number;
+  settledAt: number | null;
+  cleanupState?: WorkerWorkspaceCleanupState;
 }
 
 /**
@@ -90,6 +135,20 @@ export interface NewTask {
   workspaceAdapter?: string | null | undefined;
   /** More for the `created` entry, e.g. the draft this task was confirmed from. */
   origin?: Record<string, unknown> | undefined;
+  /** Board visibility (`"board"` default; `"ephemeral"` for supervised workers). */
+  visibility?: TaskVisibility | undefined;
+  /** Supervising agent that spawned this worker. */
+  originAgentId?: string | null | undefined;
+  /** Originating chat reply message id anchor (if spawned from chat). */
+  originMessageId?: string | null | undefined;
+  /** Originating parent task id (if spawned from a task/worker). */
+  originTaskId?: string | null | undefined;
+  /** Nesting depth (`0` for board tasks, `1..3` for supervised workers). */
+  workerDepth?: number | undefined;
+  /** Supervised worker execution mode (`"read"` | `"write"`). */
+  workerMode?: WorkerMode | null | undefined;
+  /** Optional short worker role label (e.g. `"investigator"`, `"reviewer"`). */
+  workerRole?: string | null | undefined;
 }
 
 export interface TaskChanges {
@@ -148,6 +207,13 @@ interface TaskRow {
   worktree_path: string | null;
   worktree_branch: string | null;
   origin_conversation_id: string | null;
+  visibility: string;
+  origin_agent_id: string | null;
+  origin_message_id: string | null;
+  origin_task_id: string | null;
+  worker_depth: number;
+  worker_mode: string | null;
+  worker_role: string | null;
   created_at: number;
   updated_at: number;
   archived_at: number | null;
@@ -186,6 +252,15 @@ const recordOf = (row: TaskRow): TaskRecord => ({
   worktreePath: row.worktree_path,
   worktreeBranch: row.worktree_branch,
   originConversationId: row.origin_conversation_id,
+  visibility: (row.visibility === "ephemeral"
+    ? "ephemeral"
+    : "board") as TaskVisibility,
+  originAgentId: row.origin_agent_id ?? null,
+  originMessageId: row.origin_message_id ?? null,
+  originTaskId: row.origin_task_id ?? null,
+  workerDepth: row.worker_depth ?? 0,
+  workerMode: (row.worker_mode as WorkerMode | null) ?? null,
+  workerRole: row.worker_role ?? null,
   runStatus: row.run_status as TaskRunStatus | null,
   runStartedAt: row.run_started_at,
   createdBy:
@@ -261,6 +336,49 @@ export class TaskStore {
     const id = crypto.randomUUID();
     const now = Date.now();
     const status = input.status ?? "todo";
+    const visibility: TaskVisibility = input.visibility ?? "board";
+    const originAgentId = input.originAgentId ?? null;
+    const originMessageId = input.originMessageId ?? null;
+    const originTaskId = input.originTaskId ?? null;
+    const workerMode = input.workerMode ?? null;
+    const workerRole = input.workerRole ?? null;
+    const workerDepth =
+      visibility === "ephemeral" ? (input.workerDepth ?? 1) : 0;
+    if (visibility === "ephemeral") {
+      if (input.parentId !== undefined && input.parentId !== null) {
+        throw new Error("supervised workers cannot have a parent task");
+      }
+      if (
+        (input.captainAssignmentId !== undefined &&
+          input.captainAssignmentId !== null) ||
+        (input.captainMessageId !== undefined &&
+          input.captainMessageId !== null)
+      ) {
+        throw new Error(
+          "supervised workers cannot inherit a Captain assignment",
+        );
+      }
+      if (workerMode !== "read" && workerMode !== "write") {
+        throw new Error(
+          'supervised workers require workerMode ("read" or "write")',
+        );
+      }
+      if (originAgentId === null || originAgentId.trim() === "") {
+        throw new Error("supervised workers require originAgentId");
+      }
+      if (
+        !Number.isInteger(workerDepth) ||
+        workerDepth < 1 ||
+        workerDepth > 3
+      ) {
+        throw new RangeError("supervised worker depth must be between 1 and 3");
+      }
+      if (originTaskId === null && input.conversationId === undefined) {
+        throw new Error(
+          "supervised workers require a valid owner (originTaskId or conversationId)",
+        );
+      }
+    }
     const workspaceMode = input.workspaceMode ?? "local";
     const workspaceAdapter =
       input.workspaceAdapter ?? (workspaceMode === "local" ? "local" : null);
@@ -318,8 +436,9 @@ export class TaskStore {
           `INSERT INTO task
              (id, title, description, status, created_by_agent, assignee_agent, conversation_id, origin_conversation_id,
               project_id, workspace_mode, workspace_adapter, base_branch, worktree_branch, captain_assignment_id, captain_message_id,
-              parent_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              parent_id, visibility, origin_agent_id, origin_message_id, origin_task_id, worker_depth, worker_mode, worker_role,
+              created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -338,6 +457,13 @@ export class TaskStore {
           input.captainAssignmentId ?? null,
           input.captainMessageId ?? null,
           input.parentId ?? null,
+          visibility,
+          originAgentId,
+          originMessageId,
+          originTaskId,
+          workerDepth,
+          workerMode,
+          workerRole,
           now,
           now,
         );
@@ -360,7 +486,17 @@ export class TaskStore {
     return row === null ? undefined : recordOf(row);
   }
 
-  /** A task by id or by number: the board says `12`, the wire says an id, and both are one task. */
+  /** A board task by id; returns undefined for ephemeral supervised workers. */
+  getBoard(id: string): TaskRecord | undefined {
+    const row = this.#db
+      .query<TaskRow, [string]>(
+        `${SELECT_TASK} WHERE t.id = ? AND t.visibility = 'board'`,
+      )
+      .get(id);
+    return row === null ? undefined : recordOf(row);
+  }
+
+  /** A task by id or by number across all visibilities (internal lookup). */
   find(idOrNumber: string): TaskRecord | undefined {
     const byId = this.get(idOrNumber);
     if (byId !== undefined) return byId;
@@ -371,14 +507,159 @@ export class TaskStore {
     return row === null ? undefined : recordOf(row);
   }
 
-  /** The board: the task touched last first. */
+  /** A board task by id or number; ignores ephemeral supervised workers. */
+  findBoard(idOrNumber: string): TaskRecord | undefined {
+    const task = this.find(idOrNumber);
+    return task?.visibility === "board" ? task : undefined;
+  }
+
+  /** An ephemeral supervised worker by id or number; ignores ordinary board tasks. */
+  findWorker(idOrNumber: string): TaskRecord | undefined {
+    const task = this.find(idOrNumber);
+    return task?.visibility === "ephemeral" ? task : undefined;
+  }
+
+  /** The board (board visibility only): the task touched last first. */
   list(): TaskRecord[] {
+    return this.listBoard();
+  }
+
+  /** Explicit board-only read path (`visibility = 'board'`). */
+  listBoard(): TaskRecord[] {
+    return this.#db
+      .query<TaskRow, []>(
+        `${SELECT_TASK} WHERE t.visibility = 'board' ORDER BY t.updated_at DESC, t.number DESC`,
+      )
+      .all()
+      .map(recordOf);
+  }
+
+  /** Explicit worker read path (`visibility = 'ephemeral'` by default, or `'all'` when auditing). */
+  listWorkers(filter: WorkerStoreFilter = {}): TaskRecord[] {
+    const clauses: string[] = [];
+    const params: (string | number)[] = [];
+    if (filter.visibility !== "all") {
+      clauses.push("t.visibility = 'ephemeral'");
+    }
+    if (filter.originConversationId !== undefined) {
+      clauses.push("t.origin_conversation_id = ?");
+      params.push(filter.originConversationId);
+    }
+    if (filter.originMessageId !== undefined) {
+      clauses.push("t.origin_message_id = ?");
+      params.push(filter.originMessageId);
+    }
+    if (filter.originTaskId !== undefined) {
+      clauses.push("t.origin_task_id = ?");
+      params.push(filter.originTaskId);
+    }
+    if (filter.originAgentId !== undefined) {
+      clauses.push("t.origin_agent_id = ?");
+      params.push(filter.originAgentId);
+    }
+    const where = clauses.length === 0 ? "" : `WHERE ${clauses.join(" AND ")}`;
+    return this.#db
+      .query<TaskRow, (string | number)[]>(
+        `${SELECT_TASK} ${where} ORDER BY t.created_at DESC, t.number DESC`,
+      )
+      .all(...params)
+      .map(recordOf);
+  }
+
+  /** Internal full read path across both board tasks and ephemeral workers. */
+  listAll(): TaskRecord[] {
     return this.#db
       .query<TaskRow, []>(
         `${SELECT_TASK} ORDER BY t.updated_at DESC, t.number DESC`,
       )
       .all()
       .map(recordOf);
+  }
+
+  /** Switch a task's visibility (e.g. when promoting a supervised worker to the board). */
+  setVisibility(id: string, visibility: TaskVisibility): void {
+    this.#db
+      .query("UPDATE task SET visibility = ?, updated_at = ? WHERE id = ?")
+      .run(visibility, Date.now(), id);
+  }
+
+  /** Read the latest `worker_round` (highest generation) and workspace cleanup state per worker task id. */
+  latestWorkerRounds(
+    taskIds?: readonly string[],
+  ): Map<string, WorkerRoundSnapshot> {
+    if (taskIds !== undefined && taskIds.length === 0) return new Map();
+    const filterSql =
+      taskIds === undefined
+        ? ""
+        : `WHERE wr.task_id IN (${taskIds.map(() => "?").join(", ")})`;
+    const rows = this.#db
+      .query<
+        {
+          task_id: string;
+          generation: number;
+          root_id: string;
+          owner_kind: string;
+          origin_lane: string | null;
+          executor_id: string | null;
+          model_override: string | null;
+          current_run_id: string | null;
+          request_id: string | null;
+          ownership_version: number;
+          last_consumed_seq: number;
+          phase: string;
+          deadline_at: number | null;
+          stop_reason: string | null;
+          outcome: string | null;
+          summary: string | null;
+          error_code: string | null;
+          result_ref: string | null;
+          created_at: number;
+          updated_at: number;
+          settled_at: number | null;
+          cleanup_state: string | null;
+        },
+        string[]
+      >(
+        `SELECT wr.*, ww.cleanup_state
+           FROM worker_round wr
+           LEFT JOIN worker_workspace ww ON ww.task_id = wr.task_id
+           ${filterSql}
+          ORDER BY wr.task_id, wr.generation DESC`,
+      )
+      .all(...(taskIds ?? []));
+    const out = new Map<string, WorkerRoundSnapshot>();
+    for (const row of rows) {
+      if (out.has(row.task_id)) continue;
+      out.set(row.task_id, {
+        taskId: row.task_id,
+        generation: row.generation,
+        rootId: row.root_id,
+        ownerKind: row.owner_kind as WorkerOwnerKind,
+        originLane: row.origin_lane,
+        executorId: row.executor_id,
+        modelOverride: row.model_override,
+        currentRunId: row.current_run_id,
+        requestId: row.request_id,
+        ownershipVersion: row.ownership_version,
+        lastConsumedSeq: row.last_consumed_seq,
+        phase: row.phase as WorkerPhase,
+        deadlineAt: row.deadline_at,
+        stopReason: row.stop_reason,
+        outcome: row.outcome,
+        summary: row.summary,
+        errorCode: row.error_code,
+        resultRef: row.result_ref,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        settledAt: row.settled_at,
+        ...(row.cleanup_state === null
+          ? {}
+          : {
+              cleanupState: row.cleanup_state as WorkerWorkspaceCleanupState,
+            }),
+      });
+    }
+    return out;
   }
 
   /**

@@ -70,6 +70,8 @@ export function NextTasksHeader(props: {
   onShowDoneChange: (v: boolean) => void;
   showArchived: boolean;
   onShowArchivedChange: (v: boolean) => void;
+  showWorkers?: boolean;
+  onShowWorkersChange?: (v: boolean) => void;
   showProps: TaskDisplayProps;
   onToggleProp: (key: keyof TaskDisplayProps) => void;
   displayOpen: boolean;
@@ -353,6 +355,46 @@ export function NextTasksHeader(props: {
           </NextText>
         </View>
       </View>
+
+      {/* Show ephemeral workers */}
+      <If when={props.onShowWorkersChange}>
+        {(onToggleWorkers) => {
+          const active = () => Boolean(props.showWorkers);
+          return (
+            <View style={{ ...row, justifyContent: "space-between" }}>
+              <NextText variant="small" tone="mutedInk">
+                {uiText("nextShowWorkers")}
+              </NextText>
+              <View
+                testID="next-display-show-workers"
+                role="button"
+                accessibilityState={{ checked: active() }}
+                onPress={() => onToggleWorkers()(!active())}
+                hoverStyle={{ opacity: opacity.hover }}
+                activeStyle={{ opacity: opacity.muted }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  backgroundColor: active()
+                    ? nextElevation(c()).cardActive
+                    : nextElevation(c()).recessed,
+                  cursor: "pointer",
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone={active() ? "ink" : "muted"}
+                  weight={weight.medium}
+                >
+                  {active() ? text("nextOn") : text("nextOff")}
+                </NextText>
+              </View>
+            </View>
+          );
+        }}
+      </If>
 
       <View style={{ height: border.hair, backgroundColor: c().border }} />
 

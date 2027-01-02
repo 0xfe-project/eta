@@ -4,8 +4,12 @@ import type {
   TaskActivityView,
   TaskActor,
   TaskArchivedFilter,
+  TaskArgs,
   TaskPullRequestView,
   TaskWorkspaceMode,
+  WorkerListScope,
+  WorkerStopReceipt,
+  WorkerSummaryView,
 } from "@eta/client-contracts";
 /**
  * The `tasks` plugin: the board on the wire.
@@ -28,10 +32,15 @@ import type {
 } from "./board";
 import type { TaskRunner } from "./runner";
 import type { TaskSteps } from "./steps";
+import type { WorkerStoreFilter } from "./store";
 import type { WorkspaceChoice } from "./tools";
 import type { TaskUsageStore } from "./usage";
 import type { WorkspaceResolver, WorkspaceTaskResolver } from "./workspace";
-import { TASK_ARCHIVED_FILTERS } from "@eta/client-contracts";
+import {
+  TASK_ARCHIVED_FILTERS,
+  WORKER_LIST_SCOPES,
+  WORKER_TERMINAL_PHASES,
+} from "@eta/client-contracts";
 import { Args, productPlugin, publish } from "../wire";
 import { boardSettings, saveBoardSettings } from "./archiver";
 
@@ -57,6 +66,36 @@ export interface TasksDeps {
   settingsChanged?: () => void;
   /** Files attached to comments (`attach`, `unattach`, `attachment`). */
   attachments?: AttachmentStore;
+  /** Supervised stop hook wired to `WorkerSupervisor.stopWorker` for `tasks.stopWorker`. */
+  workerStop?:
+    | ((
+        args: TaskArgs["stopWorker"],
+      ) => Promise<WorkerStopReceipt> | WorkerStopReceipt)
+    | undefined;
+  /** Live worker-round change notifications from `WorkerSupervisor` (never pushes board `tasks`). */
+  onWorkerChange?:
+    | ((listener: (taskId: string) => void) => () => void)
+    | undefined;
+}
+
+const TERMINAL_PHASES = new Set<string>(WORKER_TERMINAL_PHASES);
+
+function workerScopeOf(value: unknown): WorkerListScope {
+  if (value === undefined) return "all";
+  if (!(WORKER_LIST_SCOPES as readonly unknown[]).includes(value)) {
+    throw new TypeError(
+      `tasks.listWorkers: scope must be one of ${WORKER_LIST_SCOPES.join(", ")}`,
+    );
+  }
+  return value as WorkerListScope;
+}
+
+function workerVisibilityOf(value: unknown): "ephemeral" | "all" {
+  if (value === undefined || value === "ephemeral") return "ephemeral";
+  if (value === "all") return "all";
+  throw new TypeError(
+    'tasks.listWorkers: visibility must be "ephemeral" or "all"',
+  );
 }
 
 /** `archived` as a call sends it: absent is the board without the archived tasks. */
@@ -291,12 +330,85 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
     }));
   };
 
+  const listedWorkers = (
+    filter: WorkerStoreFilter = {},
+  ): WorkerSummaryView[] => {
+    const items = board.listWorkerSummaries(filter);
+    if (usage === undefined) return items;
+    const { own } = usage.briefs();
+    return items.map((worker) => ({
+      ...worker,
+      usage: own.get(worker.workerId) ?? null,
+    }));
+  };
+
   return productPlugin(
     "tasks",
     (ctx) => {
       const { wire } = ctx;
       const targets = new Map<string, () => void>();
+      const workerIds = new Set<string>();
+      const workerOrigins = new Map<
+        string,
+        { conversationId: string | null; originTaskId: string | null }
+      >();
+      const originTargets = new Map<string, () => void>();
+
+      const ensureOriginTarget = (
+        kind: "conv" | "task",
+        originId: string | null,
+      ): void => {
+        if (originId === null) return;
+        const targetName = `tasks.workers.${kind}.${originId}`;
+        if (originTargets.has(targetName)) return;
+        originTargets.set(
+          targetName,
+          publish(wire, targetName, {
+            list: () =>
+              listedWorkers(
+                kind === "conv"
+                  ? { originConversationId: originId }
+                  : { originTaskId: originId },
+              ),
+          }),
+        );
+      };
+
+      const trackWorker = (id: string): void => {
+        const record = board.find(id, { includeEphemeral: true });
+        if (record?.visibility !== "ephemeral") return;
+        workerIds.add(id);
+        workerOrigins.set(id, {
+          conversationId: record.originConversationId,
+          originTaskId: record.originTaskId,
+        });
+        ensureOriginTarget("conv", record.originConversationId);
+        ensureOriginTarget("task", record.originTaskId);
+      };
+
+      const isWorkerTask = (id: string): boolean => {
+        if (workerIds.has(id)) return true;
+        return (
+          board.find(id, { includeEphemeral: true })?.visibility === "ephemeral"
+        );
+      };
+
+      const pushWorkerTargets = (id: string, immediate: boolean): void => {
+        const push = immediate ? wire.pushNow.bind(wire) : wire.push.bind(wire);
+        push("tasks.workers");
+        const origin = workerOrigins.get(id);
+        if (origin?.conversationId) {
+          const name = `tasks.workers.conv.${origin.conversationId}`;
+          if (originTargets.has(name)) push(name);
+        }
+        if (origin?.originTaskId) {
+          const name = `tasks.workers.task.${origin.originTaskId}`;
+          if (originTargets.has(name)) push(name);
+        }
+      };
+
       const add = (id: string): void => {
+        trackWorker(id);
         if (targets.has(id)) return;
         targets.set(
           id,
@@ -312,8 +424,8 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           }),
         );
       };
-      // Every task has its page, archived or not.
-      for (const task of board.list({ archived: "include" })) add(task.id);
+      // Every task (board and supervised worker) gets its detail target on startup for reconnects.
+      for (const task of board.listAll({ archived: "include" })) add(task.id);
 
       const offs = [
         publish(
@@ -328,9 +440,20 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           { eager: true },
         ),
 
+        // Lazy aggregate target for supervised workers; never pushes on board-only snapshots.
+        publish(wire, "tasks.workers", {
+          list: () => listedWorkers(),
+        }),
+
         // A run's tokens were counted: its task's page moved, and so did every task above it,
         // whose section adds its subtasks in. Paced: a busy run is counted on every request.
         usage?.onChange((taskId) => {
+          if (isWorkerTask(taskId)) {
+            trackWorker(taskId);
+            if (targets.has(taskId)) wire.push(`tasks.${taskId}`);
+            pushWorkerTargets(taskId, false);
+            return;
+          }
           wire.push("tasks");
           for (const id of [taskId, ...usage.ancestorsOf(taskId)])
             if (targets.has(id)) wire.push(`tasks.${id}`);
@@ -339,6 +462,12 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
         // A step of the executor's plan moved: its task's page, paced like the usage.
         steps?.onChange((taskId) => {
           if (targets.has(taskId)) wire.push(`tasks.${taskId}`);
+        }) ?? (() => undefined),
+
+        deps.onWorkerChange?.((taskId) => {
+          add(taskId);
+          if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
+          pushWorkerTargets(taskId, true);
         }) ?? (() => undefined),
 
         wire.handle("tasks", "source", (call) => ({
@@ -409,12 +538,22 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
 
         // A run parked on background work, or that work moving: the card and the page say so.
         runner.onPending((taskId) => {
+          if (isWorkerTask(taskId)) {
+            if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
+            pushWorkerTargets(taskId, true);
+            return;
+          }
           wire.pushNow("tasks");
           if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
         }),
 
         // An external wait created, updated, or ended: the card and the page say so.
         runner.onWatch((taskId) => {
+          if (isWorkerTask(taskId)) {
+            if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
+            pushWorkerTargets(taskId, true);
+            return;
+          }
           wire.pushNow("tasks");
           if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
         }),
@@ -423,11 +562,21 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           wire.pushNow("tasks");
         }),
 
-        board.onChange(({ taskId, kind }) => {
+        board.onChange(({ taskId, kind, visibility }) => {
+          const ephemeral = visibility === "ephemeral" || isWorkerTask(taskId);
           if (kind === "created") add(taskId);
           if (kind === "removed") {
             targets.get(taskId)?.();
             targets.delete(taskId);
+          }
+          if (ephemeral) {
+            if (kind !== "removed") wire.pushNow(`tasks.${taskId}`);
+            pushWorkerTargets(taskId, true);
+            if (kind === "removed") {
+              workerIds.delete(taskId);
+              workerOrigins.delete(taskId);
+            }
+            return;
           }
           wire.pushNow("tasks");
           if (kind !== "removed") wire.pushNow(`tasks.${taskId}`);
@@ -567,26 +716,104 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
 
         wire.handle("tasks", "interrupt", (call) => {
           const args = new Args(call);
+          const taskId = args.string("taskId");
+          board.assertBoardTask(taskId, "interrupt");
           return {
             result: {
-              task: runner.interrupt(
-                args.string("taskId"),
-                args.string("runId"),
-              ),
+              task: runner.interrupt(taskId, args.string("runId")),
             },
           };
         }),
 
         wire.handle("tasks", "cancelWatch", (call) => {
           const taskId = new Args(call).string("taskId");
+          board.assertBoardTask(taskId, "cancelWatch");
           runner.cancelWatch(taskId);
           return { result: { task: detailOf(taskId)! } };
         }),
 
         wire.handle("tasks", "rerun", (call) => {
-          const { task, run } = runner.rerun(new Args(call).string("taskId"));
+          const taskId = new Args(call).string("taskId");
+          board.assertBoardTask(taskId, "rerun");
+          const { task, run } = runner.rerun(taskId);
           const { taskId: _, ...view } = run;
           return { result: { task, run: view } };
+        }),
+
+        wire.handle("tasks", "listWorkers", (call) => {
+          const raw = (call.args ?? {}) as Record<string, unknown>;
+          const args = new Args(call);
+          const scope = workerScopeOf(raw.scope);
+          const visibility = workerVisibilityOf(raw.visibility);
+          const originConversationId = args.optionalString(
+            "originConversationId",
+          );
+          const originMessageId = args.optionalString("originMessageId");
+          const originTaskId = args.optionalString("originTaskId");
+          const originAgentId = args.optionalString("originAgentId");
+          const requestedLimit = args.optionalInteger("limit") ?? 50;
+          if (requestedLimit < 1 || requestedLimit > 200) {
+            throw new RangeError(
+              "tasks.listWorkers: limit must be between 1 and 200",
+            );
+          }
+          const cursorRaw = args.optionalString("cursor");
+          const offset = cursorRaw === undefined ? 0 : Number(cursorRaw);
+          if (!Number.isInteger(offset) || offset < 0) {
+            throw new TypeError("tasks.listWorkers: invalid cursor");
+          }
+          const all = listedWorkers({
+            originConversationId,
+            originMessageId,
+            originTaskId,
+            originAgentId,
+            visibility,
+          });
+          const activeCount = all.filter(
+            (w) => !TERMINAL_PHASES.has(w.phase),
+          ).length;
+          const filtered =
+            scope === "active"
+              ? all.filter((w) => !TERMINAL_PHASES.has(w.phase))
+              : scope === "completed"
+                ? all.filter((w) => TERMINAL_PHASES.has(w.phase))
+                : all;
+          const page = filtered.slice(offset, offset + requestedLimit);
+          const nextCursor =
+            offset + page.length < filtered.length
+              ? String(offset + page.length)
+              : null;
+          return {
+            result: {
+              workers: page,
+              activeCount,
+              totalCount: filtered.length,
+              nextCursor,
+            },
+          };
+        }),
+
+        wire.handle("tasks", "stopWorker", async (call) => {
+          const args = new Args(call);
+          const workerId = args.string("workerId");
+          const worker = board.find(workerId, { includeEphemeral: true });
+          if (worker === undefined || worker.visibility !== "ephemeral") {
+            throw new Error(`no such supervised worker: ${workerId}`);
+          }
+          if (deps.workerStop === undefined) {
+            throw new Error(
+              "supervised worker stop is not configured on this host",
+            );
+          }
+          const receipt = await deps.workerStop({
+            workerId: worker.id,
+            generation: args.optionalInteger("generation"),
+            reason: args.optionalString("reason"),
+            cleanupWorktree: args.optionalBoolean("cleanupWorktree"),
+          });
+          if (targets.has(worker.id)) wire.pushNow(`tasks.${worker.id}`);
+          pushWorkerTargets(worker.id, true);
+          return { result: { receipt } };
         }),
 
         wire.handle("tasks", "addDependency", (call) => {
@@ -713,6 +940,8 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
         for (const off of offs.splice(0)) off();
         for (const off of targets.values()) off();
         targets.clear();
+        for (const off of originTargets.values()) off();
+        originTargets.clear();
       };
     },
     applied,

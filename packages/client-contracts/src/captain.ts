@@ -731,11 +731,23 @@ export function isWatchWake(
   );
 }
 
+/** Whether a row is an internal supervised-worker callback wake trigger; clients skip it. */
+export function isWorkerCallback(
+  message: Pick<MessageView, "author" | "kind" | "data">,
+): boolean {
+  return (
+    message.author === "system" &&
+    message.kind === "message" &&
+    message.data?.event === "worker_callback"
+  );
+}
+
 /**
  * Whether a held message is a notice the host queued for an agent rather than one somebody wrote:
- * a proposal's outcome, a review prompt, a cross-group `coordinate_group` wake/resolution, or an
- * internal watch wake. It is context for the agent's next turn, so the queue above the composer
- * leaves it out; a channel's message is `system` too but comes from a person, so it stays.
+ * a proposal's outcome, a review prompt, a cross-group `coordinate_group` wake/resolution, an
+ * internal watch wake, or an internal supervised-worker callback. It is context for the agent's
+ * next turn, so the queue above the composer leaves it out; a channel's message is `system` too
+ * but comes from a person, so it stays.
  */
 export function isAgentNotice(
   message: Pick<MessageView, "author" | "kind" | "text" | "data">,
@@ -745,7 +757,8 @@ export function isAgentNotice(
     isCaptainReview(message) ||
     isGroupCoordinationInbound(message) ||
     isGroupCoordinationResolution(message) ||
-    isWatchWake(message)
+    isWatchWake(message) ||
+    isWorkerCallback(message)
   );
 }
 

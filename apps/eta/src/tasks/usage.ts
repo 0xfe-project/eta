@@ -169,15 +169,15 @@ export class TaskUsageStore {
     return () => this.#listeners.delete(listener);
   }
 
-  /** The task and every task above it, nearest first. */
+  /** The task and every task above it, nearest first (board parent_id hierarchy only). */
   ancestorsOf(taskId: string): string[] {
     return this.#db
       .query<{ id: string }, [string]>(
         `WITH RECURSIVE up(id, depth) AS (
-           SELECT parent_id, 1 FROM task WHERE id = ? AND parent_id IS NOT NULL
+           SELECT parent_id, 1 FROM task WHERE id = ? AND visibility = 'board' AND parent_id IS NOT NULL
            UNION
            SELECT task.parent_id, up.depth + 1 FROM task JOIN up ON task.id = up.id
-            WHERE task.parent_id IS NOT NULL AND up.depth < 64
+            WHERE task.visibility = 'board' AND task.parent_id IS NOT NULL AND up.depth < 64
          )
          SELECT id FROM up ORDER BY depth`,
       )
@@ -267,7 +267,7 @@ export class TaskUsageStore {
     }
   }
 
-  /** The task and, with `includeSubtasks`, every task under it at any depth. */
+  /** The task and, with `includeSubtasks`, every board task under it at any depth (`parent_id` only, never ephemeral workers). */
   #tasksOf(taskId: string, includeSubtasks: boolean): string[] {
     if (!includeSubtasks) return [taskId];
     return this.#db
@@ -276,12 +276,43 @@ export class TaskUsageStore {
            SELECT ?, 0
            UNION
            SELECT task.id, down.depth + 1 FROM task JOIN down ON task.parent_id = down.id
-            WHERE down.depth < 64
+            WHERE task.visibility = 'board' AND down.depth < 64
          )
          SELECT id FROM down`,
       )
       .all(taskId)
       .map((row) => row.id);
+  }
+
+  /**
+   * Supervised worker tree usage under `originTaskId` (excluding `originTaskId` itself): walks
+   * `origin_task_id` rather than `parent_id`, deduplicating by `run_id` so worker tree usage is
+   * accounted separately from board subtask usage.
+   */
+  ofWorkerTree(originTaskId: string): TaskUsageView {
+    const workerIds = this.#db
+      .query<{ id: string }, [string]>(
+        `WITH RECURSIVE down(id, depth) AS (
+           SELECT id, 1 FROM task WHERE origin_task_id = ? AND visibility = 'ephemeral'
+           UNION
+           SELECT task.id, down.depth + 1 FROM task JOIN down ON task.origin_task_id = down.id
+            WHERE task.visibility = 'ephemeral' AND down.depth < 16
+         )
+         SELECT id FROM down`,
+      )
+      .all(originTaskId)
+      .map((row) => row.id);
+    if (workerIds.length === 0) {
+      return {
+        taskId: originTaskId,
+        includesSubtasks: false,
+        taskIds: [],
+        totals: { tokens: null, runs: 0, runsWithoutData: 0 },
+        models: [],
+        runs: [],
+      };
+    }
+    return this.#ofTaskIds(originTaskId, workerIds, false);
   }
 
   /**
@@ -370,7 +401,7 @@ export class TaskUsageStore {
     const children = new Map<string, string[]>();
     for (const { id, parent_id } of this.#db
       .query<{ id: string; parent_id: string }, []>(
-        "SELECT id, parent_id FROM task WHERE parent_id IS NOT NULL",
+        "SELECT id, parent_id FROM task WHERE visibility = 'board' AND parent_id IS NOT NULL",
       )
       .all()) {
       const list = children.get(parent_id) ?? [];
@@ -407,6 +438,14 @@ export class TaskUsageStore {
   /** `tasks.usage`: what the task's runs used, its subtasks' with `includeSubtasks`. */
   ofTask(taskId: string, includeSubtasks = false): TaskUsageView {
     const taskIds = this.#tasksOf(taskId, includeSubtasks);
+    return this.#ofTaskIds(taskId, taskIds, includeSubtasks);
+  }
+
+  #ofTaskIds(
+    taskId: string,
+    taskIds: string[],
+    includesSubtasks: boolean,
+  ): TaskUsageView {
     const marks = taskIds.map(() => "?").join(", ");
     // Only a run that got a session can have used anything: a run that never started is not here.
     const runs = this.#db
@@ -492,7 +531,7 @@ export class TaskUsageStore {
     }
     return {
       taskId,
-      includesSubtasks: includeSubtasks,
+      includesSubtasks,
       taskIds,
       totals,
       models: [...models.values()].sort(byTokens),

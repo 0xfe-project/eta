@@ -10,6 +10,7 @@ import {
   isHiddenFromQueue,
   isPictureType,
   isWatchWake,
+  isWorkerCallback,
   publishedRefs,
   savedArtifacts,
   savedSteps,
@@ -59,6 +60,7 @@ export function isHiddenTimelineMessage(
   return (
     isCaptainOutcome(message) ||
     isWatchWake(message) ||
+    isWorkerCallback(message) ||
     message.data?.event === "task_draft_decided" ||
     message.data?.event === "routine_draft_decided"
   );

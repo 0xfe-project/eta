@@ -63,6 +63,8 @@ export const queryKeys = {
   tasks: {
     source: (taskId: string | undefined) =>
       ["tasks", "source", taskId] as const,
+    workers: (scope: string, originConversationId?: string) =>
+      ["tasks", "workers", scope, originConversationId ?? "all"] as const,
   },
   routines: {
     all: ["routines"] as const,

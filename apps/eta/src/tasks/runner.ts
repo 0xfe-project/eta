@@ -21,6 +21,7 @@ import type {
   TaskWatchSummaryView,
 } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
+import type { WorkerSupervisor } from "./worker-supervisor";
 /**
  * Running tasks: the executor's runs, from the queue to the end.
  *
@@ -925,6 +926,7 @@ export class TaskRunner implements TaskRuns {
   /** `pump` is going; a call from inside it (a run ended, a task was blocked) asks for one more pass. */
   #pumping = false;
   #again = false;
+  #workers: WorkerSupervisor | undefined;
 
   constructor(deps: TaskRunnerDeps) {
     this.#deps = deps;
@@ -1156,6 +1158,52 @@ export class TaskRunner implements TaskRuns {
       throw new Error("this run has already ended");
     this.#stop(run, "Stopped by the user.");
     return this.#deps.board.detail(task.id)!;
+  }
+
+  /** Attach the M1 supervised worker lifecycle coordinator to this runner. */
+  setWorkerSupervisor(supervisor: WorkerSupervisor): void {
+    this.#workers = supervisor;
+  }
+
+  /** Enqueue a supervised worker round for real execution (idempotent if already open). */
+  enqueueWorker(workerId: string, _generation: number): void {
+    if (this.#closing) return;
+    if (this.#openIn({ taskId: workerId, agentId: null }).length > 0) {
+      if (this.#attached) this.pump();
+      return;
+    }
+    try {
+      this.#queue(workerId);
+    } catch (error) {
+      this.#deps.warn(
+        `[eta] worker ${workerId} was not queued: ${messageOf(error)}`,
+      );
+      const round = this.#workers?.getLatestRound(workerId);
+      if (round !== undefined) {
+        this.#workers?.settleRound({
+          workerId,
+          generation: round.generation,
+          ownershipVersion: round.ownershipVersion,
+          outcome: "failed",
+          errorCode: "enqueue_failed",
+          summary: messageOf(error),
+        });
+      }
+    }
+  }
+
+  /** Stop a single specific run by exact `runId` (never stopping sibling/other runs). */
+  stopRun(taskId: string, runId: string, why: string): void {
+    const run = this.#deps.runs.get(runId);
+    if (run === undefined || run.taskId !== taskId) return;
+    if (
+      run.status !== "queued" &&
+      run.status !== "starting" &&
+      run.status !== "running"
+    ) {
+      return;
+    }
+    this.#stop(run, why);
   }
 
   /** The task is done or cancelled: its runs stop, and so does anything waiting to wake one. */
@@ -2731,7 +2779,7 @@ export class TaskRunner implements TaskRuns {
     }
     const project =
       task.projectId === null ? undefined : projects.get(task.projectId);
-    if (project === undefined)
+    if (project === undefined && task.visibility !== "ephemeral")
       throw new Error("this task's project is gone, so it has nowhere to run");
     const continued =
       options.continues === true
@@ -2739,15 +2787,19 @@ export class TaskRunner implements TaskRuns {
         : undefined;
     // The run is on the machine of the agent that works in it — the mentioned agent, else the
     // executor (the assignee before the maker) — external runtimes use only their pinned machine,
-    // while eta agents fall back to the project's machine.
+    // while eta agents fall back to the project's machine (or primary machine for projectless workers).
     const runner = agents.get(agentId ?? this.#executorOf(task) ?? "");
+    const fallbackMachineId =
+      project?.machineId ?? this.#deps.machines.primary()?.id;
+    if (fallbackMachineId === undefined)
+      throw new Error("no machine is available to run this worker");
     const machineId =
       runner === undefined
-        ? project.machineId
+        ? fallbackMachineId
         : isExternalRuntime(runner.runtime)
           ? runner.machineId
-          : (this.#deps.engine.machineFor(runner, project.machineId)?.id ??
-            project.machineId);
+          : (this.#deps.engine.machineFor(runner, fallbackMachineId)?.id ??
+            fallbackMachineId);
     // The executor's run that starts the work (a first run, a rerun) waits for the task's
     // dependencies; one woken by a comment carries on work that started, and a mentioned agent
     // only answers.
@@ -2803,6 +2855,68 @@ export class TaskRunner implements TaskRuns {
     for (const run of runs.queued()) {
       const machine =
         run.machineId === null ? undefined : machines.get(run.machineId);
+      const queuedTask = this.#deps.tasks.get(run.taskId);
+      // P1-6 & P0-1: Check ephemeral worker round state & locality BEFORE machine/slot eligibility
+      // so terminal workers never leave queued runs open on offline/saturated machines and remote
+      // daemon machines are always rejected in M1.
+      if (
+        queuedTask?.visibility === "ephemeral" &&
+        this.#workers !== undefined
+      ) {
+        const workerRound = this.#workers.getLatestRound(queuedTask.id);
+        if (workerRound === undefined || workerRound.phase !== "queued") {
+          runs.finish(
+            run.id,
+            "interrupted",
+            "Worker round is no longer queued.",
+          );
+          continue;
+        }
+        if (machine !== undefined && machine.kind !== "primary") {
+          const reason =
+            "Supervised workers in M1 must execute on the local primary host where read-only boundaries are enforced.";
+          const done = runs.finish(run.id, "failed", reason);
+          if (done !== undefined) {
+            board.runEvent(run.taskId, {
+              kind: "run_failed",
+              runId: run.id,
+              actor: this.#actorOf(run),
+              body: reason,
+            });
+            this.#settleWorkerRun(
+              done,
+              "failed",
+              reason,
+              "remote_worker_unsupported",
+            );
+            this.#emitRunFinished(done);
+          }
+          continue;
+        }
+        const eligibility = this.#workers.revalidateBeforeExecution(
+          queuedTask.id,
+          workerRound.generation,
+        );
+        if (!eligibility.ok) {
+          const done = runs.finish(run.id, "failed", eligibility.reason);
+          if (done !== undefined) {
+            board.runEvent(run.taskId, {
+              kind: "run_failed",
+              runId: run.id,
+              actor: this.#actorOf(run),
+              body: eligibility.reason,
+            });
+            this.#settleWorkerRun(
+              done,
+              "failed",
+              eligibility.reason,
+              eligibility.code,
+            );
+            this.#emitRunFinished(done);
+          }
+          continue;
+        }
+      }
       if (
         run.agentId === null &&
         graph.hasChildren(run.taskId) &&
@@ -2847,6 +2961,7 @@ export class TaskRunner implements TaskRuns {
           });
           this.#waiting.delete(laneKey(run));
           if (done !== undefined) {
+            this.#settleWorkerRun(done, "failed", boundProblem, "bound_error");
             this.#emitRunFinished(done);
             this.#failed(done);
           }
@@ -2866,6 +2981,7 @@ export class TaskRunner implements TaskRuns {
             actor: this.#actorOf(run),
             body: error,
           });
+          this.#settleWorkerRun(done, "failed", error, "machine_unavailable");
           this.#waiting.delete(laneKey(run));
           this.#emitRunFinished(done);
           this.#failed(done);
@@ -2882,7 +2998,32 @@ export class TaskRunner implements TaskRuns {
         if (runs.setQueueReason(run.id, reason)) board.runEvent(run.taskId);
         continue;
       }
+      const isWorker = task?.visibility === "ephemeral";
+      const workerRound =
+        isWorker && task !== undefined
+          ? this.#workers?.getLatestRound(task.id)
+          : undefined;
       if (!runs.start(run.id)) continue;
+      if (
+        isWorker &&
+        task !== undefined &&
+        workerRound !== undefined &&
+        this.#workers !== undefined
+      ) {
+        const marked = this.#workers.markStarting(
+          task.id,
+          workerRound.generation,
+          run.id,
+        );
+        if (!marked.accepted) {
+          runs.finish(
+            run.id,
+            "interrupted",
+            `Worker round could not start (${marked.reason ?? "rejected"}).`,
+          );
+          continue;
+        }
+      }
       board.runEvent(run.taskId);
       const work = this.#execute(runs.get(run.id)!, machine)
         .catch((error: unknown) =>
@@ -2913,6 +3054,12 @@ export class TaskRunner implements TaskRuns {
           body: why,
           actor: this.#actorOf(run),
         });
+        this.#settleWorkerRun(
+          done,
+          "interrupted",
+          why ?? "Worker stopped.",
+          null,
+        );
         this.#emitRunFinished(done);
         this.pump();
       }
@@ -2943,9 +3090,40 @@ export class TaskRunner implements TaskRuns {
         body: reason,
         actor: this.#actorOf(run),
       });
+      this.#settleWorkerRun(done, "failed", reason, "runner_failed");
       this.#emitRunFinished(done);
       this.#failed(done);
     }
+  }
+
+  /** Reconcile an ephemeral supervised worker's round on any terminal run path (idempotent). */
+  #settleWorkerRun(
+    run: RunRecord,
+    status: "completed" | "failed" | "interrupted",
+    summary: string | null,
+    errorCode: string | null,
+  ): void {
+    if (this.#workers === undefined) return;
+    const task = this.#deps.tasks.get(run.taskId);
+    if (task?.visibility !== "ephemeral") return;
+    const round = this.#workers.getLatestRound(task.id);
+    if (round === undefined) return;
+    const outcome =
+      status === "completed"
+        ? "done"
+        : status === "interrupted"
+          ? "stopped"
+          : "failed";
+    this.#workers.settleRound({
+      workerId: task.id,
+      generation: round.generation,
+      ...(round.currentRunId !== null ? { runId: run.id } : {}),
+      ownershipVersion: round.ownershipVersion,
+      outcome,
+      summary,
+      errorCode: outcome === "failed" ? (errorCode ?? "run_failed") : null,
+      stopReason: outcome === "stopped" ? (summary ?? "Worker stopped.") : null,
+    });
   }
 
   /**
@@ -2958,7 +3136,12 @@ export class TaskRunner implements TaskRuns {
   #failed(run: RunRecord): void {
     if (run.status !== "failed" || run.agentId !== null) return;
     const task = this.#deps.tasks.get(run.taskId);
-    if (task === undefined || !workable(task.status)) return;
+    if (
+      task === undefined ||
+      task.visibility === "ephemeral" ||
+      !workable(task.status)
+    )
+      return;
     if (this.#deps.board.isParent(task.id)) return;
     const error = run.error ?? "The run failed.";
     const infra = isInfraFailure(run);
@@ -3082,6 +3265,18 @@ export class TaskRunner implements TaskRuns {
             : { body: ended.note }
           : { body: ended.error }),
       });
+      const summaryText =
+        ended.status === "completed"
+          ? live.said.trim() || "(no summary)"
+          : (ended.error ?? (live.said.trim() || null));
+      this.#settleWorkerRun(
+        done,
+        ended.status,
+        summaryText,
+        ended.status === "failed"
+          ? (ended.failure?.code ?? "run_failed")
+          : null,
+      );
       this.#emitRunFinished(done);
     }
     // What was said on the task and this run never told to anyone. A stop is a full stop, and a run
@@ -3518,17 +3713,20 @@ export class TaskRunner implements TaskRuns {
             : `${capitalized(executorGoneText(task))}.`,
         },
       };
+    const isWorker = task.visibility === "ephemeral";
+    const workerRound = isWorker
+      ? this.#workers?.getLatestRound(task.id)
+      : undefined;
     const project =
       task.projectId === null ? undefined : projects.get(task.projectId);
-    if (project === undefined)
+    if (project === undefined && !isWorker)
       return {
         ended: { status: "failed", error: "The task's project is gone." },
       };
-    const boundProblem = externalAgentProjectError(
-      agent,
-      project,
-      this.#deps.machines,
-    );
+    const boundProblem =
+      project === undefined
+        ? undefined
+        : externalAgentProjectError(agent, project, this.#deps.machines);
     if (boundProblem !== undefined)
       return { ended: { status: "failed", error: boundProblem } };
     if (isExternalRuntime(agent.runtime) && machine.id !== agent.machineId)
@@ -3541,10 +3739,11 @@ export class TaskRunner implements TaskRuns {
 
     // Where it works. A run on another machine than the project's (its agent is pinned there) has
     // no project directory to work in: it starts in that machine's home and is told so.
-    const elsewhere = machine.id !== project.machineId;
-    const awayFrom = elsewhere
-      ? this.#deps.machines.get(project.machineId)
-      : undefined;
+    const elsewhere = project === undefined || machine.id !== project.machineId;
+    const awayFrom =
+      elsewhere && project !== undefined
+        ? this.#deps.machines.get(project.machineId)
+        : undefined;
     let cwd = elsewhere
       ? (machine.home ?? (machine.kind === "primary" ? homedir() : "/"))
       : project.path;
@@ -3552,7 +3751,7 @@ export class TaskRunner implements TaskRuns {
     const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
     let workspaceAdapter: WorkspaceAdapter | undefined;
     let workspaceContext: string | undefined;
-    if (!elsewhere) {
+    if (!elsewhere && project !== undefined && !isWorker) {
       let resolvedAdapterId = task.workspaceAdapter;
       const prepareEffects: WorkspacePrepareEffects = {};
       try {
@@ -3643,24 +3842,29 @@ export class TaskRunner implements TaskRuns {
         : run.agentId === null
           ? taskKey(task.id)
           : mentionKey(task.id, run.agentId);
+    const effectiveAgent =
+      isWorker && workerRound?.modelOverride != null
+        ? { ...agent, model: workerRound.modelOverride }
+        : agent;
     const handle = await this.#deps.engine.openRunSession({
       key,
-      existing: reused?.sessionId ?? null,
+      existing: isWorker ? null : (reused?.sessionId ?? null),
       title: `#${task.number} ${task.title}`,
-      agent,
+      agent: effectiveAgent,
       machine,
       cwd,
       created: (sessionId) => runs.setSession(run.id, sessionId, cwd, key),
       awayFrom,
       workspacePrompt: !elsewhere ? workspaceAdapter?.prompt : undefined,
     });
-    board.clearWorkspaceSwitchSnapshot(task.id);
+    if (!isWorker) board.clearWorkspaceSwitchSnapshot(task.id);
     runs.setSession(run.id, handle.id, cwd, key);
     live.machine = machine;
     live.agentId = agent.id;
     // Whether there is something to carry on from: a session whose journal was lost comes back as a
     // new one, and a run with nothing above it is told the whole brief again.
-    const carriesOn = reused !== undefined && handle.id === reused.sessionId;
+    const carriesOn =
+      !isWorker && reused !== undefined && handle.id === reused.sessionId;
     live.handle = handle;
     live.unwatchPending?.();
     live.unwatchPending = handle.onPending?.(() =>
@@ -3669,7 +3873,15 @@ export class TaskRunner implements TaskRuns {
     if (live.stopped !== undefined) return { ended: { status: "interrupted" } };
 
     runs.running(run.id);
-    if (!mentioned && task.status !== "in_progress" && !board.isParent(task.id))
+    if (isWorker) {
+      if (workerRound !== undefined) {
+        this.#workers?.markRunning(task.id, workerRound.generation, run.id);
+      }
+    } else if (
+      !mentioned &&
+      task.status !== "in_progress" &&
+      !board.isParent(task.id)
+    )
       board.update(
         task.id,
         { status: "in_progress" },
@@ -3693,27 +3905,43 @@ export class TaskRunner implements TaskRuns {
     ]
       .filter(Boolean)
       .join("\n");
-    const told = mentioned
-      ? // The work is in the project, whichever machine this agent answers from.
-        this.#mentionedOf(
-          task,
-          agent.name,
-          elsewhere ? project.path : cwd,
-          branch,
-          carriesOn,
-          workspaceContext,
-        )
-      : carriesOn === true
-        ? this.#carryOnOf(
+    const told = isWorker
+      ? [
+          `You are running as a read-only supervised worker (#${task.number}: ${task.title}${task.workerRole ? `, role: ${task.workerRole}` : ""}).`,
+          `Working directory: ${cwd}`,
+          `You have read-only inspection tools only. Investigate the spec below and return a concise, evidence-based final summary directly in your response.`,
+          "",
+          "## Worker Spec",
+          task.description,
+        ].join("\n")
+      : mentioned
+        ? // The work is in the project, whichever machine this agent answers from.
+          this.#mentionedOf(
             task,
-            cwd,
+            agent.name,
+            elsewhere && project !== undefined ? project.path : cwd,
             branch,
-            words.length > 0,
-            elsewhere,
-            where,
-            workspaceAdapter,
+            carriesOn,
+            workspaceContext,
           )
-        : this.#promptOf(task, cwd, branch, elsewhere, where, workspaceAdapter);
+        : carriesOn === true
+          ? this.#carryOnOf(
+              task,
+              cwd,
+              branch,
+              words.length > 0,
+              elsewhere,
+              where,
+              workspaceAdapter,
+            )
+          : this.#promptOf(
+              task,
+              cwd,
+              branch,
+              elsewhere,
+              where,
+              workspaceAdapter,
+            );
     const conversationId = task.originConversationId ?? key;
     const info: RunInfo = {
       conversationId,
@@ -3837,6 +4065,7 @@ export class TaskRunner implements TaskRuns {
         }
         return { ended: { status: "completed" }, info };
       }
+      if (isWorker) return { ended: { status: "completed" }, info };
       if (live.reported) return { ended: { status: "completed" }, info };
       // The run parked on a watch: it ends here, and the host waits in its place.
       if (live.watch !== undefined)
