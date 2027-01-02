@@ -196,7 +196,7 @@ const skill: SkillSummary = {
   diagnostics: [],
 };
 
-const skillText = "---\nname: notes\ndescription: Take notes\n---\n\n# Notes\n";
+let skillText = "---\nname: notes\ndescription: Take notes\n---\n\n# Notes\n";
 
 interface Args {
   mode?: string;
@@ -431,6 +431,10 @@ function Fixture() {
   });
   nshHost.on("hold-composio-plugins", () => {
     holdComposioPlugins = true;
+  });
+  nshHost.on("invalid-skill-yaml", () => {
+    skillText =
+      "---\nname: notes\nlicense: MIT\nallowed-tools: [read_file\n---\n\n# Notes\n";
   });
   for (const name of ["none", "installed", "market", "skills", "setup"])
     nshHost.on(`show-${name}`, () => view.set(name));

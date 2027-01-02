@@ -714,12 +714,26 @@ test("skills: creating sends once and keeps its failure in the dialog", async ()
   await gone(app, "id:next-skill-create-modal");
 });
 
-const openSkill = async () => {
-  const app = await start("skills");
+const openSkill = async (before: string[] = []) => {
+  const app = await start("skills", before);
   await app.press("label:notes");
   await app.waitFor("id:next-skills-edit-btn");
   return app;
 };
+
+test("skills: unsafe YAML keeps the edit and original metadata without submitting", async () => {
+  const app = await openSkill(["invalid-skill-yaml"]);
+  await app.press("id:next-skills-edit-btn");
+  await app.type("id:next-skills-edit-desc", "new");
+  await app.press("id:next-skills-save-btn");
+  await inline(
+    app,
+    "Changes not saved. Fix the YAML in SKILL.md so it contains key-value pairs, then reload the skill.",
+  );
+  await shown(app, "name: notes\nlicense: MIT\nallowed-tools: [read_file");
+  expect(app.value("id:next-skills-edit-desc")).toContain("new");
+  expect(count(app, "save")).toBe(0);
+});
 
 test("skills: saving an edit sends once and keeps its failure in the editor", async () => {
   const app = await openSkill();

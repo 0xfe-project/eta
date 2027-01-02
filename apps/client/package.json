@@ -28,7 +28,8 @@
     "kubai-icons": "0.23.1",
     "partial-json": "0.1.7",
     "qrcode-generator": "^2.0.4",
-    "tanstack-query-nsh": "0.1.2"
+    "tanstack-query-nsh": "0.1.2",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.3",

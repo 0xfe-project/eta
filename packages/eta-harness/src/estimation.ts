@@ -83,6 +83,12 @@ function getLastAssistantUsageInfo(
 }
 
 const ESTIMATED_IMAGE_CHARS = 4800;
+const CHARS_PER_TOKEN = 4;
+
+/** Estimate token count for plain text using the conservative chars/4 heuristic. */
+export function estimateTextTokens(text: string): number {
+  return Math.ceil(text.length / CHARS_PER_TOKEN);
+}
 
 function estimateTextAndImageContentChars(
   content: string | Array<{ type: string; text?: string }>,
@@ -109,7 +115,8 @@ export function estimateTokens(message: AgentMessage): number {
   switch (message.role) {
     case "user":
       return Math.ceil(
-        estimateTextAndImageContentChars(message.content as never) / 4,
+        estimateTextAndImageContentChars(message.content as never) /
+          CHARS_PER_TOKEN,
       );
     case "assistant": {
       let chars = 0;
@@ -120,16 +127,17 @@ export function estimateTokens(message: AgentMessage): number {
           chars +=
             block.name.length + safeJsonStringify(block.arguments).length;
       }
-      return Math.ceil(chars / 4);
+      return Math.ceil(chars / CHARS_PER_TOKEN);
     }
     case "toolResult":
       return Math.ceil(
-        estimateTextAndImageContentChars(message.content as never) / 4,
+        estimateTextAndImageContentChars(message.content as never) /
+          CHARS_PER_TOKEN,
       );
     case "compactionSummary":
-      return Math.ceil(message.summary.length / 4);
+      return estimateTextTokens(message.summary);
     case "branchSummary":
-      return Math.ceil(message.summary.length / 4);
+      return estimateTextTokens(message.summary);
     default:
       return 0;
   }

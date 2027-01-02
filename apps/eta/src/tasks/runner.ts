@@ -106,6 +106,7 @@ import type {
 } from "./workspaces/types";
 import { homedir } from "node:os";
 import { isExternalRuntime } from "@eta/client-contracts";
+import { retryDelayMs } from "@eta/core";
 import { LinkError } from "@eta/daemon";
 import { shellQuote } from "@eta/ssh";
 import { externalAgentProjectError } from "../agents/bounds";
@@ -4073,9 +4074,9 @@ export class TaskRunner implements TaskRuns {
         failures = 0;
       } catch (error) {
         failures += 1;
-        delay = Math.min(
-          5 * 60_000,
-          ACTIVITY_POLL_MS * 2 ** Math.min(failures - 1, 6),
+        delay = retryDelayMs(
+          { baseDelayMs: ACTIVITY_POLL_MS, maxAgentDelayMs: 5 * 60_000 },
+          failures,
         );
         if (failures === 1 || (failures & (failures - 1)) === 0)
           this.#deps.warn(

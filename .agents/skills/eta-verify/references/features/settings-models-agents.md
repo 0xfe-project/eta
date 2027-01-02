@@ -26,6 +26,7 @@ bun run --cwd apps/client test test/agent-avatar.test.tsx
 bun run --cwd apps/client test test/next-settings-plugins.test.tsx
 bun run --cwd apps/client test test/next-plugins-usage.test.tsx
 bun run --cwd apps/client test test/next-plugin-submits.test.tsx
+bun run --cwd apps/client test test/next-skills-helpers.test.ts
 ```
 
 - Run `bun run --cwd apps/eta test test/providers.test.ts` and `bun run --cwd packages/eta-server test test/providers-wire-characterization.test.ts`. A local Chat Completions endpoint returns a synthetic `extra_content.google.thought_signature` on a tool call. Verify the same call carries it after execution and after reopening the host (`sessions/<id>/journal.jsonl`), not on unsigned calls or after switching provider, model or endpoint. Use fixtures, not real signatures, in logs and reports.
@@ -55,6 +56,8 @@ bun run --cwd apps/client test test/next-plugin-submits.test.tsx
 - Verify text commands alongside native choices on Feishu, KOOK, QQ, WeCom, Slack, LINE, WhatsApp and Teams. Check authorization, duplicate clicks and fallback after a rejected card. For Matrix, check that escaped formatted_body has a plain body and typing=false follows typing=true. QQ uses at most one passive sequence for typing. LINE, Teams and WhatsApp indicators expire or clear on delivery.
 - In the local Feishu gateway fixture, compare a short plain reply, a button prompt and a Markdown table with a title, Chinese text and a link. Inspect the decoded post for a standalone md node and blank lines around tables. Verify repeated headers, speaker names, balanced fences and intact nested links across pages. Check GFM reference links and escaped punctuation, and confirm an indented code example stays literal even in the text fallback. Reject one post for size and check the labeled text fallback. Reject the second page with a gateway timeout and check delivery stops without a resend. Check chat_id after restart and open_id before the first inbound message. Client rendering needs separate live verification.
 - Run `bun run --cwd apps/eta test test/channels test/migrations-channel` for native readers, migrations, and real adapters using local HTTP and WebSocket fixtures. Distinguish these from live account tests.
+
+- In Colorful → Plugins → Skills, edit a writable SKILL.md with malformed YAML or a list or scalar at the top level. Save should show the original YAML and an inline error, keep the draft, and leave the file unchanged. Fix the file externally, reload, and save a description. Check that comments, custom keys and allowed tools survive on disk.
 
 ## Gotchas
 

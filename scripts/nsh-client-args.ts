@@ -120,53 +120,21 @@ export function verifyHarmonyosRunnerCargoLock(
   }
 }
 
-function cargoLockStringField(line: string, key: string): string | undefined {
-  if (!line.startsWith(key)) return undefined;
-  const rest = line.slice(key.length).trimStart();
-  if (!rest.startsWith("=")) return undefined;
-  const value = rest.slice(1).trim();
-  return value.startsWith('"') && value.endsWith('"') && value.length >= 2
-    ? value.slice(1, -1)
-    : undefined;
-}
-
 /** Returns every resolved `version` recorded for `packageName` in a Cargo.lock file. */
 export function cargoLockVersionsOf(
   lockText: string,
   packageName: string,
 ): string[] {
-  const versions: string[] = [];
-  let inPackage = false;
-  let name: string | undefined;
-  let version: string | undefined;
-
-  const flush = () => {
-    if (name === packageName && version !== undefined) {
-      versions.push(version);
-    }
-    name = undefined;
-    version = undefined;
+  const parsed = Bun.TOML.parse(lockText) as {
+    package?: Array<{ name?: unknown; version?: unknown }>;
   };
-
-  for (const rawLine of lockText.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.startsWith("[")) {
-      flush();
-      inPackage = line === "[[package]]";
-      continue;
-    }
-    if (!inPackage) continue;
-    const parsedName = cargoLockStringField(line, "name");
-    if (parsedName !== undefined) {
-      name = parsedName;
-      continue;
-    }
-    const parsedVersion = cargoLockStringField(line, "version");
-    if (parsedVersion !== undefined) {
-      version = parsedVersion;
+  if (!Array.isArray(parsed.package)) return [];
+  const versions: string[] = [];
+  for (const pkg of parsed.package) {
+    if (pkg?.name === packageName && typeof pkg.version === "string") {
+      versions.push(pkg.version);
     }
   }
-  flush();
   return versions;
 }
 

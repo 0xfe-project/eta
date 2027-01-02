@@ -242,9 +242,11 @@ export function NextSkillDetail(props: {
   const editBody = signal("");
   const editExtraMeta = signal("");
   const editYamlOpen = signal(false);
+  const invalidYaml = signal(false);
   const editVersion = signal("");
   const save = useSubmit(skillsApi.mutations.save, { errorPolicy: "inline" });
-  const saveError = () => queryErrorText(save.error());
+  const saveError = () =>
+    invalidYaml() ? uiText("skillInvalidYaml") : queryErrorText(save.error());
 
   // Delete confirmation modal state
   const deletePlan = signal<SkillDeletePlan | undefined>(undefined);
@@ -520,6 +522,7 @@ export function NextSkillDetail(props: {
     editExtraMeta.set(fm?.raw ?? "");
     editVersion.set(content.version);
     editYamlOpen.set(false);
+    invalidYaml.set(false);
     save.clearError();
     editing.set(true);
   }
@@ -532,6 +535,11 @@ export function NextSkillDetail(props: {
       body: editBody(),
       extraRawMetadata: editExtraMeta(),
     });
+    if (text === undefined) {
+      invalidYaml.set(true);
+      editYamlOpen.set(true);
+      return;
+    }
     await save.run(
       {
         target: props.target,

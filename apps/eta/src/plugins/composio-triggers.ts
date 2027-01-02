@@ -24,6 +24,7 @@ import type {
 } from "../routines/triggers";
 import type { Composio, ComposioConnectedAccount } from "./composio";
 import { Buffer } from "node:buffer";
+import { retryDelayMs } from "@eta/core";
 import { redactText } from "../captain/redact";
 import { ComposioTriggerError } from "./composio";
 
@@ -1215,9 +1216,12 @@ export class ComposioTriggerProvider implements TriggerProvider {
     if (action === "retry" && attempt === 0) {
       delayMs = 0;
     } else {
-      const exp = Math.min(
-        this.#reconnectMaxMs,
-        this.#reconnectBaseMs * 2 ** Math.min(attempt, 10),
+      const exp = retryDelayMs(
+        {
+          baseDelayMs: this.#reconnectBaseMs,
+          maxAgentDelayMs: this.#reconnectMaxMs,
+        },
+        attempt + 1,
       );
       delayMs = Math.max(10, Math.round(exp * (0.75 + 0.5 * Math.random())));
     }

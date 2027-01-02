@@ -4,6 +4,7 @@ import type { Clock } from "./clock";
 import type { SearchThread, WorkerData, WorkerReport } from "./protocol";
 import type { IndexOpener } from "./reader";
 import { Worker } from "node:worker_threads";
+import { retryDelayMs } from "@eta/core";
 import { workerUrl } from "../resources";
 import { systemClock } from "./clock";
 import { messageOf } from "./protocol";
@@ -278,9 +279,12 @@ export class SearchService {
   }
 
   #backoff(): number {
-    return Math.min(
-      this.#timing.backoffBaseMs * 2 ** (this.#failures - 1),
-      this.#timing.backoffMaxMs,
+    return retryDelayMs(
+      {
+        baseDelayMs: this.#timing.backoffBaseMs,
+        maxAgentDelayMs: this.#timing.backoffMaxMs,
+      },
+      this.#failures,
     );
   }
 

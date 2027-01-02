@@ -6,6 +6,7 @@
  * labeled, and the shape stays plain text so a summary request needs no schema.
  */
 import type { AgentMessage } from "@eta/core";
+import { estimateTextTokens } from "@eta/harness";
 
 /** What a compaction summary notes about the files the history touched. */
 export interface FileOperations {
@@ -113,10 +114,10 @@ export function newestWithin(
   budgetTokens: number,
 ): string[] {
   let start = texts.length;
-  let chars = 0;
+  let tokens = 0;
   while (start > 0) {
-    chars += texts[start - 1]!.length;
-    if (chars > budgetTokens * 4) break;
+    tokens += estimateTextTokens(texts[start - 1]!);
+    if (tokens > budgetTokens) break;
     start -= 1;
   }
   return texts.slice(start);
@@ -184,7 +185,7 @@ export function serializeConversation(
   return parts.join("\n\n");
 }
 
-/** Serialized conversation, measured with the chars-per-token rate the kernel estimates with. */
+/** Serialized conversation, measured with `@eta/harness`'s token estimator. */
 export function serializedTokens(messages: readonly AgentMessage[]): number {
-  return Math.ceil(serializeConversation(messages).length / 4);
+  return estimateTextTokens(serializeConversation(messages));
 }

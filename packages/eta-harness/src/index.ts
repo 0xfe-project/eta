@@ -34,6 +34,7 @@ export {
   type CutPointResult,
   DEFAULT_MAX_CONTEXT_TOKENS,
   estimateContextTokens,
+  estimateTextTokens,
   estimateTokens,
   findCutPoint,
   fitCompactionSettings,

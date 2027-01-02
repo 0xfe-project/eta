@@ -92,6 +92,10 @@ export const skillsMessages = {
     "禁用模型自动调用（仅手动）",
   ],
   skillYamlRaw: ["YAML", "YAML"],
+  skillInvalidYaml: [
+    "Changes not saved. Fix the YAML in SKILL.md so it contains key-value pairs, then reload the skill.",
+    "更改未保存。请将 SKILL.md 的 YAML 元数据修正为有效的键值对，再重新加载技能。",
+  ],
   skillBodyLabel: ["Instructions", "指令正文"],
   skillDelete: ["Delete skill…", "删除技能…"],
   skillDeleteTitle: ["Delete “{{name}}”?", "删除「{{name}}」？"],

@@ -15,6 +15,7 @@ import type {
   ProviderLogosResult,
 } from "@eta/client-contracts";
 import type { ModelsDevReader } from "./metadata";
+import { LRUCache } from "lru-cache";
 import { fetchModelsDev, officialModelsDevId } from "./metadata";
 
 const LOGO_URL = "https://models.dev/logos";
@@ -25,6 +26,8 @@ const MAX_BYTES = 64 * 1024;
 const CATALOG_TTL_MS = 60 * 60 * 1000;
 /** How long a logo that could not be fetched is not asked for again. */
 const MISS_TTL_MS = 10 * 60 * 1000;
+/** Maximum cached provider SVG entries before LRU eviction. */
+const MAX_CACHED_SVGS = 512;
 
 function normalize(url: string): string | undefined {
   try {
@@ -39,10 +42,11 @@ export class ProviderLogos {
   readonly #readCatalog: ModelsDevReader | undefined;
   /** Each catalog entry's endpoint, normalised, to the entry's id. */
   #endpoints: { at: number; map: Promise<Map<string, string>> } | undefined;
-  readonly #svgs = new Map<
-    string,
-    { svg: string | undefined; at: number } | Promise<string | undefined>
-  >();
+  readonly #svgs = new LRUCache<string, { svg: string | undefined }>({
+    max: MAX_CACHED_SVGS,
+    ttlResolution: 0,
+  });
+  readonly #inFlight = new Map<string, Promise<string | undefined>>();
 
   constructor(send: typeof fetch = fetch, readCatalog?: ModelsDevReader) {
     this.#send = send;
@@ -109,18 +113,23 @@ export class ProviderLogos {
   }
 
   async #svg(id: string): Promise<string | undefined> {
+    const inFlight = this.#inFlight.get(id);
+    if (inFlight !== undefined) return await inFlight;
     const cached = this.#svgs.get(id);
-    if (cached instanceof Promise) return await cached;
-    if (
-      cached !== undefined &&
-      (cached.svg !== undefined || Date.now() - cached.at < MISS_TTL_MS)
-    )
-      return cached.svg;
+    if (cached !== undefined) return cached.svg;
     const pending = this.#fetchSvg(id);
-    this.#svgs.set(id, pending);
-    const svg = await pending;
-    this.#svgs.set(id, { svg, at: Date.now() });
-    return svg;
+    this.#inFlight.set(id, pending);
+    try {
+      const svg = await pending;
+      if (svg !== undefined) {
+        this.#svgs.set(id, { svg });
+      } else {
+        this.#svgs.set(id, { svg }, { ttl: MISS_TTL_MS });
+      }
+      return svg;
+    } finally {
+      this.#inFlight.delete(id);
+    }
   }
 
   async #fetchSvg(id: string): Promise<string | undefined> {

@@ -1207,159 +1207,27 @@ function humanizeStem(stem: string): string {
   return words.replace(/\b[a-z]/g, (char) => char.toUpperCase());
 }
 
-function hasClosingQuote(text: string, quote: "'" | '"'): boolean {
-  if (text.length < 2 || !text.endsWith(quote)) return false;
-  if (quote === "'") {
-    let count = 0;
-    for (let i = text.length - 1; i >= 1 && text[i] === "'"; i--) count++;
-    return count % 2 === 1;
-  }
-  let backslashes = 0;
-  for (let i = text.length - 2; i >= 1 && text[i] === "\\"; i--) backslashes++;
-  return backslashes % 2 === 0;
-}
-
-function unquoteYamlScalar(raw: string): string {
-  const trimmed = raw.trim();
-  if (
-    trimmed.length >= 2 &&
-    trimmed.startsWith("'") &&
-    hasClosingQuote(trimmed, "'")
-  )
-    return trimmed.slice(1, -1).replaceAll("''", "'");
-  if (
-    trimmed.length >= 2 &&
-    trimmed.startsWith('"') &&
-    hasClosingQuote(trimmed, '"')
-  )
-    return trimmed.slice(1, -1).replace(/\\(.)/g, (_, escaped: string) => {
-      if (escaped === "n") return "\n";
-      if (escaped === "r") return "\r";
-      if (escaped === "t") return "\t";
-      if (escaped === '"') return '"';
-      if (escaped === "\\") return "\\";
-      return escaped;
-    });
-  if (trimmed === "null" || trimmed === "~") return "";
-  return trimmed;
-}
-
-function parseBlockScalar(lines: string[], style: "|" | ">"): string {
-  let end = lines.length - 1;
-  while (end >= 0 && lines[end]!.trim() === "") end--;
-  if (end < 0) return "";
-  const slice = lines.slice(0, end + 1);
-  let minIndent = Number.POSITIVE_INFINITY;
-  for (const line of slice) {
-    if (line.trim() === "") continue;
-    const indent = /^[ \t]*/.exec(line)![0].length;
-    if (indent < minIndent) minIndent = indent;
-  }
-  const dedented = slice.map((line) =>
-    line.trim() === "" ? "" : line.slice(minIndent),
-  );
-  if (style === "|") return dedented.join("\n").trim();
-  const paragraphs: string[] = [];
-  let current: string[] = [];
-  for (const line of dedented) {
-    if (line === "") {
-      if (current.length > 0) {
-        paragraphs.push(current.join(" "));
-        current = [];
-      }
-    } else {
-      current.push(line.trim());
-    }
-  }
-  if (current.length > 0) paragraphs.push(current.join(" "));
-  return paragraphs.join("\n\n").trim();
-}
-
-function parseAgentFrontmatter(lines: string[]): {
+function parseAgentFrontmatter(yamlText: string): {
   name: string;
   description: string;
 } {
-  let name = "";
-  let description = "";
-  const assign = (key: string, value: string): void => {
-    const clean = value.trim();
-    if (key === "name") name = clean;
-    else if (key === "description") description = clean;
-  };
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i]!;
-    if (line.trim() === "" || line.trimStart().startsWith("#")) {
-      i++;
-      continue;
+  try {
+    const parsed: unknown = Bun.YAML.parse(yamlText);
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed)
+    ) {
+      return { name: "", description: "" };
     }
-    const match = /^([a-z_][\w-]*)[ \t]*:(.*)$/i.exec(line);
-    if (match === null) {
-      i++;
-      continue;
-    }
-    const key = match[1]!;
-    const rest = match[2]!.trim();
-    i++;
-    const blockHeader = /^([|>])(?:[+-]?\d*|\d*[+-]?)[ \t]*(?:#.*)?$/.exec(
-      rest,
-    );
-    if (blockHeader !== null) {
-      const blockLines: string[] = [];
-      while (
-        i < lines.length &&
-        (lines[i]!.trim() === "" || /^[ \t]/.test(lines[i]!))
-      ) {
-        blockLines.push(lines[i]!);
-        i++;
-      }
-      if (key === "name" || key === "description")
-        assign(key, parseBlockScalar(blockLines, blockHeader[1] as "|" | ">"));
-      continue;
-    }
-    if (rest === "") {
-      const indented: string[] = [];
-      while (
-        i < lines.length &&
-        (lines[i]!.trim() === "" || /^[ \t]/.test(lines[i]!))
-      ) {
-        indented.push(lines[i]!);
-        i++;
-      }
-      if (key === "name" || key === "description") {
-        const firstNonEmpty = indented.find((item) => item.trim() !== "");
-        if (
-          firstNonEmpty !== undefined &&
-          !firstNonEmpty.trimStart().startsWith("- ")
-        )
-          assign(key, unquoteYamlScalar(parseBlockScalar(indented, ">")));
-      }
-      continue;
-    }
-    const quote = rest.startsWith('"')
-      ? '"'
-      : rest.startsWith("'")
-        ? "'"
-        : undefined;
-    if (quote !== undefined) {
-      let combined = rest;
-      while (!hasClosingQuote(combined, quote) && i < lines.length) {
-        combined = `${combined}\n${lines[i]!.trim()}`;
-        i++;
-      }
-      if (key === "name" || key === "description")
-        assign(key, unquoteYamlScalar(combined));
-      continue;
-    }
-    const parts = [rest];
-    while (i < lines.length && /^[ \t]+\S/.test(lines[i]!)) {
-      parts.push(lines[i]!.trim());
-      i++;
-    }
-    if (key === "name" || key === "description")
-      assign(key, unquoteYamlScalar(parts.join(" ")));
+    const record = parsed as Record<string, unknown>;
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    const description =
+      typeof record.description === "string" ? record.description.trim() : "";
+    return { name, description };
+  } catch {
+    return { name: "", description: "" };
   }
-  return { name, description };
 }
 
 function extractFirstParagraph(lines: string[]): string {
@@ -1390,7 +1258,7 @@ function parseAgentMarkdown(
       (line, index) => index > 0 && /^---[ \t]*$/.test(line),
     );
     if (closeIndex !== -1) {
-      const meta = parseAgentFrontmatter(lines.slice(1, closeIndex));
+      const meta = parseAgentFrontmatter(lines.slice(1, closeIndex).join("\n"));
       const instructions = lines
         .slice(closeIndex + 1)
         .join("\n")
