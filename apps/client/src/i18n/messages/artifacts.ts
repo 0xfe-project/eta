@@ -32,7 +32,6 @@ export const artifactsMessages = {
   artifactSavedTo: ["Saved to {{path}}", "已保存到 {{path}}"],
   artifactCopyPath: ["Copy path", "复制路径"],
   exportPdf: ["Export PDF", "导出 PDF"],
-  artifactPdfPreparing: ["Preparing the PDF…", "正在准备 PDF…"],
   artifactPdfRenderError: [
     "Eta couldn't create a PDF for this version.",
     "Eta 无法为此版本生成 PDF。",

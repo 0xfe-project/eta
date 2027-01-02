@@ -170,6 +170,7 @@ export const RPC_METHOD_KINDS = {
     remove: "mutation",
     setSteward: "mutation",
     send: "mutation",
+    moveToTask: "mutation",
     stop: "mutation",
     read: "mutation",
     history: "query",

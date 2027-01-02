@@ -371,7 +371,7 @@ export function Onboard(props: {
                             ? [uiText("sourceApiKey")]
                             : []),
                           uiText("sourceModelCount", {
-                            length: source().models.length,
+                            count: source().models.length,
                           }),
                         ].join(" · ")}
                       </Label>

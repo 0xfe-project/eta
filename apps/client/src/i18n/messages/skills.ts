@@ -62,7 +62,6 @@ export const skillsMessages = {
   skillAutoAndManual: ["Automatic & manual", "自动与手动"],
   skillReadOnly: ["Read-only", "只读"],
   skillCopyToPersonal: ["Copy to Personal", "复制到个人"],
-  skillCopiedToPersonal: ["Copied to Personal", "已复制到个人"],
   skillCopyPath: ["Copy path", "复制路径"],
   skillCopied: ["Copied", "已复制"],
   skillCopyMarkdown: ["Copy Markdown", "复制 Markdown"],
@@ -87,7 +86,6 @@ export const skillsMessages = {
   skillEditFrontmatter: ["Edit frontmatter", "编辑元数据"],
   skillSave: ["Save", "保存"],
   skillSaving: ["Saving…", "保存中…"],
-  skillSaved: ["Saved", "已保存"],
   skillCancel: ["Cancel", "取消"],
   skillDisableModelInvocation: [
     "Disable model invocation (manual only)",
@@ -110,7 +108,6 @@ export const skillsMessages = {
     "This action cannot be undone.",
     "此操作无法撤销。",
   ],
-  skillDeleted: ["Skill deleted", "技能已删除"],
   skillMissingDescription: ["No description provided", "未填写简介"],
   skillReplacedBy: ["Replaced by {{scope}}", "已被「{{scope}}」覆盖"],
   skillPluginBundleNote: [
@@ -123,8 +120,6 @@ export const skillsMessages = {
   ],
   skillFilesToggle: ["Files", "文件"],
   skillMoreActions: ["More actions", "更多操作"],
-  skillCopyCode: ["Copy", "复制"],
-  skillCodeLines: ["{{count}} lines", "{{count}} 行"],
   skillNoFiles: ["No files", "无文件"],
   skillSearchPlaceholder: [
     "Search skills, /trigger, or origin…",
@@ -134,5 +129,4 @@ export const skillsMessages = {
     "Try switching scope or clearing search.",
     "请尝试切换范围或清空搜索。",
   ],
-  skillOpenInSkills: ["Inspect in Skills", "在技能中查看"],
 } as const;

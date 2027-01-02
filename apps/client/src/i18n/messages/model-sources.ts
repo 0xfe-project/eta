@@ -22,7 +22,6 @@ export const modelSourcesMessages = {
   addSourceUrl: ["URL", "网址"],
   addSourceProtocol: ["Protocol", "协议"],
   addSourceConnect: ["Connect", "连接"],
-  addSourceConnecting: ["Connecting…", "正在连接…"],
   addSourceBack: ["Back", "上一步"],
   addSourceDone: ["Done", "完成"],
   addSourceGetKey: ["Get a key", "获取 key"],
@@ -239,9 +238,5 @@ export const modelSourcesMessages = {
   llmProblemUnknown: [
     "Unknown error ({{code}}): {{message}}",
     "未知错误（{{code}}）：{{message}}",
-  ],
-  modelReadOffline: [
-    "Offline. The balance is read again once connected.",
-    "离线中，连上后再读余额。",
   ],
 } as const;

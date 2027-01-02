@@ -455,12 +455,20 @@ export const SETTINGS_ROW_INDEX: readonly SettingsSearchRow[] = [
   {
     id: "appearance-auto-collapse-long-replies",
     sectionId: "appearance",
-    title: { en: "Auto-collapse long replies", zh: "自动折叠长回复" },
+    title: { en: "Collapse long replies", zh: "折叠长回复" },
     description: {
-      en: "Show a preview of long agent replies after they finish",
-      zh: "智能体回复完成后，长回复只显示开头",
+      en: "Collapse long completed replies in chat with an Expand / Collapse toggle",
+      zh: "在聊天中折叠较长的已完成回复，并提供展开与收起按钮",
     },
-    keywords: ["expand", "collapse", "long reply", "展开全文", "收起回复"],
+    keywords: [
+      "expand",
+      "collapse",
+      "long reply",
+      "auto-collapse",
+      "展开全文",
+      "收起回复",
+      "折叠长回复",
+    ],
   },
   {
     id: "models-subscriptions",

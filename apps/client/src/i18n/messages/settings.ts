@@ -113,39 +113,6 @@ export const settingsMessages = {
   modelQuotaResetsAt: ["Resets {{time}}", "{{time}} 重置"],
   modelQuotaUsed: ["{{percent}} used", "已用 {{percent}}"],
   modelReadLoading: ["Loading", "正在读取"],
-  modelReadLastSuccess: ["Last successful check {{time}}", "上次成功 {{time}}"],
-  modelReadPartial: ["Some values are unavailable", "部分数据未能读取"],
-  modelRefreshQuota: ["Refresh subscriptions", "刷新订阅"],
-  modelRefreshBalance: ["Refresh balance", "刷新余额"],
-  modelQueryBalance: ["Check balance", "查询余额"],
-  modelReadRetry: ["Retry", "重试"],
-  modelReadLimited: [
-    "Too many requests. Retry after {{time}}",
-    "请求过于频繁，可在 {{time}} 后重试",
-  ],
-  modelReadLimitedUnknown: [
-    "Too many requests. Try again later",
-    "请求过于频繁，请稍后重试",
-  ],
-  modelReadFailed: ["Temporarily unavailable", "暂时无法读取"],
-  modelReadMissingKey: ["No key configured", "尚未配置密钥"],
-  modelReadInvalidKey: ["Invalid key", "密钥失效"],
-  modelReadSignIn: ["Sign in again", "重新登录"],
-  modelReadForbidden: ["Billing access required", "无账务读取权限"],
-  modelReadDisabled: ["Disabled", "已停用"],
-  modelReadUnsupported: [
-    "Provider lookup unavailable",
-    "服务商未提供可用的查询接口",
-  ],
-  modelReadHostUnsupported: [
-    "Balance lookup unavailable on this host",
-    "当前 Host 未提供余额查询",
-  ],
-  modelReadSpendOnly: ["Only usage or spend is available", "仅提供用量或花费"],
-  modelBalanceQueryFeeUnknown: [
-    "Lookup fee not published",
-    "服务商未公布查询费用",
-  ],
   agentSearchName: ["Search agent names", "搜索智能体名称"],
   agentFilterRuntime: ["Filter by runtime", "按运行时筛选"],
   agentFilterRuntimePill: ["Runtime", "运行时"],
@@ -303,7 +270,6 @@ export const settingsMessages = {
   needsAttention: ["Needs attention", "需要处理"],
   noApiKeySaved: ["No API key saved", "未保存 API 密钥"],
   off: ["Off", "关"],
-  openaiCompatibleEndpoint: ["OpenAI-compatible API", "OpenAI 兼容 API"],
   openSignInPage: ["Open sign-in page", "打开登录页面"],
   pasteTheRedirectedUrl: ["Paste the redirected URL", "粘贴重定向后的 URL"],
   persona: ["Persona", "人格"],
@@ -359,7 +325,6 @@ export const settingsMessages = {
     "{{runtime}} could not be asked.",
     "问不到 {{runtime}} 的状态。",
   ],
-  runtimeDetails: ["Details", "详情"],
   runtimeRetry: ["Retry", "重试"],
   runtimeUnreachable: [
     "Can't ask this machine which runtimes it has right now.",
@@ -434,7 +399,6 @@ export const settingsMessages = {
   ],
   subscriptions: ["Subscriptions", "订阅登录"],
   test: ["Test", "测试"],
-  testing: ["Testing…", "测试中…"],
   thinkingLevel: ["Thinking level", "思考档"],
   thinkingCleared: [
     "The new model does not take {{level}}; set back to the model's default.",
@@ -753,8 +717,6 @@ export const settingsMessages = {
     "This build has no system notifications yet, so eta will not raise them.",
     "此版本还没有系统通知，eta 不会弹出通知。",
   ],
-  memorySettings: ["Memory", "记忆治理"],
-  memoryGovernance: ["Memory governance", "记忆治理"],
   memorySettingsUnsupported: [
     "Update the host to manage layered memory here.",
     "升级 host 后才能在这里管理分层记忆。",
@@ -830,5 +792,4 @@ export const settingsMessages = {
   ],
   browserSystemDefault: ["System default", "系统默认"],
   browserDefaultBadge: ["Default", "默认"],
-  browserOpenWith: ["Open with…", "使用其他浏览器打开…"],
 } as const;

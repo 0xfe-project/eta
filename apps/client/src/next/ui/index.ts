@@ -44,5 +44,5 @@ export { nextHintTooltip, nextLinesTooltip } from "./tooltip";
 export {
   CaptainBloomAvatar,
   WinkfoldAvatar,
-  WinkfoldAvatarStack,
+  WinkfoldAvatarCollage,
 } from "./winkfold-avatar";

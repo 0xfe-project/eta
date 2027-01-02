@@ -390,6 +390,11 @@ export class Runner {
     return this.inFlight !== undefined;
   }
 
+  /** The run stops reading input before its final journal flush completes. */
+  get canSteer(): boolean {
+    return this.running && this.gate?.gate.signal.aborted === false;
+  }
+
   /** The messages the runner would send to the provider right now. */
   getTranscript(): readonly AgentMessage[] {
     return this.transcript;
@@ -722,6 +727,7 @@ export class Runner {
     ended: RunResult["status"],
     error: string | undefined,
   ): Promise<RunResult> {
+    this.gate = undefined;
     let status = ended;
     if (error !== undefined) {
       status = "failed";
