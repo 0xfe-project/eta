@@ -1360,6 +1360,8 @@ export function createProduct(options: {
     timeline,
     pending: memberPending,
     watches: watchStore,
+    movingToTaskReplyId: (id, agentId) =>
+      made.engine?.movingToTaskReplyId(id, agentId),
     nextLine: (id) => nextLine.suggestion(id),
   });
   const created = (id: string): void => targets.add(id);

@@ -1577,7 +1577,7 @@ export function Message(props: {
               </View>
               <If when={moveToTask.visible()}>
                 <Button
-                  label={uiText("moveToTask")}
+                  label={moveToTask.label()}
                   tone="ghost"
                   size={control.sm}
                   labelVariant="caption"

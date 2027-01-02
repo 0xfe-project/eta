@@ -3,6 +3,7 @@
  * being stopped, asking the user something, and what a restart does to the ones in flight.
  */
 import type {
+  MemberView,
   MessageView,
   ToolActivity,
   ViewMessageRow,
@@ -53,11 +54,18 @@ describe("a message that arrives while the agent is answering", () => {
         replyId,
       });
     await until(() => requests.length === 2);
+    const moving = () =>
+      w.client
+        .section<MemberView[]>(`conversations.${group.id}`, "members")
+        ?.flatMap((member) => member.movingToTaskReplyId ?? []);
     await Promise.all([move(), move()]);
+    await until(() => moving()?.length === 1);
+    expect(moving()).toEqual([replyId]);
     first.open();
     expect((await w.settled(group.id, replyId)).text).toBe(
       "Continuing in task #1.",
     );
+    await until(() => moving()?.length === 0);
     expect(requests[2]?.agent).toBe("Bob");
     expect(
       requests[2]?.transcript.join("\n").match(/create_task/g),

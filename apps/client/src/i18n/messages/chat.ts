@@ -193,6 +193,7 @@ export const chatMessages = {
   inserted: ["Inserted · {{clock}}", "插入 · {{clock}}"],
   insertMessage: ["Insert message", "插入消息"],
   moveToTask: ["Move to task", "转为任务"],
+  movingToTask: ["Moving…", "交接中"],
   moveToTaskFailed: [
     "Couldn’t move this reply to a task",
     "无法将这条回复转为任务",

@@ -1,4 +1,8 @@
-import type { ConversationSummary, MessageView } from "@eta/client-contracts";
+import type {
+  ConversationSummary,
+  MemberView,
+  MessageView,
+} from "@eta/client-contracts";
 import { signal } from "nsh";
 import { conversationsApi } from "../api/domains/conversations";
 import { useSubmit } from "../api/use-submit";
@@ -83,7 +87,15 @@ export function useMoveToTask(reply: () => MessageView) {
     lock: "open",
   });
   const requested = signal<string | undefined>(undefined);
-  const disabled = () => requested() === reply().id;
+  const disabled = () => {
+    const { conversationId, id } = reply();
+    return (
+      requested() === id ||
+      host
+        .list<MemberView>(`conversations.${conversationId}`, "members")
+        .some((member) => member.movingToTaskReplyId === id)
+    );
+  };
   return {
     visible() {
       if (reply().status !== "working" || !host.can("conversations.moveToTask"))
@@ -92,6 +104,7 @@ export function useMoveToTask(reply: () => MessageView) {
       return group?.kind === "group" && !group.archived;
     },
     disabled,
+    label: () => uiText(disabled() ? "movingToTask" : "moveToTask"),
     move() {
       if (disabled()) return;
       const { id: replyId, conversationId } = reply();

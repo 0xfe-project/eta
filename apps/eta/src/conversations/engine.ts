@@ -225,7 +225,7 @@ export interface EngineOptions {
 interface Running {
   replyId: string;
   handle: SessionHandle;
-  moveRequested?: boolean;
+  movingToTask?: boolean;
   /** Who runs it and where, for the words a reply that is stopped without its run says. */
   agent: string;
   machine: { id: string; name: string; remote: boolean };
@@ -1192,6 +1192,11 @@ export class Engine {
     return this.#running.get(keyOf(conversationId, agentId))?.replyId;
   }
 
+  movingToTaskReplyId(conversationId: string, agentId: string) {
+    const running = this.#running.get(keyOf(conversationId, agentId));
+    return running?.movingToTask ? running.replyId : undefined;
+  }
+
   /** Steer only this reply. Unlike Insert, a missed steer must never become another wake. */
   async moveToTask(conversationId: string, replyId: string): Promise<void> {
     const group = this.#conversations.get(conversationId);
@@ -1214,8 +1219,9 @@ export class Engine {
       this.#agents.get(agentId)?.systemRole !== null
     )
       throw new Error("This agent cannot create tasks in this group.");
-    if (running.moveRequested) return;
-    running.moveRequested = true;
+    if (running.movingToTask) return;
+    running.movingToTask = true;
+    this.#changed([conversationId]);
     try {
       await running.handle.steer(
         "The user asked to move this work to a task. Pause work in the group. " +
@@ -1224,7 +1230,8 @@ export class Engine {
           "Briefly tell the group the task number, then end this turn.",
       );
     } catch (cause) {
-      running.moveRequested = false;
+      running.movingToTask = false;
+      this.#changed([conversationId]);
       throw new Error("Could not reach the running reply.", { cause });
     }
   }

@@ -1763,7 +1763,7 @@ function AgentMessageRow(props: {
               <If when={moveToTask.visible()}>
                 <ProcessButton
                   testID="next-process-move-to-task-btn"
-                  label={uiText("moveToTask")}
+                  label={moveToTask.label()}
                   disabled={moveToTask.disabled()}
                   onPress={moveToTask.move}
                 />

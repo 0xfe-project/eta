@@ -161,6 +161,8 @@ export interface MemberView {
   status: MemberStatus;
   /** The one reply currently running in this conversation, when it can be stopped individually. */
   activeReplyId?: string;
+  /** Only on the live conversation while a reply is being moved to a task. */
+  movingToTaskReplyId?: string;
   /**
    * The work its session's runtime runs in the background, when there is any. It does not make the
    * member busy: with no reply in flight it is `idle` and takes messages. Absent from older hosts.

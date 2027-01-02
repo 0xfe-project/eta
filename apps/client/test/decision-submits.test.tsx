@@ -331,7 +331,7 @@ for (const view of ["n-stream", "l-message-stop"]) {
     const op = "conversations.moveToTask";
     await app.press(button);
     await pressAgain(app, button);
-    await disabled(app, button);
+    await disabled(app, "label:Moving…");
     expect(argsOf(app, op)).toEqual([
       { conversationId: "group", replyId: "reply-1" },
     ]);
@@ -340,11 +340,12 @@ for (const view of ["n-stream", "l-message-stop"]) {
     await app.press(button);
     await sent(app, op, 2);
     await resolve(app);
-    await disabled(app, button);
+    await disabled(app, "label:Moving…");
     expect(app.enabled("label:Stop")).toBe(true);
     if (view === "n-stream") {
       await app.keyboard.press("f6");
-      await enabled(app, button);
+      await app.waitFor(button);
+      expect(app.enabled(button)).toBe(true);
     }
   });
 }
