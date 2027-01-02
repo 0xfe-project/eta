@@ -1,6 +1,8 @@
-import type { AgentView } from "@eta/client-contracts";
+import type { AgentView, MessageView } from "@eta/client-contracts";
 import type { WorkerSummaryView } from "../src/shared/supervised-workers";
 import { expect, test } from "nsh/test";
+import { isHiddenTimelineMessage } from "../src/shared/chat-timeline";
+import { indexInserts } from "../src/shared/insert-message";
 import { buildAgentPatch } from "../src/shared/settings-builders";
 import {
   canStopWorker,
@@ -215,4 +217,57 @@ test("buildAgentPatch emits worker guardrails on create and minimal diff on upda
     maxConcurrentWorkers: 8,
     maxWorkerDepth: 2,
   });
+});
+
+test("internal worker_callback messages are hidden from chat timeline and insert-message rows", () => {
+  const userMsg: MessageView = {
+    id: "m-user",
+    conversationId: "conv-1",
+    seq: 1,
+    kind: "message",
+    author: "user",
+    agentId: null,
+    text: "Check the logs",
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: null,
+    replyToId: null,
+    data: {},
+    createdAt: 1000,
+    updatedAt: 1000,
+  };
+  const callbackMsg: MessageView = {
+    id: "worker-cb:w-1:1:result:settlement",
+    conversationId: "conv-1",
+    seq: 2,
+    kind: "message",
+    author: "system",
+    agentId: null,
+    text: 'Supervised worker #1 "Inspect" finished with outcome: done.',
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: ["neon"],
+    rootMessageId: null,
+    replyToId: null,
+    data: {
+      event: "worker_callback",
+      workerCallback: {
+        workerId: "w-1",
+        number: 1,
+        generation: 1,
+        outcome: "done",
+      },
+    },
+    createdAt: 2000,
+    updatedAt: 2000,
+  };
+
+  expect(isHiddenTimelineMessage(userMsg)).toBe(false);
+  expect(isHiddenTimelineMessage(callbackMsg)).toBe(true);
+
+  const indexed = indexInserts([userMsg, callbackMsg]);
+  expect(indexed.rows.map((m) => m.id)).toEqual(["m-user"]);
 });

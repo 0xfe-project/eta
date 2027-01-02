@@ -18,9 +18,13 @@ import { until } from "./support/client";
 import { say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
-async function setupHost() {
-  const { models } = scriptedModels(() => say("ok"));
-  const w = await world({ models });
+async function setupHost(options?: { runs?: boolean; replyText?: string }) {
+  const replyText = options?.replyText ?? "ok";
+  const { models } = scriptedModels(() => say(replyText));
+  const w = await world({
+    models,
+    ...(options?.runs === false ? { tasks: { runs: false } } : {}),
+  });
   const ada = await w.agent("Ada");
   const project = await w.project();
   const group = await w.group(project.id, [ada.id], "investigate");
@@ -29,7 +33,7 @@ async function setupHost() {
 
 describe("supervised workers M1 end-to-end host integration", () => {
   it("wires WorkerSupervisor, real migration 0089, tasks.listWorkers, tasks.stopWorker, and live push", async () => {
-    const { w, ada, group } = await setupHost();
+    const { w, ada, group } = await setupHost({ runs: false });
     const { board, workerSupervisor } = w.host.product;
 
     // Create a normal board task to verify isolation alongside supervised workers.
@@ -234,5 +238,173 @@ describe("supervised workers M1 end-to-end host integration", () => {
       { toolCallId: "tc-3" } as never,
     );
     expect(allowedRead).toEqual({ ok: true, args: { path: "README.md" } });
+
+    // Deny-by-default: esmrun, esmrunandkeep, memory_write, publish_artifact, and arbitrary plugins are blocked.
+    for (const forbidden of [
+      "esmrun",
+      "esmrunandkeep",
+      "memory_write",
+      "memory_archive",
+      "publish_artifact",
+      "mcp__github__create_issue",
+      "custom_plugin_tool",
+    ]) {
+      const res = await readOnlyMw!.before!(forbidden, {}, {
+        toolCallId: `tc-${forbidden}`,
+      } as never);
+      expect(res.ok).toBe(false);
+    }
+  });
+
+  it("executes a spawned worker end-to-end through TaskRunner, settles done, and delivers worker_callback to the conversation owner", async () => {
+    const { w, ada, group } = await setupHost({
+      replyText: "Root cause verified in worker-supervisor.ts.",
+    });
+    const { workerSupervisor } = w.host.product;
+
+    // Spawn without manually driving markStarting / markRunning / settleRound.
+    const spawned = workerSupervisor.spawnWorker(
+      {
+        kind: "conversation",
+        conversationId: group.id,
+        agentId: ada.id,
+        originMessageId: "msg-user-root-1",
+      },
+      {
+        title: "Verify live worker execution",
+        spec: "Investigate and return a concise summary.",
+        mode: "read",
+        role: "investigator",
+        requestId: "req-live-exec-1",
+      },
+    );
+
+    // Wait for TaskRunner to pick up the queued task_run, execute the fresh session, and settle `done`.
+    await until(() => {
+      const detail = workerSupervisor.readWorker(
+        { kind: "user" },
+        { workerId: spawned.workerId },
+      );
+      return detail.round.phase === "done";
+    }, 10_000);
+
+    const detail = workerSupervisor.readWorker(
+      { kind: "user" },
+      { workerId: spawned.workerId },
+    );
+    expect(detail.round.phase).toBe("done");
+    expect(detail.round.outcome).toBe("done");
+    expect(detail.round.currentRunId).not.toBeNull();
+    expect(detail.round.summary).toContain(
+      "Root cause verified in worker-supervisor.ts.",
+    );
+    expect(detail.round.settledAt).not.toBeNull();
+
+    // Wait for the settlement delivery to wake the conversation owner via internal `worker_callback`.
+    await until(() => {
+      const latest = workerSupervisor.readWorker(
+        { kind: "user" },
+        { workerId: spawned.workerId },
+      );
+      return latest.deliveries.some((d) => d.state === "delivered");
+    }, 10_000);
+
+    const rows = w.host.db
+      .query<{ id: string; text: string; data: string }, [string]>(
+        "SELECT id, text, data FROM message WHERE conversation_id = ?",
+      )
+      .all(group.id);
+    const cbMsg = rows.find((m) => {
+      const parsed = JSON.parse(m.data) as {
+        event?: string;
+        workerCallback?: { workerId?: string };
+      };
+      return (
+        parsed.event === "worker_callback" &&
+        parsed.workerCallback?.workerId === spawned.workerId
+      );
+    });
+    expect(cbMsg).toBeDefined();
+    expect(cbMsg?.text).toContain(
+      "Root cause verified in worker-supervisor.ts.",
+    );
+  });
+
+  it("reconciles stale spawn_worker activeToolNames pins on sessionAttach after revocation and strips non-allowlisted tools on read-only worker sessions", async () => {
+    const { w, ada, group } = await setupHost({ runs: false });
+    const { sessionHooks, workerSupervisor } = w.host.product;
+
+    // Simulate a conversation session with a persisted stale `spawn_worker` pin when `spawn_worker` is no longer registered.
+    let convActive = ["read_file", "spawn_worker", "read_worker"];
+    const convToolMap = new Map<string, { name: string }>([
+      ["read_file", { name: "read_file" }],
+      ["read_worker", { name: "read_worker" }],
+    ]);
+    await sessionHooks.sessionAttach({
+      meta: { id: "sess-revoked", agentId: ada.id, conversationId: group.id },
+      session: {
+        kernel: {
+          ctx: { on: () => () => {} },
+          tools: {
+            get: (name: string) => convToolMap.get(name),
+            list: () => [...convToolMap.values()],
+            unregister: (name: string) => convToolMap.delete(name),
+          },
+          config: {
+            read: () => convActive,
+            update: (patch: { activeToolNames?: string[] }) => {
+              if (patch.activeToolNames) convActive = patch.activeToolNames;
+            },
+          },
+        },
+      },
+    } as never);
+    expect(convActive).toEqual(["read_file", "read_worker"]);
+
+    // Simulate a read-only worker session attach: disallowed tools must be unregistered and dropped from activeToolNames.
+    const spawned = workerSupervisor.spawnWorker(
+      { kind: "conversation", conversationId: group.id, agentId: ada.id },
+      { title: "Tool strip check", spec: "Inspect.", mode: "read" },
+    );
+    let workerActive = [
+      "read_file",
+      "grep",
+      "memory_read",
+      "memory_write",
+      "esmrun",
+      "esmrunandkeep",
+      "publish_artifact",
+      "mcp__custom__tool",
+    ];
+    const workerToolMap = new Map(workerActive.map((name) => [name, { name }]));
+    await sessionHooks.sessionAttach({
+      meta: {
+        id: "sess-ro-worker",
+        agentId: ada.id,
+        conversationId: taskKey(spawned.workerId),
+      },
+      session: {
+        kernel: {
+          ctx: { on: () => () => {} },
+          tools: {
+            get: (name: string) => workerToolMap.get(name),
+            list: () => [...workerToolMap.values()],
+            unregister: (name: string) => workerToolMap.delete(name),
+          },
+          config: {
+            read: () => workerActive,
+            update: (patch: { activeToolNames?: string[] }) => {
+              if (patch.activeToolNames) workerActive = patch.activeToolNames;
+            },
+          },
+        },
+      },
+    } as never);
+    expect(workerActive).toEqual(["read_file", "grep", "memory_read"]);
+    expect([...workerToolMap.keys()]).toEqual([
+      "read_file",
+      "grep",
+      "memory_read",
+    ]);
   });
 });

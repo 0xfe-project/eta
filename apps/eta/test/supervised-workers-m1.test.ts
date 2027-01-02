@@ -147,7 +147,10 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
 });
 
-function createFixture(options?: { rootBudget?: number }): TestFixture {
+function createFixture(options?: {
+  rootBudget?: number;
+  allowTaskOwners?: boolean;
+}): TestFixture {
   const db = openDatabase(":memory:");
   applyMigrations(db, loadMigrations());
   ensureSupervisedWorkersSchema(db);
@@ -231,6 +234,7 @@ function createFixture(options?: { rootBudget?: number }): TestFixture {
       aborted.push({ workerId, runId, reason });
     },
     rootDelegationBudget: options?.rootBudget,
+    allowTaskOwners: options?.allowTaskOwners,
     now: () => clock.now,
   });
 
@@ -364,10 +368,60 @@ describe("supervised workers M1", () => {
     expect(replayed.number).toBe(first.number);
     expect(replayed.generation).toBe(1);
     expect(f.enqueued).toHaveLength(4);
+
+    // Replay with different payload under the same owner + requestId is rejected as conflicting_replay.
+    try {
+      f.supervisor.spawnWorker(caller, {
+        title: "Different title",
+        spec: "Different spec",
+        requestId: "call-abc-123",
+      });
+      expect.unreachable("Expected conflicting_replay");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WorkerSupervisorError);
+      expect((err as WorkerSupervisorError).code).toBe("conflicting_replay");
+    }
+
+    // Sibling owner (Bob in the same conversation) using the same requestId does NOT receive Alice's worker.
+    const bobCaller = {
+      kind: "conversation" as const,
+      conversationId: f.conv1.id,
+      agentId: f.bob.id,
+    };
+    const bobSpawn = f.supervisor.spawnWorker(bobCaller, {
+      title: "Bob own worker",
+      spec: "Bob spec",
+      requestId: "call-abc-123",
+    });
+    expect(bobSpawn.replayed).toBe(false);
+    expect(bobSpawn.workerId).not.toBe(first.workerId);
   });
 
   it("blocks depth-1 workers from spawning children by default and enforces max_worker_depth tightening", () => {
-    const f = createFixture();
+    // M1 default rejects task owners outright.
+    const m1 = createFixture();
+    const w0 = m1.supervisor.spawnWorker(
+      {
+        kind: "conversation",
+        conversationId: m1.conv1.id,
+        agentId: m1.alice.id,
+      },
+      { title: "M1 chat worker", spec: "Inspect." },
+    );
+    try {
+      m1.supervisor.spawnWorker(
+        { kind: "task", taskId: w0.workerId, agentId: m1.alice.id },
+        { title: "Disallowed task-owned child in M1", spec: "Should fail." },
+      );
+      expect.unreachable("Expected unsupported_owner_kind");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WorkerSupervisorError);
+      expect((err as WorkerSupervisorError).code).toBe(
+        "unsupported_owner_kind",
+      );
+    }
+
+    const f = createFixture({ allowTaskOwners: true });
     const chatCaller = {
       kind: "conversation" as const,
       conversationId: f.conv1.id,
@@ -396,17 +450,29 @@ describe("supervised workers M1", () => {
       expect((err as WorkerSupervisorError).code).toBe("depth_limit_exceeded");
     }
 
-    // Raise Alice's max_worker_depth to 2 -> depth-2 allowed, depth-3 blocked.
+    // Raise Alice's max_worker_depth to 2 -> a new depth-1 worker inherits ceiling=2,
+    // allowing depth-2 while blocking depth-3.
     f.db
       .query("UPDATE agent SET max_worker_depth = 2 WHERE id = ?")
       .run(f.alice.id);
 
-    const w2 = f.supervisor.spawnWorker(worker1Caller, {
+    const w1Deep = f.supervisor.spawnWorker(chatCaller, {
+      title: "Depth-1 investigator (ceiling 2)",
+      spec: "Read-only task.",
+    });
+    const worker1DeepCaller = {
+      kind: "task" as const,
+      taskId: w1Deep.workerId,
+      agentId: f.alice.id,
+    };
+
+    const w2 = f.supervisor.spawnWorker(worker1DeepCaller, {
       title: "Allowed depth-2 child",
       spec: "Sub-investigation.",
     });
     expect(
-      f.supervisor.readWorker(worker1Caller, { workerId: w2.workerId }).depth,
+      f.supervisor.readWorker(worker1DeepCaller, { workerId: w2.workerId })
+        .depth,
     ).toBe(2);
 
     const worker2Caller = {
@@ -595,7 +661,7 @@ describe("supervised workers M1", () => {
     // Routine session gets none.
     expect(callHook("s3", f.alice.id, routineKey("run-1"))).toEqual([]);
 
-    // Mentioned-only task session (Bob mentioned on Alice's task) gets none; executor Alice gets tools.
+    // Mentioned-only AND task executor sessions get none in M1 (chat owners only).
     const boardTask = f.tasks.create({
       title: "Regular board task",
       createdByAgent: f.alice.id,
@@ -604,13 +670,11 @@ describe("supervised workers M1", () => {
     expect(
       callHook("s4", f.bob.id, mentionKey(boardTask.id, f.bob.id)),
     ).toEqual([]);
-    expect(
-      callHook("s5", f.alice.id, taskKey(boardTask.id)).map((t) => t.name),
-    ).toContain("spawn_worker");
+    expect(callHook("s5", f.alice.id, taskKey(boardTask.id))).toEqual([]);
   });
 
   it("handles cascade stop, stale run/generation rejection, and late-report-after-stopping coercion", () => {
-    const f = createFixture();
+    const f = createFixture({ allowTaskOwners: true });
     f.db
       .query("UPDATE agent SET max_worker_depth = 2 WHERE id = ?")
       .run(f.alice.id);
@@ -915,5 +979,94 @@ describe("supervised workers M1", () => {
     expect(report2.stoppedAfterExit).toEqual([]);
     expect(report2.stoppedOrphaned).toEqual([]);
     expect(report2.redelivered).toEqual([]);
+  });
+
+  it("enforces deny-by-default read-only allowlist, executor self-spawn quota, timeout-on-exit, and schema invariants", () => {
+    // P0 #2: Deny-by-default allowlist blocks ESM, memory writes, artifact publishing, and unknown plugins.
+    expect(isReadOnlyWorkerToolAllowed("esmrun")).toBe(false);
+    expect(isReadOnlyWorkerToolAllowed("esmrunandkeep")).toBe(false);
+    expect(isReadOnlyWorkerToolAllowed("memory_write")).toBe(false);
+    expect(isReadOnlyWorkerToolAllowed("memory_archive")).toBe(false);
+    expect(isReadOnlyWorkerToolAllowed("publish_artifact")).toBe(false);
+    expect(isReadOnlyWorkerToolAllowed("unknown_plugin_tool")).toBe(false);
+    expect(isReadOnlyWorkerToolAllowed("memory_read")).toBe(true);
+    expect(isReadOnlyWorkerToolAllowed("read_artifact")).toBe(true);
+
+    // P1 #5: Executor occupancy is checked even on self-spawn.
+    const f = createFixture({ rootBudget: 10 });
+    f.db
+      .query("UPDATE agent SET max_concurrent_workers = 1 WHERE id = ?")
+      .run(f.bob.id);
+    // Alice delegates 1 worker to Bob -> Bob's executor capacity (1) is now full.
+    f.supervisor.spawnWorker(
+      { kind: "conversation", conversationId: f.conv1.id, agentId: f.alice.id },
+      { title: "Delegated to Bob", spec: "Inspect.", agent: f.bob.id },
+    );
+    // Bob attempting to self-spawn must be blocked by executor_quota_exceeded!
+    try {
+      f.supervisor.spawnWorker(
+        { kind: "conversation", conversationId: f.conv1.id, agentId: f.bob.id },
+        { title: "Bob self-spawn", spec: "Should fail." },
+      );
+      expect.unreachable("Expected executor_quota_exceeded");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WorkerSupervisorError);
+      expect((err as WorkerSupervisorError).code).toBe(
+        "executor_quota_exceeded",
+      );
+    }
+
+    // P1 #7: Active timeout transitions to `stopping` (holding quota until run exits) and coerces exit to `timed_out`.
+    const activeW = f.supervisor.spawnWorker(
+      { kind: "conversation", conversationId: f.conv1.id, agentId: f.alice.id },
+      { title: "Timeout active run", spec: "Inspect." },
+    );
+    // Cannot supply a runId when no run is bound yet.
+    expect(
+      f.supervisor.settleRound({
+        workerId: activeW.workerId,
+        generation: 1,
+        runId: "bogus-run",
+        outcome: "done",
+      }),
+    ).toMatchObject({ accepted: false, reason: "unexpected_run_id" });
+
+    f.supervisor.markStarting(activeW.workerId, 1, "run-to-1");
+    f.supervisor.markRunning(activeW.workerId, 1, "run-to-1");
+
+    // Cannot omit runId on a bound round.
+    expect(
+      f.supervisor.settleRound({
+        workerId: activeW.workerId,
+        generation: 1,
+        outcome: "done",
+      }),
+    ).toMatchObject({ accepted: false, reason: "missing_run_id" });
+
+    const timeoutRes = f.supervisor.handleTimeout(activeW.workerId, 1);
+    expect(timeoutRes).toMatchObject({ accepted: true, phase: "stopping" });
+    expect(
+      f.supervisor.readWorker({ kind: "user" }, { workerId: activeW.workerId })
+        .round.phase,
+    ).toBe("stopping");
+
+    // Once the aborted run exits, settlement preserves `timed_out`.
+    const exitRes = f.supervisor.settleRound({
+      workerId: activeW.workerId,
+      generation: 1,
+      runId: "run-to-1",
+      outcome: "stopped",
+    });
+    expect(exitRes).toMatchObject({ accepted: true, phase: "timed_out" });
+
+    // P1 #11: Schema constraints reject invalid terminal rows and nonexistent delivery generations.
+    expect(() =>
+      f.db
+        .query(
+          `INSERT INTO worker_delivery (id, task_id, generation, kind, dedupe_key, sequence, target_owner, state, created_at, updated_at)
+           VALUES ('d-bad', ?, 99, 'result', 'settlement', 1, '{}', 'pending', 1, 1)`,
+        )
+        .run(activeW.workerId),
+    ).toThrow();
   });
 });

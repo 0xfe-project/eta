@@ -16,6 +16,7 @@ import {
   isCaptainOutcome,
   isCaptainReview,
   isWatchWake,
+  isWorkerCallback,
   logBlocks,
   runFromOf,
   runStart,
@@ -221,7 +222,8 @@ function isAnchorRow(row: MessageView): boolean {
     row.data.event === "task_draft_decided" ||
     row.data.event === "routine_draft_decided" ||
     isCaptainOutcome(row) ||
-    isWatchWake(row)
+    isWatchWake(row) ||
+    isWorkerCallback(row)
   )
     return false;
   return (
@@ -306,6 +308,7 @@ function isHidden(row: MessageView): boolean {
   return (
     isCaptainOutcome(row) ||
     isWatchWake(row) ||
+    isWorkerCallback(row) ||
     isCaptainReview(row) ||
     row.data.event === "task_draft_decided" ||
     row.data.event === "routine_draft_decided"

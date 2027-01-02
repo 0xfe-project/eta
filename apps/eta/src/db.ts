@@ -142,26 +142,59 @@ export function statementsOf(sql: string): string[] {
   let start = 0;
   let index = 0;
   let empty = true;
+  let triggerDepth = 0;
+  let caseDepth = 0;
+  let inTrigger = false;
   const skipPast = (end: string): void => {
     const at = sql.indexOf(end, index);
     index = at === -1 ? sql.length : at + end.length;
   };
+  const isWordChar = (ch: string | undefined): boolean =>
+    ch !== undefined && /[A-Za-z0-9_]/.test(ch);
   while (index < sql.length) {
     const char = sql[index]!;
     if (sql.startsWith("--", index)) skipPast("\n");
     else if (sql.startsWith("/*", index)) skipPast("*/");
     else if (char === ";") {
+      if (inTrigger && triggerDepth > 0) {
+        index += 1;
+        continue;
+      }
       if (!empty) statements.push(sql.slice(start, index + 1));
       index += 1;
       start = index;
       empty = true;
-    } else {
+      inTrigger = false;
+      triggerDepth = 0;
+      caseDepth = 0;
+    } else if (/\s/.test(char)) {
       index += 1;
-      if (/\s/.test(char)) continue;
+    } else if (char === "[") {
       empty = false;
-      // A doubled quote closes the text and opens it again, which comes to the same.
-      if (char === "[") skipPast("]");
-      else if (`'"\``.includes(char)) skipPast(char);
+      index += 1;
+      skipPast("]");
+    } else if (`'"\``.includes(char)) {
+      empty = false;
+      index += 1;
+      skipPast(char);
+    } else if (/[A-Za-z_]/.test(char)) {
+      empty = false;
+      const wordStart = index;
+      while (isWordChar(sql[index])) index += 1;
+      const word = sql.slice(wordStart, index).toUpperCase();
+      if (word === "TRIGGER" && !inTrigger) {
+        inTrigger = true;
+      } else if (inTrigger) {
+        if (word === "BEGIN") triggerDepth += 1;
+        else if (word === "CASE") caseDepth += 1;
+        else if (word === "END") {
+          if (caseDepth > 0) caseDepth -= 1;
+          else if (triggerDepth > 0) triggerDepth -= 1;
+        }
+      }
+    } else {
+      empty = false;
+      index += 1;
     }
   }
   if (!empty) statements.push(sql.slice(start));

@@ -22,7 +22,6 @@ import type {
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
 import { ownerOf } from "../session-owner";
-import { executorOf } from "./store";
 import {
   WORKER_DEFAULT_TIMEOUT_SEC,
   WORKER_MAX_TIMEOUT_SEC,
@@ -365,9 +364,77 @@ function buildWorkerTools(input: {
   ] as KernelTool[];
 }
 
+const WORKER_TOOL_NAMES = new Set([
+  "spawn_worker",
+  "read_worker",
+  "list_workers",
+  "stop_worker",
+]);
+
 /**
- * Session hook registering M1 supervised worker tools for ordinary agents in conversations
- * or task executor sessions. Excludes Captain, routines, and mentioned-only task sessions.
+ * Reconcile persisted `activeToolNames` on session attach:
+ * - Strip stale worker tool pins (e.g. `spawn_worker` after `allowSpawnWorkers` is revoked)
+ *   so existing sessions never fail with `configured_tools_unavailable`.
+ * - For read-only supervised worker sessions, enforce the deny-by-default allowlist by
+ *   unregistering any disallowed tool (including `esmrun`/`esmrunandkeep`, `memory_write`,
+ *   `memory_archive`, `publish_artifact`, and arbitrary plugins) and filtering `activeToolNames`.
+ */
+export function workerSessionAttach(deps: {
+  tasks: Pick<TaskStore, "get">;
+  runs?: Pick<TaskRunStore, "get"> | undefined;
+  isReadOnlyToolAllowed: (name: string) => boolean;
+}): NonNullable<SessionHooks["sessionAttach"]> {
+  return async ({ meta, session }) => {
+    const pinned = session.kernel.config.read("activeToolNames");
+    const staleWorkerPins = pinned.filter(
+      (name) =>
+        WORKER_TOOL_NAMES.has(name) &&
+        session.kernel.tools.get(name) === undefined,
+    );
+    if (staleWorkerPins.length > 0) {
+      session.kernel.config.update({
+        activeToolNames: pinned.filter(
+          (name) => !staleWorkerPins.includes(name),
+        ),
+      });
+    }
+
+    if (meta.conversationId === undefined) return;
+    const owner = ownerOf(
+      meta.conversationId,
+      (runId) => deps.runs?.get(runId)?.taskId,
+    );
+    if (owner?.kind !== "task" || owner.taskId === undefined) return;
+    const task = deps.tasks.get(owner.taskId);
+    if (
+      task === undefined ||
+      task.visibility !== "ephemeral" ||
+      task.workerMode !== "read"
+    ) {
+      return;
+    }
+
+    // Deny-by-default: remove every tool not explicitly in the read-only allowlist.
+    for (const tool of session.kernel.tools.list()) {
+      if (!deps.isReadOnlyToolAllowed(tool.name)) {
+        session.kernel.tools.unregister(tool.name);
+      }
+    }
+    const allowedActive = session.kernel.config
+      .read("activeToolNames")
+      .filter(
+        (name) =>
+          deps.isReadOnlyToolAllowed(name) &&
+          session.kernel.tools.get(name) !== undefined,
+      );
+    session.kernel.config.update({ activeToolNames: allowedActive });
+  };
+}
+
+/**
+ * Session hook registering M1 supervised worker tools for ordinary agents in conversations.
+ * Excludes Captain, routines, and task sessions (M1 restricts delegation to chat owners only
+ * because task-lane callback delivery is M2).
  */
 export function workerSessionTools(
   deps: WorkerToolDeps,
@@ -384,42 +451,22 @@ export function workerSessionTools(
       meta.conversationId,
       (runId) => deps.runs?.get(runId)?.taskId,
     );
-    if (owner === undefined || owner.kind === "routine") return [];
+    if (owner === undefined || owner.kind !== "conversation") return [];
 
     const agentId = meta.agentId;
     const allowSpawn =
       (agent as { allowSpawnWorkers?: boolean }).allowSpawnWorkers !== false;
 
-    if (owner.kind === "conversation") {
-      const conversationId = owner.conversationId;
-      return buildWorkerTools({
-        supervisor: deps.supervisor,
-        allowSpawn,
-        resolveCaller: () => ({
-          kind: "conversation",
-          conversationId,
-          agentId,
-          originMessageId:
-            deps.activeReplyMessageId?.(conversationId, agentId) ?? null,
-        }),
-      });
-    }
-
-    // Task owner: only the task's executor gets worker tools (mentioned-only sessions excluded).
-    if (owner.taskId === undefined) return [];
-    const task = deps.tasks.get(owner.taskId);
-    if (task === undefined) return [];
-    if (executorOf(task) !== agentId) return [];
-
-    const taskId = task.id;
+    const conversationId = owner.conversationId;
     return buildWorkerTools({
       supervisor: deps.supervisor,
       allowSpawn,
       resolveCaller: () => ({
-        kind: "task",
-        taskId,
+        kind: "conversation",
+        conversationId,
         agentId,
-        originLane: agentId,
+        originMessageId:
+          deps.activeReplyMessageId?.(conversationId, agentId) ?? null,
       }),
     });
   };

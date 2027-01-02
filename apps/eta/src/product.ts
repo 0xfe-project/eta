@@ -244,7 +244,7 @@ import {
   isReadOnlyWorkerToolAllowed,
   WorkerSupervisor,
 } from "./tasks/worker-supervisor";
-import { workerSessionTools } from "./tasks/worker-tools";
+import { workerSessionAttach, workerSessionTools } from "./tasks/worker-tools";
 import {
   defaultWorkspaceRegistry,
   workspaceChooser,
@@ -2419,14 +2419,22 @@ export function createProduct(options: {
     runs: runRows,
     wakeParticipant: (input) => engine.wakeParticipant(input),
     getMessage: (id) => timeline.get(id),
-    abortWorkerRun: (workerId, _runId, reason) => {
-      taskRunner.stop(workerId, reason);
+    enqueueWorker: (workerId, generation) => {
+      taskRunner.enqueueWorker(workerId, generation);
+    },
+    abortWorkerRun: (workerId, runId, reason) => {
+      if (runId !== null) {
+        taskRunner.stopRun(workerId, runId, reason);
+      } else {
+        taskRunner.stop(workerId, reason);
+      }
     },
     onChanged: (workerId) => {
       for (const listener of workerChangeListeners) listener(workerId);
     },
     warn,
   });
+  taskRunner.setWorkerSupervisor(workerSupervisor);
   // Done and cancelled tasks left quiet are put away, now and every hour.
   const archiver = new TaskArchiver({
     board,
@@ -2725,6 +2733,11 @@ export function createProduct(options: {
         captain: {
           isCaptain: (agentId) => captain.identity()?.agentId === agentId,
         },
+      }),
+      sessionAttach: workerSessionAttach({
+        tasks: taskRows,
+        runs: runRows,
+        isReadOnlyToolAllowed: isReadOnlyWorkerToolAllowed,
       }),
       toolMiddleware: ({ meta }) => {
         if (meta.conversationId === undefined) return [];

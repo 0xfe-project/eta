@@ -10,6 +10,7 @@
  * - Startup reconciliation (reconcile deadlines, stopping/interrupted rounds, and pending
  *   deliveries before scheduling new runs)
  */
+import { createHash } from "node:crypto";
 import type { BoardTaskStatus, MessageView } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
 import type { AgentRecord, AgentStore } from "../agents/store";
@@ -91,30 +92,45 @@ export const WORKER_RECENT_EVENTS_DEFAULT = 12;
 export const WORKER_RECENT_EVENTS_MAX = 50;
 
 /**
- * Tools forbidden inside a read-only worker session (§5: read-only is host-enforced, never
- * prompt-only). Any shell/exec or file-mutation tool is rejected.
+ * Deny-by-default allowlist of tools permitted inside an M1 read-only supervised worker session
+ * (§5: read-only is host-enforced at both registration and invocation, never prompt-only).
+ * Excludes unrestricted ESM (`esmrun`/`esmrunandkeep`), shell/exec, file writes, `memory_write`,
+ * `memory_archive`, `publish_artifact`, board mutations, MCP sinks, and arbitrary plugin tools.
  */
-const READ_ONLY_WORKER_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
-  "bash",
-  "shell",
-  "exec",
-  "run_command",
-  "write",
-  "write_file",
-  "edit",
-  "edit_file",
-  "patch",
-  "apply_patch",
-  "delete_file",
-  "create_task",
-  "draft_task",
-  "update_task",
-  "send_file",
+const READ_ONLY_WORKER_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
+  // File & codebase read-only inspection
+  "read",
+  "read_file",
+  "grep",
+  "grep_files",
+  "find",
+  "find_files",
+  "glob",
+  "ls",
+  "list_files",
+  "list_dir",
+  "read_image",
+  // Read-only memory & artifacts
+  "memory_read",
+  "memory_search",
+  "search_artifacts",
+  "read_artifact",
+  // Read-only board & conversation metadata
+  "list_tasks",
+  "get_task",
+  "conversation_info",
+  // Read-only web & session inspection
+  "web_search",
+  "web_fetch",
+  "list_capabilities",
+  "read_state",
+  "list_steps",
+  "get_step",
 ]);
 
 /** Whether a tool name is permitted inside an M1 read-only supervised worker session. */
 export function isReadOnlyWorkerToolAllowed(toolName: string): boolean {
-  return !READ_ONLY_WORKER_FORBIDDEN_TOOLS.has(toolName.toLowerCase());
+  return READ_ONLY_WORKER_ALLOWED_TOOLS.has(toolName.toLowerCase());
 }
 
 /**
@@ -321,6 +337,8 @@ export interface SettleRoundInput {
   errorCode?: string | null | undefined;
   resultRef?: string | null | undefined;
   stopReason?: string | null | undefined;
+  /** Internal watchdog override when an active run fails to report exit within the stop grace period. */
+  forceWatchdog?: boolean | undefined;
 }
 
 export interface SettleRoundResult {
@@ -368,6 +386,10 @@ export interface WorkerSupervisorDeps {
   supportsReadOnlyRuntime?: ((agent: AgentRecord) => boolean) | undefined;
   /** Cumulative spawns per user-initiated root delegation tree. Defaults to 16. */
   rootDelegationBudget?: number | undefined;
+  /** Allow task-owned worker admission (disabled by default in M1; chat owners only). */
+  allowTaskOwners?: boolean | undefined;
+  /** Bounded grace period (ms) before a `stopping` round is force-settled if abort does not exit. */
+  stopWatchdogMs?: number | undefined;
   now?: (() => number) | undefined;
   warn?: ((message: string) => void) | undefined;
 }
@@ -403,6 +425,7 @@ interface TaskWorkerRow {
   worker_depth: number;
   worker_mode: string | null;
   worker_role: string | null;
+  archived_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -412,11 +435,14 @@ interface WorkerRoundRow {
   generation: number;
   root_id: string;
   owner_kind: string;
+  owner_scope: string;
   origin_lane: string | null;
   executor_id: string;
   model_override: string | null;
   current_run_id: string | null;
   request_id: string | null;
+  request_payload_hash: string | null;
+  effective_max_depth: number;
   ownership_version: number;
   last_consumed_seq: number;
   phase: string;
@@ -553,6 +579,28 @@ function ownerScopeKey(caller: TrustedWorkerCaller): string {
     : `task:${caller.taskId}:${caller.agentId}`;
 }
 
+function hashSpawnPayload(input: {
+  title: string;
+  spec: string;
+  mode: WorkerMode;
+  role: string | null;
+  executorId: string;
+  modelOverride: string | null;
+}): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.title,
+        input.spec,
+        input.mode,
+        input.role,
+        input.executorId,
+        input.modelOverride,
+      ]),
+    )
+    .digest("hex");
+}
+
 export function workerCallbackMessageId(
   workerId: string,
   generation: number,
@@ -586,22 +634,83 @@ function formatCallbackText(input: {
 
 /* ------------------------------------------------------------------ service */
 
+const WORKER_DEFAULT_STOP_WATCHDOG_MS = 15_000;
+
 export class WorkerSupervisor {
   readonly #deps: WorkerSupervisorDeps;
   readonly #now: () => number;
   readonly #rootBudget: number;
+  readonly #allowTaskOwners: boolean;
+  readonly #stopWatchdogMs: number;
   readonly #deadlines = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #stopWatchdogs = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(deps: WorkerSupervisorDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? (() => Date.now());
     this.#rootBudget = deps.rootDelegationBudget ?? WORKER_DEFAULT_ROOT_BUDGET;
+    this.#allowTaskOwners = deps.allowTaskOwners === true;
+    this.#stopWatchdogMs =
+      deps.stopWatchdogMs ?? WORKER_DEFAULT_STOP_WATCHDOG_MS;
   }
 
-  /** Cancel all in-memory deadline timers (call on host shutdown). */
+  /** Cancel all in-memory deadline and stop-watchdog timers (call on host shutdown). */
   dispose(): void {
     for (const timer of this.#deadlines.values()) clearTimeout(timer);
     this.#deadlines.clear();
+    for (const timer of this.#stopWatchdogs.values()) clearTimeout(timer);
+    this.#stopWatchdogs.clear();
+  }
+
+  /** Inspect the latest supervision round for a worker (used by execution adapters). */
+  getLatestRound(workerId: string): WorkerRoundRecord | undefined {
+    const row = this.#latestRoundRow(workerId);
+    return row === undefined ? undefined : roundOf(row);
+  }
+
+  /**
+   * Revalidate runtime eligibility immediately before execution begins (in case the executor
+   * agent's runtime changed after admission while queued).
+   */
+  revalidateBeforeExecution(
+    workerId: string,
+    generation: number,
+  ): { ok: true } | { ok: false; code: string; reason: string } {
+    const task = this.#getTaskRow(workerId);
+    const round = this.#getRoundRow(workerId, generation);
+    if (task === undefined || round === undefined) {
+      return {
+        ok: false,
+        code: "missing_round",
+        reason: "Worker round no longer exists.",
+      };
+    }
+    const executor = this.#deps.agents.get(round.executor_id);
+    if (executor === undefined) {
+      return {
+        ok: false,
+        code: "unknown_executor",
+        reason: `Executor agent "${round.executor_id}" is no longer registered.`,
+      };
+    }
+    const canEnforceReadOnly = this.#deps.supportsReadOnlyRuntime
+      ? this.#deps.supportsReadOnlyRuntime(executor)
+      : !isExternalRuntime(executor.runtime);
+    if (!canEnforceReadOnly) {
+      return {
+        ok: false,
+        code: "readonly_unsupported",
+        reason: `Runtime "${executor.runtime}" on agent "${executor.name}" cannot guarantee host-enforced read-only execution.`,
+      };
+    }
+    if (round.model_override !== null && isExternalRuntime(executor.runtime)) {
+      return {
+        ok: false,
+        code: "model_override_unsupported",
+        reason: `Model override is only supported for built-in Eta runtime agents (got "${executor.runtime}").`,
+      };
+    }
+    return { ok: true };
   }
 
   /* ------------------------------------------------------------------ admission */
@@ -656,54 +765,10 @@ export class WorkerSupervisor {
       );
     }
 
-    const callerAgent = this.#deps.agents.get(caller.agentId);
-    if (callerAgent === undefined) {
+    if (caller.kind === "task" && !this.#allowTaskOwners) {
       throw new WorkerSupervisorError(
-        "unknown_agent",
-        `Originating agent "${caller.agentId}" is not registered.`,
-      );
-    }
-    if (callerAgent.systemRole === "captain") {
-      throw new WorkerSupervisorError(
-        "captain_forbidden",
-        "Captain cannot spawn supervised workers.",
-      );
-    }
-
-    const callerGuardrails = this.#guardrailsOf(callerAgent);
-    if (!callerGuardrails.allowSpawnWorkers) {
-      throw new WorkerSupervisorError(
-        "spawn_disabled",
-        `Agent "${callerAgent.name}" is not allowed to spawn supervised workers (allow_spawn_workers is disabled).`,
-      );
-    }
-
-    // Resolve executor agent (defaults to caller; cross-agent delegation validated below).
-    const executorAgent = this.#resolveExecutor(
-      caller,
-      callerAgent,
-      input.agent,
-    );
-    const executorGuardrails = this.#guardrailsOf(executorAgent);
-
-    // §5 Read-only enforcement: reject external / unconstrained runtimes in M1.
-    const canEnforceReadOnly = this.#deps.supportsReadOnlyRuntime
-      ? this.#deps.supportsReadOnlyRuntime(executorAgent)
-      : !isExternalRuntime(executorAgent.runtime);
-    if (!canEnforceReadOnly) {
-      throw new WorkerSupervisorError(
-        "readonly_unsupported",
-        `Runtime "${executorAgent.runtime}" on agent "${executorAgent.name}" cannot guarantee host-enforced read-only execution.`,
-      );
-    }
-
-    // §3.1 Model override is restricted to built-in Eta runtime only.
-    const modelOverride =
-      input.model?.trim() === "" ? null : (input.model?.trim() ?? null);
-    if (modelOverride !== null && isExternalRuntime(executorAgent.runtime)) {
-      throw new WorkerSupervisorError(
-        "model_override_unsupported",
-        `Model override is only supported for built-in Eta runtime agents (got "${executorAgent.runtime}").`,
+        "unsupported_owner_kind",
+        "Task-owned supervised workers are not enabled in M1; only conversation-owned workers are supported.",
       );
     }
 
@@ -711,6 +776,8 @@ export class WorkerSupervisor {
       input.role?.trim() === "" ? null : (input.role?.trim() ?? null);
     const requestId =
       input.requestId?.trim() === "" ? null : (input.requestId?.trim() ?? null);
+    const modelOverride =
+      input.model?.trim() === "" ? null : (input.model?.trim() ?? null);
 
     let result: SpawnWorkerResult | undefined;
     let newlyCreated = false;
@@ -718,7 +785,66 @@ export class WorkerSupervisor {
     const tx = this.#deps.db.transaction(() => {
       const now = this.#now();
 
-      // Validate origin context & resolve project, depth, and rootId inside the transaction.
+      // Resolve mutable agent policies, executor, and runtime eligibility INSIDE the transaction.
+      const callerAgent = this.#deps.agents.get(caller.agentId);
+      if (callerAgent === undefined) {
+        throw new WorkerSupervisorError(
+          "unknown_agent",
+          `Originating agent "${caller.agentId}" is not registered.`,
+        );
+      }
+      if (callerAgent.systemRole === "captain") {
+        throw new WorkerSupervisorError(
+          "captain_forbidden",
+          "Captain cannot spawn supervised workers.",
+        );
+      }
+
+      const callerGuardrails = this.#guardrailsOf(callerAgent);
+      if (!callerGuardrails.allowSpawnWorkers) {
+        throw new WorkerSupervisorError(
+          "spawn_disabled",
+          `Agent "${callerAgent.name}" is not allowed to spawn supervised workers (allow_spawn_workers is disabled).`,
+        );
+      }
+
+      const executorAgent = this.#resolveExecutor(
+        caller,
+        callerAgent,
+        input.agent,
+      );
+      const executorGuardrails = this.#guardrailsOf(executorAgent);
+
+      // §5 Read-only enforcement: reject external / unconstrained runtimes in M1.
+      const canEnforceReadOnly = this.#deps.supportsReadOnlyRuntime
+        ? this.#deps.supportsReadOnlyRuntime(executorAgent)
+        : !isExternalRuntime(executorAgent.runtime);
+      if (!canEnforceReadOnly) {
+        throw new WorkerSupervisorError(
+          "readonly_unsupported",
+          `Runtime "${executorAgent.runtime}" on agent "${executorAgent.name}" cannot guarantee host-enforced read-only execution.`,
+        );
+      }
+
+      // §3.1 Model override is restricted to built-in Eta runtime only.
+      if (modelOverride !== null && isExternalRuntime(executorAgent.runtime)) {
+        throw new WorkerSupervisorError(
+          "model_override_unsupported",
+          `Model override is only supported for built-in Eta runtime agents (got "${executorAgent.runtime}").`,
+        );
+      }
+
+      const ownerScope = ownerScopeKey(caller);
+      const payloadHash = hashSpawnPayload({
+        title,
+        spec,
+        mode,
+        role,
+        executorId: executorAgent.id,
+        modelOverride,
+      });
+
+      // Validate origin context & resolve project, depth, and causal rootId inside the transaction.
       let projectId: string | null = null;
       let originConversationId: string | null = null;
       let originMessageId: string | null = null;
@@ -765,7 +891,12 @@ export class WorkerSupervisor {
         projectId = conv.projectId;
         originConversationId = conv.id;
         originMessageId = caller.originMessageId ?? null;
-        rootId = `conv:${conv.id}:${originMessageId ?? caller.agentId}`;
+        const causalAnchor = this.#resolveCausalConversationRoot(
+          conv.id,
+          originMessageId,
+          caller.agentId,
+        );
+        rootId = `conv:${conv.id}:${causalAnchor}`;
       } else {
         const parentTask = this.#getTaskRow(caller.taskId);
         if (parentTask === undefined) {
@@ -782,6 +913,38 @@ export class WorkerSupervisor {
             `Only the executor of task #${parentTask.number} may spawn workers from it.`,
           );
         }
+        if (
+          parentTask.status === "done" ||
+          parentTask.status === "cancelled" ||
+          parentTask.archived_at !== null
+        ) {
+          throw new WorkerSupervisorError(
+            "parent_closing",
+            `Origin task #${parentTask.number} is ${parentTask.archived_at !== null ? "archived" : parentTask.status} and cannot spawn workers.`,
+          );
+        }
+        // Enforce originating group membership for cross-agent delegation from task origins.
+        if (
+          executorAgent.id !== caller.agentId &&
+          parentTask.origin_conversation_id !== null
+        ) {
+          const originConv = this.#deps.conversations.get(
+            parentTask.origin_conversation_id,
+          );
+          if (
+            originConv !== undefined &&
+            originConv.kind === "group" &&
+            this.#deps.conversations.participant(
+              originConv.id,
+              executorAgent.id,
+            ) === undefined
+          ) {
+            throw new WorkerSupervisorError(
+              "cross_agent_forbidden",
+              `Target agent "${executorAgent.name}" is not a member of the originating group conversation.`,
+            );
+          }
+        }
         if (parentTask.visibility === "ephemeral") {
           const parentRound = this.#latestRoundRow(parentTask.id);
           if (
@@ -795,18 +958,19 @@ export class WorkerSupervisor {
             );
           }
           rootId = parentRound?.root_id ?? `task:${parentTask.id}`;
-          // Descendants can only tighten remaining depth relative to root origin agent.
-          if (parentTask.origin_agent_id !== null) {
-            const rootAgent = this.#deps.agents.get(parentTask.origin_agent_id);
-            if (rootAgent !== undefined) {
-              effectiveMaxDepth = Math.min(
-                effectiveMaxDepth,
-                this.#guardrailsOf(rootAgent).maxWorkerDepth,
-              );
-            }
+          // Descendants inherit and can only tighten the persisted ancestor ceiling (A->B->C).
+          if (parentRound !== undefined) {
+            effectiveMaxDepth = Math.min(
+              effectiveMaxDepth,
+              parentRound.effective_max_depth,
+            );
           }
         } else {
-          rootId = `task:${parentTask.id}`;
+          const latestUserInput = this.#latestUserTaskActivityId(parentTask.id);
+          rootId =
+            latestUserInput !== null
+              ? `task:${parentTask.id}:${latestUserInput}`
+              : `task:${parentTask.id}`;
         }
         projectId = parentTask.project_id;
         originTaskId = parentTask.id;
@@ -815,10 +979,19 @@ export class WorkerSupervisor {
         nextDepth = (parentTask.worker_depth ?? 0) + 1;
       }
 
-      // Check request replay idempotency BEFORE quota checks so replays always return the original ID.
+      // Check owner-scoped request replay idempotency BEFORE quota checks.
       if (requestId !== null) {
-        const replayed = this.#findReplayedSpawn(rootId, requestId);
+        const replayed = this.#findReplayedSpawn(ownerScope, requestId);
         if (replayed !== undefined) {
+          if (
+            replayed.round.request_payload_hash !== null &&
+            replayed.round.request_payload_hash !== payloadHash
+          ) {
+            throw new WorkerSupervisorError(
+              "conflicting_replay",
+              `Request ID "${requestId}" was already used with a different worker specification.`,
+            );
+          }
           const active = this.#countActiveForOwner(caller);
           result = {
             workerId: replayed.task.id,
@@ -861,14 +1034,13 @@ export class WorkerSupervisor {
         );
       }
 
-      if (executorAgent.id !== caller.agentId) {
-        const executorActive = this.#countActiveForExecutor(executorAgent.id);
-        if (executorActive >= executorGuardrails.maxConcurrentWorkers) {
-          throw new WorkerSupervisorError(
-            "executor_quota_exceeded",
-            `Concurrent worker limit reached for executor "${executorAgent.name}" (${executorActive}/${executorGuardrails.maxConcurrentWorkers}).`,
-          );
-        }
+      // Always enforce executor occupancy (including self-spawn!).
+      const executorActive = this.#countActiveForExecutor(executorAgent.id);
+      if (executorActive >= executorGuardrails.maxConcurrentWorkers) {
+        throw new WorkerSupervisorError(
+          "executor_quota_exceeded",
+          `Concurrent worker limit reached for executor "${executorAgent.name}" (${executorActive}/${executorGuardrails.maxConcurrentWorkers}).`,
+        );
       }
 
       // Root cumulative delegation budget check (§3.1 step 3).
@@ -928,14 +1100,16 @@ export class WorkerSupervisor {
       this.#deps.db
         .query(
           `INSERT INTO worker_round (
-             task_id, generation, root_id, owner_kind, origin_lane,
+             task_id, generation, root_id, owner_kind, owner_scope, origin_lane,
              executor_id, model_override, current_run_id, request_id,
+             request_payload_hash, effective_max_depth,
              ownership_version, last_consumed_seq, phase,
              deadline_at, stop_reason, outcome, summary, error_code, result_ref,
              created_at, updated_at, settled_at
            ) VALUES (
-             ?, 1, ?, ?, ?,
+             ?, 1, ?, ?, ?, ?,
              ?, ?, NULL, ?,
+             ?, ?,
              1, 0, 'queued',
              ?, NULL, NULL, NULL, NULL, NULL,
              ?, ?, NULL
@@ -945,10 +1119,13 @@ export class WorkerSupervisor {
           workerId,
           rootId,
           ownerKind,
+          ownerScope,
           originLane,
           executorAgent.id,
           modelOverride,
           requestId,
+          payloadHash,
+          effectiveMaxDepth,
           deadlineAt,
           now,
           now,
@@ -1234,7 +1411,12 @@ export class WorkerSupervisor {
       input.reason?.trim() ||
       (caller.kind === "user" ? "Stopped by user." : "Stopped by supervisor.");
 
-    const toAbort: { workerId: string; runId: string | null }[] = [];
+    const toAbort: {
+      workerId: string;
+      generation: number;
+      runId: string | null;
+      ownershipVersion: number;
+    }[] = [];
     const affected: StopWorkerItemResult[] = [];
     let rootDeliveryPending = false;
     let rootGeneration = 1;
@@ -1333,7 +1515,12 @@ export class WorkerSupervisor {
           )
           .run(reason, now, node.id, round.generation);
         this.#clearDeadline(node.id, round.generation);
-        toAbort.push({ workerId: node.id, runId: round.current_run_id });
+        toAbort.push({
+          workerId: node.id,
+          generation: round.generation,
+          runId: round.current_run_id,
+          ownershipVersion: round.ownership_version,
+        });
         affected.push({
           workerId: node.id,
           number: node.number,
@@ -1348,6 +1535,14 @@ export class WorkerSupervisor {
     tx.immediate();
 
     for (const item of toAbort) {
+      this.#scheduleStopWatchdog(
+        item.workerId,
+        item.generation,
+        item.runId,
+        item.ownershipVersion,
+        "stopped",
+        reason,
+      );
       this.#deps.abortWorkerRun?.(item.workerId, item.runId, reason);
     }
     if (rootDeliveryPending) {
@@ -1472,21 +1667,36 @@ export class WorkerSupervisor {
         res = { accepted: false, reason: "stale_ownership_version" };
         return;
       }
-      if (
-        input.runId !== undefined &&
-        round.current_run_id !== null &&
-        input.runId !== round.current_run_id
-      ) {
-        res = { accepted: false, reason: "stale_run_id" };
-        return;
+      if (!input.forceWatchdog) {
+        if (round.current_run_id !== null) {
+          if (input.runId === undefined || input.runId === null) {
+            res = { accepted: false, reason: "missing_run_id" };
+            return;
+          }
+          if (input.runId !== round.current_run_id) {
+            res = { accepted: false, reason: "stale_run_id" };
+            return;
+          }
+        } else if (input.runId !== undefined && input.runId !== null) {
+          res = { accepted: false, reason: "unexpected_run_id" };
+          return;
+        }
       }
 
       // §4.4: If stop intent was already committed, late candidate reports cannot claim `done`.
       let finalOutcome: Exclude<WorkerOutcome, "promoted"> = input.outcome;
       let finalStopReason = input.stopReason ?? round.stop_reason;
-      if (round.phase === "stopping" && finalOutcome !== "stopped") {
-        finalOutcome = "stopped";
-        finalStopReason = round.stop_reason ?? "Stopped before report settled.";
+      let finalErrorCode = input.errorCode ?? round.error_code;
+      if (round.phase === "stopping") {
+        if (round.error_code === "timeout") {
+          finalOutcome = "timed_out";
+          finalErrorCode = "timeout";
+          finalStopReason = round.stop_reason ?? "Worker round timed out.";
+        } else if (finalOutcome !== "stopped") {
+          finalOutcome = "stopped";
+          finalStopReason =
+            round.stop_reason ?? "Stopped before report settled.";
+        }
       }
 
       // §4.1: Reject `done` if candidate report did not consume the latest accepted instruction seq.
@@ -1511,7 +1721,7 @@ export class WorkerSupervisor {
           finalOutcome,
           finalOutcome,
           input.summary ?? null,
-          input.errorCode ?? null,
+          finalErrorCode ?? null,
           input.resultRef ?? null,
           finalStopReason ?? null,
           now,
@@ -1522,6 +1732,7 @@ export class WorkerSupervisor {
 
       this.#projectTaskStatus(input.workerId, finalOutcome, now);
       this.#clearDeadline(input.workerId, input.generation);
+      this.#clearStopWatchdog(input.workerId, input.generation);
 
       // Do not wake a stopping/terminal ancestor when a descendant finishes (§4.4).
       const skipAncestorWake = this.#isParentClosing(task);
@@ -1567,16 +1778,41 @@ export class WorkerSupervisor {
     if (round === undefined || TERMINAL_PHASE_SET.has(round.phase)) {
       return { accepted: false, reason: "already_settled" };
     }
+    // If an execution attempt is bound and active, transition to `stopping` with timeout intent,
+    // abort that exact run, and wait for exit (bounded by stop watchdog) before releasing quota.
     if (round.current_run_id !== null) {
+      const now = this.#now();
+      this.#deps.db
+        .query(
+          `UPDATE worker_round
+              SET phase = 'stopping',
+                  error_code = 'timeout',
+                  stop_reason = COALESCE(stop_reason, 'Worker round timed out.'),
+                  updated_at = ?
+            WHERE task_id = ? AND generation = ? AND settled_at IS NULL`,
+        )
+        .run(now, workerId, generation);
+      this.#clearDeadline(workerId, generation);
+      this.#scheduleStopWatchdog(
+        workerId,
+        generation,
+        round.current_run_id,
+        round.ownership_version,
+        "timed_out",
+        "Worker round timed out.",
+      );
       this.#deps.abortWorkerRun?.(
         workerId,
         round.current_run_id,
         "Worker round timed out.",
       );
+      this.#deps.onChanged?.(workerId);
+      return { accepted: true, phase: "stopping", deliveryCreated: false };
     }
     return this.settleRound({
       workerId,
       generation,
+      ownershipVersion: round.ownership_version,
       outcome: "timed_out",
       errorCode: "timeout",
       summary: "Worker exceeded its configured round timeout.",
@@ -1754,6 +1990,7 @@ export class WorkerSupervisor {
       generation: number;
       deadlineAt: number;
     }[] = [];
+    const toEnqueueWorkers: { workerId: string; generation: number }[] = [];
 
     const tx = this.#deps.db.transaction(() => {
       const now = this.#now();
@@ -1849,8 +2086,13 @@ export class WorkerSupervisor {
           continue;
         }
 
-        // 4. Unexpired `queued` rounds: verify owner is still alive; otherwise cascade-stop.
-        if (round.phase === "queued") {
+        // 4. Unexpired `queued` or `waiting_*` rounds: verify owner is still alive; otherwise cascade-stop.
+        if (
+          round.phase === "queued" ||
+          round.phase === "waiting_answer" ||
+          round.phase === "waiting_children" ||
+          round.phase === "waiting_external"
+        ) {
           if (!this.#isOwnerAlive(task)) {
             this.#deps.db
               .query(
@@ -1870,6 +2112,12 @@ export class WorkerSupervisor {
               workerId: round.task_id,
               generation: round.generation,
               deadlineAt: round.deadline_at,
+            });
+          }
+          if (round.phase === "queued") {
+            toEnqueueWorkers.push({
+              workerId: round.task_id,
+              generation: round.generation,
             });
           }
         }
@@ -1904,9 +2152,12 @@ export class WorkerSupervisor {
 
     tx.immediate();
 
-    // Re-arm deadline timers for surviving queued rounds.
+    // Re-arm deadline timers for surviving non-terminal rounds and re-enqueue surviving queued rounds.
     for (const item of toRequeueTimers) {
       this.#scheduleDeadline(item.workerId, item.generation, item.deadlineAt);
+    }
+    for (const item of toEnqueueWorkers) {
+      this.#deps.enqueueWorker?.(item.workerId, item.generation);
     }
 
     // Re-deliver all pending deliveries (idempotently).
@@ -2067,20 +2318,121 @@ export class WorkerSupervisor {
   }
 
   #findReplayedSpawn(
-    rootId: string,
+    ownerScope: string,
     requestId: string,
   ): { task: TaskWorkerRow; round: WorkerRoundRow } | undefined {
     const round = this.#deps.db
       .query<WorkerRoundRow, [string, string]>(
         `SELECT * FROM worker_round
-          WHERE root_id = ? AND request_id = ?
+          WHERE owner_scope = ? AND request_id = ?
           LIMIT 1`,
       )
-      .get(rootId, requestId);
+      .get(ownerScope, requestId);
     if (round === null) return undefined;
     const task = this.#getTaskRow(round.task_id);
     if (task === undefined) return undefined;
     return { task, round };
+  }
+
+  /**
+   * Walk back from `originMessageId` through `replyToId`/`rootMessageId` and `workerCallback.originMessageId`
+   * so autonomous callback chains never reset the cumulative root budget without a new user instruction.
+   */
+  #resolveCausalConversationRoot(
+    conversationId: string,
+    originMessageId: string | null,
+    fallbackAgentId: string,
+  ): string {
+    if (originMessageId === null) return fallbackAgentId;
+    let currentId: string | null = originMessageId;
+    const visited = new Set<string>();
+    for (let hops = 0; hops < 16 && currentId !== null; hops++) {
+      if (visited.has(currentId)) break;
+      visited.add(currentId);
+      const msg = this.#lookupMessage(currentId);
+      if (msg === undefined) return currentId;
+      if (msg.author === "user") return msg.id;
+      const cb = msg.data?.workerCallback as
+        | { originMessageId?: unknown }
+        | undefined;
+      if (
+        msg.data?.event === "worker_callback" &&
+        typeof cb?.originMessageId === "string" &&
+        cb.originMessageId.trim() !== ""
+      ) {
+        currentId = cb.originMessageId;
+        continue;
+      }
+      if (
+        typeof msg.replyToId === "string" &&
+        msg.replyToId !== "" &&
+        !visited.has(msg.replyToId)
+      ) {
+        currentId = msg.replyToId;
+        continue;
+      }
+      if (
+        typeof msg.rootMessageId === "string" &&
+        msg.rootMessageId !== "" &&
+        !visited.has(msg.rootMessageId)
+      ) {
+        currentId = msg.rootMessageId;
+        continue;
+      }
+      return msg.id;
+    }
+    return originMessageId || `${conversationId}:${fallbackAgentId}`;
+  }
+
+  #lookupMessage(id: string): MessageView | undefined {
+    const fromDep = this.#deps.getMessage?.(id);
+    if (fromDep !== undefined) return fromDep;
+    try {
+      const row = this.#deps.db
+        .query<
+          {
+            id: string;
+            author: string;
+            root_message_id: string | null;
+            reply_to_id: string | null;
+            data: string;
+          },
+          [string]
+        >(
+          `SELECT id, author, root_message_id, reply_to_id, data
+             FROM message
+            WHERE id = ?`,
+        )
+        .get(id);
+      if (row === null) return undefined;
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(row.data) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+      return {
+        id: row.id,
+        author: row.author,
+        rootMessageId: row.root_message_id,
+        replyToId: row.reply_to_id,
+        data: parsed,
+      } as MessageView;
+    } catch {
+      return undefined;
+    }
+  }
+
+  #latestUserTaskActivityId(taskId: string): string | null {
+    const row = this.#deps.db
+      .query<{ id: string }, [string]>(
+        `SELECT id FROM task_activity
+          WHERE task_id = ? AND actor = 'user'
+          ORDER BY created_at DESC, rowid DESC
+          LIMIT 1`,
+      )
+      .get(taskId);
+    return row?.id ?? null;
   }
 
   #countActiveForOwner(caller: TrustedWorkerCaller): number {
@@ -2327,6 +2679,46 @@ export class WorkerSupervisor {
     if (existing !== undefined) {
       clearTimeout(existing);
       this.#deadlines.delete(key);
+    }
+  }
+
+  #scheduleStopWatchdog(
+    workerId: string,
+    generation: number,
+    runId: string | null,
+    ownershipVersion: number,
+    outcome: "stopped" | "timed_out",
+    reason: string,
+  ): void {
+    const key = `${workerId}:${generation}`;
+    this.#clearStopWatchdog(workerId, generation);
+    const timer = setTimeout(() => {
+      this.#stopWatchdogs.delete(key);
+      this.settleRound({
+        workerId,
+        generation,
+        runId,
+        ownershipVersion,
+        outcome,
+        errorCode: outcome === "timed_out" ? "timeout" : null,
+        stopReason: reason,
+        summary:
+          outcome === "timed_out"
+            ? "Worker exceeded its configured round timeout."
+            : undefined,
+        forceWatchdog: true,
+      });
+    }, this.#stopWatchdogMs);
+    if (typeof timer === "object" && "unref" in timer) timer.unref();
+    this.#stopWatchdogs.set(key, timer);
+  }
+
+  #clearStopWatchdog(workerId: string, generation: number): void {
+    const key = `${workerId}:${generation}`;
+    const existing = this.#stopWatchdogs.get(key);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      this.#stopWatchdogs.delete(key);
     }
   }
 }

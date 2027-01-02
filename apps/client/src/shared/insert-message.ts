@@ -4,6 +4,7 @@ import {
   captainProposalOf,
   isCaptainOutcome,
   isWatchWake,
+  isWorkerCallback,
 } from "@eta/client-contracts";
 import { reviewItemsOf } from "./captain-review";
 
@@ -17,7 +18,8 @@ function isAnchorCandidate(message: MessageView): boolean {
     safe.data.event === "task_draft_decided" ||
     safe.data.event === "routine_draft_decided" ||
     isCaptainOutcome(safe) ||
-    isWatchWake(safe)
+    isWatchWake(safe) ||
+    isWorkerCallback(safe)
   )
     return false;
   return (
@@ -73,11 +75,12 @@ export function indexInserts(messages: MessageView[]) {
   const additions = new Map<string, MessageView[]>();
   const foldedTo = new Map<string, string>();
   const rows = messages.filter((message) => {
-    // Written for the agent that drafted the task or woke from a watch to read: not shown.
+    // Written for the agent that drafted the task, woke from a watch, or received a worker callback: not shown.
     if (
       message.data?.event === "task_draft_decided" ||
       message.data?.event === "routine_draft_decided" ||
-      isWatchWake(withData(message))
+      isWatchWake(withData(message)) ||
+      isWorkerCallback(withData(message))
     )
       return false;
     const target = resolveFoldTarget(message);
