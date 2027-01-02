@@ -89,6 +89,7 @@ import {
   readOnboarded,
   saveOnboarded,
 } from "./src/pages/onboarding/record";
+import { SshDeployStep } from "./src/pages/onboarding/ssh-deploy-step";
 import {
   AttachmentFiles,
   createAttachmentFiles,
@@ -128,6 +129,17 @@ function pairingAddress(
       : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** A link into the first-start SSH deployment step, also used for UI captures. */
+function wantsSshDeploy(): boolean {
+  const current = UrlScheme.url();
+  if (!current || platform.os !== "web") return false;
+  try {
+    return new URL(current).searchParams.get("sshDeploy") === "1";
+  } catch {
+    return false;
   }
 }
 
@@ -291,6 +303,7 @@ function App() {
   const startingLocal = signal(false);
   const offeredAddress = signal<HostAddress | undefined>(openedWith);
   const dismissedPhoneSetup = signal<string | undefined>(undefined);
+  const sshDeploy = signal(wantsSshDeploy());
   const dismissCompatibility = signal(false);
   const applicationVersion = appInfo().version ?? undefined;
   let localLaunchGeneration = 0;
@@ -428,6 +441,11 @@ function App() {
     offeredAddress.set(undefined);
     forcedConnect.set(false);
   }
+
+  // Switching hosts leaves the first-start step behind; it belongs to the host it opened on.
+  effect(() => {
+    if (forcedConnect()) sshDeploy.set(false);
+  });
 
   /**
    * On the host's own page a token becomes the session cookie in place, so it never sits in the
@@ -603,6 +621,9 @@ function App() {
                                             ? cancelConnection
                                             : undefined
                                         }
+                                        onLocalLaunch={() =>
+                                          sshDeploy.set(true)
+                                        }
                                         onConnect={connect}
                                       />
                                     }
@@ -698,13 +719,24 @@ function App() {
                                     updateNoticeManaged
                                   />
                                 </If>
-                                <AppOnboarding
-                                  layout={layout()}
-                                  theme={theme()}
-                                  onTheme={changeTheme}
-                                  uiVersion={uiVersion()}
-                                  onUiVersion={changeUiVersion}
-                                />
+                                <If
+                                  when={
+                                    sshDeploy() && host.can("machines.install")
+                                  }
+                                >
+                                  <SshDeployStep
+                                    onClose={() => sshDeploy.set(false)}
+                                  />
+                                </If>
+                                <If when={!sshDeploy()}>
+                                  <AppOnboarding
+                                    layout={layout()}
+                                    theme={theme()}
+                                    onTheme={changeTheme}
+                                    uiVersion={uiVersion()}
+                                    onUiVersion={changeUiVersion}
+                                  />
+                                </If>
                               </If>
                               <If when={!forcedConnect()}>
                                 <If
