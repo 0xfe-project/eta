@@ -64,12 +64,7 @@ import { formatModelId, parseModelId } from "../model-id";
 import { firstHit, historyPageOf } from "../search";
 import { compactionState } from "../session-compaction";
 
-export {
-  type PromptImage,
-  type PromptInput,
-  SESSION_ACTIONS,
-  type SessionAction,
-} from "@eta/client-contracts";
+export { type PromptInput, SESSION_ACTIONS } from "@eta/client-contracts";
 
 /**
  * The seam for sessions that live on another machine: this server is only where the user looks
@@ -101,7 +96,7 @@ export interface SessionsPluginOptions {
   warn?: ((message: string) => void) | undefined;
 }
 
-export type { SessionFacts, SessionsListener } from "@eta/plugin-sdk";
+export type { SessionsListener } from "@eta/plugin-sdk";
 
 /** One open session, as this plugin tracks it. */
 interface Attached {

@@ -31,7 +31,6 @@ import type { ModelsDevCache } from "../providers/models-dev-cache";
 import type { ProviderConfigStore } from "../providers/store";
 import type { WireService } from "../wire-service";
 import { modelSource } from "@eta/client-contracts";
-import { Service } from "cordis";
 import { ProviderBalances } from "../providers/balance";
 import {
   checkConnection,
@@ -610,19 +609,4 @@ export function providersPlugin(options: ProvidersPluginOptions) {
       });
     },
   };
-}
-
-/** The service shape other plugins can inject (`ctx.providers`) — the store, by name. */
-export class ProvidersService extends Service {
-  static readonly provide = "providers";
-
-  readonly store: ProviderConfigStore;
-
-  constructor(
-    ctx: ConstructorParameters<typeof Service>[0],
-    store: ProviderConfigStore,
-  ) {
-    super(ctx, "providers");
-    this.store = store;
-  }
 }

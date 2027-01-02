@@ -1,6 +1,15 @@
-import type { Nodes, TableRow } from "chat";
+import type { Nodes, TableRow } from "mdast";
 import { Buffer } from "node:buffer";
-import { parseMarkdown } from "chat";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
+
+function parseMarkdown(markdown: string) {
+  return fromMarkdown(markdown, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  });
+}
 
 // https://open.feishu.cn/document/server-docs/im-v1/message-content-description/create_json
 // Feishu interprets these tags even in text messages. Never turn model output into a notification.
