@@ -1,4 +1,4 @@
-import type { TaskWorkspaceMode } from "@eta/client-contracts";
+import type { TaskChanges, TaskWorkspaceMode } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
 
 /** What of a task's isolated workspace the user cannot see yet. */
@@ -21,12 +21,16 @@ export interface Worktree {
   /** Where the session works: the workspace root, or the same subdirectory the project is in. */
   cwd: string;
   branch: string;
+  /** Initial Git HEAD, only when creating a task branch. */
+  startRevision?: string;
 }
 
 /** Result returned by `WorkspaceAdapter.prepare`. */
 interface PreparedWorkspace {
   /** Run-specific instructions derived from the workspace we actually prepared. */
   context?: string;
+  /** Opaque comparison base, recorded once when creating the workspace. */
+  startRevision?: string;
   /** The workspace root persisted on `task.worktree_path` (null/projectPath for local). */
   path: string;
   /** Working directory for the task session. */
@@ -112,6 +116,15 @@ export interface WorkspaceRemoveInput {
   branch?: string | null | undefined;
 }
 
+export interface WorkspaceChangesInput {
+  /** The existing workspace directory on the project's machine. */
+  root: string;
+  startRevision: string | null;
+  /** Select a single file from the current list, disambiguating paths with two statuses. */
+  path?: string | undefined;
+  status?: string | undefined;
+}
+
 interface WorkspaceUndeliveredInput {
   projectPath: string;
   path: string;
@@ -145,6 +158,11 @@ export interface WorkspaceAdapter {
     transport: SshTransport,
     input: WorkspacePrepareInput,
   ) => Promise<PreparedWorkspace>;
+  /** List changes and optionally return one Git-style unified patch for the selected file. */
+  changes?: (
+    transport: SshTransport,
+    input: WorkspaceChangesInput,
+  ) => Promise<TaskChanges>;
   undelivered: (
     transport: SshTransport,
     input: WorkspaceUndeliveredInput,

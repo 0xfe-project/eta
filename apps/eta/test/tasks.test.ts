@@ -10,6 +10,7 @@ import type {
 } from "@eta/client-contracts";
 import type { World } from "./support/world";
 import { TASK_ACTIONS } from "@eta/client-contracts";
+import { LocalTransport, shellQuote } from "@eta/ssh";
 import { describe, expect, it } from "vitest";
 import { connect, until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
@@ -24,7 +25,7 @@ const OFF = { tasks: { runs: false } } as const;
 /** What the first agent of a world needs to make a task: an agent in a conversation. */
 const seeded = new WeakMap<
   World,
-  { agentId: string; conversationId: string }
+  { agentId: string; conversationId: string; projectPath: string }
 >();
 
 async function seed(w: World) {
@@ -33,7 +34,11 @@ async function seed(w: World) {
     const agent = await w.agent("Ada");
     const project = await w.project();
     const group = await w.group(project.id, [agent.id]);
-    found = { agentId: agent.id, conversationId: group.id };
+    found = {
+      agentId: agent.id,
+      conversationId: group.id,
+      projectPath: project.path,
+    };
     seeded.set(w, found);
   }
   return found;
@@ -101,7 +106,12 @@ describe("the tasks target", () => {
       originConversationId: conversationId,
       runStatus: null,
       runs: [],
-      workspace: { mode: "local", path: null, branch: null },
+      workspace: {
+        mode: "local",
+        path: null,
+        branch: null,
+        canViewChanges: true,
+      },
       comments: 0,
       artifacts: [],
     });
@@ -338,6 +348,116 @@ describe("the tasks target", () => {
     await until(() => board(w)[0]?.id === first.id);
     expect(board(w).map((task) => task.title)).toEqual(["first", "second"]);
   });
+
+  it("keeps a task's starting commit across runs and host restarts", async () => {
+    const dataDir = await tempDir();
+    const w = await world({ dataDir, ...OFF });
+    const { agentId, conversationId } = await seed(w);
+    const task = w.host.product.board.create(
+      {
+        title: "Review",
+        status: "backlog",
+        conversationId,
+        workspace: "worktree",
+      },
+      { kind: "agent", agentId },
+    );
+    expect(task.workspace.canViewChanges).toBe(false);
+    await expect(
+      w.client.call("tasks", "changes", { taskId: task.id }),
+    ).rejects.toThrow(/changes unavailable/);
+    const root = await tempDir();
+    const git = new LocalTransport();
+    const result =
+      await git.run(`cd ${shellQuote(root)} && git init -qb review &&
+git config user.name Test && git config user.email test@example.com &&
+git commit --allow-empty -qm base && git rev-parse HEAD &&
+echo ready > result.txt && git add . && git commit -qm ready`);
+    expect(result.code).toBe(0);
+    const base = result.stdout.trim();
+    w.host.product.board.setWorktree(
+      task.id,
+      root,
+      "review",
+      "git-worktree",
+      base,
+    );
+    w.host.product.board.setWorktree(task.id, root, "review", "git-worktree");
+    await w.host.close();
+
+    const next = await world({ dataDir, ...OFF });
+    const board = next.host.product.board;
+    const canReview = () => board.detail(task.id)?.workspace.canViewChanges;
+    const review = () =>
+      next.client.call("tasks", "changes", { taskId: task.id });
+    expect(canReview()).toBe(true);
+    expect(await review()).toMatchObject({
+      base,
+      scope: "task",
+      files: [{ path: "result.txt", status: "A" }],
+    });
+
+    // The user opened the untracked file before the agent staged it.
+    const selection = { taskId: task.id, path: "draft.txt", status: "?" };
+    await git.run(`cd ${shellQuote(root)} && echo draft > draft.txt`);
+    const refresh = () => next.client.call("tasks", "changes", selection);
+    expect(await refresh()).toMatchObject({ patch: { path: "draft.txt" } });
+    await git.run(`cd ${shellQuote(root)} && git add draft.txt`);
+    expect(await refresh()).toMatchObject({
+      files: expect.arrayContaining([{ path: "draft.txt", status: "A" }]),
+      patch: { path: "draft.txt", text: expect.stringContaining("+draft") },
+    });
+
+    board.setWorktree(task.id, root, "review", "git-twig");
+    expect(canReview()).toBe(true);
+    expect(await refresh()).toMatchObject({
+      base,
+      patch: { path: "draft.txt", text: expect.stringMatching(/^diff --git /) },
+    });
+
+    // A real Git checkout must not bypass the saved adapter's capabilities.
+    for (const id of ["jj", "layerfs", "unregistered", "local"]) {
+      board.setWorktree(task.id, root, "review", id);
+      expect(canReview()).toBe(false);
+      await expect(review()).rejects.toThrow(/changes unavailable/);
+    }
+    // A legacy checkout without an adapter ID still resolves to git-worktree.
+    board.setWorktree(task.id, root, "review", null);
+    expect(canReview()).toBe(true);
+    expect(await review()).toMatchObject({ base, scope: "task" });
+
+    next.host.db
+      .query(
+        "INSERT INTO task_run(id, task_id, machine_id, status, session_id, created_at) VALUES ('remote', ?, 'other', 'completed', 'away', 1)",
+      )
+      .run(task.id);
+    await expect(review()).rejects.toThrow(/outside the project workspace/);
+  }, 30_000);
+
+  it("only reviews uncommitted changes in the shared project", async () => {
+    const w = await world(OFF);
+    const task = await create(w, { title: "Shared" });
+    const review = () => w.client.call("tasks", "changes", { taskId: task.id });
+    await expect(review()).rejects.toThrow(/outside a Git working tree/);
+
+    const { projectPath: root } = await seed(w);
+    const git = new LocalTransport();
+    const result = await git.run(`cd ${shellQuote(root)} && git init -q &&
+echo saved > tracked && git add tracked &&
+git -c user.name=t -c user.email=t@t commit -qm saved &&
+git rev-parse HEAD && echo pending > draft`);
+    expect(result.code).toBe(0);
+    expect(await review()).toEqual({
+      scope: "workspace",
+      base: result.stdout.trim(),
+      files: [{ path: "draft", status: "?" }],
+      truncated: false,
+    });
+    const board = w.host.product.board;
+    board.setWorkspaceAdapter(task.id, "unregistered");
+    expect(board.detail(task.id)?.workspace.canViewChanges).toBe(false);
+    await expect(review()).rejects.toThrow(/changes unavailable/);
+  }, 30_000);
 
   it("is the same board after a restart, and every task has its target again", async () => {
     const dataDir = await tempDir();

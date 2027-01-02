@@ -49,6 +49,12 @@ const tasks: BoardTaskView[] = [
 const detail1: BoardTaskDetail = {
   ...tasks[0]!,
   description: "Full parity check.",
+  workspace: {
+    mode: "worktree",
+    adapter: "test-review",
+    canViewChanges: true,
+    path: "/work/review",
+  },
   projectId: "proj-1",
   runs: [
     {
@@ -80,6 +86,7 @@ const detail1: BoardTaskDetail = {
 const detail2: BoardTaskDetail = {
   ...tasks[1]!,
   description: "Second task.",
+  workspace: { mode: "local", path: null, canViewChanges: true },
   projectId: "proj-1",
   runs: [],
   artifacts: [],
@@ -242,10 +249,44 @@ function Fixture() {
   const selectedId = signal("task-1");
   const calls = signal<string[]>([]);
   const failNextComment = signal(false);
+  let indexReads = 0;
 
   const origCall = host.call.bind(host);
   host.call = (async (target: string, action: string, args: unknown) => {
     calls.update((prev) => [...prev, `${target}.${action}`]);
+    if (target === "tasks" && action === "changes") {
+      const { taskId, path } = args as { taskId: string; path?: string };
+      // Simulate the parent advancing to the next task during a refresh.
+      if (taskId === "task-1" && path === "index.ts" && ++indexReads === 2)
+        selectedId.set("task-2");
+      if (taskId === "task-2" && path)
+        calls.update((prev) => [...prev, "stale-path"]);
+      return {
+        scope: taskId === "task-1" ? "task" : "workspace",
+        base: "123456789abcde",
+        files:
+          taskId === "task-1"
+            ? [
+                { path: "index.ts", status: "M" },
+                { path: "legacy.txt", status: "M" },
+                { path: "nested/", status: "?" },
+              ]
+            : [],
+        truncated: false,
+        ...(path && taskId === "task-1"
+          ? {
+              patch: {
+                path,
+                text:
+                  path === "legacy.txt"
+                    ? null
+                    : "diff --git a/index.ts b/index.ts\n--- a/index.ts\n+++ b/index.ts\n@@ -1 +1 @@\n-old\n+new\n",
+                truncated: false,
+              },
+            }
+          : {}),
+      };
+    }
     if (target === "tasks" && action === "commentRoute") {
       const a = args as { mentions?: string[]; wake?: boolean };
       if (a.wake === false) {
@@ -293,6 +334,7 @@ function Fixture() {
     ops: [
       "tasks",
       "tasks.attach",
+      "tasks.changes",
       "tasks.commentRoute",
       "tasks.interrupt",
       "inbox",
@@ -365,6 +407,41 @@ function Fixture() {
               role="button"
               style={{ width: 8, height: 8 }}
               onPress={() => selectedId.set("task-1")}
+            />
+            <View
+              testID="test-without-review-flag"
+              role="button"
+              style={{ width: 8, height: 8 }}
+              onPress={() =>
+                host.state.update((s) => ({
+                  ...s,
+                  targets: {
+                    ...s.targets,
+                    "tasks.task-2": {
+                      version: 2,
+                      revisions: {},
+                      sections: {
+                        task: {
+                          ...detail2,
+                          workspace: { mode: "local", path: null },
+                        },
+                        activity: [],
+                      },
+                    },
+                  },
+                }))
+              }
+            />
+            <View
+              testID="test-without-review-rpc"
+              role="button"
+              style={{ width: 8, height: 8 }}
+              onPress={() =>
+                host.state.update((s) => ({
+                  ...s,
+                  ops: s.ops.filter((op) => op !== "tasks.changes"),
+                }))
+              }
             />
             <View
               testID="test-mode-docked"

@@ -151,6 +151,7 @@ export interface TaskRuns {
   stop: (taskId: string, why: string) => void;
   /** The task is finished, archived or deleted: its worktree, if it has one, can go. */
   release?: (task: TaskRecord) => void;
+  canViewChanges?: (task: TaskRecord) => boolean;
   /** Whether a run of the task is starting or going. */
   active: (taskId: string) => boolean;
   /**
@@ -1728,8 +1729,9 @@ export class TaskBoard {
     path: string,
     branch: string,
     adapter?: string | null,
+    startRevision?: string,
   ): void {
-    this.#deps.tasks.setWorktree(id, path, branch, adapter);
+    this.#deps.tasks.setWorktree(id, path, branch, adapter, startRevision);
     this.#commit(id, "changed", () => undefined);
   }
 
@@ -2486,6 +2488,7 @@ export class TaskBoard {
       originConversationId,
       workspace: {
         mode: workspaceMode,
+        canViewChanges: this.#runs?.canViewChanges?.(task) ?? false,
         ...(workspaceAdapter === null ? {} : { adapter: workspaceAdapter }),
         base: baseBranch ?? this.baseFor(task).base,
         path: worktreePath,

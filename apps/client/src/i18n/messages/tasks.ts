@@ -325,6 +325,47 @@ export const tasksMessages = {
   taskBlocked: ["Blocked", "已阻塞"],
   taskDone: ["Done", "完成"],
   taskNeedsYou: ["Needs you", "待你处理"],
+  taskViewChanges: ["View changes", "查看更改"],
+  taskChangesTitle: ["Task changes", "任务更改"],
+  taskWorkspaceChanges: ["Workspace changes", "工作区更改"],
+  taskChangesBase: ["{{base}} → working tree", "{{base}} → 当前工作区"],
+  taskChangesEmptyTree: ["Empty tree", "空目录树"],
+  taskChangesScope: [
+    "Since the task started, including any upstream changes pulled in.",
+    "从任务开始至今，包括期间合入的上游更改。",
+  ],
+  taskChangesShared: [
+    "Uncommitted changes may include edits by you or other agents.",
+    "未提交的更改可能包含你或其他智能体的编辑。",
+  ],
+  taskChangesLegacy: [
+    "The starting commit wasn't recorded. Only uncommitted changes are shown.",
+    "未记录起始提交，仅显示未提交的更改。",
+  ],
+  taskChangesNone: ["No changes in this comparison.", "此范围内没有更改。"],
+  taskChangesSharedFailed: [
+    "Couldn't read changes. Check that the shared directory is in an accessible Git working tree.",
+    "无法读取更改，请确认共享目录位于可访问的 Git 工作区内。",
+  ],
+  taskChangesFailed: [
+    "Couldn't read changes. Check that the workspace is available.",
+    "无法读取更改，请检查工作区是否可用。",
+  ],
+  taskChangesNested: ["{{path}} (nested repository)", "{{path}}（嵌套仓库）"],
+  taskChangesEncoding: [
+    "This diff contains non-UTF-8 text. Open the file in your editor to review it.",
+    "此差异包含非 UTF-8 文本，请在编辑器中打开文件查看。",
+  ],
+  taskChangesPartial: [
+    "Only part of the file list is shown.",
+    "仅显示部分文件。",
+  ],
+  taskChangesPatchPartial: ["This diff is truncated.", "此差异已截断。"],
+  taskChangesBack: ["All changed files", "所有更改的文件"],
+  taskChangesGone: [
+    "This file is no longer in the list.",
+    "该文件已不在列表中。",
+  ],
   taskSourceMessage: ["View source message", "查看来源消息"],
   taskSourceConversation: ["Open source conversation", "打开来源会话"],
   taskWaitingForOthers: ["Waiting for others", "等待其他任务"],

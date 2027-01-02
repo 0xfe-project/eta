@@ -236,6 +236,7 @@ export async function prepareGitWorktree(
     `wt=${input.root}/worktrees/${shellQuote(input.projectId)}/task-${input.number}`,
     `candidate=${shellQuote(branch)}`,
     `resolved="$candidate"`,
+    `start=""`,
     `if [ -d "$wt" ]; then`,
     `  if [ -e "$wt/.git" ] && git -C "$wt" rev-parse --is-inside-work-tree >/dev/null 2>&1; then`,
     `    actual=$(git -C "$wt" symbolic-ref --short -q HEAD 2>/dev/null || true)`,
@@ -305,9 +306,11 @@ export async function prepareGitWorktree(
     `    fi`,
     `    mkdir -p "$(dirname "$wt")" || exit 4`,
     `  ${createFromBase}`,
+    // Only the first checkout can establish the task's starting revision.
+    `    start=$(git -C "$wt" rev-parse --verify HEAD) || exit 5`,
     `  fi`,
     `fi`,
-    `printf '__ETA_GIT_RESULT__\\n%s\\n%s\\n%s' "$wt" "$resolved" "$prefix"`,
+    `printf '__ETA_GIT_RESULT__\\n%s\\n%s\\n%s\\n%s' "$wt" "$resolved" "$prefix" "$start"`,
   ].join("\n");
   const result = await transport.run(script, { timeoutMs: GIT_TIMEOUT_MS });
   const attemptLine = result.stdout
@@ -340,7 +343,8 @@ export async function prepareGitWorktree(
     markerIdx === -1
       ? result.stdout
       : result.stdout.slice(markerIdx + marker.length).replace(/^\r?\n/, "");
-  const [path = "", resolvedBranch = "", prefix = ""] = payload.split(/\r?\n/);
+  const [path = "", resolvedBranch = "", prefix = "", startRevision] =
+    payload.split(/\r?\n/);
   if (path === "") throw new Error("the worktree has no path");
   const inside = prefix.replace(/\/$/, "");
   // Git Bash reports drive paths with forward slashes. The primary's task rows and the Node
@@ -353,6 +357,7 @@ export async function prepareGitWorktree(
     path: nativePath,
     cwd: inside === "" ? nativePath : `${nativePath}/${inside}`,
     branch: resolvedBranch.trim() || branch,
+    ...(startRevision ? { startRevision } : {}),
   };
 }
 

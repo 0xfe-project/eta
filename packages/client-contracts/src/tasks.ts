@@ -407,6 +407,8 @@ export interface TaskArtifactRef {
  */
 export interface TaskWorkspace {
   mode: TaskWorkspaceMode;
+  /** The selected adapter supports review. No remote probe is needed to show the action. */
+  canViewChanges?: boolean;
   /** Concrete workspace adapter id (`git-twig`, `git-worktree`, `layerfs`, `local`, `jj`, …). */
   adapter?: string | null | undefined;
   /** Where the worktree starts: a branch or commit the proposer named; null is the project checkout's HEAD. */
@@ -1015,6 +1017,7 @@ export const TASK_ACTIONS = [
   "unarchive",
   "setSettings",
   "workspaceFor",
+  "changes",
   "source",
   "usage",
   "attach",
@@ -1154,6 +1157,17 @@ export interface TaskCommentRoute {
   quiet?: TaskCommentQuiet;
 }
 
+/** One on-demand comparison. A path is selectable only while the workspace adapter reports it changed. */
+export interface TaskChanges {
+  scope: "task" | "workspace" | "unrecorded";
+  /** Adapter revision used for the comparison, or null for an empty tree. */
+  base: string | null;
+  files: { path: string; status: string }[];
+  truncated: boolean;
+  /** Git-style unified diff for the selected file. Text is null for invalid UTF-8. */
+  patch?: { path: string; text: string | null; truncated: boolean };
+}
+
 export interface TaskArgs {
   /**
    * The user's own tasks, from the page's form: the call is the user pressing "Create", the
@@ -1272,6 +1286,7 @@ export interface TaskArgs {
    * section is pushed when it moves.
    */
   usage: { taskId: string; includeSubtasks?: boolean };
+  changes: { taskId: string; path?: string; status?: string };
   source: { taskId: string };
   /**
    * One chunk of a file on its way to a comment of the task, as `conversations.attach` is for a
@@ -1320,6 +1335,7 @@ export interface TaskResults {
   unarchive: { tasks: BoardTaskDetail[] };
   setSettings: { settings: TaskBoardSettings };
   workspaceFor: { mode: TaskWorkspaceMode };
+  changes: TaskChanges;
   source: { source: TaskSourceView | null };
   usage: { usage: TaskUsageView };
   attach: { attachment: AttachmentView | null };

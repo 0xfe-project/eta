@@ -28,6 +28,12 @@ function createProbeContext(): WorkspaceProbeContext {
   };
 }
 
+interface TaskWorkspaceRef {
+  workspaceMode: "worktree" | "local";
+  workspaceAdapter?: string | null | undefined;
+  worktreePath?: string | null | undefined;
+}
+
 export interface WorkspaceInspection {
   recommended: string;
   defaultBranch: string | null;
@@ -336,33 +342,33 @@ export class WorkspaceAdapterRegistry {
     });
   }
 
-  /**
-   * Resolve the concrete adapter to execute, inspect, or clean up an existing task.
-   * Honors a persisted `workspaceAdapter` first; legacy `workspace_adapter = NULL` rows that
-   * already established a `worktreePath` stay on `git-worktree` (never silently re-routed to
-   * LayerFS or another adapter added later), while unestablished NULL rows auto-select normally.
-   */
+  /** Resolve a saved selection without probing the machine or guessing an unknown adapter.
+   * Checkouts predating adapter selection were always created by git-worktree. */
+  resolveExisting(task: TaskWorkspaceRef): WorkspaceAdapter | undefined {
+    if (task.workspaceAdapter != null) {
+      const saved = this.#adapters.get(task.workspaceAdapter);
+      const kind = task.workspaceMode === "local" ? "local" : "isolated";
+      return saved?.kind === kind ? saved : undefined;
+    }
+    if (task.workspaceMode === "local")
+      return this.#adapters.get("local") ?? localAdapter;
+    if (task.worktreePath)
+      return this.#adapters.get("git-worktree") ?? gitWorktreeAdapter;
+    return undefined;
+  }
+
+  /** Only a first run with no saved selection needs workspace discovery. */
   async resolveForRun(
     transport: SshTransport,
     projectPath: string,
-    task: {
-      workspaceMode: "worktree" | "local";
-      workspaceAdapter?: string | null | undefined;
-      worktreePath?: string | null | undefined;
-    },
+    task: TaskWorkspaceRef,
   ): Promise<WorkspaceAdapter> {
-    if (task.workspaceMode === "local") {
-      return this.#adapters.get("local") ?? localAdapter;
-    }
-    if (task.workspaceAdapter) {
-      const explicit = this.#adapters.get(task.workspaceAdapter);
-      if (explicit !== undefined) return explicit;
+    const existing = this.resolveExisting(task);
+    if (existing) return existing;
+    if (task.workspaceAdapter != null) {
       throw new Error(
-        `workspace adapter "${task.workspaceAdapter}" is not registered`,
+        `workspace adapter "${task.workspaceAdapter}" is not registered for ${task.workspaceMode} mode`,
       );
-    }
-    if (task.worktreePath != null && task.worktreePath !== "") {
-      return this.#adapters.get("git-worktree") ?? gitWorktreeAdapter;
     }
     const context = createProbeContext();
     const isolated = this.list().filter(

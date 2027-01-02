@@ -341,6 +341,16 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           if (targets.has(taskId)) wire.push(`tasks.${taskId}`);
         }) ?? (() => undefined),
 
+        wire.handle("tasks", "changes", async (call) => {
+          const args = new Args(call);
+          return {
+            result: await runner.changes(
+              args.string("taskId"),
+              args.optionalString("path"),
+              args.optionalString("status"),
+            ),
+          };
+        }),
         wire.handle("tasks", "source", (call) => ({
           result: { source: board.source(new Args(call).string("taskId")) },
         })),

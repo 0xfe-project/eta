@@ -10,6 +10,7 @@ import type {
   RuntimeRelease,
   TaskActivityView,
   TaskActor,
+  TaskChanges,
   TaskCommentRoute,
   TaskPullRequestBadge,
   TaskPullRequestCheck,
@@ -2310,6 +2311,42 @@ export class TaskRunner implements TaskRuns {
     return groupMembersNamed(names, group, members);
   }
 
+  canViewChanges(task: TaskRecord): boolean {
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    return (
+      !!task.projectId &&
+      (task.workspaceMode === "local" || !!task.worktreePath) &&
+      !!registry.resolveExisting(task)?.changes
+    );
+  }
+
+  /** Read on the project's machine. A missing task checkout must never fall back to the project. */
+  async changes(
+    taskId: string,
+    path?: string,
+    status?: string,
+  ): Promise<TaskChanges> {
+    const task = this.#task(taskId);
+    const project = task.projectId && this.#deps.projects.get(task.projectId);
+    const machine = project && this.#deps.machines.get(project.machineId);
+    if (!project || !machine) throw new Error("Task project unavailable");
+    const last = this.#deps.runs.lastSessionOf(task.id);
+    if (last?.machineId && last.machineId !== machine.id)
+      throw new Error("The executor ran outside the project workspace");
+    const root =
+      task.workspaceMode === "local" ? project.path : task.worktreePath;
+    const registry = this.#deps.workspaces ?? defaultWorkspaceRegistry;
+    const adapter = registry.resolveExisting(task);
+    if (!root || !adapter?.changes)
+      throw new Error("Task workspace changes unavailable");
+    return adapter.changes(this.#deps.transport(machine), {
+      root,
+      startRevision: task.startRevision ?? null,
+      path,
+      status,
+    });
+  }
+
   /**
    * What the executor of a task in a worktree has not delivered yet when it reports the task done:
    * uncommitted changes, or commits no remote has. Only a note for `finish_task` to add to what it
@@ -3603,6 +3640,7 @@ export class TaskRunner implements TaskRuns {
               made.path,
               made.branch ?? candidateBranch,
               workspaceAdapter.id,
+              made.startRevision,
             );
         } else if (task.workspaceAdapter !== workspaceAdapter.id) {
           board.setWorkspaceAdapter(task.id, workspaceAdapter.id);

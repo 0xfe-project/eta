@@ -3,6 +3,7 @@ import type { ViewRef } from "nsh";
 import type { ArtifactPreviewTarget } from "../../../shared/artifact-preview";
 import { openUrl, View } from "nsh";
 import { Input } from "nsh/base";
+import { TaskChangesButton } from "../../../app/task-changes";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { taskFaceState } from "../../../shared/avatar-state";
@@ -1267,6 +1268,8 @@ export function NextTaskDetailModal(props: {
                     </View>
                   </If>
                 </View>
+
+                <TaskChangesButton task={detail()} next />
 
                 {/* Deliverable Pull Requests */}
                 <If when={deliverables().length > 0}>

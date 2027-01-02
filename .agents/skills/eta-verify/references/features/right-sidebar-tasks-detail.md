@@ -32,6 +32,7 @@ bun run --cwd apps/client test test/task-run-attribution.test.tsx
 - For an older direct `create_task`, verify the saved tool result resolves to the original reply. For a manually created task with a source conversation, verify that the action opens the group without a message highlight.
 - In a task returned by Captain, check the defects and verification steps on its timeline. The original executor resumes without a user decision. Resubmission re-enters review.
 - On a task whose creator differs from its assignee, let a run fail: the stuck/failed card, the status chip, and the `run_queued` / `run_started` / `run_failed` / blocked timeline entries must name the agent that ran it, while comments keep their own author and the header still shows assignee and creator as separate, labelled values.
+- Check that a task without the Host’s `workspace.canViewChanges` flag or `tasks.changes` RPC hides the action. For a supported workspace, open **View changes** in the task thread or under its Inbox summary (`task-view-changes`), pick a file and return to the list. On a Minimalist phone, check that the title, refresh, back and close controls remain visible above the task scroll area. Close the dialog and ask for a correction in the same task. Shared projects show **Workspace changes** and a warning about other contributors. Stage an untracked file with the preview open and refresh. Its diff stays visible. Revert the selected file and refresh. Confirm the viewer says the file left the list and lets you go back.
 
 ## Gotchas
 

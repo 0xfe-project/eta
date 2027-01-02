@@ -43,6 +43,15 @@ async function openOn(
   return app;
 }
 
+test("phone review opens above the reply box and outside the task scroll area", async () => {
+  const app = await openOn("page", 390, "review");
+  await app.press("id:task-view-changes");
+  await app.waitFor("text:Workspace changes");
+  const dialog = app.layout("id:task-changes-dialog")!;
+  expect(dialog.y + dialog.height).toBe(900);
+  expect(app.layout("id:task-changes-refresh")!.y).toBeGreaterThan(0);
+});
+
 for (const [surface, width] of surfaces)
   for (const state of states)
     test(`${surface} at ${width}px: a task that is ${state} takes a comment`, async () => {

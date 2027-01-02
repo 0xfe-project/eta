@@ -3,6 +3,7 @@ import type { TaskDetailState } from "./task-detail-state";
 import { View } from "nsh";
 import { tasksApi } from "../../api/domains/tasks";
 import { useSubmit } from "../../api/use-submit";
+import { TaskChangesButton } from "../../app/task-changes";
 import {
   colors,
   grow,
@@ -205,6 +206,7 @@ export function TabletOverview(props: {
               props.state.artifact.set({ artifact, version })
             }
           />
+          <TaskChangesButton task={item()} />
         </View>
       </SmoothScroll>
       <View

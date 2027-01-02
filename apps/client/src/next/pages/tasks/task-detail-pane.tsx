@@ -4,6 +4,7 @@ import { openUrl, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useSubscription } from "../../../api/use-subscription";
+import { TaskChangesButton } from "../../../app/task-changes";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskFaceState } from "../../../shared/avatar-state";
@@ -867,6 +868,8 @@ export function NextTaskDetailPane(props: {
                   onPreviewArtifact={(art) => previewArtifact.set(art)}
                   onInspectRun={(run) => inspectingRun.set(run)}
                 />
+
+                <TaskChangesButton task={detail()} next />
 
                 {/* Background Processes */}
                 <NextTaskBackgroundList task={item()} />

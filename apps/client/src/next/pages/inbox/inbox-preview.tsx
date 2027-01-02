@@ -29,6 +29,7 @@ import { routinesApi } from "../../../api/domains/routines";
 import { tasksApi } from "../../../api/domains/tasks";
 import { createSubmitLock, useSubmit } from "../../../api/use-submit";
 import { useSubscription } from "../../../api/use-subscription";
+import { TaskChangesButton } from "../../../app/task-changes";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { taskFaceState } from "../../../shared/avatar-state";
@@ -1022,6 +1023,8 @@ function InboxTaskPreviewBody(props: {
             </View>
           )}
         </If>
+
+        <TaskChangesButton task={taskDetail()} next />
 
         {/* Quiet Referenced PRs caption for historical/superseded PRs */}
         <If when={referencedPrs().length > 0}>

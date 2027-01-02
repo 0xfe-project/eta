@@ -555,6 +555,7 @@ describe("a task run", () => {
     expect(taskOf(r.w, task.id).workspace).toEqual({
       mode: "local",
       adapter: "local",
+      canViewChanges: true,
       base: null,
       path: null,
       branch: null,
@@ -571,6 +572,7 @@ describe("a task run", () => {
     const where = join(r.w.host.dataDir, "worktrees", r.project.id, "task-1");
     expect(detail.workspace).toMatchObject({
       mode: "worktree",
+      canViewChanges: true,
       path: where,
       branch: "feat/add-a-file",
     });
@@ -608,6 +610,9 @@ describe("a task run", () => {
     const where = join(r.w.host.dataDir, "worktrees", r.project.id, "task-1");
     expect(git(where, "rev-parse", "HEAD")).toBe(side);
     expect(git(dir, "rev-parse", "main")).not.toBe(side);
+    expect(
+      await r.w.client.call("tasks", "changes", { taskId: task.id }),
+    ).toMatchObject({ scope: "task", base: side, files: [] });
   });
 
   it("starts a stacked task on its dependency's semantic branch via dependsOn", async () => {

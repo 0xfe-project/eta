@@ -8,6 +8,7 @@ import type { Layout } from "../../components";
 import { signal, View } from "nsh";
 import { tasksApi } from "../../api/domains/tasks";
 import { useSubmit } from "../../api/use-submit";
+import { TaskChangesButton } from "../../app/task-changes";
 import {
   ActionItem,
   ActionMenu,
@@ -329,6 +330,7 @@ export function PanelTask(props: {
                   onTask={props.onTask}
                   onArtifact={props.onArtifact}
                 />
+                <TaskChangesButton task={item()} />
               </View>
               {/* A thread opens on its latest reply, next to the box to answer it, as on the web. */}
               <View ref={end} />
