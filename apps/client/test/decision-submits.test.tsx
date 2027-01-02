@@ -324,6 +324,31 @@ test("next routine draft card: confirm and discard block each other and hand the
   );
 });
 
+for (const view of ["n-stream", "l-message-stop"]) {
+  test(`${view}: move once per reply, retry after a refusal and keep Stop available`, async () => {
+    const app = await start(view);
+    const button = "label:Move to task";
+    const op = "conversations.moveToTask";
+    await app.press(button);
+    await pressAgain(app, button);
+    await disabled(app, button);
+    expect(argsOf(app, op)).toEqual([
+      { conversationId: "group", replyId: "reply-1" },
+    ]);
+    await refuse(app);
+    await app.waitUntil(() => line(app, "toasts:").includes("Couldn’t move"));
+    await app.press(button);
+    await sent(app, op, 2);
+    await resolve(app);
+    await disabled(app, button);
+    expect(app.enabled("label:Stop")).toBe(true);
+    if (view === "n-stream") {
+      await app.keyboard.press("f6");
+      await enabled(app, button);
+    }
+  });
+}
+
 test("next transcript stop: stays asked once taken, pressable again after a refusal", async () => {
   const app = await start("n-stream");
   await once(app, "id:next-process-stop-btn", "conversations.stop", {

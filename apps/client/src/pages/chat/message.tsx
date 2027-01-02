@@ -80,7 +80,7 @@ import {
   routineDraftData,
   routineDraftTitle,
 } from "../../shared/chat-helpers";
-import { useStopReply } from "../../shared/conversation-actions";
+import { useMoveToTask, useStopReply } from "../../shared/conversation-actions";
 import { useRoutineDraftSubmits } from "../../shared/decision-submits";
 import { resolveCaptainAvatarSeed } from "../../shared/etavatar";
 import { canHover, touchScreen } from "../../shared/pointer";
@@ -585,6 +585,7 @@ export function Message(props: {
   const routineDraft = useRoutineDraftSubmits();
   const routineBusy = routineDraft.busy;
   const stopReply = useStopReply();
+  const moveToTask = useMoveToTask(item);
   const rowWidth = signal(0);
   const share = () => (props.phone ? bubbleShare.phone : bubbleShare.desktop);
   const bubbleBorderAndPadding = 2 * (1 + space[12]);
@@ -1574,6 +1575,19 @@ export function Message(props: {
                   />
                 </If>
               </View>
+              <If when={moveToTask.visible()}>
+                <Button
+                  label={uiText("moveToTask")}
+                  tone="ghost"
+                  size={control.sm}
+                  labelVariant="caption"
+                  labelWeight={weight.strong}
+                  focusRingKind="inset"
+                  style={{ alignSelf: "stretch", height: "auto" }}
+                  disabled={moveToTask.disabled()}
+                  onPress={moveToTask.move}
+                />
+              </If>
               <Button
                 label={uiText("stop")}
                 tone="ghost"

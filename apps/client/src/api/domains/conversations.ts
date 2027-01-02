@@ -51,6 +51,8 @@ export const conversationsApi = {
 
     stop: mutationOf((trpc) => trpc.conversations.stop),
 
+    moveToTask: mutationOf((trpc) => trpc.conversations.moveToTask),
+
     recall: mutationOf((trpc) => trpc.conversations.recall),
 
     cancelWatch: mutationOf((trpc) => trpc.conversations.cancelWatch),

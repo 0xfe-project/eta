@@ -17,6 +17,8 @@ Select any conversation or Captain chat. Send a prompt, hover a completed messag
 
 ## How to verify
 
+- In both UIs, type a draft while a group reply is working. Double-click **Move to task** beside **Stop**. Check for one private steer to that member, one standard `create_task` call, a short group reply and an independent task session. Reload and verify the draft and task survived with no extra user row. A late click should show an error without starting a turn. Check that Insert and Stop still work and the button is absent outside active, working group replies.
+
 - In both desktop UIs, fill the latest 50 rows with 25 pairs of `@Ada prior` and a reply. At the bottom, choose Bob from the mention menu and send `@Bob unique`. Check the new chip before and after reload, then repeat with the names reversed. Minimalist should open the named member on press. Colorful user bubbles show the name without a member action. A reused text view can keep the same Markdown placeholder when the member changes.
 
 - In both desktop UIs, wheel over a fully visible HTML card, including its buttons: the transcript should scroll and the buttons should still work. A card taller than the height cap must still scroll internally. Resize back below the cap and check that the transcript takes the wheel again.
