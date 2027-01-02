@@ -14,6 +14,8 @@
 import type {
   DetachedRunner,
   Exec,
+  PlatformServiceAdapter,
+  ServiceCommand,
   ServiceDefinition,
   ServiceManager,
   ServiceUnit,
@@ -206,31 +208,45 @@ function tasks(options: TaskOptions) {
   };
 }
 
+function windowsTaskDefinition(
+  command: ServiceCommand,
+  home: string,
+  unit: ServiceUnit,
+  cwd?: string,
+): ServiceDefinition {
+  const { name } = unit;
+  const dir = join(home, ".eta", "task");
+  const path = join(dir, `${name}.json`);
+  const content = JSON.stringify(
+    {
+      argv: [command.program, ...command.args, ...unit.args],
+      env: unit.env ?? {},
+      log: join(dir, `${name}.log`),
+      state: join(dir, `${name}.state.json`),
+      once: false,
+      ...(cwd === undefined ? {} : { cwd }),
+    },
+    null,
+    2,
+  );
+  return { name, path, content };
+}
+
 export function taskManager(
   unit: ServiceUnit,
   options: TaskOptions,
 ): TaskManager {
   const { name } = unit;
   const { worker } = options;
+  const home = options.home ?? homedir();
   const { dir, exists, live, schtasks, start, stop, taskName, user } =
     tasks(options);
   const path = join(dir, `${name}.json`);
 
   const register: TaskManager["register"] = async (command) => {
-    const content = JSON.stringify(
-      {
-        argv: [command.program, ...command.args, ...unit.args],
-        env: unit.env ?? {},
-        log: join(dir, `${name}.log`),
-        state: join(dir, `${name}.state.json`),
-        once: false,
-        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-      },
-      null,
-      2,
-    );
+    const definition = windowsTaskDefinition(command, home, unit, options.cwd);
     await mkdir(dir, { recursive: true });
-    await writeFile(path, content, { mode: 0o600 });
+    await writeFile(definition.path, definition.content, { mode: 0o600 });
     for (const task of [
       { name, description: unit.description, atSignIn: true },
       { ...worker, atSignIn: false },
@@ -261,7 +277,7 @@ export function taskManager(
         await rm(file, { force: true });
       }
     }
-    return { name, path, content };
+    return definition;
   };
   const startHost = () =>
     start(name, async () => (await live(name)) !== undefined);
@@ -331,3 +347,14 @@ export function taskRunner(options: TaskOptions): DetachedRunner {
     },
   );
 }
+
+export const windowsTaskAdapter: PlatformServiceAdapter<TaskOptions> = {
+  id: "windows-task",
+  platform: "win32",
+  definition: windowsTaskDefinition,
+  createManager: (unit, options) =>
+    options === undefined ? undefined : taskManager(unit, options),
+  createRunner: (options) =>
+    options === undefined ? undefined : taskRunner(options),
+  detectsProcess: (env) => (env.ETA_STOP_PIPE ?? "") !== "",
+};

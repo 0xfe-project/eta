@@ -11,6 +11,8 @@
 import type {
   DetachedRunner,
   Exec,
+  PlatformServiceAdapter,
+  ServiceCommand,
   ServiceDefinition,
   ServiceManager,
   ServiceUnit,
@@ -19,16 +21,11 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import {
-  launchdArgv,
-  launchdLog,
-  passedValues,
-  serviceDefinition,
-} from "./service";
+import { launchdArgv, launchdLog, passedValues } from "./service";
 
 const LAUNCHCTL_TIMEOUT_MS = 120_000;
 /** A job being torn down turns a bootstrap of the same label away for a moment. */
@@ -40,6 +37,38 @@ const GONE_POLL_MS = 200;
 
 const xml = (value: string): string =>
   value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function launchdDefinition(
+  command: ServiceCommand,
+  home: string,
+  unit: ServiceUnit,
+): ServiceDefinition {
+  const { name } = unit;
+  const argv = [command.program, ...command.args, ...unit.args];
+  const env = Object.entries(unit.env ?? {});
+  const log = launchdLog(home, name);
+  return {
+    name,
+    path: posix.join(home, "Library", "LaunchAgents", `${name}.plist`),
+    content: `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>${xml(name)}</string>
+<key>ProgramArguments</key><array>${argv.map((a) => `<string>${xml(a)}</string>`).join("")}</array>${
+      env.length === 0
+        ? ""
+        : `\n<key>EnvironmentVariables</key><dict>${env.map(([key, value]) => `<key>${xml(key)}</key><string>${xml(value)}</string>`).join("")}</dict>`
+    }
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>ThrottleInterval</key><integer>30</integer>
+<key>ExitTimeOut</key><integer>90</integer>
+<key>StandardOutPath</key><string>${xml(log)}</string>
+<key>StandardErrorPath</key><string>${xml(log)}</string>
+</dict></plist>
+`,
+  };
+}
 
 interface Launchctl {
   domain: string;
@@ -92,10 +121,8 @@ export function launchdManager(
 ): ServiceManager {
   const { name } = unit;
   const launchd = launchctl(run);
-  const definition = (command: {
-    program: string;
-    args: string[];
-  }): ServiceDefinition => serviceDefinition(command, "darwin", home, unit);
+  const definition = (command: ServiceCommand): ServiceDefinition =>
+    launchdDefinition(command, home, unit);
   const { path } = definition({ program: "", args: [] });
 
   return {
@@ -204,3 +231,15 @@ export function launchdRunner(
     },
   };
 }
+
+export const launchdAdapter: PlatformServiceAdapter<{
+  jobs?: readonly string[];
+}> = {
+  id: "launchd",
+  platform: "darwin",
+  definition: launchdDefinition,
+  createManager: (unit, options) =>
+    launchdManager(unit, undefined, undefined, options?.jobs ?? []),
+  createRunner: () => launchdRunner(),
+  detectsProcess: (env, unitName) => env.XPC_SERVICE_NAME === unitName,
+};

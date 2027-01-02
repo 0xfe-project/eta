@@ -15,6 +15,8 @@
  */
 import type {
   DetachedRunner,
+  PlatformServiceAdapter,
+  ServiceCommand,
   ServiceDefinition,
   ServiceManager,
   ServiceStatus,
@@ -27,7 +29,7 @@ import { basename, dirname, isAbsolute, join, win32 } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { passedValues, serviceDefinition } from "./service";
+import { passedValues } from "./service";
 import {
   checkPassword,
   currentUser,
@@ -214,6 +216,31 @@ function isServiceDir(dir: string): boolean {
   );
 }
 
+function windowsServiceDefinition(
+  command: ServiceCommand,
+  home: string,
+  unit: ServiceUnit,
+): ServiceDefinition {
+  const { name } = unit;
+  const argv = [command.program, ...command.args, ...unit.args];
+  const path = join(home, ".eta", "service", `${name}.json`);
+  return {
+    name,
+    path,
+    content: JSON.stringify(
+      {
+        argv,
+        env: unit.env ?? {},
+        log: `${path.slice(0, -".json".length)}.log`,
+        state: `${path.slice(0, -".json".length)}.state.json`,
+        once: false,
+      },
+      null,
+      2,
+    ),
+  };
+}
+
 export function windowsManager(
   unit: ServiceUnit,
   options: WindowsOptions,
@@ -223,10 +250,8 @@ export function windowsManager(
   const api = options.api ?? windowsApi;
   const home = options.home ?? homedir();
 
-  const definition = (command: {
-    program: string;
-    args: string[];
-  }): ServiceDefinition => serviceDefinition(command, "win32", home, unit);
+  const definition = (command: ServiceCommand): ServiceDefinition =>
+    windowsServiceDefinition(command, home, unit);
   const { path } = definition({ program: "", args: [] });
   const dir = dirname(path);
   const mark = join(dir, LOGON_RIGHT_MARK);
@@ -451,3 +476,14 @@ export function windowsRunner(options: WindowsOptions): DetachedRunner {
     },
   );
 }
+
+export const windowsServiceAdapter: PlatformServiceAdapter<WindowsOptions> = {
+  id: "windows-service",
+  platform: "win32",
+  definition: windowsServiceDefinition,
+  createManager: (unit, options) =>
+    options === undefined ? undefined : windowsManager(unit, options),
+  createRunner: (options) =>
+    options === undefined ? undefined : windowsRunner(options),
+  detectsProcess: (env) => (env.ETA_STOP_PIPE ?? "") !== "",
+};

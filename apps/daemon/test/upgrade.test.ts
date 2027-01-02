@@ -69,8 +69,20 @@ describe("how the daemon was started", () => {
     expect(
       installKind({ XPC_SERVICE_NAME: "io.eta.daemon" }, "/opt/eta-daemon"),
     ).toBe("service");
+    expect(
+      installKind(
+        { ETA_STOP_PIPE: "\\\\.\\pipe\\eta-stop-123" },
+        "C:\\eta\\eta-daemon.exe",
+      ),
+    ).toBe("service");
     expect(installKind({}, "/opt/eta-daemon")).toBe("binary");
     expect(installKind({ INVOCATION_ID: "x" }, "/usr/bin/bun")).toBe("source");
+    expect(
+      installKind(
+        { ETA_STOP_PIPE: "\\\\.\\pipe\\eta-stop-123" },
+        "C:\\bun\\bun.exe",
+      ),
+    ).toBe("source");
   });
 });
 

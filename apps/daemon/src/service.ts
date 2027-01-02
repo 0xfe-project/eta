@@ -1,18 +1,19 @@
 /**
  * Registering a program as a service of the user: what a service is, whichever kind this computer
  * has. A systemd user unit on Linux and a launchd agent on macOS need no root; a Windows service
- * does, once, to install it. All three run the program as the same user whose files its sessions
- * touch. The kinds themselves are in `service-systemd.ts`, `service-launchd.ts` and
- * `service-windows.ts`, and `serviceManager` picks one; the layering is that of kardianos/service,
- * a `ServiceManager` for the service and a `DetachedRunner` for what has to outlive it.
+ * does, once, to install it (or a Windows scheduled task runs without elevation). All run the
+ * program as the same user whose files its sessions touch.
+ *
+ * Each platform owns its own serialization, lifecycle, detached runner, and runtime detection
+ * behind `PlatformServiceAdapter` (`service-systemd.ts`, `service-launchd.ts`, `service-windows.ts`,
+ * `service-windows-task.ts`), and `service-manager.ts` dispatches through that registry.
  *
  * Two programs are registered this way, each under a name of its own: the daemon (`io.eta.daemon`,
  * `eta-daemon run`) and the host (`io.eta.host`, `eta-host install-service`). The PATH they were
  * installed from goes into the unit: a service manager starts its services with a bare one, and
  * what the sessions run (git, gh, Claude Code, Codex, tailscale) lives on the user's.
  */
-import { homedir } from "node:os";
-import { delimiter, join, posix } from "node:path";
+import { delimiter, posix } from "node:path";
 import process from "node:process";
 
 export interface ServiceDefinition {
@@ -71,6 +72,49 @@ export type Exec = (
   options?: { timeout?: number },
 ) => Promise<{ stdout: string; stderr: string }>;
 
+/** The command that runs the program: the binary and its arguments. */
+export interface ServiceCommand {
+  program: string;
+  args: string[];
+}
+
+/** Which service: its name, what it is, the arguments that make the command serve, its env. */
+export interface ServiceUnit {
+  name: string;
+  description: string;
+  /** After the command's own arguments. */
+  args: string[];
+  /** Environment the service starts with (the PATH it was installed from, most of all). */
+  env?: Record<string, string> | undefined;
+}
+
+type PlatformServiceAdapterId =
+  | "systemd"
+  | "launchd"
+  | "windows-service"
+  | "windows-task";
+
+/**
+ * Platform-specific service backend: owns unit serialization, manager/runner creation,
+ * and runtime process detection under a single interface.
+ */
+export interface PlatformServiceAdapter<TOptions = unknown> {
+  readonly id: PlatformServiceAdapterId;
+  readonly platform: NodeJS.Platform;
+  definition: (
+    command: ServiceCommand,
+    home: string,
+    unit: ServiceUnit,
+  ) => ServiceDefinition;
+  createManager: (
+    unit: ServiceUnit,
+    options?: TOptions,
+  ) => ServiceManager | undefined;
+  createRunner: (options?: TOptions) => DetachedRunner | undefined;
+  /** Whether the current process environment indicates launch by this service backend. */
+  detectsProcess: (env: NodeJS.ProcessEnv, unitName: string) => boolean;
+}
+
 /** The values of the names a job passes along that this process has. */
 export const passedValues = (
   names: readonly string[],
@@ -82,13 +126,6 @@ export const passedValues = (
       return value === undefined ? [] : [[name, value]];
     }),
   );
-
-const xml = (value: string): string =>
-  value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-/** Quoted for a systemd `ExecStart`, where `%` and `\` and `"` are special. */
-const quote = (value: string): string =>
-  `"${value.replace(/%/g, "%%").replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
 /**
  * The command a systemd unit file runs, undone from `quote`: what a service was installed with is
@@ -116,22 +153,6 @@ export function launchdArgv(content: string): string[] | undefined {
       String.fromCharCode(Number(code)),
     ),
   );
-}
-
-/** The command that runs the program: the binary and its arguments. */
-export interface ServiceCommand {
-  program: string;
-  args: string[];
-}
-
-/** Which service: its name, what it is, the arguments that make the command serve, its env. */
-export interface ServiceUnit {
-  name: string;
-  description: string;
-  /** After the command's own arguments. */
-  args: string[];
-  /** Environment the service starts with (the PATH it was installed from, most of all). */
-  env?: Record<string, string> | undefined;
 }
 
 /**
@@ -170,79 +191,3 @@ export function installedEnv(
 /** Where launchd puts what a job prints: it keeps no log of its own. */
 export const launchdLog = (home: string, name: string): string =>
   posix.join(home, "Library", "Logs", "eta", `${name}.log`);
-
-export function serviceDefinition(
-  command: ServiceCommand,
-  platform: NodeJS.Platform = process.platform,
-  home: string = homedir(),
-  unit: ServiceUnit = DAEMON_UNIT,
-): ServiceDefinition {
-  const { name } = unit;
-  const argv = [command.program, ...command.args, ...unit.args];
-  const env = Object.entries(unit.env ?? {});
-  if (platform === "darwin") {
-    const log = launchdLog(home, name);
-    return {
-      name,
-      path: posix.join(home, "Library", "LaunchAgents", `${name}.plist`),
-      content: `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>${xml(name)}</string>
-<key>ProgramArguments</key><array>${argv.map((a) => `<string>${xml(a)}</string>`).join("")}</array>${
-        env.length === 0
-          ? ""
-          : `\n<key>EnvironmentVariables</key><dict>${env.map(([key, value]) => `<key>${xml(key)}</key><string>${xml(value)}</string>`).join("")}</dict>`
-      }
-<key>RunAtLoad</key><true/>
-<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-<key>ThrottleInterval</key><integer>30</integer>
-<key>ExitTimeOut</key><integer>90</integer>
-<key>StandardOutPath</key><string>${xml(log)}</string>
-<key>StandardErrorPath</key><string>${xml(log)}</string>
-</dict></plist>
-`,
-    };
-  }
-  if (platform === "linux") {
-    return {
-      name,
-      path: posix.join(home, ".config", "systemd", "user", `${name}.service`),
-      content: `[Unit]
-Description=${unit.description}
-After=network-online.target
-
-[Service]
-Type=simple
-ExecStart=${argv.map(quote).join(" ")}
-${env.map(([key, value]) => `Environment=${quote(`${key}=${value}`)}\n`).join("")}Restart=on-failure
-RestartSec=10
-UMask=0077
-
-[Install]
-WantedBy=default.target
-`,
-    };
-  }
-  if (platform === "win32") {
-    const path = join(home, ".eta", "service", `${name}.json`);
-    return {
-      name,
-      path,
-      content: JSON.stringify(
-        {
-          argv,
-          env: unit.env ?? {},
-          log: `${path.slice(0, -".json".length)}.log`,
-          state: `${path.slice(0, -".json".length)}.state.json`,
-          once: false,
-        },
-        null,
-        2,
-      ),
-    };
-  }
-  throw new Error(
-    `no service support on ${platform}: only systemd (Linux), launchd (macOS) and Windows services, so start it by hand`,
-  );
-}
