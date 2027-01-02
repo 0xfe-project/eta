@@ -115,6 +115,7 @@ export const AGENT_WORKER_LIMITS = {
 } as const;
 
 const TERMINAL_PHASES = new Set<WorkerPhase>([
+  "blocked",
   "done",
   "failed",
   "timed_out",

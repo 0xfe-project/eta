@@ -123,6 +123,13 @@ test("workerDetailLines includes failure reason and workspace retain state", () 
   expect(lines.some((l) => l.text.includes("read_only_violation"))).toBe(true);
   expect(lines.some((l) => l.text.includes("retained"))).toBe(true);
   expect(canStopWorker(failed)).toBe(false);
+  expect(canStopWorker(makeWorker({ phase: "blocked" }))).toBe(false);
+  expect(
+    formatWorkerElapsed(
+      makeWorker({ phase: "blocked", createdAt: 0, settledAt: 18_000 }),
+      90_000,
+    ),
+  ).toBe("18s");
   expect(canStopWorker(makeWorker({ phase: "running" }))).toBe(true);
   expect(canStopWorker(makeWorker({ phase: "stopping" }))).toBe(false);
 });
