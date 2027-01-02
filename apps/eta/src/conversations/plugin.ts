@@ -341,6 +341,15 @@ export function conversationsPlugin(
           return { result: {} };
         }),
 
+        wire.handle("conversations", "moveToTask", async (call) => {
+          const args = new Args(call);
+          await engine.moveToTask(
+            args.string("conversationId"),
+            args.string("replyId"),
+          );
+          return { result: {} };
+        }),
+
         wire.handle("conversations", "stop", (call) => {
           const args = new Args(call);
           const stopped = engine.stop(

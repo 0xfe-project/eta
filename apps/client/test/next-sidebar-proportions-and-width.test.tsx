@@ -18,12 +18,19 @@ test("expanded vs collapsed sidebar avatars preserve a monotonic visual hierarch
 
   await app.waitFor("id:next-desktop-sidebar");
   const expandedCaptain = app.layout("id:next-captain-avatar")!;
-  const expandedGroup = app.layout("id:next-conv-avatar-eta-0")!;
+  const expandedGroupSlot = app.layout("id:next-conv-avatars-eta")!;
+  const expandedDesignSlot = app.layout("id:next-conv-avatars-design")!;
+  const expandedCaptainTitle = app.layout("id:next-captain-title")!;
+  const expandedEtaTitle = app.layout("id:next-conv-title-eta")!;
+  const expandedDesignTitle = app.layout("id:next-conv-title-design")!;
   expect(expandedCaptain.width).toBe(28);
   expect(expandedCaptain.height).toBe(28);
-  expect(expandedGroup.width).toBe(20);
-  expect(expandedGroup.height).toBe(20);
-  expect(expandedCaptain.width).toBeGreaterThan(expandedGroup.width);
+  expect(expandedGroupSlot.width).toBe(28);
+  expect(expandedGroupSlot.height).toBe(28);
+  expect(expandedDesignSlot.width).toBe(28);
+  expect(expandedDesignSlot.height).toBe(28);
+  expect(expandedEtaTitle.x).toBe(expandedCaptainTitle.x);
+  expect(expandedDesignTitle.x).toBe(expandedCaptainTitle.x);
 
   await app.press("id:next-sidebar-collapse-btn");
   await app.waitUntil(
@@ -46,7 +53,7 @@ test("expanded vs collapsed sidebar avatars preserve a monotonic visual hierarch
   expect(collapsedGroup.height).toBe(18);
 
   expect(collapsedCaptain.width).toBeLessThan(expandedCaptain.width);
-  expect(collapsedGroup.width).toBeLessThan(expandedGroup.width);
+  expect(collapsedGroup.width).toBeLessThan(expandedGroupSlot.width);
   expect(collapsedCaptain.width).toBeGreaterThan(collapsedGroup.width);
   expect(collapsedCaptain.x + collapsedCaptain.width).toBeLessThanOrEqual(
     rail.x + rail.width,

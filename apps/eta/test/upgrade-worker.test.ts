@@ -148,6 +148,9 @@ describe("starting the worker", () => {
     expect(argv.slice(argv.indexOf("--repo"))).toContain("someone/fork");
     expect(job?.passEnv).toContain("GH_CONFIG_DIR");
     expect(job?.passEnv).toContain("GH_ENTERPRISE_TOKEN");
+    expect(job?.passEnv).toContain("HTTP_PROXY");
+    expect(job?.passEnv).toContain("HTTPS_PROXY");
+    expect(job?.passEnv).toContain("ALL_PROXY");
     expect(argv.join(" ")).not.toContain("s3cret");
   });
 

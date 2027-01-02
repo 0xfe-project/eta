@@ -334,7 +334,6 @@ export const updatesMessages = {
     "将主机更新到 {{value1}}？",
   ],
   useDefault: ["Use default", "使用默认来源"],
-  versionAvailable: ["Version {{version}} available", "有可用版本 {{version}}"],
   waitForWork: ["Update when they finish", "等它们结束后更新"],
   waitingFor: ["Waiting for:", "正在等待："],
   whatsNew: ["What's new", "更新内容"],

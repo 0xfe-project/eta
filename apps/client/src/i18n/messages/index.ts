@@ -17,6 +17,27 @@ import { tasksMessages } from "./tasks";
 import { updatesMessages } from "./updates";
 import { usageMessages } from "./usage";
 
+export const clientMessageGroups = {
+  artifacts: artifactsMessages,
+  channels: channelsMessages,
+  chat: chatMessages,
+  common: commonMessages,
+  connection: connectionMessages,
+  conversations: conversationsMessages,
+  diagnostics: diagnosticsMessages,
+  files: filesMessages,
+  machines: machinesMessages,
+  modelSources: modelSourcesMessages,
+  onboarding: onboardingMessages,
+  plugins: pluginsMessages,
+  routines: routinesMessages,
+  settings: settingsMessages,
+  skills: skillsMessages,
+  tasks: tasksMessages,
+  updates: updatesMessages,
+  usage: usageMessages,
+} as const;
+
 export const clientMessages = {
   ...artifactsMessages,
   ...channelsMessages,

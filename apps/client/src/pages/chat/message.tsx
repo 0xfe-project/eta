@@ -74,12 +74,13 @@ import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
 import { createReplyOutcome, replyFaceState } from "../../shared/avatar-state";
 import { reviewItemsOf } from "../../shared/captain-review";
+import { cardOpen, setCardOpen } from "../../shared/card-folds";
 import {
   routineCardData,
   routineDraftData,
   routineDraftTitle,
 } from "../../shared/chat-helpers";
-import { useStopReply } from "../../shared/conversation-actions";
+import { useMoveToTask, useStopReply } from "../../shared/conversation-actions";
 import { useRoutineDraftSubmits } from "../../shared/decision-submits";
 import { resolveCaptainAvatarSeed } from "../../shared/etavatar";
 import { canHover, touchScreen } from "../../shared/pointer";
@@ -88,6 +89,7 @@ import {
   shownProcessSteps,
 } from "../../shared/process-helpers";
 import {
+  autoCollapseLongReplies,
   canvasFadeGradient,
   collapsedReplyMaxHeight,
   isCollapsibleAgentReply,
@@ -105,7 +107,6 @@ import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
 import { ArtifactRow } from "./artifacts/row";
 import { CaptainReview } from "./captain-review";
-import { cardOpen, setCardOpen } from "./card-folds";
 import { DeliveryLine } from "./composer-delivery";
 import { activeReply } from "./member-status";
 import { messageTime } from "./message-time";
@@ -584,6 +585,7 @@ export function Message(props: {
   const routineDraft = useRoutineDraftSubmits();
   const routineBusy = routineDraft.busy;
   const stopReply = useStopReply();
+  const moveToTask = useMoveToTask(item);
   const rowWidth = signal(0);
   const share = () => (props.phone ? bubbleShare.phone : bubbleShare.desktop);
   const bubbleBorderAndPadding = 2 * (1 + space[12]);
@@ -1558,7 +1560,7 @@ export function Message(props: {
                           ? uiText("queued")
                           : item().status === "stopping"
                             ? uiText("stopping")
-                            : uiText("working")}
+                            : uiText("workingProgress")}
                     </Label>
                   }
                 >
@@ -1573,6 +1575,19 @@ export function Message(props: {
                   />
                 </If>
               </View>
+              <If when={moveToTask.visible()}>
+                <Button
+                  label={moveToTask.label()}
+                  tone="ghost"
+                  size={control.sm}
+                  labelVariant="caption"
+                  labelWeight={weight.strong}
+                  focusRingKind="inset"
+                  style={{ alignSelf: "stretch", height: "auto" }}
+                  disabled={moveToTask.disabled()}
+                  onPress={moveToTask.move}
+                />
+              </If>
               <Button
                 label={uiText("stop")}
                 tone="ghost"
@@ -1674,6 +1689,7 @@ export function Message(props: {
             <If when={shownAnswer()}>
               {(finished) => {
                 const collapsible = () =>
+                  autoCollapseLongReplies() &&
                   isCollapsibleAgentReply({
                     text: finished().text,
                     status: item().status,

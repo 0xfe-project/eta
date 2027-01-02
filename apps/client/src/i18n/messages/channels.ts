@@ -337,10 +337,6 @@ export const channelsMessages = {
     "A KOOK user ID contains only digits.",
     "KOOK 用户 ID 只能包含数字。",
   ],
-  channelMissingFields: [
-    "Enter a channel name and bot credentials.",
-    "请填写渠道名称和机器人凭据。",
-  ],
   channelPlatformDiscord: ["Discord", "Discord"],
   channelNamePlaceholderDiscord: [
     "For example: My Discord",

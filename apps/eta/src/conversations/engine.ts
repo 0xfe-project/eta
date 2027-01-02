@@ -225,6 +225,7 @@ export interface EngineOptions {
 interface Running {
   replyId: string;
   handle: SessionHandle;
+  movingToTask?: boolean;
   /** Who runs it and where, for the words a reply that is stopped without its run says. */
   agent: string;
   machine: { id: string; name: string; remote: boolean };
@@ -1189,6 +1190,50 @@ export class Engine {
 
   activeReply(conversationId: string, agentId: string) {
     return this.#running.get(keyOf(conversationId, agentId))?.replyId;
+  }
+
+  movingToTaskReplyId(conversationId: string, agentId: string) {
+    const running = this.#running.get(keyOf(conversationId, agentId));
+    return running?.movingToTask ? running.replyId : undefined;
+  }
+
+  /** Steer only this reply. Unlike Insert, a missed steer must never become another wake. */
+  async moveToTask(conversationId: string, replyId: string): Promise<void> {
+    const group = this.#conversations.get(conversationId);
+    if (group?.kind !== "group" || group.archived)
+      throw new Error("Only active groups can move replies to tasks.");
+    const reply = this.#timeline.get(replyId);
+    if (
+      reply?.conversationId !== conversationId ||
+      reply.status !== "working" ||
+      reply.agentId === null
+    )
+      throw new Error("This reply is no longer running.");
+    const { agentId } = reply;
+    const running = this.#running.get(keyOf(conversationId, agentId));
+    if (running?.replyId !== replyId || !running.handle.running)
+      throw new Error("This reply is no longer running.");
+    // Only ordinary group members receive create_task from taskSessionTools.
+    if (
+      !this.#conversations.participant(conversationId, agentId) ||
+      this.#agents.get(agentId)?.systemRole !== null
+    )
+      throw new Error("This agent cannot create tasks in this group.");
+    if (running.movingToTask) return;
+    running.movingToTask = true;
+    this.#changed([conversationId]);
+    try {
+      await running.handle.steer(
+        "The user asked to move this work to a task. Pause work in the group. " +
+          "Call create_task once to continue it yourself in an independent session. " +
+          "Summarize the goal, context, progress and next steps in the description. " +
+          "Briefly tell the group the task number, then end this turn.",
+      );
+    } catch (cause) {
+      running.movingToTask = false;
+      this.#changed([conversationId]);
+      throw new Error("Could not reach the running reply.", { cause });
+    }
   }
 
   /** Whether there is a turn to steer: the member's reply is running, and is not being stopped. */

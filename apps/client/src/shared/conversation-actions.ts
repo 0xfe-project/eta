@@ -1,4 +1,8 @@
-import type { ConversationSummary } from "@eta/client-contracts";
+import type {
+  ConversationSummary,
+  MemberView,
+  MessageView,
+} from "@eta/client-contracts";
 import { signal } from "nsh";
 import { conversationsApi } from "../api/domains/conversations";
 import { useSubmit } from "../api/use-submit";
@@ -71,6 +75,53 @@ export function useStopReply() {
     stop(vars: Parameters<typeof submit.run>[0]) {
       asked.set(true);
       void submit.run(vars, { onError: () => asked.set(false) });
+    },
+  };
+}
+
+/** A recycled row can show another reply while the first request is still in flight. */
+export function useMoveToTask(reply: () => MessageView) {
+  const host = useHost();
+  const submit = useSubmit(conversationsApi.mutations.moveToTask, {
+    errorPolicy: "inline",
+    lock: "open",
+  });
+  const requested = signal<string | undefined>(undefined);
+  const disabled = () => {
+    const { conversationId, id } = reply();
+    return (
+      requested() === id ||
+      host
+        .list<MemberView>(`conversations.${conversationId}`, "members")
+        .some((member) => member.movingToTaskReplyId === id)
+    );
+  };
+  return {
+    visible() {
+      if (reply().status !== "working" || !host.can("conversations.moveToTask"))
+        return false;
+      const group = host.conversation(reply().conversationId);
+      return group?.kind === "group" && !group.archived;
+    },
+    disabled,
+    label: () => uiText(disabled() ? "movingToTask" : "moveToTask"),
+    move() {
+      if (disabled()) return;
+      const { id: replyId, conversationId } = reply();
+      requested.set(replyId);
+      void submit.run(
+        { conversationId, replyId },
+        {
+          onError(problem) {
+            if (requested() === replyId) requested.set(undefined);
+            showToast({
+              title: uiText("moveToTaskFailed"),
+              body: problemText(problem),
+              tone: "red",
+            });
+          },
+        },
+      );
     },
   };
 }

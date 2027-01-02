@@ -140,7 +140,7 @@ export function canvasFadeGradient(backgroundHex: string): string {
   return `linear-gradient(to bottom, transparent, ${backgroundHex} 92%)`;
 }
 
-// Both skins share this device preference. A manual choice overrides it for one reply.
+// Both skins share this device preference. When off, long-reply collapsing is disabled in chat.
 const autoCollapseKey = "eta.messages.autoCollapseLongReplies";
 const autoCollapse = signal<boolean | undefined>(undefined);
 void Storage.getItem(autoCollapseKey)
@@ -150,17 +150,18 @@ void Storage.getItem(autoCollapseKey)
   })
   .catch(() => {});
 
+const createFlag = () => signal<boolean | undefined>(undefined);
+const replyChoices = new Map<string, ReturnType<typeof createFlag>>();
+
 export function autoCollapseLongReplies(): boolean {
   return autoCollapse() ?? false;
 }
 
 export function setAutoCollapseLongReplies(enabled: boolean): void {
   autoCollapse.set(enabled);
+  if (!enabled) replyChoices.clear();
   void Storage.setItem(autoCollapseKey, String(enabled)).catch(() => {});
 }
-
-const createFlag = () => signal<boolean | undefined>(undefined);
-const replyChoices = new Map<string, ReturnType<typeof createFlag>>();
 
 function entryFor(messageId: string): ReturnType<typeof createFlag> {
   let state = replyChoices.get(messageId);
@@ -175,9 +176,10 @@ function entryFor(messageId: string): ReturnType<typeof createFlag> {
   return state;
 }
 
-/** Untouched replies follow the preference even if it loads after the first render. */
+/** Untouched replies start collapsed while the feature is enabled, and always stay expanded when off. */
 export function replyExpanded(messageId: string): boolean {
-  return entryFor(messageId)() ?? !autoCollapseLongReplies();
+  if (!autoCollapseLongReplies()) return true;
+  return entryFor(messageId)() ?? false;
 }
 
 /** Sets expand/collapse state for a single reply id without notifying sibling rows. */

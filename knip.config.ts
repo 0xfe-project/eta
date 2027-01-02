@@ -5,8 +5,7 @@ export default {
   // System tools the code runs at run time: eta-mcp resolves `uvx` MCP servers through uv,
   // and eta-screenshot video helpers invoke ffmpeg/ffprobe for H.264 transcoding & keyframes.
   ignoreBinaries: ["uv", "uvx", "ffmpeg", "ffprobe"],
-  // `packages/TOBEREFR` holds plugins parked until the ESM rework is done (TODO.md there).
-  ignore: ["**/test/**/fixtures/**", "packages/TOBEREFR/**", "taste/**"],
+  ignore: ["**/test/**/fixtures/**", "taste/**"],
   // CSS files are part of the module graph: their @imports reference
   // packages (fonts, tw-animate-css, shadcn) and other stylesheets.
   compilers: {
@@ -14,22 +13,6 @@ export default {
       [...text.matchAll(/@import\s+(?:url\()?["']([^"']+)["']/g)]
         .map(([, specifier]) => `import "${specifier}";`)
         .join("\n"),
-  },
-  // Re-exports and plugin-facing API of the eta packages that nothing in this
-  // repository imports yet; the host and the plugins consume them later.
-  ignoreIssues: {
-    // The design tokens (#356): the client moves onto them batch by batch, so most are not
-    // imported yet.
-    "apps/client/src/components/tokens.ts": ["exports", "types"],
-    "apps/client/src/shared/tokens.ts": ["exports", "types"],
-    "apps/client/src/shared/theme.ts": ["exports", "types"],
-    "apps/client/src/shared/palettes.ts": ["exports", "types"],
-    "packages/eta-core/src/types/events.ts": ["types"],
-    "packages/eta-harness/src/skills.ts": ["exports"],
-    "packages/eta-harness/src/tools/edit.ts": ["exports"],
-    "packages/eta-server/src/bundled/providers.ts": ["exports"],
-    "packages/eta-server/src/bundled/sessions.ts": ["types"],
-    "packages/eta-server/src/transport.ts": ["exports"],
   },
   workspaces: {
     // Run by the upgrade workflows, and `drive.ts` starts the servers as files.

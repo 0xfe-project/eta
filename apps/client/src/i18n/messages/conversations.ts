@@ -43,13 +43,11 @@ export const conversationsMessages = {
   ],
   resetContextConfirm: ["Clear context", "清理上下文"],
   renameGroupTitle: ["Rename group", "重命名群组"],
-  browseDirectories: ["Browse directories", "浏览目录"],
   createAnAgentFirstInSettings: [
     "No agents yet. Make one in Settings first.",
     "还没有智能体。先在设置里建一个。",
   ],
   searchDirectories: ["Search directories", "搜索目录"],
-  useThisDirectory: ["Use this directory", "使用此目录"],
   groupArchivedToast: ["Group archived", "群组已归档"],
   groupArchiveFailed: ["Could not archive the group", "没能归档这个群组"],
   newConvCloneStatus: ["Cloning {{name}}…", "正在克隆 {{name}}…"],

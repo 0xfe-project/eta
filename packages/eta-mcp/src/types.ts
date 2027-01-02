@@ -161,7 +161,7 @@ export type McpDelivery =
   | "invalid_result";
 
 export interface ToolCallInfo {
-  /** `mcp__<server>__<tool>`: what policy rules (akhook) see for an MCP tool. */
+  /** `mcp__<server>__<tool>`: what policy rules see for an MCP tool. */
   name: string;
   server: string;
   tool: string;
