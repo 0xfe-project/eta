@@ -1,8 +1,10 @@
 import {
   existsSync,
+  lstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -25,9 +27,11 @@ import {
   resolveNshClientArgs,
   resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
+  verifyHarmonyosRunnerCargoLock,
 } from "../nsh-client-args";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const nshVersion = readFileSync(join(root, ".nsh_version"), "utf8").trim();
 
 function stripJsonComments(text: string): string {
   let out = "";
@@ -321,14 +325,65 @@ describe("nsh-client environment resolution", () => {
   });
 });
 
+describe("nsh-client toolchain pins", () => {
+  it("uses the CLI matching the web modules in CI and Docker", () => {
+    const version = "0.2.132";
+    for (const name of [
+      "release",
+      "nightly",
+      "host-upgrade-e2e",
+      "client-package",
+    ]) {
+      const workflow = join(root, ".github", "workflows", `${name}.yml`);
+      expect(readFileSync(workflow, "utf8")).toContain(
+        `wasm-bindgen: ${version}`,
+      );
+    }
+    expect(readFileSync(join(root, "deploy", "Dockerfile"), "utf8")).toContain(
+      `cargo install wasm-bindgen-cli --version ${version} --locked`,
+    );
+  });
+
+  it("pins the share module to the CLI and keeps native mDNS off the web", () => {
+    const dir = join(root, "apps", "client");
+    const meta = JSON.parse(readFileSync(join(dir, "nsh.json"), "utf8"));
+    expect(meta.dependencies["nsh-extra"]).toEqual({
+      version: `=${nshVersion}`,
+      features: ["share"],
+    });
+    expect(meta.dependencies["nsh-mdns"].targets).toEqual([
+      "macos",
+      "windows",
+      "linux",
+      "ios",
+      "android",
+    ]);
+    const lock = JSON.parse(readFileSync(join(dir, "nsh.lock"), "utf8"));
+    expect(lock.packages).toContainEqual(
+      expect.objectContaining({
+        name: "nsh-extra",
+        version: nshVersion,
+        source: "crates.io",
+        checksum: expect.stringMatching(/^sha256-[a-f0-9]{64}$/),
+      }),
+    );
+  });
+});
+
 describe("nsh-client HarmonyOS Cargo.lock seeding and guard", () => {
-  it("pins compatible ohos-arkui-binding and ohos-xcomponent-binding in apps/client", () => {
+  it("pins one NSH runtime and compatible OHOS bindings in apps/client", () => {
     const lockPath = join(root, "apps", "client", HARMONYOS_RUNNER_LOCK_FILE);
     expect(existsSync(lockPath)).toBe(true);
     const lockText = readFileSync(lockPath, "utf8");
-    expect(cargoLockVersionsOf(lockText, "nsh-platform-harmonyos")).toEqual([
-      "0.11.0",
-    ]);
+    for (const name of [
+      "nsh-platform-harmonyos",
+      "nsh-core",
+      "nsh-base",
+      "nsh-engine",
+      "nsh-js",
+    ]) {
+      expect(cargoLockVersionsOf(lockText, name), name).toEqual([nshVersion]);
+    }
     expect(cargoLockVersionsOf(lockText, "ohos-arkui-binding")).toEqual([
       "0.6.8",
     ]);
@@ -338,20 +393,39 @@ describe("nsh-client HarmonyOS Cargo.lock seeding and guard", () => {
     expect(() => assertUniqueHarmonyosCargoCrates(lockText)).not.toThrow();
   });
 
-  it("seeds .nsh/harmonyos/runner/Cargo.lock when the tracked lockfile exists", () => {
+  it("seeds a real staged runner directory and only shares its Cargo target cache", () => {
     const dir = mkdtempSync(join(tmpdir(), "eta-hm-lock-test-"));
     try {
-      expect(seedHarmonyosRunnerCargoLock(dir)).toBeUndefined();
+      const staging = join(dir, "stage");
+      expect(seedHarmonyosRunnerCargoLock(dir, staging)).toBeUndefined();
       const source = join(dir, HARMONYOS_RUNNER_LOCK_FILE);
       writeFileSync(
         source,
         'version = 4\n\n[[package]]\nname = "demo"\nversion = "1.0.0"\n',
       );
-      const seeded = seedHarmonyosRunnerCargoLock(dir);
-      expect(seeded).toBe(
-        join(dir, ".nsh", "harmonyos", "runner", "Cargo.lock"),
+      const seeded = seedHarmonyosRunnerCargoLock(dir, staging);
+      const output = join(staging, ".nsh", "harmonyos");
+      const runner = join(output, "runner");
+      expect(seeded).toBe(join(runner, "Cargo.lock"));
+      expect(lstatSync(output).isDirectory()).toBe(true);
+      expect(lstatSync(runner).isDirectory()).toBe(true);
+      expect(realpathSync(join(runner, "target"))).toBe(
+        realpathSync(join(dir, ".nsh", "harmonyos", "runner", "target")),
       );
       expect(readFileSync(seeded!, "utf8")).toContain('name = "demo"');
+      verifyHarmonyosRunnerCargoLock(dir, seeded!);
+      const updated = readFileSync(source, "utf8").replace("1.0.0", "1.1.0");
+      writeFileSync(seeded!, updated);
+      expect(() => verifyHarmonyosRunnerCargoLock(dir, seeded!)).toThrow(
+        /runner dependencies changed/,
+      );
+      expect(
+        readFileSync(
+          join(dir, ".nsh", "harmonyos", "runner", "Cargo.lock"),
+          "utf8",
+        ),
+      ).toBe(updated);
+      expect(readFileSync(source, "utf8")).toContain("1.0.0");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -376,6 +450,13 @@ version = "0.7.0"
     expect(() => assertUniqueHarmonyosCargoCrates(duplicate)).toThrow(
       /ohos-xcomponent-binding: 0\.6\.3, 0\.7\.0/,
     );
+    const mixedCore = duplicate.replaceAll(
+      "ohos-xcomponent-binding",
+      "nsh-core",
+    );
+    expect(() => assertUniqueHarmonyosCargoCrates(mixedCore)).toThrow(
+      /nsh-core/,
+    );
   });
 });
 
@@ -393,7 +474,7 @@ function walkTsFiles(dir: string): string[] {
 }
 
 describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => {
-  it("keeps nsh-ui-sdk and nsh-file-dialogs in HarmonyOS dependencies and harmonyos.nsh.lock", () => {
+  it("locks the same module sources and versions across platforms except the HarmonyOS backend and share stub", () => {
     const clientDir = join(root, "apps", "client");
     const meta = JSON.parse(
       readFileSync(join(clientDir, "nsh.json"), "utf8"),
@@ -427,14 +508,38 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
     const uiSdk = lock.packages.find((pkg) => pkg.name === "nsh-ui-sdk");
     expect(uiSdk?.exports?.["nsh-ui-sdk"]).toBeDefined();
     expect(uiSdk?.exports?.["nsh-ui-sdk/primitives"]).toBeDefined();
-    const fileDialogs = lock.packages.find(
-      (pkg) => pkg.name === "nsh-file-dialogs",
+    const regular = JSON.parse(
+      readFileSync(join(clientDir, "nsh.lock"), "utf8"),
+    ) as typeof lock;
+    expect(
+      lock.packages.filter((pkg) => pkg.name !== "nsh-platform-harmonyos"),
+    ).toEqual(regular.packages.filter((pkg) => pkg.name !== "nsh-extra"));
+    expect(lock.packages.map((pkg) => pkg.name).sort()).toEqual(
+      Object.keys(harmonyDeps).sort(),
     );
-    expect(fileDialogs).toMatchObject({
-      name: "nsh-file-dialogs",
-      version: "0.3.0",
-      commit: "ba2636fb64a9a3f03cf8d597446925bbd6479b50",
-    });
+    for (const pkg of lock.packages) {
+      const spec = harmonyDeps[pkg.name] as {
+        github: string;
+        version: string;
+        rev?: string;
+        tag?: string;
+      };
+      expect(spec.version, pkg.name).toBe(`=${pkg.version}`);
+      expect(pkg.commit, pkg.name).toMatch(/^[a-f0-9]{40}$/);
+      if (spec.rev) expect(pkg.commit, pkg.name).toBe(spec.rev);
+      else expect(spec.tag, pkg.name).toBe(`v${pkg.version}`);
+      const ref = spec.rev ? `rev=${spec.rev}` : `tag=${spec.tag}`;
+      expect(pkg).toMatchObject({
+        source: `git+https://github.com/${spec.github}?${ref}`,
+      });
+    }
+    expect(lock.packages).toContainEqual(
+      expect.objectContaining({
+        name: "nsh-file-dialogs",
+        version: "0.3.0",
+        commit: "914a6829bb9872ca163539b4e8755a85cabed1d2",
+      }),
+    );
   });
 
   it("isolates HarmonyOS-stubbed modules (nsh-extra) to their stubbed files", () => {

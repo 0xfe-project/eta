@@ -66,6 +66,8 @@ export default {
     "apps/client": {
       entry: [
         "App.tsx",
+        // Web loads this declaration through typeRoots when NSH omits native mDNS.
+        "types/nsh-mdns/index.d.ts",
         "test/**/*.test.{ts,tsx}",
         "test/composer-fixture.tsx",
         "test/fixtures/*.tsx",
