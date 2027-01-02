@@ -27,6 +27,7 @@ bun run --cwd apps/client test test/next-inbox-tasks.test.tsx
 - Questions (including task-origin ones) keep just Open. A phone proposal with neither an origin nor a Captain conversation has only Back and Pending. At tablet width (600–1023px), task previews omit the quick-open bar and divider. Check the stacked Back row and dock, then use Open task. At desktop width the separate quick-open bar returns.
 - Seed or trigger a pending question, task draft, or review task, resolve it inline in `NextInboxPreview`, and confirm the row leaves Pending.
 - Verify updated `interaction`, `task`, or `captain` state in `eta.sqlite` (and resumed session), then reload to confirm it stays resolved.
+- In Colorful, open a Pending row on a phone and go back. The row should look like its unselected neighbors even though the current item is retained. On desktop the current row stays highlighted beside the preview.
 - Test empty freeform rejection (`inbox.answer`) and isolated per-item error/retry rendering.
 
 ## Gotchas
