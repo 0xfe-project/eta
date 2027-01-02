@@ -28,6 +28,7 @@ bun run --cwd apps/client test test/mcp-servers.test.tsx
 ## Gotchas
 
 - `web_fetch` was removed; only `web_search` (`@searxng-js/searxng` + `@searxng-js/searchkit`) remains, and private-network rules allow `198.18.0.0/15`.
+- Host network proxy setup is applied before the model layer is built and again inside the upgrade CLI/worker, so normal model requests and online update downloads follow an enabled manual HTTP/HTTPS system proxy on macOS (`scutil --proxy`) and GNOME Linux (`gsettings`). It exports the settings as `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`; it does not execute PAC files or support SOCKS-only system proxies. An already exported proxy variable takes precedence over system detection, and changing the system setting does not refresh a running host.
 - `mcp.json` writes reject files mixing top-level settings with server entries; `/mcp/oauth/callback` is exempt from the host token gate.
 - Enabling Tailscale Serve enables the token gate; report live daemon, Tailscale, or external OAuth flows as skips with blockers when unavailable locally.
 - A gated host serves its page without the token: files of the built web, and `index.html` for a navigation (`Sec-Fetch-Mode: navigate`, or `Accept: text/html`). `/version`, `/ws`, `/trpc` and every data path stay at 401. To check a gated host in a browser, start it with `--token-file` (or `--host 0.0.0.0`), open `/` with no cookie, enter the token on the connect page, and confirm `POST /auth/session` set `eta_session` and the address bar never held the token.

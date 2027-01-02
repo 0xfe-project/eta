@@ -17,6 +17,7 @@ import { COMPILED } from "../resources";
 import { listenForStop } from "../stop";
 import { VERSION } from "../version";
 import { savedPrerelease, savedToken, savedUpstream } from "./database";
+import { initializeUpgradeNetwork } from "./network";
 import { findHostService, sameFile } from "./service";
 import { readStatus, StatusWriter } from "./status";
 import { isReleaseVersion, UpgradeFailure, upgradeHost } from "./upgrade";
@@ -303,6 +304,11 @@ export async function upgradeCommand(args: string[]): Promise<number> {
   }
 
   try {
+    const network = await initializeUpgradeNetwork(dataDir);
+    if (network.warning !== undefined)
+      console.error(
+        `eta-host upgrade: network: ${network.warning} (source: ${network.source})`,
+      );
     const options = {
       ...releaseSource(dataDir, {
         repo: values.repo,
