@@ -23,7 +23,8 @@ bun run --cwd apps/client test test/next-inbox-loading.test.tsx
 bun run --cwd apps/client test test/next-inbox-tasks.test.tsx
 ```
 
-- In Colorful, open a review or blocked task at tablet width (600–1023px). The entire quick-open bar and its divider should be absent. Check the stacked Back row and dock, then use Open task. Resize to phone and desktop and verify the bar returns. Questions, including task-origin ones, keep Open at every width.
+- On a Colorful phone, check review and blocked tasks at 390px and 320px. Back, Pending, Tasks and Open share one 44px row directly above the scroll area. At large text sizes the actions can switch to icons. Check Back returns to the list, Tasks opens the task page, and Open goes to the conversation with the task selected in the panel. Reopen a cached review and check the PR card and dock.
+- Questions (including task-origin ones) keep just Open. A phone proposal with neither an origin nor a Captain conversation has only Back and Pending. At tablet width (600–1023px), task previews omit the quick-open bar and divider. Check the stacked Back row and dock, then use Open task. At desktop width the separate quick-open bar returns.
 - Seed or trigger a pending question, task draft, or review task, resolve it inline in `NextInboxPreview`, and confirm the row leaves Pending.
 - Verify updated `interaction`, `task`, or `captain` state in `eta.sqlite` (and resumed session), then reload to confirm it stays resolved.
 - Test empty freeform rejection (`inbox.answer`) and isolated per-item error/retry rendering.

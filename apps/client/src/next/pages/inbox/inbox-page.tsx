@@ -683,46 +683,11 @@ export function NextInboxPage(props: {
     </View>
   );
 
-  const renderPreviewPane = (phoneMode: boolean) => (
+  const closePreview = () => phoneDetailOpen.set(false);
+  const renderPreviewPane = (stacked: boolean) => (
     <View style={{ ...grow, backgroundColor: c().canvas, minHeight: 0 }}>
-      <If when={phoneMode}>
-        <View
-          testID="next-inbox-phone-back-bar"
-          style={{
-            ...row,
-            height: control.touch,
-            paddingHorizontal: space[8],
-            backgroundColor: c().canvas,
-            borderBottomWidth: border.hair,
-            borderColor: nextElevation(c()).railBorder,
-            flexShrink: 0,
-          }}
-        >
-          <View
-            role="button"
-            focusable
-            accessibilityLabel={text("back")}
-            onPress={() => phoneDetailOpen.set(false)}
-            hoverStyle={{ backgroundColor: c().selectedSoft }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              height: control.touch,
-              paddingHorizontal: space[8],
-              gap: space[4],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="back" sm />
-            <NextText variant="small" weight={weight.medium}>
-              {text("pending")}
-            </NextText>
-          </View>
-        </View>
-      </If>
       <If
-        when={phoneMode ? leavingPreviewItem() : current()}
+        when={stacked ? leavingPreviewItem() : current()}
         else={
           <View
             testID="next-inbox-empty"
@@ -761,6 +726,7 @@ export function NextInboxPage(props: {
         {(item) => (
           <NextInboxPreview
             item={item()}
+            onBack={stacked ? closePreview : undefined}
             onOpenTarget={openTarget}
             onOpenTaskPage={props.onOpenTaskPage}
             onOpenRoutines={props.onOpenRoutines}
@@ -788,7 +754,7 @@ export function NextInboxPage(props: {
           testID="next-inbox-phone-stack"
           open={showPhonePreview()}
           animated
-          onBack={() => phoneDetailOpen.set(false)}
+          onBack={closePreview}
           backPriority="detail"
           base={renderListColumn}
           pushed={() => renderPreviewPane(true)}
