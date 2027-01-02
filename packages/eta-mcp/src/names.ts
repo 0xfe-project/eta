@@ -2,7 +2,7 @@
 /**
  * How tools are named and matched.
  *
- * The model sees a server's own tool names. Policy layers (akhook) and direct tools see the
+ * The model sees a server's own tool names. Policy layers and direct tools see the
  * qualified `mcp__<server>__<tool>`. Matching is forgiving about the one thing models get wrong
  * constantly: hyphen against underscore.
  *
