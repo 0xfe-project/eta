@@ -28,9 +28,10 @@ import type {
   WebSearchProviderId,
 } from "@eta/client-contracts";
 import type { EtaConfig, EtaProviderConfig } from "./config-types";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import process from "node:process";
 import { WEB_SEARCH_PROVIDERS } from "@eta/client-contracts";
 import { parseAllowEntry } from "@searxng-js/sex-egress";
 import { providerSummary } from "./config-types";
@@ -489,7 +490,7 @@ export class ProviderConfigStore {
       // whoever edits the file by hand.
       delete (state.config as { defaultModel?: unknown }).defaultModel;
       const raw = `${JSON.stringify(state.config, null, 2)}\n`;
-      const temporary = `${this.path}.${Math.random().toString(36).slice(2)}.tmp`;
+      const temporary = `${this.path}.${process.pid}.${randomUUID()}.tmp`;
       try {
         await mkdir(dirname(this.path), { recursive: true });
         // `0o600` on creation: the API key must never exist with looser permissions, not

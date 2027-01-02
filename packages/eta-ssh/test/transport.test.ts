@@ -107,6 +107,47 @@ describe("the arguments OpenSSH is given", () => {
     expect(shared).toContain("ControlPath=/tmp/eta-ssh-x/control");
     expect(shared).toContain("ControlPersist=60");
   });
+
+  it("places caller target.options before defaults so OpenSSH first-option-wins honors overrides", () => {
+    const args = sshArgs({
+      ...target,
+      options: {
+        ConnectTimeout: "30",
+        ServerAliveInterval: "60",
+      },
+    });
+    expect(args.indexOf("ConnectTimeout=30")).toBeGreaterThan(-1);
+    expect(args.indexOf("ConnectTimeout=30")).toBeLessThan(
+      args.indexOf("ConnectTimeout=12"),
+    );
+    expect(args.indexOf("ServerAliveInterval=60")).toBeGreaterThan(-1);
+    expect(args.indexOf("ServerAliveInterval=60")).toBeLessThan(
+      args.indexOf("ServerAliveInterval=15"),
+    );
+    // Unoverridden safety defaults remain in place.
+    expect(args).toContain("BatchMode=yes");
+    expect(args).toContain("StrictHostKeyChecking=yes");
+  });
+
+  it("allows explicit override of BatchMode and StrictHostKeyChecking via target.options", () => {
+    const args = sshArgs({
+      ...target,
+      options: {
+        BatchMode: "no",
+        StrictHostKeyChecking: "accept-new",
+      },
+    });
+    expect(args.indexOf("BatchMode=no")).toBeGreaterThan(-1);
+    expect(args.indexOf("BatchMode=no")).toBeLessThan(
+      args.indexOf("BatchMode=yes"),
+    );
+    expect(args.indexOf("StrictHostKeyChecking=accept-new")).toBeGreaterThan(
+      -1,
+    );
+    expect(args.indexOf("StrictHostKeyChecking=accept-new")).toBeLessThan(
+      args.indexOf("StrictHostKeyChecking=yes"),
+    );
+  });
 });
 
 describe("host keys", () => {

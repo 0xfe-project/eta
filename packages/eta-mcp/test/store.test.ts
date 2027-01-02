@@ -1,7 +1,14 @@
 import type { McpServerEntry } from "../src/types";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseMcpServers } from "../src/config";
 import {
@@ -327,6 +334,17 @@ describe("mcpServersFile", () => {
     expect(file.servers().map(({ name }) => name)).toEqual(["good", "c"]);
     const onDisk = JSON.parse(readFileSync(path, "utf8"));
     expect(onDisk.mcpServers.broken).toEqual({});
+  });
+
+  it("cleans up its unique temporary file when rename fails", () => {
+    const path = tempFile();
+    // Turning the target path into a directory forces renameSync to fail.
+    mkdirSync(path);
+    const file = new McpServersFile(path);
+    expect(() => file.write({ mcpServers: { a: commandServer } })).toThrow();
+    expect(
+      readdirSync(dirname(path)).filter((name) => name.endsWith(".tmp")),
+    ).toEqual([]);
   });
 });
 

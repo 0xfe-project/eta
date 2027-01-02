@@ -33,6 +33,7 @@ import type {
   SessionStore,
   StoredSession,
 } from "./store";
+import { randomUUID } from "node:crypto";
 import {
   mkdir,
   open,
@@ -165,24 +166,38 @@ export class FileSessionStore implements SessionStore {
    * the old row either — a rename is one event, not two.
    */
   private async writeMeta(directory: string, meta: SessionMeta): Promise<void> {
-    const temporary = join(directory, `${META_FILE}.tmp`);
+    const temporary = join(
+      directory,
+      `${META_FILE}.${process.pid}.${randomUUID()}.tmp`,
+    );
     const target = join(directory, META_FILE);
-    await writeFile(temporary, `${JSON.stringify(meta, null, "\t")}\n`, "utf8");
-    // On Windows (NTFS), rename over a file held briefly open by a concurrent reader
-    // fails with EPERM/EACCES/EBUSY. Retry briefly before giving up.
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        await rename(temporary, target);
-        return;
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (
-          attempt >= 5 ||
-          (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
-        )
-          throw error;
-        await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt));
+    try {
+      await writeFile(
+        temporary,
+        `${JSON.stringify(meta, null, "\t")}\n`,
+        "utf8",
+      );
+      // On Windows (NTFS), rename over a file held briefly open by a concurrent reader
+      // fails with EPERM/EACCES/EBUSY. Retry briefly before giving up.
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await rename(temporary, target);
+          return;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (
+            attempt >= 5 ||
+            (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
+          )
+            throw error;
+          await new Promise((resolve) =>
+            setTimeout(resolve, 10 * 2 ** attempt),
+          );
+        }
       }
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
     }
   }
 

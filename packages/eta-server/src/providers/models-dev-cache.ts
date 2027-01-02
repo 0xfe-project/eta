@@ -11,11 +11,13 @@ import type {
   UsageModelPricesResult,
 } from "@eta/client-contracts";
 import type { ModelCapabilities } from "./config-types";
+import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -801,12 +803,17 @@ export class ModelsDevCache {
 
   #persist(entry: PersistedModelsDevCache): void {
     const dir = dirname(this.#cachePath);
-    const tmp = `${this.#cachePath}.${process.pid}.${this.#now()}.tmp`;
+    const tmp = `${this.#cachePath}.${process.pid}.${randomUUID()}.tmp`;
     try {
       mkdirSync(dir, { recursive: true });
       writeFileSync(tmp, JSON.stringify(entry), "utf8");
       renameSync(tmp, this.#cachePath);
     } catch (error) {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        // Ignore cleanup failure on best-effort cache persist.
+      }
       this.#warn(
         `[eta-server] could not persist models.dev cache: ${error instanceof Error ? error.message : String(error)}`,
       );

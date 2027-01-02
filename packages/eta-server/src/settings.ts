@@ -16,8 +16,10 @@
  */
 
 import type { ThinkingLevel } from "@eta/core";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import process from "node:process";
 import { THINKING_LEVELS } from "@eta/core";
 
 /** What a new session inherits. Every field is optional: absent means "the app's own default". */
@@ -104,7 +106,7 @@ export class SettingsStore {
       next.keepRecentTokens = keep;
 
     const raw = `${JSON.stringify(next, null, "\t")}\n`;
-    const temporary = `${this.path}.${Math.random().toString(36).slice(2)}.tmp`;
+    const temporary = `${this.path}.${process.pid}.${randomUUID()}.tmp`;
     try {
       await mkdir(dirname(this.path), { recursive: true });
       // Atomic like everything else that is read by someone who did not write it: a settings

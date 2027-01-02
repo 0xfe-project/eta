@@ -10,7 +10,14 @@
  * describe the other transport.
  */
 import type { McpServerEntry } from "./types";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { parseMcpServers } from "./config";
@@ -354,10 +361,19 @@ export class McpServersFile {
    */
   write(file: unknown): void {
     mkdirSync(dirname(this.path), { recursive: true });
-    const temporary = `${this.path}.${process.pid}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, {
-      mode: 0o600,
-    });
-    renameSync(temporary, this.path);
+    const temporary = `${this.path}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, {
+        mode: 0o600,
+      });
+      renameSync(temporary, this.path);
+    } catch (error) {
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // Ignore cleanup failure while propagating the original write error.
+      }
+      throw error;
+    }
   }
 }
