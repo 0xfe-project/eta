@@ -4,7 +4,7 @@ import type {
   SkillSummary,
   SkillTarget,
 } from "@eta/client-contracts";
-import { parse, parseDocument } from "yaml";
+import { isMap, parse, parseDocument } from "yaml";
 
 export interface SkillFrontmatterFields {
   name?: string;
@@ -76,19 +76,16 @@ export function sortSkillEntries(
  * Fault-tolerant YAML frontmatter parser for display & structured editing.
  * Never throws on comments, nested objects, or folded blocks.
  */
-export function parseSkillFrontmatter(
-  metadata: string,
-): SkillFrontmatterFields {
-  const raw = metadata.trim();
+export function parseSkillFrontmatter(raw: string): SkillFrontmatterFields {
   const empty: SkillFrontmatterFields = {
     disableModelInvocation: false,
     allowedTools: [],
     raw,
   };
-  if (!raw) return empty;
+  if (!raw.trim()) return empty;
   let parsed: unknown;
   try {
-    parsed = parse(metadata);
+    parsed = parse(raw);
   } catch {
     return empty;
   }
@@ -152,47 +149,57 @@ export function splitMarkdownFrontmatter(fullText: string): {
   metadata: string;
   body: string;
 } {
-  const normalized = fullText.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) {
-    return { metadata: "", body: normalized };
-  }
-  const end = normalized.indexOf("\n---", 4);
-  if (end < 0) return { metadata: "", body: normalized };
-  const after = normalized.slice(end + 4);
-  const body = after.startsWith("\n") ? after.slice(1) : after;
+  // Invalid YAML has no server preview. Match the harness's fences so the
+  // editor still sees the original metadata and cannot save over it.
+  const normalized = fullText.replace(/\r\n?/g, "\n");
+  const opening = /^---[ \t]*\n/.exec(normalized);
+  if (!opening) return { metadata: "", body: normalized };
+  const rest = normalized.slice(opening[0].length);
+  const closing = /^---[ \t]*$/m.exec(rest);
+  if (!closing) return { metadata: "", body: normalized };
   return {
-    metadata: normalized.slice(4, end).trim(),
-    body: body.replace(/^\n+/, ""),
+    metadata: rest.slice(0, closing.index).replace(/\n$/, ""),
+    body: rest.slice(closing.index + closing[0].length).replace(/^\n+/, ""),
   };
 }
 
-export function buildSkillMarkdown(input: {
+interface SkillMarkdownInput {
   name: string;
   description: string;
   disableModelInvocation?: boolean;
   body: string;
   extraRawMetadata?: string;
-}): string {
-  const doc = parseDocument(input.extraRawMetadata ?? "");
-  if (doc.errors.length > 0 || !doc.contents || typeof doc.set !== "function") {
-    const fresh = parseDocument("");
-    fresh.set("name", input.name.trim());
-    fresh.set("description", input.description.trim());
+}
+
+export function buildSkillMarkdown(
+  input: SkillMarkdownInput & { extraRawMetadata?: undefined },
+): string;
+/** Refuse an edit if we cannot preserve the existing frontmatter. */
+export function buildSkillMarkdown(
+  input: SkillMarkdownInput,
+): string | undefined;
+export function buildSkillMarkdown(
+  input: SkillMarkdownInput,
+): string | undefined {
+  const raw = input.extraRawMetadata ?? "";
+  try {
+    const doc = parseDocument(raw);
+    if (doc.errors.length || (raw.trim() && !isMap(doc.contents))) {
+      return undefined;
+    }
+    doc.set("name", input.name.trim());
+    doc.set("description", input.description.trim());
     if (input.disableModelInvocation) {
-      fresh.set("disable-model-invocation", true);
+      doc.set("disable-model-invocation", true);
+    } else {
+      doc.delete("disable-model-invocation");
     }
     const cleanBody = input.body.replace(/\r\n/g, "\n").replace(/^\n+/, "");
-    return `---\n${fresh.toString().trimEnd()}\n---\n\n${cleanBody}\n`;
+    return `---\n${doc.toString().trimEnd()}\n---\n\n${cleanBody}\n`;
+  } catch {
+    // Unresolved aliases, for example, can fail only when stringifying.
+    return undefined;
   }
-  doc.set("name", input.name.trim());
-  doc.set("description", input.description.trim());
-  if (input.disableModelInvocation) {
-    doc.set("disable-model-invocation", true);
-  } else {
-    doc.delete("disable-model-invocation");
-  }
-  const cleanBody = input.body.replace(/\r\n/g, "\n").replace(/^\n+/, "");
-  return `---\n${doc.toString().trimEnd()}\n---\n\n${cleanBody}\n`;
 }
 
 export function skillSlug(input: string): string {

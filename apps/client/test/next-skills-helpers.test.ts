@@ -73,22 +73,72 @@ describe("skill-helpers", () => {
     expect(fm.allowedTools).toEqual(["bash", "grep"]);
   });
 
-  test("builds valid SKILL.md while preserving unknown frontmatter keys", () => {
+  test("keeps the original YAML when a broken skill has no server preview", () => {
+    const metadata = "  license: MIT\n  allowed-tools: [read_file";
+    expect(
+      splitMarkdownFrontmatter(`---  \n${metadata}\n---\n\nBody.`),
+    ).toEqual({
+      metadata,
+      body: "Body.",
+    });
+  });
+
+  test("creates a skill from empty metadata", () => {
+    for (const extraRawMetadata of [undefined, "", "  \n"]) {
+      expect(
+        buildSkillMarkdown({
+          name: "demo",
+          description: "New",
+          body: "Body.",
+          extraRawMetadata,
+        }),
+      ).toBe("---\nname: demo\ndescription: New\n---\n\nBody.\n");
+    }
+  });
+
+  test("refuses malformed YAML and non-mapping frontmatter", () => {
+    for (const extraRawMetadata of [
+      "name: demo\nlicense: MIT\nallowed-tools: [read_file\n",
+      "- item",
+      "abc",
+      "null",
+      "custom: *missing",
+    ]) {
+      const { raw } = parseSkillFrontmatter(extraRawMetadata);
+      expect(raw).toBe(extraRawMetadata);
+      expect(
+        buildSkillMarkdown({
+          name: "demo",
+          description: "new",
+          body: "Body.",
+          extraRawMetadata: raw,
+        }),
+      ).toBeUndefined();
+    }
+  });
+
+  test("updates managed keys while preserving comments, tools and custom metadata", () => {
     const md = buildSkillMarkdown({
       name: "weekly-report",
       description: "Summarize weekly progress: PRs, incidents, next steps.",
       disableModelInvocation: true,
       body: "# Weekly Report\n\nCollect milestones.\n",
       extraRawMetadata:
-        "name: old\nallowed-tools:\n  - read_file\nlicense: Apache-2.0\n",
+        "name: old # keep this\nallowed-tools:\n  - read_file\nlicense: Apache-2.0\ncustom:\n  owner: docs\n",
     });
+    if (md === undefined) throw new Error("Expected valid skill Markdown");
     expect(md).toContain("name: weekly-report");
+    expect(md).toContain("# keep this");
+    expect(md).toContain("custom:\n  owner: docs");
     expect(md).toContain("disable-model-invocation: true");
     expect(md).toContain("allowed-tools:");
     expect(md).toContain("  - read_file");
     expect(md).toContain("license: Apache-2.0");
     expect(md).not.toContain("name: old");
     const split = splitMarkdownFrontmatter(md);
+    expect(parseSkillFrontmatter(split.metadata).allowedTools).toEqual([
+      "read_file",
+    ]);
     expect(split.body.startsWith("# Weekly Report")).toBe(true);
   });
 
