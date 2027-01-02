@@ -128,9 +128,7 @@ checkout (`bun run host:install`) serves the daemons it was built with.
 If the computer running Eta has a `~/.ssh/config`, Settings → Machines → Install over SSH lists
 its concrete `Host` aliases as targets (including `Include` files, with each alias's effective
 `HostName`, `User` and `Port`). Pick one target or several to deploy the daemon to each in turn;
-`ssh` still uses your own keys, jump hosts and options for the alias. On a first start that chose
-"Run on this computer", the same list appears as a skippable "Deploy over SSH" step as soon as the
-local host is running, so the other computers can be added before the rest of the setup.
+`ssh` still uses your own keys, jump hosts and options for the alias.
 
 1. In the main node: Settings → Machines, add a machine, and get a command (the install code is valid
    for 24 hours and works once).

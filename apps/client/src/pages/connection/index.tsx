@@ -82,8 +82,6 @@ export function Connection(props: {
   activeConnected?: boolean;
   backdrop?: JSX.Element;
   onCancel?: () => void;
-  /** The local host was started from "Run on this computer"; the first-setup flow follows. */
-  onLocalLaunch?: () => void;
   onConnect: (address: HostAddress) => void;
 }) {
   const c = colors();
@@ -271,7 +269,6 @@ export function Connection(props: {
     starting.set(true);
     try {
       begin({ ...(await startLocalHost()), local: true });
-      props.onLocalLaunch?.();
     } catch (cause) {
       error.set(problemText(cause));
       const kind = cause instanceof LocalHostError ? cause.kind : "start";

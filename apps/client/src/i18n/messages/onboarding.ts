@@ -78,28 +78,6 @@ export const onboardingMessages = {
   retryInstall: ["Retry install", "重试安装"],
   setUpEta: ["Set up eta", "设置 Eta"],
   setUpOnThisPhone: ["Set up on this phone", "在此设备设置"],
-  sshSetupDeploy: ["Deploy", "部署"],
-  sshSetupHint: [
-    "Eta read the hosts in ~/.ssh/config on this computer. Select where else your agents should be able to run.",
-    "Eta 读取了本机 ~/.ssh/config 中的主机。选择还要让智能体在哪些机器上运行。",
-  ],
-  sshSetupLater: [
-    "You can also do this later in Settings → Machines.",
-    "之后也可以在「设置 → 机器」中完成。",
-  ],
-  sshSetupNone: [
-    "No SSH hosts found on this computer.",
-    "本机没有找到 SSH 主机。",
-  ],
-  sshSetupSubtitle: [
-    "Put the daemon on computers you can already ssh into.",
-    "在已经能 ssh 登录的电脑上部署 daemon。",
-  ],
-  sshSetupTitle: ["Deploy over SSH", "通过 SSH 部署"],
-  sshSetupUnavailable: [
-    "This host can't deploy over SSH yet, so this step can be skipped.",
-    "当前主机还不支持通过 SSH 部署，可以跳过这一步。",
-  ],
   thisHost: ["This host", "当前主机"],
   theHostDidntAnswerCheckYour: [
     "The host didn't answer. Check your connection to the host.",
