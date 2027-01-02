@@ -2,40 +2,15 @@ import type {
   AgentResults,
   AgentRuntime,
   AgentRuntimeInfo,
-  BuiltinAgentRuntime,
   MachineView,
 } from "@eta/client-contracts";
-import { AGENT_RUNTIMES, isExternalRuntime } from "@eta/client-contracts";
+import {
+  AGENT_RUNTIMES,
+  BUILTIN_RUNTIME_LABELS,
+  isExternalRuntime,
+} from "@eta/client-contracts";
 
-/** Display names for all built-in external (OAR) runtimes, aligned with `@botiverse/oar/brands`. */
-export const BUILTIN_RUNTIME_LABELS: Readonly<
-  Record<Exclude<BuiltinAgentRuntime, "eta">, string>
-> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  opencode: "OpenCode",
-  pi: "Pi",
-  antigravity: "Antigravity",
-  grok: "Grok Build",
-  qwen: "Qwen Code",
-  qoder: "Qoder",
-  codebuddy: "CodeBuddy Code",
-  devin: "Devin",
-  dsh: "DeepSeek Harness",
-  factory: "Factory Droid",
-  kimi: "Kimi Code",
-  muse: "Muse Code",
-  bottega: "Bottega",
-  "minimax-code": "MiniMax Code",
-  bub: "Bub",
-  cybion: "Cybion",
-  dim: "Dim",
-  fx: "fx",
-  morph: "Mister Morph",
-  oi: "oi",
-  omp: "Oh My Pi",
-  vibe: "Mistral Vibe",
-};
+export { BUILTIN_RUNTIME_LABELS };
 
 /** Why a runtime cannot be picked, in a few words. */
 export type RuntimeReason =

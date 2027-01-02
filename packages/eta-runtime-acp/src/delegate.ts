@@ -45,12 +45,14 @@ import type {
 import type { PromptResponse as UnstablePromptResponse } from "@agentclientprotocol/sdk/unstable";
 import type { AcpAgentConfig, SessionMcpServer } from "@eta/client-contracts";
 import type {
-  AgentMessage,
   DelegatedRunResult,
   RunDelegate,
   RunDelegateContext,
 } from "@eta/core";
-import type { McpBridgeLauncher } from "@eta/runtime-kit";
+import type {
+  RuntimePromptInput as Input,
+  McpBridgeLauncher,
+} from "@eta/runtime-kit";
 import type {
   RuntimeAsk,
   RuntimeCapabilities,
@@ -64,6 +66,9 @@ import {
   HOST_MCP_URL_ENV,
   hostResultOf,
   HostTools,
+  promptInputOf as inputOf,
+  isEmptyPromptInput as isEmpty,
+  joinPromptInputs as joined,
   NO_RUN,
 } from "@eta/runtime-kit";
 import { executeElicitationPlan, planElicitation } from "./elicitation";
@@ -106,44 +111,6 @@ interface Opened {
   /** Whether the agent has the agent's words already; if not, the first prompt carries them. */
   prompted: boolean;
 }
-
-interface Input {
-  text: string;
-  images: { data: string; mimeType: string }[];
-}
-
-function inputOf(messages: readonly AgentMessage[]): Input {
-  const texts: string[] = [];
-  const images: Input["images"] = [];
-  for (const message of messages) {
-    if (message.role !== "user") continue;
-    const content =
-      typeof message.content === "string"
-        ? [{ type: "text" as const, text: message.content }]
-        : message.content;
-    const words: string[] = [];
-    for (const block of content) {
-      if (block.type === "text") words.push(block.text);
-      else if (block.type === "image")
-        images.push({ data: block.data, mimeType: block.mimeType });
-    }
-    if (words.length > 0) texts.push(words.join(""));
-  }
-  return { text: texts.join("\n\n"), images };
-}
-
-function joined(inputs: readonly Input[]): Input {
-  return {
-    text: inputs
-      .map((input) => input.text)
-      .filter((text) => text !== "")
-      .join("\n\n"),
-    images: inputs.flatMap((input) => input.images),
-  };
-}
-
-const isEmpty = (input: Input): boolean =>
-  input.text === "" && input.images.length === 0;
 
 type TurnOutcome =
   | { kind: "completed" }

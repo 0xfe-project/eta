@@ -147,6 +147,7 @@
       "name": "@eta/client-contracts",
       "version": "0.1.0",
       "dependencies": {
+        "@botiverse/oar": "0.161.0",
         "@eta/client-wire-proto": "*",
         "@noble/hashes": "^2.5.1",
         "@trpc/server": "11.36.15",
@@ -284,6 +285,7 @@
       "dependencies": {
         "@botiverse/oar": "0.161.0",
         "@eta/core": "*",
+        "eventsource-parser": "^3.0.8",
       },
       "devDependencies": {
         "@types/node": "22.19.19",
@@ -297,6 +299,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@botiverse/oar": "0.161.0",
+        "@eta/client-contracts": "*",
         "@eta/core": "*",
         "@eta/runtime-kit": "*",
         "@eta/server": "*",
