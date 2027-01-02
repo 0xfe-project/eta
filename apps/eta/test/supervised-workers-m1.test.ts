@@ -150,6 +150,10 @@ afterEach(() => {
 function createFixture(options?: {
   rootBudget?: number;
   allowTaskOwners?: boolean;
+  isLocalPrimaryExecutor?: (
+    agent: { id: string },
+    projectId: string | null,
+  ) => boolean;
 }): TestFixture {
   const db = openDatabase(":memory:");
   applyMigrations(db, loadMigrations());
@@ -235,6 +239,7 @@ function createFixture(options?: {
     },
     rootDelegationBudget: options?.rootBudget,
     allowTaskOwners: options?.allowTaskOwners,
+    isLocalPrimaryExecutor: options?.isLocalPrimaryExecutor,
     now: () => clock.now,
   });
 
@@ -315,10 +320,13 @@ describe("supervised workers M1", () => {
     expect(listed.workers).toHaveLength(4);
     expect(listed.quota).toEqual({ active: 4, limit: 4 });
 
-    // Settle one worker -> slot frees up -> 5th request now succeeds.
+    // Settle one worker (after starting + running) -> slot frees up -> 5th request now succeeds.
+    f.supervisor.markStarting(admitted[0]!.workerId, 1, "run-q-1");
+    f.supervisor.markRunning(admitted[0]!.workerId, 1, "run-q-1");
     f.supervisor.settleRound({
       workerId: admitted[0]!.workerId,
       generation: 1,
+      runId: "run-q-1",
       outcome: "done",
       summary: "Part 1 done.",
     });
@@ -732,6 +740,11 @@ describe("supervised workers M1", () => {
         runId: "run-p1",
         reason: "No longer needed",
       },
+      {
+        workerId: child.workerId,
+        runId: null,
+        reason: "No longer needed",
+      },
     ]);
 
     // Late `done` candidate report after `stopping` was committed settles as `stopped`, NOT `done`!
@@ -769,9 +782,12 @@ describe("supervised workers M1", () => {
       role: "investigator",
     });
 
+    f.supervisor.markStarting(spawned.workerId, 1, "run-cb-1");
+    f.supervisor.markRunning(spawned.workerId, 1, "run-cb-1");
     const settled = f.supervisor.settleRound({
       workerId: spawned.workerId,
       generation: 1,
+      runId: "run-cb-1",
       outcome: "done",
       summary: "Found handler in editor.ts:42.",
     });
@@ -913,9 +929,12 @@ describe("supervised workers M1", () => {
       spec: "Callback reply died on restart.",
       timeoutSec: 900,
     });
+    f.supervisor.markStarting(wInterruptedCb.workerId, 1, "run-icb-1");
+    f.supervisor.markRunning(wInterruptedCb.workerId, 1, "run-icb-1");
     f.supervisor.settleRound({
       workerId: wInterruptedCb.workerId,
       generation: 1,
+      runId: "run-icb-1",
       outcome: "done",
       summary: "Critical finding.",
     });
@@ -1068,5 +1087,154 @@ describe("supervised workers M1", () => {
         )
         .run(activeW.workerId),
     ).toThrow();
+  });
+
+  it("enforces remote worker rejection (P0), timeout replay fingerprint, phase transition matrix, callback root preservation, and restart timeout intent", async () => {
+    // P0-1: Remote daemon machine executor is rejected at admission.
+    const remoteFx = createFixture({
+      isLocalPrimaryExecutor: () => false,
+    });
+    try {
+      remoteFx.supervisor.spawnWorker(
+        {
+          kind: "conversation",
+          conversationId: remoteFx.conv1.id,
+          agentId: remoteFx.alice.id,
+        },
+        { title: "Remote worker", spec: "Should fail." },
+      );
+      expect.unreachable("Expected remote_worker_unsupported");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WorkerSupervisorError);
+      expect((err as WorkerSupervisorError).code).toBe(
+        "remote_worker_unsupported",
+      );
+    }
+
+    // P1-2: Replay conflict detection includes timeoutSec.
+    const f = createFixture({ rootBudget: 3 });
+    const caller = {
+      kind: "conversation" as const,
+      conversationId: f.conv1.id,
+      agentId: f.alice.id,
+      originMessageId: "msg-user-root-cb",
+    };
+    const w1 = f.supervisor.spawnWorker(caller, {
+      title: "Timeout fingerprint",
+      spec: "Same spec",
+      timeoutSec: 120,
+      requestId: "req-to-fp",
+    });
+    try {
+      f.supervisor.spawnWorker(caller, {
+        title: "Timeout fingerprint",
+        spec: "Same spec",
+        timeoutSec: 300,
+        requestId: "req-to-fp",
+      });
+      expect.unreachable(
+        "Expected conflicting_replay for different timeoutSec",
+      );
+    } catch (err) {
+      expect(err).toBeInstanceOf(WorkerSupervisorError);
+      expect((err as WorkerSupervisorError).code).toBe("conflicting_replay");
+    }
+
+    // P1-3: `queued` and `starting` rounds cannot settle as `done` or `blocked`.
+    expect(
+      f.supervisor.settleRound({
+        workerId: w1.workerId,
+        generation: 1,
+        outcome: "done",
+      }),
+    ).toMatchObject({
+      accepted: false,
+      reason: "invalid_phase_transition:queued->done",
+    });
+    f.supervisor.markStarting(w1.workerId, 1, "run-p3");
+    expect(
+      f.supervisor.settleRound({
+        workerId: w1.workerId,
+        generation: 1,
+        runId: "run-p3",
+        outcome: "done",
+      }),
+    ).toMatchObject({
+      accepted: false,
+      reason: "invalid_phase_transition:starting->done",
+    });
+
+    // P1-4: Active timeout (`stopping` + `error_code='timeout'`) interrupted by restart settles as `timed_out` with delivery.
+    f.supervisor.markRunning(w1.workerId, 1, "run-p3");
+    f.supervisor.handleTimeout(w1.workerId, 1);
+    const report = await f.supervisor.reconcileOnStartup();
+    expect(report.timedOut).toContain(w1.workerId);
+    const w1After = f.supervisor.readWorker(
+      { kind: "user" },
+      { workerId: w1.workerId },
+    );
+    expect(w1After.round.phase).toBe("timed_out");
+    expect(w1After.round.outcome).toBe("timed_out");
+    expect(w1After.deliveries.length).toBeGreaterThanOrEqual(1);
+
+    // P1-1: Chained callback spawns resolve directly to the originating round's persisted root_id.
+    const cbMsgId = "msg-cb-chain-1";
+    f.db
+      .query(
+        `INSERT INTO message (id, conversation_id, seq, kind, author, agent_id, text, thinking, status, revision, mentions, root_message_id, reply_to_id, data, created_at, updated_at)
+         VALUES (?, ?, 99, 'message', 'system', NULL, 'cb', '', 'done', 1, '[]', NULL, NULL, ?, 1, 1)`,
+      )
+      .run(
+        cbMsgId,
+        f.conv1.id,
+        JSON.stringify({
+          event: "worker_callback",
+          workerCallback: { workerId: w1.workerId, generation: 1 },
+        }),
+      );
+    const w2 = f.supervisor.spawnWorker(
+      {
+        kind: "conversation",
+        conversationId: f.conv1.id,
+        agentId: f.alice.id,
+        originMessageId: cbMsgId,
+      },
+      { title: "Callback child 2", spec: "Inspect 2." },
+    );
+    const w3 = f.supervisor.spawnWorker(
+      {
+        kind: "conversation",
+        conversationId: f.conv1.id,
+        agentId: f.alice.id,
+        originMessageId: cbMsgId,
+      },
+      { title: "Callback child 3", spec: "Inspect 3." },
+    );
+    // Root budget is 3 (w1 + w2 + w3) -> 4th spawn on the same callback chain MUST hit root_budget_exceeded!
+    try {
+      f.supervisor.spawnWorker(
+        {
+          kind: "conversation",
+          conversationId: f.conv1.id,
+          agentId: f.alice.id,
+          originMessageId: cbMsgId,
+        },
+        { title: "Callback child 4", spec: "Exceeds root budget." },
+      );
+      expect.unreachable("Expected root_budget_exceeded");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WorkerSupervisorError);
+      expect((err as WorkerSupervisorError).code).toBe("root_budget_exceeded");
+    }
+
+    // P1-6: Stopping a queued worker cancels any underlying queued task_run via abortWorkerRun.
+    const abortCountBefore = f.aborted.length;
+    f.supervisor.stopWorker(
+      { kind: "user" },
+      { workerId: w2.workerId, reason: "Cancel queued" },
+    );
+    expect(f.aborted.length).toBe(abortCountBefore + 1);
+    expect(f.aborted.at(-1)?.workerId).toBe(w2.workerId);
+    expect(w3.workerId).toBeTruthy();
   });
 });

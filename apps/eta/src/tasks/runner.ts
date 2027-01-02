@@ -2855,6 +2855,68 @@ export class TaskRunner implements TaskRuns {
     for (const run of runs.queued()) {
       const machine =
         run.machineId === null ? undefined : machines.get(run.machineId);
+      const queuedTask = this.#deps.tasks.get(run.taskId);
+      // P1-6 & P0-1: Check ephemeral worker round state & locality BEFORE machine/slot eligibility
+      // so terminal workers never leave queued runs open on offline/saturated machines and remote
+      // daemon machines are always rejected in M1.
+      if (
+        queuedTask?.visibility === "ephemeral" &&
+        this.#workers !== undefined
+      ) {
+        const workerRound = this.#workers.getLatestRound(queuedTask.id);
+        if (workerRound === undefined || workerRound.phase !== "queued") {
+          runs.finish(
+            run.id,
+            "interrupted",
+            "Worker round is no longer queued.",
+          );
+          continue;
+        }
+        if (machine !== undefined && machine.kind !== "primary") {
+          const reason =
+            "Supervised workers in M1 must execute on the local primary host where read-only boundaries are enforced.";
+          const done = runs.finish(run.id, "failed", reason);
+          if (done !== undefined) {
+            board.runEvent(run.taskId, {
+              kind: "run_failed",
+              runId: run.id,
+              actor: this.#actorOf(run),
+              body: reason,
+            });
+            this.#settleWorkerRun(
+              done,
+              "failed",
+              reason,
+              "remote_worker_unsupported",
+            );
+            this.#emitRunFinished(done);
+          }
+          continue;
+        }
+        const eligibility = this.#workers.revalidateBeforeExecution(
+          queuedTask.id,
+          workerRound.generation,
+        );
+        if (!eligibility.ok) {
+          const done = runs.finish(run.id, "failed", eligibility.reason);
+          if (done !== undefined) {
+            board.runEvent(run.taskId, {
+              kind: "run_failed",
+              runId: run.id,
+              actor: this.#actorOf(run),
+              body: eligibility.reason,
+            });
+            this.#settleWorkerRun(
+              done,
+              "failed",
+              eligibility.reason,
+              eligibility.code,
+            );
+            this.#emitRunFinished(done);
+          }
+          continue;
+        }
+      }
       if (
         run.agentId === null &&
         graph.hasChildren(run.taskId) &&
@@ -2899,6 +2961,7 @@ export class TaskRunner implements TaskRuns {
           });
           this.#waiting.delete(laneKey(run));
           if (done !== undefined) {
+            this.#settleWorkerRun(done, "failed", boundProblem, "bound_error");
             this.#emitRunFinished(done);
             this.#failed(done);
           }
@@ -2918,6 +2981,7 @@ export class TaskRunner implements TaskRuns {
             actor: this.#actorOf(run),
             body: error,
           });
+          this.#settleWorkerRun(done, "failed", error, "machine_unavailable");
           this.#waiting.delete(laneKey(run));
           this.#emitRunFinished(done);
           this.#failed(done);
@@ -2939,34 +3003,6 @@ export class TaskRunner implements TaskRuns {
         isWorker && task !== undefined
           ? this.#workers?.getLatestRound(task.id)
           : undefined;
-      if (isWorker && task !== undefined && this.#workers !== undefined) {
-        if (workerRound === undefined || workerRound.phase !== "queued") {
-          runs.finish(
-            run.id,
-            "interrupted",
-            "Worker round is no longer queued.",
-          );
-          continue;
-        }
-        const eligibility = this.#workers.revalidateBeforeExecution(
-          task.id,
-          workerRound.generation,
-        );
-        if (!eligibility.ok) {
-          if (runs.start(run.id)) {
-            runs.finish(run.id, "failed", eligibility.reason);
-          }
-          this.#workers.settleRound({
-            workerId: task.id,
-            generation: workerRound.generation,
-            ownershipVersion: workerRound.ownershipVersion,
-            outcome: "failed",
-            errorCode: eligibility.code,
-            summary: eligibility.reason,
-          });
-          continue;
-        }
-      }
       if (!runs.start(run.id)) continue;
       if (
         isWorker &&
@@ -3018,6 +3054,12 @@ export class TaskRunner implements TaskRuns {
           body: why,
           actor: this.#actorOf(run),
         });
+        this.#settleWorkerRun(
+          done,
+          "interrupted",
+          why ?? "Worker stopped.",
+          null,
+        );
         this.#emitRunFinished(done);
         this.pump();
       }
@@ -3048,9 +3090,40 @@ export class TaskRunner implements TaskRuns {
         body: reason,
         actor: this.#actorOf(run),
       });
+      this.#settleWorkerRun(done, "failed", reason, "runner_failed");
       this.#emitRunFinished(done);
       this.#failed(done);
     }
+  }
+
+  /** Reconcile an ephemeral supervised worker's round on any terminal run path (idempotent). */
+  #settleWorkerRun(
+    run: RunRecord,
+    status: "completed" | "failed" | "interrupted",
+    summary: string | null,
+    errorCode: string | null,
+  ): void {
+    if (this.#workers === undefined) return;
+    const task = this.#deps.tasks.get(run.taskId);
+    if (task?.visibility !== "ephemeral") return;
+    const round = this.#workers.getLatestRound(task.id);
+    if (round === undefined) return;
+    const outcome =
+      status === "completed"
+        ? "done"
+        : status === "interrupted"
+          ? "stopped"
+          : "failed";
+    this.#workers.settleRound({
+      workerId: task.id,
+      generation: round.generation,
+      ...(round.currentRunId !== null ? { runId: run.id } : {}),
+      ownershipVersion: round.ownershipVersion,
+      outcome,
+      summary,
+      errorCode: outcome === "failed" ? (errorCode ?? "run_failed") : null,
+      stopReason: outcome === "stopped" ? (summary ?? "Worker stopped.") : null,
+    });
   }
 
   /**
@@ -3192,39 +3265,18 @@ export class TaskRunner implements TaskRuns {
             : { body: ended.note }
           : { body: ended.error }),
       });
-      const finishedTask = this.#deps.tasks.get(run.taskId);
-      if (
-        finishedTask?.visibility === "ephemeral" &&
-        this.#workers !== undefined
-      ) {
-        const round = this.#workers.getLatestRound(finishedTask.id);
-        if (round !== undefined) {
-          const outcome =
-            ended.status === "completed"
-              ? "done"
-              : ended.status === "interrupted"
-                ? "stopped"
-                : "failed";
-          const summaryText =
-            ended.status === "completed"
-              ? live.said.trim() || "(no summary)"
-              : (ended.error ?? (live.said.trim() || null));
-          this.#workers.settleRound({
-            workerId: finishedTask.id,
-            generation: round.generation,
-            runId: run.id,
-            ownershipVersion: round.ownershipVersion,
-            outcome,
-            summary: summaryText,
-            errorCode:
-              outcome === "failed"
-                ? (ended.failure?.code ?? "run_failed")
-                : null,
-            stopReason:
-              outcome === "stopped" ? (ended.error ?? "Worker stopped.") : null,
-          });
-        }
-      }
+      const summaryText =
+        ended.status === "completed"
+          ? live.said.trim() || "(no summary)"
+          : (ended.error ?? (live.said.trim() || null));
+      this.#settleWorkerRun(
+        done,
+        ended.status,
+        summaryText,
+        ended.status === "failed"
+          ? (ended.failure?.code ?? "run_failed")
+          : null,
+      );
       this.#emitRunFinished(done);
     }
     // What was said on the task and this run never told to anyone. A stop is a full stop, and a run

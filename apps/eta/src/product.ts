@@ -2419,6 +2419,18 @@ export function createProduct(options: {
     runs: runRows,
     wakeParticipant: (input) => engine.wakeParticipant(input),
     getMessage: (id) => timeline.get(id),
+    isLocalPrimaryExecutor: (agent, projectId) => {
+      const primary = machines.primary();
+      if (primary === undefined) return false;
+      if (agent.machineId !== null) {
+        const pinned = machines.get(agent.machineId);
+        if (pinned === undefined || pinned.kind !== "primary") return false;
+      }
+      const project = projectId === null ? undefined : projects.get(projectId);
+      const fallbackMachineId = project?.machineId ?? primary.id;
+      const target = engine.machineFor(agent, fallbackMachineId);
+      return target !== undefined && target.kind === "primary";
+    },
     enqueueWorker: (workerId, generation) => {
       taskRunner.enqueueWorker(workerId, generation);
     },

@@ -384,6 +384,13 @@ export interface WorkerSupervisorDeps {
   onChanged?: ((workerId: string) => void) | undefined;
   /** Optional custom runtime read-only capability verifier; defaults to built-in `eta` runtime only. */
   supportsReadOnlyRuntime?: ((agent: AgentRecord) => boolean) | undefined;
+  /**
+   * Optional locality verifier ensuring M1 read-only workers only execute on the local primary host
+   * where `sessionAttach` tool stripping and `toolMiddleware` are enforced.
+   */
+  isLocalPrimaryExecutor?:
+    | ((agent: AgentRecord, projectId: string | null) => boolean)
+    | undefined;
   /** Cumulative spawns per user-initiated root delegation tree. Defaults to 16. */
   rootDelegationBudget?: number | undefined;
   /** Allow task-owned worker admission (disabled by default in M1; chat owners only). */
@@ -586,6 +593,7 @@ function hashSpawnPayload(input: {
   role: string | null;
   executorId: string;
   modelOverride: string | null;
+  timeoutSec: number;
 }): string {
   return createHash("sha256")
     .update(
@@ -596,6 +604,7 @@ function hashSpawnPayload(input: {
         input.role,
         input.executorId,
         input.modelOverride,
+        Math.round(input.timeoutSec),
       ]),
     )
     .digest("hex");
@@ -708,6 +717,17 @@ export class WorkerSupervisor {
         ok: false,
         code: "model_override_unsupported",
         reason: `Model override is only supported for built-in Eta runtime agents (got "${executor.runtime}").`,
+      };
+    }
+    if (
+      this.#deps.isLocalPrimaryExecutor !== undefined &&
+      !this.#deps.isLocalPrimaryExecutor(executor, task.project_id)
+    ) {
+      return {
+        ok: false,
+        code: "remote_worker_unsupported",
+        reason:
+          "Supervised workers in M1 must execute on the local primary host where read-only boundaries are enforced.",
       };
     }
     return { ok: true };
@@ -842,6 +862,7 @@ export class WorkerSupervisor {
         role,
         executorId: executorAgent.id,
         modelOverride,
+        timeoutSec,
       });
 
       // Validate origin context & resolve project, depth, and causal rootId inside the transaction.
@@ -891,12 +912,11 @@ export class WorkerSupervisor {
         projectId = conv.projectId;
         originConversationId = conv.id;
         originMessageId = caller.originMessageId ?? null;
-        const causalAnchor = this.#resolveCausalConversationRoot(
+        rootId = this.#resolveCausalConversationRoot(
           conv.id,
           originMessageId,
           caller.agentId,
         );
-        rootId = `conv:${conv.id}:${causalAnchor}`;
       } else {
         const parentTask = this.#getTaskRow(caller.taskId);
         if (parentTask === undefined) {
@@ -977,6 +997,18 @@ export class WorkerSupervisor {
         originConversationId = parentTask.origin_conversation_id;
         originLane = caller.originLane ?? caller.agentId;
         nextDepth = (parentTask.worker_depth ?? 0) + 1;
+      }
+
+      // P0: M1 read-only enforcement requires local primary host execution (remote daemon paths
+      // invoke tools without local sessionAttach/toolMiddleware enforcement).
+      if (
+        this.#deps.isLocalPrimaryExecutor !== undefined &&
+        !this.#deps.isLocalPrimaryExecutor(executorAgent, projectId)
+      ) {
+        throw new WorkerSupervisorError(
+          "remote_worker_unsupported",
+          `Executor "${executorAgent.name}" resolves to a remote machine; M1 read-only supervised workers are restricted to the local primary host.`,
+        );
       }
 
       // Check owner-scoped request replay idempotency BEFORE quota checks.
@@ -1416,6 +1448,7 @@ export class WorkerSupervisor {
       generation: number;
       runId: string | null;
       ownershipVersion: number;
+      alreadySettled: boolean;
     }[] = [];
     const affected: StopWorkerItemResult[] = [];
     let rootDeliveryPending = false;
@@ -1503,6 +1536,14 @@ export class WorkerSupervisor {
             phase: "stopped",
             cleanupState,
           });
+          // Cancel any underlying queued task_run so offline/saturated machines never retain it.
+          toAbort.push({
+            workerId: node.id,
+            generation: round.generation,
+            runId: round.current_run_id,
+            ownershipVersion: round.ownership_version,
+            alreadySettled: true,
+          });
           continue;
         }
 
@@ -1520,6 +1561,7 @@ export class WorkerSupervisor {
           generation: round.generation,
           runId: round.current_run_id,
           ownershipVersion: round.ownership_version,
+          alreadySettled: false,
         });
         affected.push({
           workerId: node.id,
@@ -1535,14 +1577,16 @@ export class WorkerSupervisor {
     tx.immediate();
 
     for (const item of toAbort) {
-      this.#scheduleStopWatchdog(
-        item.workerId,
-        item.generation,
-        item.runId,
-        item.ownershipVersion,
-        "stopped",
-        reason,
-      );
+      if (!item.alreadySettled) {
+        this.#scheduleStopWatchdog(
+          item.workerId,
+          item.generation,
+          item.runId,
+          item.ownershipVersion,
+          "stopped",
+          reason,
+        );
+      }
       this.#deps.abortWorkerRun?.(item.workerId, item.runId, reason);
     }
     if (rootDeliveryPending) {
@@ -1699,6 +1743,19 @@ export class WorkerSupervisor {
         }
       }
 
+      // §4.4: Explicit phase -> outcome transition matrix.
+      // `queued` and `starting` rounds have not completed execution and cannot claim `done` or `blocked`.
+      if (
+        (round.phase === "queued" || round.phase === "starting") &&
+        (finalOutcome === "done" || finalOutcome === "blocked")
+      ) {
+        res = {
+          accepted: false,
+          reason: `invalid_phase_transition:${round.phase}->${finalOutcome}`,
+        };
+        return;
+      }
+
       // §4.1: Reject `done` if candidate report did not consume the latest accepted instruction seq.
       if (
         finalOutcome === "done" &&
@@ -1809,7 +1866,7 @@ export class WorkerSupervisor {
       this.#deps.onChanged?.(workerId);
       return { accepted: true, phase: "stopping", deliveryCreated: false };
     }
-    return this.settleRound({
+    const settled = this.settleRound({
       workerId,
       generation,
       ownershipVersion: round.ownership_version,
@@ -1817,6 +1874,11 @@ export class WorkerSupervisor {
       errorCode: "timeout",
       summary: "Worker exceeded its configured round timeout.",
     });
+    if (settled.accepted) {
+      // Cancel any underlying queued task_run immediately.
+      this.#deps.abortWorkerRun?.(workerId, null, "Worker round timed out.");
+    }
+    return settled;
   }
 
   /* ------------------------------------------------------------------ delivery */
@@ -2006,19 +2068,58 @@ export class WorkerSupervisor {
         const task = this.#getTaskRow(round.task_id);
         if (task === undefined) continue;
 
-        // 1. `stopping` rounds: if the process restarted, the old run has exited -> settle `stopped`.
+        // 1. `stopping` rounds: preserve committed termination intent (`timed_out` vs `stopped`)
+        //    and atomically ensure a deduplicated settlement delivery is created.
         if (round.phase === "stopping") {
+          const isTimeout = round.error_code === "timeout";
+          const finalPhase = isTimeout ? "timed_out" : "stopped";
+          const finalStopReason =
+            round.stop_reason ??
+            (isTimeout
+              ? "Worker round timed out."
+              : "Stopped across host restart.");
+          const finalSummary = isTimeout
+            ? (round.summary ??
+              "Worker exceeded its round timeout before host restart.")
+            : round.summary;
           this.#deps.db
             .query(
               `UPDATE worker_round
-                  SET phase = 'stopped', outcome = 'stopped',
-                      stop_reason = COALESCE(stop_reason, 'Stopped across host restart.'),
+                  SET phase = ?, outcome = ?,
+                      error_code = ?,
+                      summary = ?,
+                      stop_reason = ?,
                       updated_at = ?, settled_at = ?
                 WHERE task_id = ? AND generation = ?`,
             )
-            .run(now, now, round.task_id, round.generation);
-          this.#projectTaskStatus(round.task_id, "stopped", now);
-          report.stoppedAfterExit.push(round.task_id);
+            .run(
+              finalPhase,
+              finalPhase,
+              isTimeout ? "timeout" : round.error_code,
+              finalSummary,
+              finalStopReason,
+              now,
+              now,
+              round.task_id,
+              round.generation,
+            );
+          this.#projectTaskStatus(round.task_id, finalPhase, now);
+          if (!this.#isParentClosing(task)) {
+            this.#insertDeliveryIfAbsent({
+              task,
+              generation: round.generation,
+              kind: "result",
+              dedupeKey: "settlement",
+              payloadRef: JSON.stringify({
+                outcome: finalPhase,
+                errorCode: isTimeout ? "timeout" : null,
+                stopReason: finalStopReason,
+              }),
+              now,
+            });
+          }
+          if (isTimeout) report.timedOut.push(round.task_id);
+          else report.stoppedAfterExit.push(round.task_id);
           continue;
         }
 
@@ -2335,33 +2436,55 @@ export class WorkerSupervisor {
   }
 
   /**
-   * Walk back from `originMessageId` through `replyToId`/`rootMessageId` and `workerCallback.originMessageId`
-   * so autonomous callback chains never reset the cumulative root budget without a new user instruction.
+   * Resolve the causal user-instruction `root_id` for a conversation spawn.
+   * When walking back through `worker_callback` triggers, resolves directly to the
+   * originating worker round's persisted `root_id` so autonomous callback chains of any
+   * length never reset the cumulative delegation budget.
    */
   #resolveCausalConversationRoot(
     conversationId: string,
     originMessageId: string | null,
     fallbackAgentId: string,
   ): string {
-    if (originMessageId === null) return fallbackAgentId;
+    if (originMessageId === null)
+      return `conv:${conversationId}:${fallbackAgentId}`;
     let currentId: string | null = originMessageId;
     const visited = new Set<string>();
-    for (let hops = 0; hops < 16 && currentId !== null; hops++) {
+    for (let hops = 0; hops < 64 && currentId !== null; hops++) {
       if (visited.has(currentId)) break;
       visited.add(currentId);
       const msg = this.#lookupMessage(currentId);
-      if (msg === undefined) return currentId;
-      if (msg.author === "user") return msg.id;
+      if (msg === undefined) return `conv:${conversationId}:${currentId}`;
+      if (msg.author === "user") return `conv:${conversationId}:${msg.id}`;
       const cb = msg.data?.workerCallback as
-        | { originMessageId?: unknown }
+        | {
+            workerId?: unknown;
+            generation?: unknown;
+            originMessageId?: unknown;
+          }
         | undefined;
-      if (
-        msg.data?.event === "worker_callback" &&
-        typeof cb?.originMessageId === "string" &&
-        cb.originMessageId.trim() !== ""
-      ) {
-        currentId = cb.originMessageId;
-        continue;
+      if (msg.data?.event === "worker_callback") {
+        // Direct O(1) lookup of the originating round's persisted causal root_id.
+        if (typeof cb?.workerId === "string" && cb.workerId.trim() !== "") {
+          const gen =
+            typeof cb.generation === "number" && Number.isFinite(cb.generation)
+              ? Math.trunc(cb.generation)
+              : null;
+          const persisted =
+            gen !== null
+              ? this.#getRoundRow(cb.workerId, gen)
+              : this.#latestRoundRow(cb.workerId);
+          if (persisted !== undefined && persisted.root_id.trim() !== "") {
+            return persisted.root_id;
+          }
+        }
+        if (
+          typeof cb?.originMessageId === "string" &&
+          cb.originMessageId.trim() !== ""
+        ) {
+          currentId = cb.originMessageId;
+          continue;
+        }
       }
       if (
         typeof msg.replyToId === "string" &&
@@ -2379,9 +2502,9 @@ export class WorkerSupervisor {
         currentId = msg.rootMessageId;
         continue;
       }
-      return msg.id;
+      return `conv:${conversationId}:${msg.id}`;
     }
-    return originMessageId || `${conversationId}:${fallbackAgentId}`;
+    return `conv:${conversationId}:${originMessageId || fallbackAgentId}`;
   }
 
   #lookupMessage(id: string): MessageView | undefined {
