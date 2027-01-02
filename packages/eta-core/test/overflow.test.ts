@@ -105,9 +105,13 @@ function setup(
 }
 
 describe("context overflow", () => {
-  it("compacts once and retries the request without a backoff", async () => {
+  it.each([
+    "prompt is too long: 210000 tokens > 200000 maximum",
+    "HTTP 400: context window exceeded",
+    "HTTP 400: Input is too large for this model",
+  ])("compacts once and retries without backoff for %s", async (message) => {
     const { kernel, runner, fake, driver, dispose } = setup([
-      overflowError(),
+      overflowError(message),
       ok("fits now"),
     ]);
     const retries: string[] = [];
@@ -121,6 +125,7 @@ describe("context overflow", () => {
     // No backoff was scheduled: waiting cannot make a request fit.
     expect(retries).toEqual([]);
 
+    expect(result.status).toBe("completed");
     expect(result.error).toBeUndefined();
     expect(driver.compactions).toEqual(["overflow"]);
     expect(fake.calls).toHaveLength(2);
@@ -128,6 +133,20 @@ describe("context overflow", () => {
     expect(JSON.stringify(fake.calls.at(-1)!.context.messages)).toContain(
       "compacted history",
     );
+    dispose();
+  });
+
+  it("does not compact or retry an invalid schema", async () => {
+    const errorMessage = "HTTP 400: invalid schema";
+    const { kernel, runner, fake, driver, dispose } = setup([
+      assistantMessage({ stopReason: "error", errorMessage }),
+    ]);
+    kernel.inject(userMsg("go"));
+    const result = await runner.run();
+    expect(result.status).toBe("failed");
+    expect(result.failure?.code).toBe("invalid_request");
+    expect(driver.signals).not.toContain("overflow");
+    expect(fake.calls).toHaveLength(1);
     dispose();
   });
 

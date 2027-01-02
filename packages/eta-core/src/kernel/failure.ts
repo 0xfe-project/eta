@@ -14,7 +14,6 @@
  * the only states that legitimately stop are auth and money (401/402).
  */
 import type { AssistantMessage } from "../types/llm";
-import { isContextOverflowErrorMessage } from "./overflow";
 
 /** The kinds of failure the system has a distinct answer for. */
 export type FailureCode =
@@ -188,6 +187,10 @@ const PATTERNS: readonly (readonly [FailureCode, RegExp])[] = [
     /insufficient_quota|insufficient balance|insufficient funds|out of budget|quota exceeded|exceeded your current quota|billing|free-?tier|payment required|余额|欠费/i,
   ],
   [
+    "context_overflow",
+    /context[ _-]?(?:length|window|size)|prompt is too long|too many tokens|exceeds? (?:the )?(?:maximum|available)|greater than the context|exceeded model token limit|input length should be|reduce the length of the messages|request too large|too large for (?:the|this) model/i,
+  ],
+  [
     "auth",
     /invalid[_ ]?api[_ ]?key|incorrect api key|authentication|unauthorized|not authorized|api key|api[_ ]?key[_ ]?invalid|permission denied/i,
   ],
@@ -260,13 +263,13 @@ function codeOf(text: string, httpStatus: number | undefined): FailureCode {
   // and the answer to it is a compaction, not a different request body — so the
   // wording is read before the status is believed.
   if (
-    (httpStatus === undefined ||
-      httpStatus === 400 ||
-      httpStatus === 413 ||
-      httpStatus === 422) &&
-    isContextOverflowErrorMessage(text)
+    httpStatus === undefined ||
+    httpStatus === 400 ||
+    httpStatus === 413 ||
+    httpStatus === 422
   ) {
-    return "context_overflow";
+    const overflow = PATTERNS.find(([, pattern]) => pattern.test(text));
+    if (overflow?.[0] === "context_overflow") return "context_overflow";
   }
   switch (httpStatus) {
     case 400:

@@ -8,7 +8,7 @@ import type { AssistantMessage } from "../types/llm";
 
 const OVERFLOW_PATTERNS: readonly RegExp[] = [
   /prompt is too long/i,
-  /request[_ ]too[_ ]large/i,
+  /request_too_large/i,
   /input is too long for requested model/i,
   /exceeds the context window/i,
   /exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))/i,
@@ -41,13 +41,6 @@ const NON_OVERFLOW_PATTERNS: readonly RegExp[] = [
   /too many requests/i,
 ];
 
-/** Whether an error message string matches a known context-overflow pattern. */
-export function isContextOverflowErrorMessage(errorMessage: string): boolean {
-  if (!errorMessage) return false;
-  const isNonOverflow = NON_OVERFLOW_PATTERNS.some((p) => p.test(errorMessage));
-  return !isNonOverflow && OVERFLOW_PATTERNS.some((p) => p.test(errorMessage));
-}
-
 /**
  * Check whether an assistant message indicates context overflow:
  * 1. Error-based overflow (provider error message matches a known overflow pattern).
@@ -58,12 +51,16 @@ export function isContextOverflow(
   message: AssistantMessage,
   contextWindow?: number,
 ): boolean {
-  if (
-    message.stopReason === "error" &&
-    message.errorMessage &&
-    isContextOverflowErrorMessage(message.errorMessage)
-  ) {
-    return true;
+  if (message.stopReason === "error" && message.errorMessage) {
+    const isNonOverflow = NON_OVERFLOW_PATTERNS.some((p) =>
+      p.test(message.errorMessage!),
+    );
+    if (
+      !isNonOverflow &&
+      OVERFLOW_PATTERNS.some((p) => p.test(message.errorMessage!))
+    ) {
+      return true;
+    }
   }
   if (contextWindow && message.stopReason === "stop") {
     const inputTokens = message.usage.input + message.usage.cacheRead;
