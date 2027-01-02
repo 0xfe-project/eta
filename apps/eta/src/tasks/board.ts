@@ -328,7 +328,7 @@ function fallbackWorkerPhase(task: TaskRecord): WorkerPhase {
 }
 
 /** Build a `WorkerSummaryView` from a worker `TaskRecord` and its latest `WorkerRoundSnapshot`. */
-export function workerSummaryOf(
+function workerSummaryOf(
   task: TaskRecord,
   round?: WorkerRoundSnapshot,
 ): WorkerSummaryView {

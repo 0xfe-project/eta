@@ -10,18 +10,8 @@ import {
 } from "@eta/client-contracts";
 import { uiText } from "../i18n";
 
-export type {
-  TaskVisibility,
-  WorkerListScope,
-  WorkerMode,
-  WorkerPhase,
-  WorkerStopItemResult,
-  WorkerStopReceipt,
-  WorkerSummaryView,
-  WorkerTerminalPhase,
-  WorkerWorkspaceCleanupState,
-} from "@eta/client-contracts";
-export { AGENT_WORKER_LIMITS, WORKER_TERMINAL_PHASES };
+export type { WorkerPhase, WorkerSummaryView } from "@eta/client-contracts";
+export { AGENT_WORKER_LIMITS };
 
 export type WorkerListArgs = TaskArgs["listWorkers"];
 export type WorkerListResult = TaskResults["listWorkers"];

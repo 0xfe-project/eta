@@ -19,7 +19,7 @@ import { isExternalRuntime } from "@eta/client-contracts";
 
 /* ------------------------------------------------------------------ types */
 
-export type WorkerPhase =
+type WorkerPhase =
   | "queued"
   | "starting"
   | "running"
@@ -43,8 +43,8 @@ export type WorkerOutcome =
   | "stopped"
   | "promoted";
 
-export type WorkerMode = "read" | "write";
-export type WorkerOwnerKind = "chat" | "task";
+type WorkerMode = "read" | "write";
+type WorkerOwnerKind = "chat" | "task";
 export type WorkerDeliveryState =
   | "pending"
   | "delivered"
@@ -52,7 +52,7 @@ export type WorkerDeliveryState =
   | "undeliverable"
   | "cancelled";
 
-export const ACTIVE_WORKER_PHASES: readonly WorkerPhase[] = [
+const ACTIVE_WORKER_PHASES: readonly WorkerPhase[] = [
   "queued",
   "starting",
   "running",
@@ -63,7 +63,7 @@ export const ACTIVE_WORKER_PHASES: readonly WorkerPhase[] = [
   "stopping",
 ];
 
-export const TERMINAL_WORKER_PHASES: readonly WorkerPhase[] = [
+const TERMINAL_WORKER_PHASES: readonly WorkerPhase[] = [
   "done",
   "blocked",
   "failed",
@@ -72,7 +72,6 @@ export const TERMINAL_WORKER_PHASES: readonly WorkerPhase[] = [
   "promoted",
 ];
 
-const ACTIVE_PHASE_SET = new Set<string>(ACTIVE_WORKER_PHASES);
 const TERMINAL_PHASE_SET = new Set<string>(TERMINAL_WORKER_PHASES);
 
 const ACTIVE_PHASES_SQL = ACTIVE_WORKER_PHASES.map((p) => `'${p}'`).join(", ");
@@ -81,13 +80,13 @@ export const WORKER_TITLE_MAX_LEN = 80;
 export const WORKER_DEFAULT_TIMEOUT_SEC = 900;
 export const WORKER_MIN_TIMEOUT_SEC = 30;
 export const WORKER_MAX_TIMEOUT_SEC = 3600;
-export const WORKER_DEFAULT_MAX_CONCURRENT = 4;
-export const WORKER_MIN_MAX_CONCURRENT = 1;
-export const WORKER_MAX_MAX_CONCURRENT = 16;
-export const WORKER_DEFAULT_MAX_DEPTH = 1;
-export const WORKER_MIN_MAX_DEPTH = 1;
-export const WORKER_MAX_MAX_DEPTH = 3;
-export const WORKER_DEFAULT_ROOT_BUDGET = 16;
+const WORKER_DEFAULT_MAX_CONCURRENT = 4;
+const WORKER_MIN_MAX_CONCURRENT = 1;
+const WORKER_MAX_MAX_CONCURRENT = 16;
+const WORKER_DEFAULT_MAX_DEPTH = 1;
+const WORKER_MIN_MAX_DEPTH = 1;
+const WORKER_MAX_MAX_DEPTH = 3;
+const WORKER_DEFAULT_ROOT_BUDGET = 16;
 export const WORKER_RECENT_EVENTS_DEFAULT = 12;
 export const WORKER_RECENT_EVENTS_MAX = 50;
 
@@ -95,7 +94,7 @@ export const WORKER_RECENT_EVENTS_MAX = 50;
  * Tools forbidden inside a read-only worker session (§5: read-only is host-enforced, never
  * prompt-only). Any shell/exec or file-mutation tool is rejected.
  */
-export const READ_ONLY_WORKER_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
+const READ_ONLY_WORKER_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
   "bash",
   "shell",
   "exec",
@@ -138,7 +137,7 @@ export type TrustedWorkerCaller =
     };
 
 /** User-level audit/control caller (allowed to inspect and stop any worker). */
-export interface UserAuditCaller {
+interface UserAuditCaller {
   kind: "user";
 }
 
@@ -171,7 +170,7 @@ export interface SpawnWorkerResult {
   replayed: boolean;
 }
 
-export interface WorkerRoundRecord {
+interface WorkerRoundRecord {
   taskId: string;
   generation: number;
   rootId: string;
@@ -195,7 +194,7 @@ export interface WorkerRoundRecord {
   settledAt: number | null;
 }
 
-export interface WorkerDeliveryRecord {
+interface WorkerDeliveryRecord {
   id: string;
   taskId: string;
   generation: number;
@@ -210,7 +209,7 @@ export interface WorkerDeliveryRecord {
   updatedAt: number;
 }
 
-export interface WorkerWorkspaceRecord {
+interface WorkerWorkspaceRecord {
   taskId: string;
   baseRevision: string | null;
   resultRevision: string | null;
@@ -221,7 +220,7 @@ export interface WorkerWorkspaceRecord {
   updatedAt: number;
 }
 
-export interface WorkerEventView {
+interface WorkerEventView {
   id: string;
   kind: string;
   body: string | null;
@@ -296,7 +295,7 @@ export interface StopWorkerInput {
   cleanupWorktree?: boolean | undefined;
 }
 
-export interface StopWorkerItemResult {
+interface StopWorkerItemResult {
   workerId: string;
   number: number;
   generation: number;
@@ -2330,12 +2329,4 @@ export class WorkerSupervisor {
       this.#deadlines.delete(key);
     }
   }
-}
-
-export function isActiveWorkerPhase(phase: string): boolean {
-  return ACTIVE_PHASE_SET.has(phase);
-}
-
-export function isTerminalWorkerPhase(phase: string): boolean {
-  return TERMINAL_PHASE_SET.has(phase);
 }

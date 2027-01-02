@@ -117,7 +117,7 @@ function formatDetail(detail: WorkerDetail): string {
  * keeping `read_worker`, `list_workers`, and `stop_worker` available so existing workers
  * can still be inspected and stopped (§3.1).
  */
-export function buildWorkerTools(input: {
+function buildWorkerTools(input: {
   supervisor: WorkerSupervisor;
   resolveCaller: () => TrustedWorkerCaller;
   allowSpawn: boolean;
