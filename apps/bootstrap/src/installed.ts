@@ -2,7 +2,7 @@
  * The host the app runs, and the one it does not.
  *
  * The app and its host have versions of their own. The app carries no host: the first time it
- * runs one here it downloads it into `~/.eta/desktop/host/` (`download.ts`), and runs it from there
+ * runs one here it downloads it into `~/.eta/desktop/host/` (`@eta/releases/install`), and runs it from there
  * from then on. That file is the one the host's upgrade replaces, keeping the build before it
  * beside it as `eta-host.prev` (`apps/daemon/src/swap.ts`). Nothing in the app's bundle changes,
  * which a signature would not survive, and a newer app leaves the host alone: the host is updated
@@ -12,15 +12,13 @@
  * rather than joined by a second one over the same database; it is not this app's to restart or
  * upgrade.
  */
+import type {
+  HostConnection,
+  RunningRecord,
+} from "@eta/client-contracts/host-launcher";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
-
-/** A host to open: where it answers and the token it wants, empty when it has none. */
-export interface RemoteTarget {
-  address: string;
-  token: string;
-}
 
 /** Where the app keeps the host it runs. */
 export const hostHome = (home: string): string =>
@@ -34,13 +32,8 @@ export const hostHome = (home: string): string =>
  */
 export async function recordedHost(
   dataDir: string,
-): Promise<RemoteTarget | undefined> {
-  let record: {
-    pid: number;
-    hostname: string;
-    port: number;
-    tokenFile: string | null;
-  };
+): Promise<HostConnection | undefined> {
+  let record: RunningRecord;
   try {
     record = JSON.parse(
       await readFile(join(dataDir, "running-host.json"), "utf8"),

@@ -84,12 +84,12 @@ async function stopProcess(
     await child.exited;
     return;
   }
-  const gaveUp = new Promise((resolve) =>
-    setTimeout(resolve, graceMs, "timeout"),
-  );
-  if ((await Promise.race([child.exited, gaveUp])) === "timeout") {
-    child.kill("SIGKILL");
+  // A clean stop must not keep the launcher alive for the rest of the grace period.
+  const timer = setTimeout(() => child.kill("SIGKILL"), graceMs);
+  try {
     await child.exited;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

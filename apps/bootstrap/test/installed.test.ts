@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { recordedHost } from "../installed";
+import { recordedHost } from "../src/installed";
 
 let dir: string;
 beforeEach(async () => {

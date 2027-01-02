@@ -2,7 +2,7 @@
  * The app as its host's service, with a script standing in for the host: it prints a summary
  * line, answers `/up` on the port it was given, and writes down what it was started with.
  */
-import type { ServiceServer } from "../service";
+import type { ServiceServer } from "../src/service";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +21,7 @@ import {
   SERVICE_ENV,
   SERVICE_TOKEN_ENV,
   startServiceServer,
-} from "../service";
+} from "../src/service";
 
 let dir: string;
 let host: LocalHost | undefined;

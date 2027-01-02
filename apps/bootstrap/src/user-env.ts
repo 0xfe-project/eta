@@ -3,7 +3,7 @@
  *
  * An app opened from the Dock is not always given a user environment: launchd can hand a process
  * one with no `USER` and no `LOGNAME`. That environment is passed on to everything the app starts
- * — `scripts/nsh-host-bootstrap.ts` builds it for the host, and through the host every CLI an agent
+ * — `apps/bootstrap/src/main.ts` builds it for the host, and through the host every CLI an agent
  * starts — so a name missing at the start is missing there.
  *
  * Claude Code is one of those CLI: it reported that it was not logged in when both names were

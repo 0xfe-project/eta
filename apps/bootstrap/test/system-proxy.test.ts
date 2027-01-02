@@ -1,6 +1,6 @@
-import type { SystemProxy } from "../../packages/eta-server/src/network";
+import type { SystemProxy } from "@eta/server/network";
 import { describe, expect, it } from "vitest";
-import { applySystemProxyToDownload } from "../host-launcher/system-proxy";
+import { applySystemProxyToDownload } from "../src/system-proxy";
 
 const system: SystemProxy = {
   http: "http://127.0.0.1:7897",

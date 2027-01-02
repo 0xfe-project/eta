@@ -20,13 +20,12 @@ export default {
       entry: [
         ".agents/skills/*/scripts/*.ts",
         "scripts/upgrade-e2e/*.ts",
-        "scripts/nsh-host-bootstrap.ts",
-        "scripts/host-launcher/test/*.test.ts",
         "scripts/test/*.test.ts",
       ],
       // Installed by that workflow for its run, to press the real button.
       ignoreDependencies: ["playwright-core"],
     },
+    "apps/bootstrap": { entry: ["src/main.ts"] },
     // `apps/eta/scripts/embed.ts` writes the import of this into a compiled host's entry.
     "apps/daemon": {
       entry: ["src/windows-shell.ts"],

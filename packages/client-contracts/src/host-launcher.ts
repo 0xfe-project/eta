@@ -18,6 +18,26 @@ export const desktopHostProcessGrants = [
   "cmd.exe",
 ] as const;
 
+/** What a running host writes about itself. */
+export interface RunningRecord {
+  pid: number;
+  /** The address it listens on, a tailnet address already resolved. */
+  hostname: string;
+  port: number;
+  /** Where its token is, when it asks for one. */
+  tokenFile: string | null;
+  /** The active managed tunnel's external HTTPS URL, when present. */
+  tunnelUrl?: string | null;
+  version: string;
+}
+
+/** The JSON printed by `eta-host running --connection` when a host is available. */
+export interface HostConnection {
+  address: string;
+  token?: string;
+  tunnelUrl?: string;
+}
+
 export interface DesktopHostCommand {
   command: string;
   args: string[];

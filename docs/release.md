@@ -256,9 +256,15 @@ The upload commands read App Store Connect and Google Play credentials from the 
 
 ### The first time "Run on this computer" is picked
 
-The desktop package includes a host launcher. The launcher uses the installed host when available, or checks for an already running host before downloading one. It picks a compatible stable host release, verifies its `SHA256SUMS` entry, runs `--version`, and installs it in `~/.eta/desktop/host/`. Hosts already running as system services keep their own lifecycle.
+The private `@eta/bootstrap` workspace owns the desktop launcher. `scripts/nsh-client.ts` compiles `apps/bootstrap/src/main.ts` with Bun on each desktop runner, passing the build's `ETA_HOST_UPSTREAM`. The app passes its version to the executable and reads one JSON object per line for progress, failure or connection details.
 
-The launcher follows the repository set at build time with `ETA_HOST_UPSTREAM`. Set `ETA_RELEASES_URL` to use a different release server. For private GitHub repositories, authenticate with `gh` on the desktop. Selecting an existing remote host skips the local launcher.
+The package and updater archives use the layout in `@eta/client-contracts/host-launcher`. Linux puts `eta-bootstrap` in `Eta/nsh/` and rebuilds Flatpak from the updated tarball. macOS signs `Eta.app/Contents/Resources/nsh/eta-bootstrap` before signing and verifying the app. Windows includes `Eta/eta-bootstrap.exe` beside `Eta.exe`. To test packaging on a branch without publishing, run the **Package Eta client** workflow (`client-package.yml`) on that branch.
+
+The launcher looks for the service executable, the desktop install and then `PATH`. It asks `eta-host running --connection` before starting a host. Without an executable it checks `~/.eta/running-host.json` for a live PID and an answering `/up` before downloading anything. A reused host keeps its own service manager.
+
+On first download, `ETA_RELEASES_URL` overrides the built-in upstream. On macOS an environment proxy takes precedence over the system HTTP(S) proxy. The launcher applies the latter only to its own download environment. `@eta/releases/install` selects a compatible release using `minDesktop`, checks `SHA256SUMS` and runs `--version` before renaming the file to `~/.eta/desktop/host/eta-host` (`eta-host.exe` on Windows). Failed downloads discard the partial file so the next launch can retry. Updating the app leaves this installation in place.
+
+For private GitHub repositories, authenticate with `gh` on the desktop. Selecting an existing remote host skips the local launcher.
 
 Host upgrades are available in Settings → Update when the host is managed by the desktop launcher or a system service. The app updates itself there too, see "The client app's own updates".
 
@@ -538,11 +544,7 @@ The button only appears for a compiled host, and only when `io.eta.host` or the 
 
 ### The host machine in the desktop app
 
-The local launcher in `scripts/nsh-host-bootstrap.ts` supervises the host and keeps its original loopback port across upgrades. It uses the service implementation in `scripts/host-launcher/service.ts`.
-
-The launcher provides the host with a token for a loopback service endpoint. It accepts only the host's own upgrade worker, which runs alongside the host. The worker verifies the new release, stops the host, backs up the database and starts the replacement on the previous port. If verification fails after restart, it restores the old executable and database.
-
-A host already serving `~/.eta` is reused. Its own service manager handles restart and upgrade.
+For a host it starts, `apps/bootstrap/src/service.ts` passes the loopback endpoint and token in `ETA_DESKTOP_SERVICE` and `ETA_DESKTOP_SERVICE_TOKEN`. It accepts only the host's own upgrade worker, which runs alongside the host. The worker verifies the new release, stops the host, backs up the database and starts the replacement on the previous port. If verification fails after restart, it restores the old executable and database.
 
 On Windows the buttons are initiated by the service, so the host works without administrator privileges: installation has already granted this account permission to start and stop both services.
 

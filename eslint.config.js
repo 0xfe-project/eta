@@ -49,11 +49,12 @@ export default antfu(
     },
   },
   {
-    // Programs, not modules: the entry points of the server and the host and
+    // The entry points of the server, host and desktop launcher and
     // the Bun scripts that check a package's production imports. They await at
     // the top level and print to the terminal on purpose.
     files: [
       "packages/eta-server/src/main.ts",
+      "apps/bootstrap/src/main.ts",
       "apps/eta/src/main.ts",
       "packages/*/test/*.smoke.mjs",
     ],

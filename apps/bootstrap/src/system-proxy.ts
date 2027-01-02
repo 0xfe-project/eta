@@ -10,12 +10,9 @@
  * Only `process.env` is touched: `hostEnvironment()` took its snapshot at load, so the host this
  * process starts later still detects the system proxy itself and reports `system` as its source.
  */
-import type { SystemProxy } from "../../packages/eta-server/src/network";
+import type { SystemProxy } from "@eta/server/network";
 import process from "node:process";
-import {
-  initializeNetwork,
-  readSystemProxy,
-} from "../../packages/eta-server/src/network";
+import { initializeNetwork, readSystemProxy } from "@eta/server/network";
 
 export async function applySystemProxyToDownload(
   platform: NodeJS.Platform = process.platform,

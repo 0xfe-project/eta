@@ -29,6 +29,7 @@
  * on being read from the real home while the config came from somewhere else, so a process pointed
  * at another directory looked like a config that had gone missing. One root, `$HOME` decides it.
  */
+import type { HostConnection } from "@eta/client-contracts/host-launcher";
 import type { DataDirLock } from "./data-lock";
 import type { HostTunnelOption } from "./host";
 import { readFileSync } from "node:fs";
@@ -117,7 +118,7 @@ if (command === "running") {
         ...(running.tunnelUrl === undefined
           ? {}
           : { tunnelUrl: running.tunnelUrl }),
-      }),
+      } satisfies HostConnection),
     );
   } else {
     console.log(JSON.stringify(running ?? null));
