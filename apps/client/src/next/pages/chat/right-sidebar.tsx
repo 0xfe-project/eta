@@ -512,6 +512,12 @@ export function NextRightSidebar(props: {
 
   const measuredWidth = signal(0);
   const width = () => props.panelWidth ?? paneWidth("nextPanel");
+  const livePanelWidth = () =>
+    measuredWidth() > 0
+      ? measuredWidth()
+      : props.sheet
+        ? windowSize().width
+        : width();
   /** The panel's width is being dragged (or nudged by the keyboard): its scroll indicator waits
    * it out, as it cannot follow a width, and is back a moment after the last change. */
   const resizing = signal(false);
@@ -805,6 +811,7 @@ export function NextRightSidebar(props: {
               <NextTasksTab
                 tasks={props.tasks}
                 dockedTaskId=""
+                panelWidth={livePanelWidth()}
                 onSelectTask={props.onSelectTask}
                 onCreateTask={props.onCreateTask}
                 onOpenArtifact={props.onOpenArtifact}
@@ -856,6 +863,7 @@ export function NextRightSidebar(props: {
               <NextTasksTab
                 tasks={props.tasks}
                 dockedTaskId={leavingDockedTaskId() ?? ""}
+                panelWidth={livePanelWidth()}
                 onSelectTask={props.onSelectTask}
                 onCreateTask={props.onCreateTask}
                 onOpenArtifact={props.onOpenArtifact}
