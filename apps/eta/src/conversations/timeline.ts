@@ -388,10 +388,16 @@ export class Timeline {
     // A handoff is recorded while the reply runs, after the engine took its opening snapshot.
     const handoff = current.data.taskHandoff;
     const data = { ...(result.data ?? current.data) };
-    if (handoff === "pending" || handoff === "failed")
+    let text = result.text;
+    if (handoff === "pending" || handoff === "failed") {
       data.taskHandoff = "failed";
-    else if (typeof handoff === "number") data.taskHandoff = handoff;
-    else delete data.taskHandoff;
+      // Only a rollback marks a still-running reply failed. Its cleared receipt wins over
+      // a late #number. A pending handoff that never created a task keeps the agent's reason.
+      if (handoff === "failed") text = current.text;
+    } else if (typeof handoff === "number") {
+      data.taskHandoff = handoff;
+      if (result.status === "done") text = `#${handoff}`;
+    } else delete data.taskHandoff;
     const changed = this.#db
       .query(
         `UPDATE message SET status = ?, text = ?, thinking = ?, data = ?, revision = revision + 1, updated_at = ?
@@ -399,9 +405,7 @@ export class Timeline {
       )
       .run(
         result.status,
-        typeof handoff === "number" && result.status === "done"
-          ? `#${handoff}`
-          : result.text,
+        text,
         result.thinking ?? "",
         JSON.stringify(data),
         Date.now(),

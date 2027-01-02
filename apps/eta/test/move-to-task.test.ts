@@ -1,5 +1,7 @@
 import type { World } from "./support/world";
 import { describe, expect, it, vi } from "vitest";
+import { Timeline } from "../src/conversations/timeline";
+import { TaskRunStore } from "../src/tasks/runs";
 import { until } from "./support/client";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -23,6 +25,84 @@ async function room(respond: Parameters<typeof scriptedModels>[0]) {
 }
 
 describe("move to task", () => {
+  it.each(["before", "after"])(
+    "keeps a rollback %s the final receipt across a host restart",
+    async (order) => {
+      // Control the order of the external model's reply and initial workspace failure.
+      const w = await world({ tasks: { runs: false } });
+      const ada = await w.agent("Ada");
+      const project = await w.project();
+      const group = await w.group(project.id, [ada.id]);
+      const timeline = new Timeline(w.host.db);
+      const reply = timeline.append({
+        conversationId: group.id,
+        kind: "message",
+        author: "agent",
+        agentId: ada.id,
+        status: "working",
+        data: { taskHandoff: "pending" },
+      });
+      const board = w.host.product.board;
+      const task = board.create(
+        {
+          title: "Check orders",
+          workspace: "worktree",
+          conversationId: group.id,
+          assignee: ada.id,
+          handoffReplyId: reply.id,
+          origin: { sourceMessageId: reply.id },
+        },
+        { kind: "agent", agentId: ada.id },
+      );
+      const run = new TaskRunStore(w.host.db).create(
+        task.id,
+        project.machineId,
+      );
+      const rollback = () =>
+        board.rollbackInitialCreation(task.id, run.id, {
+          failedAdapter: "git-worktree",
+          reason: "setup failed",
+        });
+      if (order === "before") rollback();
+      const receipt = `#${task.number}`;
+      const finished = timeline.finish(reply.id, {
+        status: "done",
+        text: receipt,
+        data: { runFrom: 0 },
+      });
+      if (order === "after") {
+        expect(finished?.text).toBe(receipt);
+        rollback();
+      }
+
+      const expected = {
+        status: "done",
+        text: "",
+        data: { taskHandoff: "failed", runFrom: 0 },
+      };
+      const card = {
+        kind: "task_card",
+        data: {
+          taskId: task.id,
+          turnMessageId: reply.id,
+          deleted: true,
+          handoffRolledBack: true,
+        },
+      };
+      expect(timeline.get(reply.id)).toMatchObject(expected);
+      expect(timeline.cardsOf(task.id)).toMatchObject([card]);
+      w.client.close();
+      await w.host.close();
+      const reloaded = await world({ dataDir: w.host.dataDir });
+      await reloaded.watch(group.id);
+      expect(reloaded.host.product.board.list()).toHaveLength(0);
+      expect(reloaded.row(group.id, reply.id)).toMatchObject(expected);
+      expect(
+        reloaded.rows(group.id).filter((r) => r.kind === "task_card"),
+      ).toMatchObject([card]);
+    },
+  );
+
   it("steers one reply once, records a live task card and frees that agent before the task ends", async () => {
     const first = gate();
     const task = gate();

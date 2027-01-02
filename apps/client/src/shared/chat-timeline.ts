@@ -59,6 +59,8 @@ export function isHiddenTimelineMessage(
   return (
     isCaptainOutcome(message) ||
     isWatchWake(message) ||
+    (message.kind === "task_card" &&
+      message.data?.handoffRolledBack === true) ||
     message.data?.event === "task_draft_decided" ||
     message.data?.event === "routine_draft_decided"
   );

@@ -14,6 +14,44 @@ for (const [skin, width, locale, label, pending, failure] of [
   ],
   ["legacy", 390, "zh-CN", "转为任务", "正在交接…", "交接未完成，未创建任务。"],
 ] as const) {
+  test(`${skin} keeps a deleted confirmed draft as non-interactive history`, async () => {
+    const app = await open(fixture, {
+      width,
+      height: 844,
+      locale,
+      urlScheme: `eta://stream/${skin}/deleted-card`,
+    });
+    expect(app.texts()).toContain("Check orders");
+    expect(app.texts()).toContain(
+      skin === "next" ? "Deleted" : "这个任务已不存在",
+    );
+    if (skin === "next") {
+      expect(app.shows("id:next-att-tile-gone")).toBe(true);
+      expect(app.accessibility("id:next-att-tile-gone")?.role).not.toBe(
+        "button",
+      );
+    } else {
+      expect(app.shows("label:打开任务 #902")).toBe(false);
+    }
+    expect(app.texts()).not.toContain(failure);
+  });
+
+  test(`${skin} shows just the failed handoff without a deleted card or placeholder`, async () => {
+    const app = await open(fixture, {
+      width,
+      height: 844,
+      locale,
+      urlScheme: `eta://stream/${skin}/deleted-card/rollback`,
+    });
+    expect(app.texts()).toContain(failure);
+    expect(app.texts()).not.toContain("Check orders");
+    expect(app.texts()).not.toContain("#902");
+    expect(app.texts()).not.toContain(
+      skin === "next" ? "Deleted" : "这个任务已不存在",
+    );
+    expect(app.shows("id:next-att-tray")).toBe(false);
+  });
+
   test(`${skin} sends one reply ID and delivery alone stays pending`, async () => {
     const app = await open(fixture, {
       width,

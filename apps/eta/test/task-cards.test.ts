@@ -639,15 +639,22 @@ describe("a task card", () => {
   });
 
   it("stays behind when its task is deleted, and says so", async () => {
-    const { w, group, draft } = await drafted();
+    const { w, group, draft, reply } = await drafted();
     const { task } = await confirm(w, group.id, draft.id, { status: "done" });
     await w.client.call("tasks", "delete", { taskId: task.id });
 
     await until(() => card(w, group.id, draft.id).deleted === true);
     expect(w.row(group.id, draft.id)).toMatchObject({
       kind: "task_card",
-      data: { number: 1, title: "Fix login", status: "done", deleted: true },
+      data: {
+        number: 1,
+        title: "Fix login",
+        status: "done",
+        deleted: true,
+        turnMessageId: reply.id,
+      },
     });
+    expect(card(w, group.id, draft.id).handoffRolledBack).toBeUndefined();
     // There is nothing left to confirm into.
     await expect(confirm(w, group.id, draft.id)).rejects.toThrow(
       /task was deleted/,

@@ -153,10 +153,22 @@ describe("workspace failure rollback (primary path)", () => {
         20_000,
       );
       expect(w.host.product.board.list()).toHaveLength(0);
-      expect(w.row(group.id, replyId)?.text).not.toBe("#1");
+      expect(await w.settled(group.id, replyId)).toMatchObject({
+        status: "done",
+        text: "",
+        data: { taskHandoff: "failed" },
+      });
       expect(
         w.rows(group.id).filter((r) => r.kind === "task_card"),
-      ).toMatchObject([{ data: { deleted: true, turnMessageId: replyId } }]);
+      ).toMatchObject([
+        {
+          data: {
+            deleted: true,
+            handoffRolledBack: true,
+            turnMessageId: replyId,
+          },
+        },
+      ]);
     },
     timeout,
   );

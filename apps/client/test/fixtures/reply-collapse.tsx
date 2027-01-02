@@ -269,6 +269,30 @@ function Fixture() {
   }));
 
   const messages = (): MessageView[] => {
+    if (UrlScheme.url()?.includes("deleted-card")) {
+      const rolledBack = UrlScheme.url()?.includes("rollback");
+      return [
+        msg({
+          id: "m-agent",
+          seq: 1,
+          text: rolledBack ? "" : "Here is the draft.",
+          data: rolledBack ? { taskHandoff: "failed" } : {},
+        }),
+        msg({
+          id: "m-draft-turn-1",
+          seq: 2,
+          kind: "task_card",
+          data: {
+            taskId: "deleted-task-902",
+            number: 902,
+            title: "Check orders",
+            turnMessageId: "m-agent",
+            deleted: true,
+            ...(rolledBack ? { handoffRolledBack: true } : {}),
+          },
+        }),
+      ];
+    }
     if (mode() === "streaming") {
       return [
         msg({

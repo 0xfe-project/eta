@@ -287,14 +287,18 @@ export class TaskCards {
 
   /** Initial workspace setup failed after create_task returned. Retire only this handoff. */
   rollbackHandoff(replyId: string, task: TaskRecord): void {
-    const reply = this.#deps.timeline.get(replyId);
+    const { timeline } = this.#deps;
+    const reply = timeline.get(replyId);
     if (reply?.data.taskHandoff !== task.number) return;
-    this.#deps.timeline.setData(
-      replyId,
-      { ...reply.data, taskHandoff: "failed" },
-      "",
-    );
-    this.sync(task.id);
+    timeline.setData(replyId, { ...reply.data, taskHandoff: "failed" }, "");
+    for (const card of timeline.cardsOf(task.id)) {
+      if (card.data.turnMessageId === replyId)
+        timeline.setData(card.id, {
+          ...card.data,
+          deleted: true,
+          handoffRolledBack: true,
+        });
+    }
   }
 
   /**

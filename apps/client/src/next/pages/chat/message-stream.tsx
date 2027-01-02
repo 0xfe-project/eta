@@ -226,7 +226,7 @@ export const AttachmentTileRefProbe = context<
 
 interface ResolvedAttachment {
   key: string;
-  /** `gone` is an artifact the reply published that the host's list no longer has. */
+  /** `gone` keeps a deleted task or artifact visible without an open action. */
   kind: "artifact" | "task" | "draft" | "file" | "gone";
   typeLabel: string;
   pillText: string;
@@ -553,7 +553,7 @@ function AttachmentTile(props: {
               name={
                 props.item.kind === "file"
                   ? "file"
-                  : props.item.kind === "task" || props.item.kind === "draft"
+                  : props.item.taskId || props.item.kind === "draft"
                     ? "tasks"
                     : "artifact"
               }
@@ -2308,7 +2308,11 @@ function AgentMessageRow(props: {
                       />
                     }
                   >
-                    <KubaiIcon name="artifact" sm tone="muted" />
+                    <KubaiIcon
+                      name={att().taskId ? "tasks" : "artifact"}
+                      sm
+                      tone="muted"
+                    />
                   </If>
                   <NextText
                     variant="small"
@@ -3077,6 +3081,7 @@ export function NextMessageStream(props: {
     key: string,
   ): ResolvedAttachment {
     const data = message.data ?? {};
+    const deleted = data.deleted === true;
     const number =
       typeof data.number === "number" && Number.isFinite(data.number)
         ? data.number
@@ -3103,10 +3108,10 @@ export function NextMessageStream(props: {
       : "";
     return {
       key,
-      kind: "task",
+      kind: deleted ? "gone" : "task",
       typeLabel: number !== undefined ? `#${number}` : text("nextTaskPrefix"),
-      pillText: taskStatusLabel(status),
-      pillTone: taskPillTone(status),
+      pillText: deleted ? uiText("taskCardDeleted") : taskStatusLabel(status),
+      pillTone: deleted ? "muted" : taskPillTone(status),
       title,
       meta: assigneeName || text("nextUnassigned"),
       taskId,
@@ -3171,10 +3176,12 @@ export function NextMessageStream(props: {
 
     const cardTaskId = cardRowTaskId(message);
     if (cardTaskId) {
-      if (data.deleted === true && data.turnMessageId) return out;
       seenTaskIds.add(cardTaskId);
       const cardKey = `card:${message.id}`;
-      const found = host.tasks().find((t) => t.id === cardTaskId);
+      const found =
+        data.deleted === true
+          ? undefined
+          : host.tasks().find((t) => t.id === cardTaskId);
       out.push(
         found
           ? taskAttachment(found, cardKey)

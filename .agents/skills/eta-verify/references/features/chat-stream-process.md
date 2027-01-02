@@ -53,6 +53,7 @@ bun run --cwd apps/client test test/markdown-blocks.test.tsx
 ## Gotchas
 
 - The first streaming frame may lack `data`. Show no handoff control or warning until the host supplies a state (see `test/next-chat-send.test.tsx`). A delivered steer is only pending. A linked task card and number require successful creation. A pending handoff that ends without a receipt shows the incomplete handoff message.
+- Both confirmed drafts and handoffs can have a `turnMessageId`. In both layouts, deleted tasks retain a read-only title and deletion notice. Only `handoffRolledBack` cards disappear, leaving the failure on the source reply.
 
 - A task source link supplies both the card ID and its sequence to the history jump. A card grouped under an agent reply is highlighted by its own ID in either the open tray or the collapsed rows.
 - The host serves videos as downloads. Only an open viewer gives local media to the platform player. Codec support varies by platform.

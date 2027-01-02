@@ -18,6 +18,7 @@ Exercised through chat wakes, non-blocking conversation external watches, task e
 ## How to verify
 
 - Run `bun run --cwd apps/eta test test/move-to-task.test.ts test/task-workspace-recovery.test.ts`. Check the task origin, description, assignee, single run and card. Exercise a stale ID, competing requests, refusal, stop, creation failure and initial workspace rollback.
+- Roll back before and after the final reply. After restarting the host, check the cleared receipt, failed handoff and retired card in both orders. A rejected creation must still show the agent's explanation.
 
 ```sh
 bun run --cwd packages/eta-harness test test/platform-prompt.test.ts

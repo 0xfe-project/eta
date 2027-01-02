@@ -875,6 +875,8 @@ export interface TaskCardData {
   captainNote?: string | undefined;
   taskNumber?: number | undefined;
   deleted?: true;
+  /** Initial setup rolled back this handoff. Only the source reply shows its failure. */
+  handoffRolledBack?: true;
 }
 
 /* ------------------------------------------------------------------ sections */

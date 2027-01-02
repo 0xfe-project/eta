@@ -406,6 +406,7 @@ export const tasksMessages = {
     "还没有动态。智能体开始工作后，每一步都会记在这里。",
   ],
   taskGone: ["This task no longer exists", "这个任务已不存在"],
+  taskCardDeleted: ["Deleted", "已删除"],
   taskGoneHint: [
     "It may have been deleted, or it isn't on this host.",
     "它可能已被删除，或这台主机上没有它。",

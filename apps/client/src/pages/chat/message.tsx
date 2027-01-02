@@ -618,7 +618,12 @@ export function Message(props: {
   });
   const isTaskCard = () =>
     item().kind === "task_card" || isCaptainDispatchMessage(item());
-  const cardTask = () => (isTaskCard() ? task() : undefined);
+  const cardTask = () =>
+    isTaskCard() && item().data.deleted !== true ? task() : undefined;
+  const deletedTitle = () => {
+    const { deleted, title } = item().data;
+    return deleted === true && typeof title === "string" ? title.trim() : "";
+  };
   const captainName = () => host.agent(item().agentId)?.name ?? "Captain";
   const dispatchedAssigneeName = () => {
     const id = task()?.assigneeAgentId ?? item().mentions[0] ?? null;
@@ -804,13 +809,17 @@ export function Message(props: {
             )}
           </If>
         </If>
-        <If when={isTaskCard() && !task() && !!host.state().targets.tasks}>
+        <If when={isTaskCard() && !cardTask() && !!host.state().targets.tasks}>
           <EmptyState
-            size="row"
+            size={deletedTitle() ? "card" : "row"}
             status="empty"
             loading={null}
             error={null}
-            empty={{ title: uiText("taskGone") }}
+            empty={
+              deletedTitle()
+                ? { title: deletedTitle(), description: uiText("taskGone") }
+                : { title: uiText("taskGone") }
+            }
             style={{
               paddingHorizontal: space[12],
               borderWidth: 1,
