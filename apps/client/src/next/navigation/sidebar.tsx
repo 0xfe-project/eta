@@ -86,7 +86,7 @@ import {
   NextScroll,
   NextText,
   WinkfoldAvatar,
-  WinkfoldAvatarStack,
+  WinkfoldAvatarCollage,
 } from "../ui";
 import {
   NextArchiveGroupModal,
@@ -602,11 +602,10 @@ function GroupChatRow(props: {
   const c = colors();
   const text = useText();
   const host = useHost();
-  const hovered = signal(false);
   const el = () => nextElevation(c());
   const preview = () => props.group.preview.trim();
   const faces = () =>
-    props.group.participants.slice(0, 3).map((p) => ({
+    props.group.participants.slice(0, 4).map((p) => ({
       seed: resolveAgentAvatarSeed(host, p.agentId),
       state: memberFaceState(p.status),
     }));
@@ -624,59 +623,60 @@ function GroupChatRow(props: {
       activeStyle={{ opacity: opacity.hover }}
       onPress={props.onPress}
       onContextMenu={props.onContextMenu}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
       hoverStyle={
         props.active ? undefined : { backgroundColor: el().cardHover }
       }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
+        ...row,
+        gap: space[8],
         paddingVertical: space[8],
         paddingHorizontal: space[8],
         borderRadius: radius.lg,
-        gap: space[2],
         ...(props.active ? el().cardStyle : el().cardGhostStyle),
         cursor: "pointer",
       }}
     >
-      <View style={{ ...row, justifyContent: "space-between", gap: space[4] }}>
-        <NextText
-          variant="small"
-          tone="ink"
-          weight={props.active ? weight.strong : weight.medium}
-          lines={1}
-          style={{ flex: 1, minWidth: 0 }}
+      <WinkfoldAvatarCollage
+        testID={`next-conv-avatars-${props.group.id}`}
+        avatarTestIDPrefix={`next-conv-avatar-${props.group.id}`}
+        faces={faces()}
+        size={control.md}
+      />
+      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+        <View
+          style={{ ...row, justifyContent: "space-between", gap: space[4] }}
         >
-          {props.group.name}
-        </NextText>
-        <If when={faces().length > 0}>
-          <WinkfoldAvatarStack
-            faces={faces()}
-            active={props.active}
-            hovered={hovered()}
-            avatarTestIDPrefix={`next-conv-avatar-${props.group.id}`}
-          />
-        </If>
-      </View>
-      <View style={{ ...row, justifyContent: "space-between", gap: space[4] }}>
-        <NextText
-          variant="caption"
-          tone={preview() ? "muted" : "faint"}
-          lines={1}
-          style={{ flex: 1, minWidth: 0 }}
+          <NextText
+            testID={`next-conv-title-${props.group.id}`}
+            variant="small"
+            tone="ink"
+            weight={props.active ? weight.strong : weight.medium}
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {props.group.name}
+          </NextText>
+          <NextText variant="caption" tone="faint" mono tabular>
+            {time()}
+          </NextText>
+        </View>
+        <View
+          style={{ ...row, justifyContent: "space-between", gap: space[4] }}
         >
-          {preview() || text("nextNoMessagesYet")}
-        </NextText>
-        <If
-          when={props.group.unread > 0}
-          else={
-            <NextText variant="caption" tone="faint" mono tabular>
-              {time()}
-            </NextText>
-          }
-        >
-          <NumBadge count={props.group.unread} tone="blue" />
-        </If>
+          <NextText
+            testID={`next-conv-preview-${props.group.id}`}
+            variant="caption"
+            tone={preview() ? "muted" : "faint"}
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {preview() || text("nextNoMessagesYet")}
+          </NextText>
+          <If when={props.group.unread > 0}>
+            <NumBadge count={props.group.unread} tone="blue" />
+          </If>
+        </View>
       </View>
     </View>
   );
@@ -1281,7 +1281,7 @@ export function NextSidebar(props: SidebarProps) {
             paddingHorizontal: props.collapsed ? space[4] : space[8],
             borderRadius: radius.lg,
             ...(desktopWindow
-              ? { backgroundColor: c().selectedSoft }
+              ? { ...el().cardGhostStyle, backgroundColor: c().selectedSoft }
               : el().cardStyle),
             flexShrink: 0,
             cursor: "pointer",
@@ -1294,7 +1294,11 @@ export function NextSidebar(props: SidebarProps) {
           <If when={!props.collapsed}>
             <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
               <View style={{ ...row, gap: space[4] }}>
-                <NextText variant="small" weight={weight.strong}>
+                <NextText
+                  testID="next-captain-title"
+                  variant="small"
+                  weight={weight.strong}
+                >
                   {text("captain")}
                 </NextText>
                 <NextText variant="caption" tone="muted">

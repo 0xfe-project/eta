@@ -4,7 +4,7 @@ import { colors, focusRing, Label, row } from "../components";
 import { AgentFace } from "../components/agent-face";
 import { touchScreen } from "../components/menu";
 import { Screen } from "../components/theme";
-import { avatar, opacity, space } from "../components/tokens";
+import { control, opacity, space } from "../components/tokens";
 import { uiText, useText } from "../i18n";
 import { messageTime } from "../pages/chat/message-time";
 import { useHost } from "../services/host";
@@ -90,33 +90,41 @@ export function CaptainCard(props: {
       hoverStyle={{ backgroundColor: c().selected }}
       focusVisibleStyle={focusRing(c())}
       style={{
+        ...row,
         minHeight: cardHeight,
         flexShrink: 0,
         paddingHorizontal: space[16],
         paddingVertical: space[8],
-        gap: space[2],
+        gap: space[8],
         borderBottomWidth: 1,
         borderColor: c().border,
         backgroundColor: props.selected ? c().selected : "transparent",
         cursor: "pointer",
       }}
     >
-      <View style={{ ...row, gap: space[4] }}>
-        <CaptainFace size={avatar.sm} />
-        <Label variant="subtitle" lines={1} style={{ flex: 1 }}>
-          {text("captain")}
-        </Label>
-        <Label variant="caption" tone="muted">
-          {text(host.captain()?.status === "working" ? "working" : "idle")}
+      <CaptainFace size={control.md} />
+      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+        <View style={{ ...row, gap: space[4] }}>
+          <Label
+            testID="legacy-captain-title"
+            variant="subtitle"
+            lines={1}
+            style={{ flex: 1 }}
+          >
+            {text("captain")}
+          </Label>
+          <Label variant="caption" tone="muted">
+            {text(host.captain()?.status === "working" ? "working" : "idle")}
+          </Label>
+        </View>
+        <Label variant="caption" tone="muted" lines={1}>
+          {lastReply()
+            ? uiText("captainLastReply", {
+                time: messageTime(lastReply()!, false),
+              })
+            : text("captainNoConversation")}
         </Label>
       </View>
-      <Label variant="caption" tone="muted" lines={1}>
-        {lastReply()
-          ? uiText("captainLastReply", {
-              time: messageTime(lastReply()!, false),
-            })
-          : text("captainNoConversation")}
-      </Label>
       {menu.overlay()}
     </View>
   );
