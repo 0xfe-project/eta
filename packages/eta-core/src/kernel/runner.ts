@@ -495,6 +495,12 @@ export class Runner {
     try {
       return await this.inFlight;
     } finally {
+      // A steer can miss the final boundary, including on abort. Expire it before
+      // the pump can start another run with the remaining ordinary messages.
+      for (const item of this.kernel.inbox.list()) {
+        if (item.message.role === "user" && item.message.currentRunOnly)
+          this.kernel.inbox.cancel(item.entryId);
+      }
       this.inFlight = undefined;
     }
   }

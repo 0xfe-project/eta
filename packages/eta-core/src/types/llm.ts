@@ -123,6 +123,8 @@ export type StopReason =
   | "deferred";
 
 export interface UserMessage {
+  /** If undelivered, discard this steer instead of carrying it to a later run. */
+  currentRunOnly?: boolean;
   role: "user";
   content: string | (TextContent | ImageContent)[];
   timestamp: number;

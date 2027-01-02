@@ -4,6 +4,8 @@ End-to-end journeys spanning chat, tasks, artifacts, inbox, settings, responsive
 
 ## Sub-features
 
+- Move an active group reply to an independent task, then reuse the same agent in the group.
+
 - `chat-to-task-loop`: Chat prompt -> `task_draft`/create -> Tasks Board/Plan -> `DockedTaskDetail` -> Artifact Preview -> Inbox Triage.
 - `concurrent-isolation`: two active conversations streaming concurrently with independent `eta.composer.v2.*` drafts and outbox queues.
 - `shortcut-and-responsive-sweep`: `Cmd/Ctrl+K`, `Cmd/Ctrl+B`, `Cmd/Ctrl+\`, and Inbox `Up`/`Down`/`Enter` across `>= 1200px`, `< 1080px`, and `< 600px`.
@@ -14,6 +16,8 @@ End-to-end journeys spanning chat, tasks, artifacts, inbox, settings, responsive
 Run one continuous session on an isolated host + web client, moving across sidebar, chat, right rail, Tasks, Inbox, and Settings without resetting state mid-journey.
 
 ## How to verify
+
+- Start two replies in a disposable group with a small uncommitted checkpoint. Double-click Move to task on one reply and reload. Check the draft, the other responder, one linked card, a distinct task session and its output using the checkpoint. Ask the original agent another question while the task is still running. Reopen the card and follow its source after restart.
 
 ```sh
 bun run --cwd apps/client test test/next-workspace.test.tsx
@@ -26,6 +30,8 @@ bun run --cwd apps/client test test/next-workspace.test.tsx
 - With Captain acceptance on, submit incomplete work and check for feedback on the task, another run in the original executor session and a fresh review. The user should not need to confirm rework.
 
 ## Gotchas
+
+- The task gets its description in a fresh session. Verify actual access to needed inputs and exclude unrelated transcript or secrets.
 
 - State spans client `Storage`, `eta.sqlite`, `config.json`, `mcp.json`, and `sessions/*/journal.jsonl`: reload browser AND restart host to prove both halves survive.
 - Toggling Colorful ↔ Minimalist swaps shells while keeping URL state and host subscriptions live.

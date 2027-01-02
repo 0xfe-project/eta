@@ -190,6 +190,8 @@ function nameOf(event: Extract<Event, { kind: "task_started" }>): string {
 
 /** The text and images of the messages that start a prompt. */
 interface Input {
+  /** What can be retried after this run, when only some of the input may carry over. */
+  nextRun?: Input;
   text: string;
   images: { data: string; mimeType: string }[];
 }
@@ -290,7 +292,16 @@ function inputOf(messages: readonly AgentMessage[]): Input {
     }
     if (words.length > 0) texts.push(words.join(""));
   }
-  return { text: texts.join("\n\n"), images };
+  const durable = messages.filter(
+    (m) => m.role !== "user" || !m.currentRunOnly,
+  );
+  return {
+    text: texts.join("\n\n"),
+    images,
+    ...(durable.length === messages.length
+      ? {}
+      : { nextRun: inputOf(durable) }),
+  };
 }
 
 /** Several inputs as one prompt. */
@@ -301,6 +312,9 @@ function joined(inputs: readonly Input[]): Input {
       .filter((text) => text !== "")
       .join("\n\n"),
     images: inputs.flatMap((input) => input.images),
+    ...(inputs.some((input) => input.nextRun !== undefined)
+      ? { nextRun: joined(inputs.map((input) => input.nextRun ?? input)) }
+      : {}),
   };
 }
 
@@ -526,6 +540,12 @@ export class OarDelegate implements RunDelegate {
         ]);
       }
     } finally {
+      // Rejected or unanswered steers can be replayed within a run. At its end keep only
+      // ordinary user input, even when it shared a prompt with a run-scoped steer.
+      const retry = this.#undelivered
+        .splice(0)
+        .map((input) => input.nextRun ?? input);
+      this.#undelivered.push(...retry.filter((input) => !isEmpty(input)));
       this.#run = undefined;
       this.#calls = undefined;
       this.#lastActive = Date.now();

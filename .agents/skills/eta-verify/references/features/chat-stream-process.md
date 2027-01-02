@@ -4,6 +4,8 @@ Chat header, message stream, decision cards, jump bar, and live/historical execu
 
 ## Sub-features
 
+- Move to task / 转为任务 appears immediately left of Stop on a working group reply that can create a task. Both skins share `useMoveToTask`.
+
 - `chat-header`: title, shortened project path chip (`next-chat-header-path`), zero-idle-footprint group routines pill (`next-chat-routines-pill` / `legacy-chat-routines-pill`, returning `null` / `0px` when `groupRoutines.length === 0` or in Captain DM, opening Toggle / Run now / Open in Automations popover), and right-sidebar toggle (`next-chat-rail-toggle`). No new right-sidebar tab and no watch-to-routine conversion UI.
 - `message-stream`: virtualized `NextMessageStream`, older-history paging, optional automatic folding of long completed Agent final Markdown replies (`next-reply-body` / `reply-body` with bottom fade and `Expand` / `Collapse` (`展开全文` / `收起回复`) toggle; short replies, streaming/working replies, process windows, cards, attachments, and widgets stay uncollapsed), reply-attached live watch trigger (`NextReplyWatches` / `ReplyWatches`, bound via `task_watch.turn_message_id` / `ConversationWatchView.turnMessageId` for `wait_for` / `list_watches` / `cancel_watch`, `0px` when idle, opening an upward `Background Triggers` popover with per-item hover Stop via `conversations.cancelWatch` solely beneath the originating reply with no duplicate strip above the composer (no right-sidebar watch tab, no watch-to-routine conversion UI); inline live countdown renders only for `timer` mode while `declarative`/`esm`/`event` rows show phase/status or `"Backing off"` and disclose cadence, expiry, and error/backoff details on expand), and hover-revealed Copy/Share/Retry bottom bars (native `Share` on messages and code blocks with `anchor` popover when `Share.available()` is true).
 - `reply-face`: the sender's face thinks, works or writes with the newest step of a reply in flight (`replyFaceState`), then celebrates or melts once when it ends; replies opened later are at rest.
@@ -16,6 +18,8 @@ Chat header, message stream, decision cards, jump bar, and live/historical execu
 Select any conversation or Captain chat. Send a prompt, hover a completed message for Copy/Retry, click a media image card to open the lightbox, scroll up to load older history, click a reply's process pill to open `NextProcessModal`, confirm/edit/discard an inline `routine_draft`, open the group header routines pill when group routines exist, or click a `routine_report` row to open its run.
 
 ## How to verify
+
+- Run `bun run --cwd apps/client test test/move-to-task.test.tsx` with the pinned NSH. In English desktop and Chinese phone layouts, check the selected row becomes disabled while handing off, Insert and Stop stay usable, and a refused steer allows retry.
 
 - In both desktop UIs, fill the latest 50 rows with 25 pairs of `@Ada prior` and a reply. At the bottom, choose Bob from the mention menu and send `@Bob unique`. Check the new chip before and after reload, then repeat with the names reversed. Minimalist should open the named member on press. Colorful user bubbles show the name without a member action. A reused text view can keep the same Markdown placeholder when the member changes.
 
@@ -47,6 +51,8 @@ bun run --cwd apps/client test test/markdown-blocks.test.tsx
 - Click a `routine_report` row with `routineId` + `runId` and verify navigation to `/automations/<routineId>?run=<runId>` (and plain-text fallback when `routineId` is absent).
 
 ## Gotchas
+
+- A delivered steer is only pending. A linked task card and number require successful creation. A finished reply without a receipt shows the incomplete handoff message.
 
 - A task source link supplies both the card ID and its sequence to the history jump. A card grouped under an agent reply is highlighted by its own ID in either the open tray or the collapsed rows.
 - The host serves videos as downloads. Only an open viewer gives local media to the platform player. Codec support varies by platform.

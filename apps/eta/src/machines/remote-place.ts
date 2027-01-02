@@ -75,6 +75,7 @@ export interface RemotePlaceDeps {
 
 class RemoteHandle implements SessionHandle {
   readonly id: string;
+  readonly canCreateTask: boolean;
   readonly #owner: RunOwner;
   readonly #usage: RunUsageSink | undefined;
   readonly #link: MachineLink;
@@ -92,10 +93,12 @@ class RemoteHandle implements SessionHandle {
     warn: (message: string) => void,
     cutOff: (session: string) => void,
     owner: RunOwner,
+    canCreateTask: boolean,
     usage: RunUsageSink | undefined,
   ) {
     this.id = id;
     this.#owner = owner;
+    this.canCreateTask = canCreateTask;
     this.#usage = usage;
     this.#link = link;
     this.#warn = warn;
@@ -106,12 +109,17 @@ class RemoteHandle implements SessionHandle {
     return this.#running;
   }
 
-  async steer(text: string, images?: PromptImage[]): Promise<void> {
+  async steer(
+    text: string,
+    images?: PromptImage[],
+    currentRunOnly = false,
+  ): Promise<void> {
     await this.#link.pipe.call("sessions", "prompt", {
       session: this.id,
       text,
       mode: "steer",
       ifRunning: true,
+      ...(currentRunOnly ? { currentRunOnly } : {}),
       ...(images === undefined || images.length === 0 ? {} : { images }),
     });
   }
@@ -381,6 +389,7 @@ export class RemotePlace implements SessionPlace {
         conversationId: conversation.id,
         cwd: input.cwd,
       },
+      tools.some((tool) => tool.name === "create_task"),
       this.#deps.runUsage,
     );
   }

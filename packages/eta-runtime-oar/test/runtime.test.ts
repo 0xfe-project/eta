@@ -854,7 +854,7 @@ describe("a session on an external runtime", () => {
     await manager.closeAll();
   });
 
-  it("carries a steer that had no turn left to the next run", async () => {
+  it("carries ordinary steers but drops a run-only steer when aborted", async () => {
     const { manager, turns } = setup(
       async (turn) => {
         if (turns.length === 1)
@@ -869,6 +869,12 @@ describe("a session on an external runtime", () => {
     const running = run(managed, "start");
     await tick(20);
     managed.session.kernel.steer("and this");
+    managed.session.kernel.steer({
+      role: "user",
+      timestamp: Date.now(),
+      content: "this turn only",
+      currentRunOnly: true,
+    });
     await tick(20);
     managed.session.runner.abort();
     expect((await running).status).toBe("aborted");

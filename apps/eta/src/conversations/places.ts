@@ -32,11 +32,16 @@ export interface SessionHandle {
   readonly id: string;
   /** Whether a turn is in flight, which a steer can join. */
   readonly running: boolean;
+  readonly canCreateTask?: boolean;
   /**
    * Put words (and images) into the turn in flight; they arrive at its next boundary. Fails, with
    * nothing queued, when the session itself has no run in flight: it never starts one.
    */
-  steer: (text: string, images?: PromptImage[]) => Promise<void>;
+  steer: (
+    text: string,
+    images?: PromptImage[],
+    currentRunOnly?: boolean,
+  ) => Promise<void>;
   /** The model the session runs on now, as `provider:modelId`; undefined when it cannot say. */
   model: () => Promise<string | undefined>;
   /**
@@ -227,11 +232,25 @@ class LocalHandle implements SessionHandle {
     return this.#managed.session.runner.running;
   }
 
-  steer(text: string, images?: PromptImage[]): Promise<void> {
+  get canCreateTask(): boolean {
+    const { kernel } = this.#managed.session;
+    const pinned = kernel.config.read("activeToolNames");
+    return (
+      kernel.tools.get("create_task") !== undefined &&
+      (pinned.length === 0 || pinned.includes("create_task"))
+    );
+  }
+
+  steer(
+    text: string,
+    images?: PromptImage[],
+    currentRunOnly = false,
+  ): Promise<void> {
     return this.#sessions.prompt(this.id, {
       text,
       mode: "steer",
       ifRunning: true,
+      ...(currentRunOnly ? { currentRunOnly } : {}),
       ...(images === undefined || images.length === 0 ? {} : { images }),
     });
   }

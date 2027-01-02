@@ -233,6 +233,14 @@ describe("a turn, seen from the pipe", () => {
         ifRunning: true,
       }),
     ).rejects.toThrow(/no run/);
+    await expect(
+      h.call("sessions", "prompt", {
+        session,
+        text: "only this run",
+        mode: "steer",
+        currentRunOnly: true,
+      }),
+    ).rejects.toThrow(/no run/);
     expect(open().kernel.inboxDepth).toBe(0);
     expect(open().runner.running).toBe(false);
 

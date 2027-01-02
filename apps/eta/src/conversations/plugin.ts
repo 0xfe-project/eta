@@ -237,6 +237,13 @@ export function conversationsPlugin(
           return { result: { conversation: summary(changed) } };
         }),
 
+        wire.handle("conversations", "moveToTask", async (call) => {
+          const args = new Args(call);
+          const replyId = args.string("replyId");
+          await engine.moveToTask(args.string("conversationId"), replyId);
+          return { result: { replyId } };
+        }),
+
         wire.handle("conversations", "send", async (call) => {
           const args = new Args(call);
           const mode = args.optionalString("mode") ?? "queue";

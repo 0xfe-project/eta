@@ -19,7 +19,7 @@ import {
   WorkspaceSelectionError,
 } from "../src/tasks/workspaces";
 import { until } from "./support/client";
-import { call, say, scriptedModels } from "./support/models";
+import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
 const baseTransport = new LocalTransport();
@@ -111,6 +111,56 @@ afterEach(async () => {
 });
 
 describe("workspace failure rollback (primary path)", () => {
+  it(
+    "retires the handoff receipt and card when initial workspace preparation rolls back",
+    async () => {
+      const repoDir = join(dir, "repo-handoff");
+      const binDir = join(dir, "bin-handoff");
+      await initGitRepo(repoDir);
+      await writeFailingGitTwigShim(binDir);
+      process.env.PATH = `${binDir}${delimiter}${savedPath}`;
+
+      const first = gate();
+      let replyId = "";
+      const { models, requests } = scriptedModels(async (req) => {
+        if (req.index === 0) {
+          await first.opened;
+          return say("checking");
+        }
+        if (req.last.includes("Move to task"))
+          return call("create_task", {
+            title: "Finish checking",
+            description: "Check README.md",
+            handoffReplyId: replyId,
+            workspace: "git-twig",
+          });
+        return say("workspace unavailable");
+      });
+      const w = await world({ models });
+      const ada = await w.agent("Ada");
+      const project = await w.project({ path: repoDir, name: "RecoveryRepo" });
+      const group = await w.group(project.id, [ada.id]);
+      await w.watch(group.id);
+      replyId = (await w.send(group.id, "check README")).replies[0]!.id;
+      await until(() => requests.length === 1);
+      await w.client.call("conversations", "moveToTask", {
+        conversationId: group.id,
+        replyId,
+      });
+      first.open();
+      await until(
+        () => w.row(group.id, replyId)?.data.taskHandoff === "failed",
+        20_000,
+      );
+      expect(w.host.product.board.list()).toHaveLength(0);
+      expect(w.row(group.id, replyId)?.text).not.toBe("#1");
+      expect(
+        w.rows(group.id).filter((r) => r.kind === "task_card"),
+      ).toMatchObject([{ data: { deleted: true, turnMessageId: replyId } }]);
+    },
+    timeout,
+  );
+
   it(
     "rolls back create_task when git-twig prepare fails, wakes initiator once without update_task, then recreates via workspace_info + git-worktree",
     async () => {

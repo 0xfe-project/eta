@@ -385,6 +385,13 @@ export class Timeline {
   ): MessageView | undefined {
     const current = this.get(id);
     if (current === undefined) return undefined;
+    // A handoff is recorded while the reply runs, after the engine took its opening snapshot.
+    const handoff = current.data.taskHandoff;
+    const data = { ...(result.data ?? current.data) };
+    if (handoff === "pending" || handoff === "failed")
+      data.taskHandoff = "failed";
+    else if (typeof handoff === "number") data.taskHandoff = handoff;
+    else delete data.taskHandoff;
     const changed = this.#db
       .query(
         `UPDATE message SET status = ?, text = ?, thinking = ?, data = ?, revision = revision + 1, updated_at = ?
@@ -392,21 +399,27 @@ export class Timeline {
       )
       .run(
         result.status,
-        result.text,
+        typeof handoff === "number" && result.status === "done"
+          ? `#${handoff}`
+          : result.text,
         result.thinking ?? "",
-        JSON.stringify(result.data ?? current.data),
+        JSON.stringify(data),
         Date.now(),
         id,
       ).changes;
     return changed === 0 ? undefined : this.get(id);
   }
 
-  setData(id: string, data: Record<string, unknown>): MessageView | undefined {
+  setData(
+    id: string,
+    data: Record<string, unknown>,
+    text?: string,
+  ): MessageView | undefined {
     const changed = this.#db
       .query(
-        "UPDATE message SET data = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
+        "UPDATE message SET data = ?, text = COALESCE(?, text), revision = revision + 1, updated_at = ? WHERE id = ?",
       )
-      .run(JSON.stringify(data), Date.now(), id).changes;
+      .run(JSON.stringify(data), text ?? null, Date.now(), id).changes;
     return changed === 0 ? undefined : this.get(id);
   }
 

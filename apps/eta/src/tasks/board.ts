@@ -461,8 +461,7 @@ export class TaskBoard {
   /**
    * An agent makes a task at once (the user asked for one), executed by `assignee` when named, or
    * by the maker itself when omitted. Users create tasks through `make` (`tasks.create`), which
-   * requires an explicit `assignee`. A task made here has no card, since only a confirmed draft
-   * puts one in a timeline, and its first run is queued.
+   * requires an explicit `assignee`. Only a reply handoff requests a card here.
    */
   create(
     input: FieldsInput & {
@@ -485,6 +484,8 @@ export class TaskBoard {
       dependsOn?: readonly DependencyInput[] | undefined;
       /** The task it is a subtask of (`#N` or id). */
       parent?: string | undefined;
+      /** Move to task writes a card under this reply in the same transaction. */
+      handoffReplyId?: string | undefined;
       /** Atomic pre-insert hook inside the create transaction (e.g. Captain dispatch provenance). */
       beforeCreate?:
         | (() => {
@@ -553,10 +554,16 @@ export class TaskBoard {
       for (const edge of dependsOn)
         this.#addEdge(made.id, edge.taskId, edge.requireDone, actor);
       if (parent !== undefined) moved = this.#deriveIn(parent.id);
+      if (input.handoffReplyId !== undefined)
+        this.#deps.cards.handoff(input.handoffReplyId, made);
       input.afterCreate?.(made);
       return made;
     })();
-    this.#announce(task.id, "created", []);
+    this.#announce(
+      task.id,
+      "created",
+      input.handoffReplyId === undefined ? [] : [conversationId],
+    );
     for (const edge of dependsOn) this.#announce(edge.taskId, "changed", []);
     if (parent !== undefined) this.#adopted(parent.id, moved);
     if (workable(task.status)) this.#runs?.start(task.id);
@@ -1897,6 +1904,8 @@ export class TaskBoard {
         });
       }
       this.#deps.tasks.remove(taskId);
+      if (typeof origin?.sourceMessageId === "string")
+        this.#deps.cards.rollbackHandoff(origin.sourceMessageId, task);
       if (parentId !== null) {
         moved = this.#deriveIn(parentId);
         if (!this.graph().hasChildren(parentId)) {

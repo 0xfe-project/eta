@@ -1,4 +1,4 @@
-import type { ConversationSummary } from "@eta/client-contracts";
+import type { ConversationSummary, MessageView } from "@eta/client-contracts";
 import { signal } from "nsh";
 import { conversationsApi } from "../api/domains/conversations";
 import { useSubmit } from "../api/use-submit";
@@ -71,6 +71,60 @@ export function useStopReply() {
     stop(vars: Parameters<typeof submit.run>[0]) {
       asked.set(true);
       void submit.run(vars, { onError: () => asked.set(false) });
+    },
+  };
+}
+
+/** The composer and its draft are independent of this reply-scoped action. */
+export function useMoveToTask(
+  message: () => MessageView,
+  stopping: () => boolean,
+) {
+  const host = useHost();
+  const submit = useSubmit(conversationsApi.mutations.moveToTask, {
+    errorPolicy: "silent",
+    lock: "each",
+    key: (vars) => vars.replyId,
+  });
+  const requested = signal<string | undefined>(undefined);
+  const visible = () => {
+    const row = message();
+    if (
+      row.author !== "agent" ||
+      !row.agentId ||
+      row.status !== "working" ||
+      stopping() ||
+      (row.data.taskHandoff !== "available" &&
+        row.data.taskHandoff !== "pending")
+    )
+      return false;
+    const group = host.conversation(row.conversationId);
+    return (
+      group?.kind === "group" &&
+      !group.archived &&
+      host.can("conversations.moveToTask") &&
+      host.can("tasks.create")
+    );
+  };
+  const pending = () =>
+    message().data.taskHandoff === "pending" || requested() === message().id;
+  return {
+    visible,
+    pending,
+    label: () => uiText(pending() ? "handingOff" : "moveToTask"),
+    move() {
+      if (!visible() || pending()) return;
+      const { id: replyId, conversationId } = message();
+      requested.set(replyId);
+      void submit.run(
+        { conversationId, replyId },
+        {
+          onError: () => {
+            if (requested() === replyId) requested.set(undefined);
+            showToast({ title: uiText("handoffUnavailable"), tone: "red" });
+          },
+        },
+      );
     },
   };
 }

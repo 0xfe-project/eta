@@ -20,7 +20,7 @@ import type {
  *
  * One row, three states, and that is the point: the conversation keeps its history, the card is
  * where the proposal was, and there is no second copy of the task to drift. A task has at most one
- * card per conversation (only a confirmed draft or Captain's `dispatch_task` makes one, and a draft
+ * card per conversation (a reply handoff, confirmed draft or Captain's `dispatch_task` makes one, and a draft
  * is confirmed once). Making or linking a task in any other way puts no card in a timeline, and
  * deleting a task leaves its cards behind, marked, because what a reader still has is the card.
  */
@@ -257,6 +257,44 @@ export class TaskCards {
 
   constructor(deps: TaskCardsDeps) {
     this.#deps = deps;
+  }
+
+  /** Commit the receipt and live card atomically with the new task. */
+  handoff(replyId: string, task: TaskRecord): void {
+    const { timeline, conversations } = this.#deps;
+    const reply = timeline.get(replyId);
+    const group = task.conversationId && conversations.get(task.conversationId);
+    if (
+      !group ||
+      group.kind !== "group" ||
+      group.archived ||
+      reply?.conversationId !== group.id ||
+      reply.agentId !== task.assigneeAgentId ||
+      reply.status !== "working" ||
+      reply.data.taskHandoff !== "pending"
+    )
+      throw new Error("The group reply is no longer available for handoff.");
+    timeline.setData(replyId, { ...reply.data, taskHandoff: task.number });
+    timeline.append({
+      conversationId: group.id,
+      author: "agent",
+      agentId: reply.agentId,
+      kind: "task_card",
+      rootMessageId: reply.rootMessageId,
+      data: { ...taskCardData(task, "", [], { turnMessageId: replyId }) },
+    });
+  }
+
+  /** Initial workspace setup failed after create_task returned. Retire only this handoff. */
+  rollbackHandoff(replyId: string, task: TaskRecord): void {
+    const reply = this.#deps.timeline.get(replyId);
+    if (reply?.data.taskHandoff !== task.number) return;
+    this.#deps.timeline.setData(
+      replyId,
+      { ...reply.data, taskHandoff: "failed" },
+      "",
+    );
+    this.sync(task.id);
   }
 
   /**

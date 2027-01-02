@@ -79,7 +79,7 @@ import {
   routineDraftData,
   routineDraftTitle,
 } from "../../shared/chat-helpers";
-import { useStopReply } from "../../shared/conversation-actions";
+import { useMoveToTask, useStopReply } from "../../shared/conversation-actions";
 import { useRoutineDraftSubmits } from "../../shared/decision-submits";
 import { resolveCaptainAvatarSeed } from "../../shared/etavatar";
 import { canHover, touchScreen } from "../../shared/pointer";
@@ -584,6 +584,7 @@ export function Message(props: {
   const routineDraft = useRoutineDraftSubmits();
   const routineBusy = routineDraft.busy;
   const stopReply = useStopReply();
+  const handoff = useMoveToTask(item, stopReply.asked);
   const rowWidth = signal(0);
   const share = () => (props.phone ? bubbleShare.phone : bubbleShare.desktop);
   const bubbleBorderAndPadding = 2 * (1 + space[12]);
@@ -1514,7 +1515,8 @@ export function Message(props: {
               style={{
                 ...row,
                 alignItems: "stretch",
-                height: space[24],
+                height:
+                  props.phone && handoff.visible() ? control.touch : space[24],
                 paddingLeft: space[12],
                 justifyContent: "space-between",
                 borderBottomWidth: stepsShown() ? 1 : 0,
@@ -1573,6 +1575,28 @@ export function Message(props: {
                   />
                 </If>
               </View>
+              <If when={handoff.visible()}>
+                <Button
+                  testID={`move-to-task-${item().id}`}
+                  label={handoff.label()}
+                  tone="ghost"
+                  size={props.phone ? control.touch : control.sm}
+                  labelVariant="caption"
+                  labelWeight={weight.strong}
+                  focusRingKind="inset"
+                  style={{
+                    alignSelf: "stretch",
+                    height: "auto",
+                    paddingHorizontal: space[8],
+                    borderWidth: 0,
+                    borderLeftWidth: 1,
+                    borderColor: c().border,
+                  }}
+                  disabled={handoff.pending()}
+                  dimDisabled={false}
+                  onPress={handoff.move}
+                />
+              </If>
               <Button
                 label={uiText("stop")}
                 tone="ghost"
@@ -1640,6 +1664,9 @@ export function Message(props: {
               </Label>
             </View>
           </View>
+        </If>
+        <If when={item().data.taskHandoff === "failed"}>
+          <Label tone="warning">{uiText("handoffIncomplete")}</Label>
         </If>
         <If when={item().status === "failed" && !review()}>
           {/* A failed reply is its time, then why, as a warning line, plus Retry when available. */}

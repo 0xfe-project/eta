@@ -37,6 +37,16 @@ export const chatMessages = {
   backgroundPending: ["Waiting", "等待中"],
   backgroundPaused: ["Paused", "已暂停"],
   backgroundSeconds: ["{{count}} s", "{{count}} 秒"],
+  moveToTask: ["Move to task", "转为任务"],
+  handingOff: ["Handing off…", "正在交接…"],
+  handoffIncomplete: [
+    "Handoff ended without creating a task.",
+    "交接未完成，未创建任务。",
+  ],
+  handoffUnavailable: [
+    "Couldn’t hand off this reply. Check its status and try again.",
+    "无法交接这条回复，请检查回复状态后重试。",
+  ],
   stopBackgroundTask: ["Stop", "停止"],
   oneConversationMember: ["{{count}} member", "{{count}} 位成员"],
   conversationMembers: ["{{count}} members", "{{count}} 位成员"],

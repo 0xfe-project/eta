@@ -115,7 +115,10 @@ import {
   isSystemNotice,
   systemNoticeText,
 } from "../../../shared/chat-timeline";
-import { useStopReply } from "../../../shared/conversation-actions";
+import {
+  useMoveToTask,
+  useStopReply,
+} from "../../../shared/conversation-actions";
 import {
   draftAsDrafted,
   settledDraftMessage,
@@ -1178,6 +1181,7 @@ function AgentMessageRow(props: {
   const processOpen = signal(false);
   const processCollapsed = signal(false);
   const stopReply = useStopReply();
+  const handoff = useMoveToTask(() => props.message, stopReply.asked);
   const rawFailureOpen = signal(false);
   const hovered = signal(false);
   const focusWithin = signal(false);
@@ -1660,7 +1664,10 @@ function AgentMessageRow(props: {
               style={{
                 ...row,
                 alignItems: "stretch",
-                height: control.sm + space[4],
+                height:
+                  isPhone() && handoff.visible()
+                    ? control.touch
+                    : control.sm + space[4],
                 paddingLeft: space[12],
                 justifyContent: "space-between",
                 backgroundColor: c().selected,
@@ -1720,6 +1727,35 @@ function AgentMessageRow(props: {
                   />
                 </If>
               </View>
+              <If when={handoff.visible()}>
+                <View
+                  testID={`next-move-to-task-${props.message.id}`}
+                  role="button"
+                  accessibilityLabel={handoff.label()}
+                  accessibilityState={{ disabled: handoff.pending() }}
+                  onPress={handoff.pending() ? undefined : handoff.move}
+                  hoverStyle={
+                    handoff.pending()
+                      ? undefined
+                      : { backgroundColor: nextElevation(c()).cardHover }
+                  }
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    paddingHorizontal: space[8],
+                    cursor: handoff.pending() ? "default" : "pointer",
+                  }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone="mutedInk"
+                    weight={weight.strong}
+                    mono
+                  >
+                    {handoff.label()}
+                  </NextText>
+                </View>
+              </If>
               <View
                 testID="next-process-stop-btn"
                 role="button"
@@ -1810,6 +1846,9 @@ function AgentMessageRow(props: {
         </View>
       </If>
 
+      <If when={props.message.data.taskHandoff === "failed"}>
+        <NextText tone="warningInk">{uiText("handoffIncomplete")}</NextText>
+      </If>
       <If when={props.message.status === "failed"}>
         <NextStatusBanner
           testID={`next-failed-reply-${props.message.id}`}
@@ -3132,6 +3171,7 @@ export function NextMessageStream(props: {
 
     const cardTaskId = cardRowTaskId(message);
     if (cardTaskId) {
+      if (data.deleted === true && data.turnMessageId) return out;
       seenTaskIds.add(cardTaskId);
       const cardKey = `card:${message.id}`;
       const found = host.tasks().find((t) => t.id === cardTaskId);

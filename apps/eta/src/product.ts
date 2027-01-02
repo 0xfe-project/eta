@@ -2650,8 +2650,8 @@ export function createProduct(options: {
         agents,
         runner: taskRunner,
         asks: taskAsks,
-        activeReplyId: (conversationId, agentId) =>
-          engine.activeReply(conversationId, agentId),
+        activeReply: (conversationId, agentId) =>
+          engine.activeReplyMessage(conversationId, agentId),
         workspaceFor: taskWorkspaceFor,
         workspaceResolve: taskWorkspaceResolve,
         workspaceTaskResolve: taskWorkspaceTaskResolve,

@@ -206,6 +206,21 @@ function Fixture() {
   const host = createHost();
   host.address.set({ origin: "http://example.invalid", token: "secret" });
   const streamDone = signal(false);
+  const moves = signal<string[]>([]);
+  const originalCall = host.call.bind(host);
+  host.call = (async (target: string, method: string, args?: unknown) => {
+    if (target === "conversations" && method === "moveToTask") {
+      const { conversationId, replyId } = args as {
+        conversationId: string;
+        replyId: string;
+      };
+      moves.update((calls) => [...calls, `${conversationId}/${replyId}`]);
+      if (UrlScheme.url()?.includes("refused") && moves().length === 1)
+        throw new Error("steer refused");
+      return { replyId };
+    }
+    return originalCall(target as never, method as never, args as never);
+  }) as typeof host.call;
   const mode = signal<"completed" | "streaming">("completed");
 
   const agents: AgentView[] = [{ id: "ada", name: "Ada" } as AgentView];
@@ -216,8 +231,25 @@ function Fixture() {
   host.state.update((s) => ({
     ...s,
     status: "open",
+    ops: [
+      "conversations.moveToTask",
+      ...(UrlScheme.url()?.includes("no-tasks") ? [] : ["tasks.create"]),
+    ],
     targets: {
       ...s.targets,
+      conversations: {
+        sections: {
+          list: [
+            {
+              id: "conv-collapse",
+              kind: UrlScheme.url()?.includes("captain") ? "captain" : "group",
+              archived: false,
+            },
+          ],
+        },
+        revisions: {},
+        version: 1,
+      },
       agents: { sections: { list: agents }, revisions: {}, version: 0 },
       artifacts: {
         sections: { list: [sampleArtifact] },
@@ -251,11 +283,20 @@ function Fixture() {
           seq: 7,
           rootMessageId: "u3",
           replyToId: "u3",
-          status: streamDone() ? "done" : "working",
+          status: streamDone()
+            ? "done"
+            : UrlScheme.url()?.includes("queued")
+              ? "queued"
+              : UrlScheme.url()?.includes("stopping")
+                ? "stopping"
+                : "working",
           text: streamDone() ? STREAM_REPLY : "",
           data: streamDone()
-            ? { process: [{ type: "text", text: STREAM_REPLY }] }
-            : {},
+            ? {
+                process: [{ type: "text", text: STREAM_REPLY }],
+                ...(moves().length ? { taskHandoff: "failed" } : {}),
+              }
+            : { taskHandoff: "available" },
         }),
       ];
     }
@@ -324,6 +365,9 @@ function Fixture() {
               <NextText variant="caption">Completed</NextText>
             </View>
           </View>
+          <If when={moves().length > 0}>
+            <NextText>{moves().join(",")}</NextText>
+          </If>
           <If
             when={skin === "next"}
             else={

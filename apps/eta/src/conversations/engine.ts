@@ -602,7 +602,14 @@ export class Engine {
     const key = keyOf(conversationId, agentId);
     const on = kernelOn(managed.session.kernel.ctx);
     // The run has started: what it writes comes after what the journal holds now.
-    const data = { runFrom: lastSeq(managed), unprompted: true };
+    const data = {
+      runFrom: lastSeq(managed),
+      unprompted: true,
+      ...(handle.canCreateTask &&
+      this.#conversations.get(conversationId)?.kind === "group"
+        ? { taskHandoff: "available" }
+        : {}),
+    };
     const heard = listen(managed);
     let row: MessageView | undefined;
     const write = (
@@ -1189,6 +1196,47 @@ export class Engine {
 
   activeReply(conversationId: string, agentId: string) {
     return this.#running.get(keyOf(conversationId, agentId))?.replyId;
+  }
+
+  /** A private steer, never a group message. A refusal must not enqueue a new turn. */
+  async moveToTask(conversationId: string, replyId: string): Promise<void> {
+    const group = this.#requireConversation(conversationId);
+    const reply = this.#timeline.get(replyId);
+    if (
+      group.kind !== "group" ||
+      group.archived ||
+      reply?.conversationId !== conversationId ||
+      reply.author !== "agent" ||
+      !reply.agentId ||
+      reply.status !== "working" ||
+      this.#closing
+    )
+      throw new Error("This group reply is no longer available for handoff.");
+    const running = this.#running.get(keyOf(conversationId, reply.agentId));
+    if (
+      running?.replyId !== replyId ||
+      !running.handle.running ||
+      !running.handle.canCreateTask ||
+      reply.data.taskHandoff !== "available"
+    )
+      throw new Error("This reply cannot start another handoff.");
+
+    // Claim before the first await. Other clients and reloaded timelines see the same claim.
+    this.#timeline.setData(replyId, { ...reply.data, taskHandoff: "pending" });
+    this.#changed([conversationId]);
+    try {
+      await running.handle.steer(handoffPrompt(replyId), undefined, true);
+    } catch (error) {
+      const current = this.#timeline.get(replyId);
+      if (current?.data.taskHandoff === "pending") {
+        this.#timeline.setData(replyId, {
+          ...current.data,
+          taskHandoff: "available",
+        });
+        this.#changed([conversationId]);
+      }
+      throw error;
+    }
   }
 
   /** Whether there is a turn to steer: the member's reply is running, and is not being stopped. */
@@ -2354,8 +2402,13 @@ export class Engine {
     // The row says where the run starts in the session. The page cannot tell from the session: its
     // view is sent on a pace of its own, so for a moment after this push the newest things the
     // view holds are still the last run's.
-    if (runFrom !== undefined)
-      this.#timeline.setData(replyId, { ...reply.data, runFrom });
+    const canMove = conversation.kind === "group" && handle.canCreateTask;
+    if (runFrom !== undefined || canMove)
+      this.#timeline.setData(replyId, {
+        ...reply.data,
+        runFrom,
+        ...(canMove ? { taskHandoff: "available" } : {}),
+      });
     this.#timeline.transition(replyId, ["queued"], "working");
     this.#changed([conversationId]);
     this.#started(info);
@@ -2689,10 +2742,16 @@ export class Engine {
   }
 }
 
-/**
- * Who takes a user message that names nobody, as `conversation_info` says it: the steward, the only
- * member of a group without one, or nobody at all. Never somebody from outside the group.
- */
+/** Kept off the shared timeline so no other participant is instructed to make a task. */
+function handoffPrompt(replyId: string): string {
+  return [
+    "The user clicked Move to task for this reply only. At the next safe point hand off this work to yourself in this group. This explicitly authorizes one immediate task, without a draft or confirmation.",
+    `Call create_task once, alone, with handoffReplyId: "${replyId}", title and a self-contained description. Omit assignee, status, parent and dependencies.`,
+    "Include the goal, constraints, decisions, completed and remaining work, checks and results, relevant paths, branch/base, artifacts and next steps. The fresh session has no chat history or uncommitted changes. Provide accessible inputs (e.g. a scoped patch and how to apply it or a reachable commit and base). Exclude secrets and unrelated chat or changes.",
+    "If the work cannot be transferred safely or creation fails, explain why here. Only on success, reply briefly with the returned #number and end this turn immediately. Do not continue the work or wait for the task here.",
+  ].join("\n");
+}
+
 /** One participant, which is one session. */
 function keyOf(conversationId: string, agentId: string): string {
   return `${conversationId}:${agentId}`;

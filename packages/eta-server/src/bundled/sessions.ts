@@ -271,17 +271,33 @@ export class SessionsService extends Service implements SessionsApi {
 
   /** Queue an input, then let the harness pump decide that it starts a run. */
   async prompt(id: string, input: PromptInput): Promise<void> {
-    const attached = await this.open(id);
-    const { kernel, runner } = attached.managed.session;
-    // Checked and enqueued in the same tick, on the machine that runs the session: no turn can
-    // end between the two.
-    if (input.ifRunning === true && !runner.running)
+    // A run-only steer must use the live attachment without yielding to a later run.
+    const scoped = input.currentRunOnly === true;
+    const attached = scoped ? this.held.get(id) : await this.open(id);
+    // Checked and enqueued in the same tick, on the machine that runs the session.
+    if (
+      !attached ||
+      (scoped && (input.mode !== "steer" || !attached.running)) ||
+      ((scoped || input.ifRunning === true) &&
+        !attached.managed.session.runner.running)
+    )
       throw new Error(`session ${id} has no run to take the words`);
+    const { kernel } = attached.managed.session;
     const images = (input.images ?? []).map(toImageContent);
     const attachedImages = images.length === 0 ? undefined : images;
     // The mode is the inbox's kind: steering changes course at the next boundary, a queue
     // waits for the run in flight to end, and an idle session starts a run with it.
-    if (input.mode === "steer") kernel.steer(input.text, attachedImages);
+    if (scoped) {
+      kernel.steer(
+        {
+          role: "user",
+          timestamp: Date.now(),
+          content: input.text,
+          currentRunOnly: true,
+        },
+        attachedImages,
+      );
+    } else if (input.mode === "steer") kernel.steer(input.text, attachedImages);
     else if (attached.running) kernel.followUp(input.text, attachedImages);
     else kernel.nextRun(input.text, attachedImages);
     attached.updated = Date.now();
@@ -923,6 +939,7 @@ export function sessionsPlugin(options: SessionsPluginOptions) {
               text: args.text,
               ...(args.mode === undefined ? {} : { mode: args.mode }),
               ...(args.images === undefined ? {} : { images: args.images }),
+              ...(args.currentRunOnly === true ? { currentRunOnly: true } : {}),
               ...(args.ifRunning === undefined
                 ? {}
                 : { ifRunning: args.ifRunning }),

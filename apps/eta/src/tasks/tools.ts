@@ -1,5 +1,6 @@
 import type {
   BoardTaskView,
+  MessageView,
   TaskActivityView,
   TaskActor,
   TaskCommentRoute,
@@ -226,10 +227,10 @@ export interface TaskToolDeps {
   };
   /** Describe a linked group only when this agent is still a member. */
   groupInfo: (conversationId: string, agentId: string) => string;
-  activeReplyId?: (
+  activeReply?: (
     conversationId: string,
     agentId: string,
-  ) => string | undefined;
+  ) => MessageView | undefined;
   captain?: {
     isCaptain: (agentId: string) => boolean;
   };
@@ -620,6 +621,10 @@ function conversationTools(
   const actor: TaskActor = { kind: "agent", agentId: who.agentId };
   const { taskOf, nameOf, list, get, note } = reading(deps);
   const archivedNotice = note();
+  const activeReply = () => deps.activeReply?.(who.conversationId, who.agentId);
+  const moving = (reply: MessageView | undefined) =>
+    reply?.data.taskHandoff === "pending" ||
+    typeof reply?.data.taskHandoff === "number";
 
   const draft = defineTool({
     name: "draft_task",
@@ -698,6 +703,10 @@ function conversationTools(
               };
         const { base, branch, assignee: rawAssignee, ...rest } = args;
         const assignee = normalizeAssignee(rawAssignee);
+        if (moving(activeReply()))
+          return toolError(
+            "Move to task authorizes a single create_task with the supplied handoffReplyId. Do not draft.",
+          );
         const row = board.draft({
           conversationId: who.conversationId,
           agentId: who.agentId,
@@ -883,6 +892,12 @@ function conversationTools(
       "Requests for advice, milestones or progress alone do not authorize creation. " +
       "You or `assignee` start in a fresh session by default. Use `status: backlog` to queue without starting.",
     parameters: Type.Object({
+      handoffReplyId: Type.Optional(
+        Type.String({
+          description:
+            "Only for Move to task. Copy the exact reply ID from that request.",
+        }),
+      ),
       title: Type.String({ description: "A short title" }),
       description: Type.Optional(
         Type.String({
@@ -920,10 +935,7 @@ function conversationTools(
     }),
     async execute(args) {
       try {
-        const sourceMessageId = deps.activeReplyId?.(
-          who.conversationId,
-          who.agentId,
-        );
+        const sourceMessageId = activeReply()?.id;
         const resolvedWorkspace =
           deps.workspaceResolve !== undefined
             ? await deps.workspaceResolve(who.conversationId, args.workspace)
@@ -936,8 +948,34 @@ function conversationTools(
                 ),
                 adapter: undefined,
               };
-        const { base, branch, assignee: rawAssignee, ...rest } = args;
-        const assignee = normalizeAssignee(rawAssignee);
+        const {
+          base,
+          branch,
+          assignee: rawAssignee,
+          handoffReplyId,
+          ...rest
+        } = args;
+        // Workspace resolution can yield to a stop, a different reply, or another tool call.
+        // Match again immediately before the synchronous create transaction.
+        const reply = activeReply();
+        const handoff = handoffReplyId !== undefined;
+        if (handoff) {
+          if (
+            handoffReplyId !== sourceMessageId ||
+            reply?.id !== handoffReplyId ||
+            reply.status !== "working" ||
+            reply.data.taskHandoff !== "pending"
+          )
+            return toolError(
+              "This handoff is no longer pending. Do not create another task.",
+            );
+          if (!args.description?.trim())
+            return toolError("A handoff needs a self-contained description.");
+        } else if (moving(reply)) {
+          return toolError(
+            "Use the handoffReplyId from Move to task only once.",
+          );
+        }
         const task = board.create(
           {
             ...rest,
@@ -945,13 +983,29 @@ function conversationTools(
             workspaceAdapter: resolvedWorkspace.adapter,
             base,
             branch,
-            assignee,
+            assignee: handoff ? who.agentId : normalizeAssignee(rawAssignee),
+            ...(handoff
+              ? {
+                  status: "todo",
+                  parent: undefined,
+                  dependsOn: undefined,
+                  handoffReplyId,
+                }
+              : {}),
             conversationId: who.conversationId,
             origin:
               sourceMessageId === undefined ? undefined : { sourceMessageId },
           },
           actor,
         );
+        if (handoff)
+          return {
+            ...text(
+              `Created task #${task.number}. Reply only with #${task.number} and end this group turn now.`,
+              { id: task.id, number: task.number },
+            ),
+            terminate: true,
+          };
         return text(
           `Created task #${task.number} "${task.title}"${
             task.assigneeAgentId === null

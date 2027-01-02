@@ -62,6 +62,8 @@ export interface PromptInput {
    * race the end of the turn with a check of its own.
    */
   ifRunning?: boolean | undefined;
+  /** A steer that must expire at run end, even on cancellation or runtime delivery failure. */
+  currentRunOnly?: boolean | undefined;
 }
 
 /** The actions this target has. One list, so the wire and the plugin cannot disagree. */

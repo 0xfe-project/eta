@@ -299,6 +299,7 @@ export interface MessageView {
    * failed with (`restart`, `run_failed`, `unavailable`, `gone`) and, like any reply that ran,
    * the `activity` of its tool calls (`ToolActivity[]`, absent when it made none) and the
    * `process` they were steps of (`ProcessStep[]`, absent from rows written before it); a
+   * working group reply can carry `taskHandoff` ("available", "pending", "failed", or the committed task number); a
    * `task_draft` row has `TaskDraftData`, a `task_card` row has `TaskCardData`, a `routine_draft`
    * row has `RoutineDraftData`, and a `routine_card` row has `RoutineCardData`.
    */
@@ -1301,6 +1302,7 @@ export const CONVERSATION_ACTIONS = [
   "remove",
   "setSteward",
   "send",
+  "moveToTask",
   "stop",
   "read",
   "history",
@@ -1407,6 +1409,8 @@ export interface ConversationArgs {
     agentId: string;
     sessionId: string;
   };
+  /** Ask only this working group reply to hand off. Delivery does not imply task creation. */
+  moveToTask: { conversationId: string; replyId: string };
   /** One reply (`messageId`), or every reply in flight in the conversation. */
   stop: { conversationId: string; messageId?: string };
   /** Moves the user's read mark forward to `seq` (never back, never past the newest row). */
@@ -1526,6 +1530,7 @@ export interface ConversationResults {
   remove: { conversation: ConversationSummary };
   setSteward: { conversation: ConversationSummary };
   send: SendResult;
+  moveToTask: { replyId: string };
   recall: { conversationId: string; recalled: boolean };
   cancelWatch: { conversationId: string; watchId: string; cancelled: boolean };
   stop: { stopped: MessageView[] };

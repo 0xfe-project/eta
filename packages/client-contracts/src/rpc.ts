@@ -165,6 +165,7 @@ export const RPC_METHOD_KINDS = {
     create: "mutation",
     recall: "mutation",
     cancelWatch: "mutation",
+    moveToTask: "mutation",
     update: "mutation",
     invite: "mutation",
     remove: "mutation",

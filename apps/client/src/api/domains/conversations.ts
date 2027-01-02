@@ -49,6 +49,8 @@ export const conversationsApi = {
 
     setSteward: mutationOf((trpc) => trpc.conversations.setSteward),
 
+    moveToTask: mutationOf((trpc) => trpc.conversations.moveToTask),
+
     stop: mutationOf((trpc) => trpc.conversations.stop),
 
     recall: mutationOf((trpc) => trpc.conversations.recall),

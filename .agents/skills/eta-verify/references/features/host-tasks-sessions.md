@@ -4,6 +4,8 @@ Host SQLite schema, conversation/session lifecycle, task queue & git worktrees, 
 
 ## Sub-features
 
+- A group reply can receive a private, run-scoped steer via `conversations.moveToTask`. A successful `create_task` with the matching `handoffReplyId` records a live card and starts a fresh session for the same agent.
+
 - `sqlite-and-sessions`: `eta.sqlite` (WAL, foreign keys, migrations `0001..0088`) plus per-session `sessions/<id>/{meta.json,journal.jsonl}`.
 - `engine-and-queue`: conversation engine (serial per session, parallel across sessions), `task_run` queue bounded by `machine.max_active_runs`, and host-level `watches/` scheduler (`task_watch` owners `"task" | "conversation" | "routine"`).
 - `worktrees-and-wakes`: extensible `WorkspaceAdapter` registry (`apps/eta/src/tasks/workspaces/`) supporting `git-twig`, `git-worktree`, `layerfs`, `jj`, and `local` (with persisted `task.workspace_adapter` alongside backward-compatible `task.workspace_mode` in `worktree | local`; legacy `workspace_adapter = NULL` rows with an established `worktree_path` stay on `git-worktree`), read-only static `workspace_info` conversation/Captain tool, automatic rollback of brand-new unstarted tasks on initial workspace selection/prepare failure with side-effect tracking (stamping new Git branches with a per-attempt reflog claim marker and verifying reflog count/email + `worktree list --porcelain` success before CAS-deleting without unscoped `git worktree prune`, preserving forked LayerFS branches, failing closed on unknown adapters and residue checks, isolating subtask rollback from parent Captain `task_card` rows, and sending receiver-accurate `ask_group` recovery guidance to parent task sessions) plus compensating `update_task` / `update_task_fields` (`workspace` + `start: true`, forbidding implicit `auto`/empty fallback to `local` on isolated tasks, preserving retry `cleanupError` in `statusData` and notices, and checking `checkSwitchResidue` across current, target, and previously failed adapters) when rollback cannot complete, isolated worktrees on persisted semantic `worktree_branch` (3-tier `git-check-ref-format` validated/sanitized/title-or-id fallback, legacy `eta/task-<n>` preserved) under `$HOME/.eta/worktrees/<projectId>/task-<n>`, pure git-ref `base`, blocking task `finish_task`/`ask_group`/`wait_external` (`GROUP_WAKE_BUDGET = 3`), and non-blocking invisible conversation/Captain watches (`wait_for`/`list_watches`/`cancel_watch` with 4-layer GC).
@@ -14,6 +16,8 @@ Host SQLite schema, conversation/session lifecycle, task queue & git worktrees, 
 Exercised through chat wakes, non-blocking conversation external watches, task execution, task comments, task waits, and host restarts (`bun apps/eta/src/main.ts ...` or `eta-host`); inspect state directly under `$HOME/.eta/`.
 
 ## How to verify
+
+- Run `bun run --cwd apps/eta test test/move-to-task.test.ts test/task-workspace-recovery.test.ts`. Check the task origin, description, assignee, single run and card. Exercise a stale ID, competing requests, refusal, stop, creation failure and initial workspace rollback.
 
 ```sh
 bun run --cwd packages/eta-harness test test/platform-prompt.test.ts
@@ -34,6 +38,8 @@ bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-w
 - With Captain acceptance enabled, fail six submissions before passing. Verify one `task_activity` comment per failed submission with `captainReviewId` and `wakes`, each in the same task and executor session. A chat-only reply should retry the undecided review. The five-wake limit still applies to ordinary comments.
 
 ## Gotchas
+
+- Never route a handoff through ordinary `send.into`. It can reach multiple agents or enqueue after the target finishes. Undelivered run-scoped steers must expire on abort, including OAR replay.
 
 - Never edit shipped SQLite migrations (`scripts/check-migrations-frozen.sh` guards them).
 - Who a run belongs to is `workingAgentOf(task, run) = run.agentId ?? executorOf(task)`: an agent-lane run is that agent's, an executor-lane run is the task's executor's. Status moves to `in_progress` that the system writes are left as the system's.
