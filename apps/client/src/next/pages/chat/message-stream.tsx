@@ -1702,7 +1702,7 @@ function AgentMessageRow(props: {
                           ? uiText("queued")
                           : props.message.status === "stopping"
                             ? uiText("stopping")
-                            : uiText("working")}
+                            : uiText("workingProgress")}
                     </NextText>
                   }
                 >

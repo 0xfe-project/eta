@@ -355,7 +355,7 @@ export function Tasks(props: {
               </If>
               <ArchiveToggle
                 tablet={tablet()}
-                label={uiText("archived", {
+                label={uiText("archivedCount", {
                   length: archivedCount(),
                 })}
                 selected={archive()}

@@ -6,7 +6,7 @@ export const languageChoices = ["system", "zh", "en"] as const;
 export type LanguagePreference = (typeof languageChoices)[number];
 type Language = Exclude<LanguagePreference, "system">;
 
-const messages = {
+export const baseMessages = {
   everyone: ["Everyone", "所有人"],
   filesRefresh: ["Refresh files", "刷新文件"],
   settings: ["Settings", "设置"],
@@ -169,17 +169,10 @@ const messages = {
   iconVariantDuotone: ["Duotone", "单色双色"],
   iconVariantMono: ["Monochrome", "纯单色"],
   nextGroupsHeader: ["Groups & chats", "群聊与会话"],
-  nextBackToLegacy: ["Switch to Minimalist", "切回简约"],
-  nextPhaseSlotHint: [
-    "This page slot is ready for upcoming Next UI phase PRs.",
-    "该页面槽位已就绪，将在后续阶段 PR 中接入完整视图。",
-  ],
   nextSendTo: ["Send to", "发给"],
   nextSteps: ["Steps", "步骤"],
   nextLastReply: ["Last reply", "上次回复"],
   nextDetails: ["Details", "详情"],
-  nextActive: ["Active", "活跃"],
-  nextReviewShort: ["Review", "待审"],
   nextMarkDone: ["Mark done", "标为已完成"],
   nextCommentPlaceholder: ["Comment or @mention…", "评论或 @提及…"],
   nextSortAndFilter: ["Sort & filter", "排序与筛选"],
@@ -199,13 +192,9 @@ const messages = {
   nextFilesLoadFailed: ["Couldn't load files", "无法加载文件"],
   nextLoadingArtifacts: ["Loading artifacts…", "正在读取产物…"],
   nextLoadingFiles: ["Loading files…", "正在读取文件…"],
-  nextLoadingUsage: ["Loading usage…", "正在读取用量…"],
   nextLoadingSettings: ["Loading settings…", "正在读取设置…"],
-  nextNoPluginsInstalled: ["No plugins installed", "暂无已安装插件"],
-  nextNoMarketPlugins: ["No plugins available", "暂无可用插件"],
   nextNoProject: ["No project attached", "未关联项目"],
   nextNoDescription: ["No description", "暂无描述"],
-  nextNoPreview: ["Preview unavailable", "暂无预览"],
   nextSearchFiles: ["Search files…", "搜索文件…"],
   nextSearchArtifacts: ["Search artifacts…", "搜索产物…"],
   nextMessagePlaceholder: ["Message…", "发送消息…"],
@@ -213,14 +202,6 @@ const messages = {
   nextTaskDescriptionPlaceholder: ["Task details…", "任务详情…"],
   nextAttach: ["Attach file", "添加附件"],
   nextPickPhotos: ["Choose photos", "选择照片"],
-  nextRemoveAttachment: ["Remove attachment", "移除附件"],
-  nextProject: ["Project", "项目"],
-  nextNoProjects: [
-    "No projects yet — open Classic UI to create one from a folder",
-    "还没有项目——请在经典旧版中从目录创建",
-  ],
-  nextAgents: ["Agents", "智能体"],
-  nextConversationName: ["Name (optional)", "名称（可选）"],
   nextNoConversationSelected: ["No conversation selected", "未选择对话"],
   nextPickOrCreateConversation: [
     "Pick one from the sidebar, or start a new one",
@@ -229,7 +210,6 @@ const messages = {
   nextUnknown: ["Unknown", "未知"],
   nextOpenInBrowser: ["Open in browser", "在浏览器中打开"],
   nextOpen: ["Open", "打开"],
-  nextLoading: ["Loading…", "加载中…"],
   nextCancel: ["Cancel", "取消"],
   nextCreate: ["Create", "创建"],
   nextNewTask: ["New task", "新建任务"],
@@ -253,7 +233,6 @@ const messages = {
   nextToday: ["Today", "今天"],
   nextYesterday: ["Yesterday", "昨天"],
   nextEarlier: ["Earlier", "更早"],
-  nextDone: ["Done", "已完成"],
   nextInProgress: ["In progress", "进行中"],
   nextBlocked: ["Blocked", "卡住"],
   nextRetry: ["Retry", "重跑"],
@@ -290,11 +269,7 @@ const messages = {
   nextRoutineReport: ["Routine report", "自动化报告"],
   nextSubmitAnswer: ["Submit answer", "提交所选回答"],
   nextCustomAnswerPlaceholder: ["Or type a custom reply…", "或输入自定义回答…"],
-  nextRecentComments: ["Recent comments", "最近评论"],
-  nextQuickMarkDone: ["Quick mark Done", "快捷标为 Done"],
   nextBlockReason: ["Blocked reason", "阻塞原因"],
-  nextQuickRerun: ["Quick rerun", "快捷重跑"],
-  nextReply: ["Reply", "回复"],
   nextApprove: ["Approve", "批准"],
   nextReject: ["Reject", "驳回"],
   nextMarkRead: ["Mark as read", "标为已读"],
@@ -359,7 +334,6 @@ const messages = {
   nextViewCi: ["View CI", "查看 CI"],
   nextExpandDetails: ["Show details", "展开详情"],
   nextCollapseDetails: ["Hide details", "收起详情"],
-  nextFixedAtCreation: ["Fixed at creation", "创建后不可更改"],
   nextNoDependencies: ["No dependencies", "无依赖"],
   nextSubtasksEmpty: ["No subtasks", "暂无子任务"],
   nextConfirmDeleteAction: ["Confirm delete", "确认删除"],
@@ -367,8 +341,6 @@ const messages = {
   nextArchive: ["Archive", "归档"],
   nextCancelWait: ["Cancel wait", "取消等待"],
   nextTaskPrefix: ["Task", "任务"],
-  nextProposalAction: ["Action", "操作"],
-  nextProposalTarget: ["Details", "详情"],
   nextJumpToResolve: ["Jump to resolve", "跳转处理"],
   nextPreviousPending: ["Previous pending item", "上一条待处理"],
   nextNextPending: ["Next pending item", "下一条待处理"],
@@ -390,7 +362,7 @@ const messages = {
   pickerCopyFailed: ["Could not copy source location", "无法复制源码位置"],
 } as const;
 
-export type Message = keyof typeof messages;
+export type Message = keyof typeof baseMessages;
 
 function systemLanguage(): Language {
   const preferred = localeSettings().languages;
@@ -438,19 +410,24 @@ export function createLanguagePreference() {
 
 export function useText() {
   return (message: Message) =>
-    messages[message][selectedLanguage() === "zh" ? 1 : 0];
+    baseMessages[message][selectedLanguage() === "zh" ? 1 : 0];
 }
 
 export function formatLocale() {
   return selectedLanguage() === "zh" ? "zh-CN" : "en-US";
 }
 
+const allClientMessages = {
+  ...baseMessages,
+  ...clientMessages,
+} as const;
+
 export function uiText(
-  key: keyof typeof clientMessages,
+  key: keyof typeof allClientMessages,
   values?: Record<string, unknown>,
 ) {
   const chinese = formatLocale() === "zh-CN";
-  const text: string = clientMessages[key][chinese ? 1 : 0];
+  const text: string = allClientMessages[key][chinese ? 1 : 0];
   return values
     ? text.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(values[name]))
     : text;

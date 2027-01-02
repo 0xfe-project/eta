@@ -225,7 +225,6 @@ export const tasksMessages = {
   ],
   activityUnblocked: ["was unblocked", "解除了阻塞"],
   activityCreated: ["created this task", "创建了这个任务"],
-  createdByName: ["Created by {{name}}", "{{name}} 创建"],
   activitySubtaskAdded: [
     "added subtask “{{title}}”",
     "添加了子任务「{{title}}」",
@@ -267,7 +266,6 @@ export const tasksMessages = {
   taskProgressToReview: ["To review", "待验收"],
   editAndConfirm: ["Edit and confirm", "编辑并确认"],
   draftConfirmTitle: ["Confirm task draft", "确认任务草稿"],
-  draftConfirmHint: ["Edit the content, then confirm.", "编辑内容后确认。"],
   draftStartNow: ["Start now", "立即执行"],
   confirmAndStart: ["Confirm and start", "确认并开始"],
   draftNoTitle: ["No title provided", "未提供标题"],
@@ -366,10 +364,8 @@ export const tasksMessages = {
     "#{{number}}{{value2}} · Created by {{value3}} · {{relativeTime}}{{value5}}",
     "#{{number}}{{value2}} · {{value3}} 创建 · {{relativeTime}}{{value5}}",
   ],
-  createTask: ["Create task", "创建任务"],
   criticalPath: ["Critical path", "关键路径"],
   dependencies: ["Dependencies", "依赖关系"],
-  describeTheWork: ["Describe the work", "描述要完成的工作"],
   description: ["Description", "描述"],
   doneWithCount: [
     "{{length}} / {{value2}} done",
@@ -383,7 +379,6 @@ export const tasksMessages = {
     "{{runCaption}} · 执行日志",
   ],
   executor: ["Executor", "执行者"],
-  executorWithCount: ["· Executor {{name}}", "· 执行者 {{name}}"],
   findATask: ["Find a task", "查找任务"],
   forYouToCheck: ["◉ For you to check", "◉ 待你验收"],
   forYouToCheck2: ["For you to check", "等你看"],
@@ -395,7 +390,6 @@ export const tasksMessages = {
   keepIt: ["Keep it", "先不取消"],
   loadingTask: ["Loading task…", "正在加载任务…"],
   loadingTasks: ["Loading tasks…", "正在加载任务…"],
-  taskUnavailable: ["Couldn’t load this task", "无法加载此任务"],
   newTask: ["New task", "新建任务"],
   noExecutorsYet: ["No agent has a task yet", "还没有智能体在执行任务"],
   noParentTasksYet: ["No task has subtasks yet", "还没有带子任务的任务"],
@@ -428,7 +422,6 @@ export const tasksMessages = {
   ],
   openParentTask: ["Open parent task #{{via}}", "打开父任务 #{{via}}"],
   overview: ["Overview", "概览"],
-  ownGitWorktree: ["· Own git worktree", "· 独立 Git 工作树"],
   partOf: ["Part of: {{value1}}", "属于：{{value1}}"],
   parentCommentHint: [
     "Discuss here; to change a step, say so on that subtask",
@@ -437,7 +430,6 @@ export const tasksMessages = {
   plan: ["Plan", "计划"],
   prerequisite: ["Prerequisite", "前置任务"],
   progress: ["Progress", "推进情况"],
-  projectDirectory: ["· Project directory", "· 项目目录"],
   readOnlyReplyOnTheTask: [
     "Read-only. Reply on the task to steer {{executor}}.",
     "日志只读。请在任务中回复，给 {{executor}} 补充指令。",
@@ -501,7 +493,6 @@ export const tasksMessages = {
     "This will put the task and its subtasks away from the board.",
     "任务及其子任务会从看板移入归档。",
   ],
-  unableToLoadTasks: ["Unable to load Tasks", "无法加载任务"],
   unassigned: ["Unassigned", "未分配"],
   waitForAnotherTask: ["Wait for another task…", "换成等另一个任务…"],
   waitForAnotherTask2: ["Wait for another task", "换成等另一个任务…"],
@@ -572,7 +563,6 @@ export const tasksMessages = {
   oneTaskReply: ["{{count}} reply", "{{count}} 条回复"],
   taskReplies: ["{{count}} replies", "{{count}} 条回复"],
   taskUpdates: ["{{count}} updates", "{{count}} 条动态"],
-  agentIsWorking: ["{{name}} is working", "{{name}} 正在工作"],
   dependencyDelivered: ["Delivered", "已交付"],
   dependencyWaitsForThis: ["Waits for this", "等待此任务"],
   minutesShort: ["{{count}} min", "{{count}} 分钟"],
@@ -582,7 +572,6 @@ export const tasksMessages = {
   backToBoard: ["Back to board", "回到看板"],
   searchTitleOrNumber: ["Search title or number", "搜索标题、编号"],
   noArchivedTasks: ["No archived tasks", "没有已归档的任务"],
-  noArchivedTasksMatch: ["No archived tasks match", "没有符合的已归档任务"],
   deleteArchivedTaskTitle: ["Delete “{{name}}”?", "删除「{{name}}」？"],
   deleteArchivedTaskMenu: ["Delete…", "删除…"],
   deleteArchivedTaskBody: [
@@ -707,10 +696,6 @@ export const tasksMessages = {
     "{{agent}} 正在运行：会插进当前这一轮",
   ],
   commentNoteOnly: ["Note only", "仅记录"],
-  commentNoteOnlyHint: [
-    "Send as a note that wakes nobody",
-    "作为记录发送，不叫醒任何人",
-  ],
   taskExternalWaiting: ["Waiting externally", "等待外部"],
   taskExternalWait: ["Waiting externally · {{phase}}", "等待外部 · {{phase}}"],
   cancelWait: ["Cancel wait", "取消等待"],
@@ -779,9 +764,5 @@ export const tasksMessages = {
   ],
   activityWatchExecutorWoken: ["executor woken", "已唤醒执行者"],
   dropHere: ["Drop here", "放到此处"],
-  dropToConnect: [
-    "Drop on a task to make it wait",
-    "拖到另一个任务上，让它等待本任务",
-  ],
   subtaskPlan: ["Subtask plan", "子任务计划"],
 } as const;

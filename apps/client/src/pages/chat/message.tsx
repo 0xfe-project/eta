@@ -1559,7 +1559,7 @@ export function Message(props: {
                           ? uiText("queued")
                           : item().status === "stopping"
                             ? uiText("stopping")
-                            : uiText("working")}
+                            : uiText("workingProgress")}
                     </Label>
                   }
                 >
