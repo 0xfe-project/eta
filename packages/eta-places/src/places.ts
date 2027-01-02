@@ -104,6 +104,13 @@ function skippedOn(os: string, name: string): boolean {
   return false;
 }
 
+/**
+ * The home's macOS privacy-protected folders (TCC: Files and Folders). Reading inside them on a
+ * background walk makes macOS show an authorization prompt on that machine, which blocks the
+ * listing until someone answers it. A typed path or explicit browse still reaches them.
+ */
+const MACOS_PROTECTED_HOME = new Set(["desktop", "documents", "downloads"]);
+
 /** The home's directories as a search walked them. */
 interface Walk {
   dirs: string[];
@@ -542,7 +549,10 @@ export class Places {
         return (
           this.#hidden({ name, kind: "directory" }) ||
           SKIPPED_NAMES.has(name) ||
-          skippedOn(this.os, name)
+          skippedOn(this.os, name) ||
+          (this.os === "darwin" &&
+            MACOS_PROTECTED_HOME.has(name.toLowerCase()) &&
+            p.dirname(p.resolve(path)) === p.resolve(home))
         );
       })
       .crawl(home)
