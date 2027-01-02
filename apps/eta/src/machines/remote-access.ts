@@ -771,6 +771,15 @@ export class RemoteAccess {
     return normalizeHttpOrigin(this.#tunnelUrl?.());
   }
 
+  /** The LAN address of the LAN listener, when it is open and this computer has a LAN address. */
+  #lanDaemonUrl(): string | undefined {
+    const port = this.#lanListener?.port;
+    if (port === undefined) return undefined;
+    return resolveDirectEndpoints({ host: "0.0.0.0", port }).find(
+      (endpoint) => endpoint.kind === "lan",
+    )?.url;
+  }
+
   /**
    * Best default URL for daemon enrollment / SSH install when no explicit URL was passed.
    *
@@ -787,6 +796,7 @@ export class RemoteAccess {
         this.#explicitPublicUrl ??
         this.#activeUrl ??
         this.#activeTunnelUrl() ??
+        this.#lanDaemonUrl() ??
         boundFallbackUrlOf(bound, port)
       );
     }

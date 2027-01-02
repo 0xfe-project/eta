@@ -1144,11 +1144,22 @@ describe("machines.setLanAccess", () => {
     const on = (await client.call("machines", "setLanAccess", {
       enabled: true,
     })) as MachineResults["setLanAccess"];
-    client.close();
     const port = on.lan.port!;
     expect(on.lan).toMatchObject({ available: true, enabled: true });
     expect(port).not.toBe(first.port);
     expect(on.accessToken).toBeTruthy();
+    // Its LAN address is the reachable default for a daemon once the listener is open.
+    const lanRoute = on.routes.find(
+      (route) => route.kind === "lan" && route.reachable,
+    );
+    expect(lanRoute?.url).toMatch(/^http:\/\/(?!127\.)/);
+    const enrolled = (await client.call(
+      "machines",
+      "enroll",
+      {},
+    )) as MachineResults["enroll"];
+    expect(enrolled.url).toBe(lanRoute?.url);
+    client.close();
     const lan = `http://127.0.0.1:${port}`;
     expect(await (await fetch(`${lan}/up`)).text()).toBe("ok");
     // Reachable beyond this computer, so it asks for the token: on both ports.

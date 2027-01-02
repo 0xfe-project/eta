@@ -8,6 +8,7 @@
  * targets, caches, and attachment directories on disk.
  */
 import type {
+  DaemonServiceRemoval,
   MachineRemovePreview,
   MachineRemoveResult,
 } from "@eta/client-contracts";
@@ -27,7 +28,7 @@ import type { Plugins } from "../plugins/service";
 import type { ProjectRecord, ProjectStore } from "../projects/store";
 import type { TaskRunner } from "../tasks/runner";
 import type { TaskRunStore } from "../tasks/runs";
-import type { MachineHub } from "./hub";
+import type { MachineHub, MachineLink } from "./hub";
 import type { SessionMirrors } from "./mirror";
 import type { MachineRecord, MachineStore } from "./store";
 import { deleteAgentInTransaction } from "../agents/delete";
@@ -46,7 +47,7 @@ export interface RemoveMachineDeps {
   };
   runs: Pick<TaskRunStore, "openForMachineOrAgents">;
   runner: Pick<TaskRunner, "stopForMachine">;
-  hub: Pick<MachineHub, "disconnectForRemoval">;
+  hub: Pick<MachineHub, "disconnectForRemoval" | "link">;
   targets: Pick<ConversationTargets, "remove">;
   attachments: Pick<AttachmentStore, "dropConversation">;
   mirrors?: Pick<SessionMirrors, "dropMachine"> | undefined;
@@ -152,10 +153,46 @@ export function previewRemoveMachine(
   };
 }
 
+/** How long the primary waits for a daemon to accept stopping its service. */
+const STOP_DAEMON_SERVICE_TIMEOUT_MS = 5_000;
+
+/**
+ * Ask a linked daemon to stop and unregister its own service. Every outcome is told apart so the
+ * removal can go on and say what happened on the machine that is no longer ours to ask.
+ */
+export async function stopDaemonService(
+  link: Pick<MachineLink, "daemon"> | undefined,
+): Promise<DaemonServiceRemoval> {
+  if (link === undefined)
+    return { status: "unreachable", reason: "the machine is not connected" };
+  try {
+    const result = await link.daemon(
+      "stopService",
+      {},
+      { timeoutMs: STOP_DAEMON_SERVICE_TIMEOUT_MS },
+    );
+    if (result.ok) return { status: "disabled" };
+    return result.unsupported === true
+      ? { status: "unsupported", reason: result.reason }
+      : { status: "failed", reason: result.reason };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    // A daemon from before this call answers `unknown method`.
+    if (/unknown method/i.test(reason))
+      return {
+        status: "unsupported",
+        reason:
+          "the daemon on this machine is too old to stop its service remotely",
+      };
+    return { status: "failed", reason };
+  }
+}
+
 /** Permanently remove a daemon machine and synchronously clean up all dependent records and work. */
 export async function removeMachine(
   deps: RemoveMachineDeps,
   machineId: string,
+  options: { disableDaemonService?: boolean } = {},
 ): Promise<MachineRemoveResult> {
   const impact = snapshotMachineImpact(deps, machineId);
   const agentIds = impact.agents.map((agent) => agent.id);
@@ -163,6 +200,13 @@ export async function removeMachine(
   const conversationIds = impact.conversations.map(
     (conversation) => conversation.id,
   );
+
+  // Ask the daemon to stop its own service while its link is still up: removing the machine
+  // cuts that link. A refusal or failure is reported below and never stops local removal.
+  const daemonService =
+    options.disableDaemonService === true
+      ? await stopDaemonService(deps.hub.link(impact.machine.id))
+      : undefined;
 
   // Cut live daemon link and clear per-machine caches first.
   deps.hub.disconnectForRemoval(impact.machine.id);
@@ -214,5 +258,6 @@ export async function removeMachine(
     removedAgents: agentIds,
     removedProjects: projectIds,
     removedConversations: conversationIds,
+    ...(daemonService === undefined ? {} : { daemonService }),
   };
 }

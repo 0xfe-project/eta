@@ -1,4 +1,5 @@
 import type {
+  MachineRemoveResult,
   MachineResults,
   MachineRouteView,
   MachineView,
@@ -92,6 +93,8 @@ let sshConfig: MachineResults["sshHosts"] = {
 };
 let serveNow = serve;
 let lanOn = false;
+let lanRefuses = false;
+let daemonServiceOutcome: MachineRemoveResult["daemonService"];
 
 const addresses = (): MachineResults["addresses"] => ({
   tailnet: null,
@@ -178,6 +181,17 @@ function Fixture() {
       };
     }
     if (action === "setLanAccess") {
+      if (args.enabled === true && lanRefuses)
+        return {
+          lan: {
+            available: true,
+            enabled: false,
+            port: null,
+            error: "No port could be opened",
+          },
+          routes: [],
+          preferredUrl: null,
+        };
       lanOn = args.enabled === true;
       token = "lan-token";
       return {
@@ -203,7 +217,12 @@ function Fixture() {
     if (action === "remove") {
       machines = machines.filter((item) => item.id !== args.machineId);
       publish();
-      return { machineId: args.machineId };
+      return {
+        machineId: args.machineId,
+        ...(daemonServiceOutcome === undefined
+          ? {}
+          : { daemonService: daemonServiceOutcome }),
+      };
     }
     if (action === "enroll")
       return {
@@ -251,6 +270,12 @@ function Fixture() {
     });
   }) as typeof host.call;
 
+  nshHost.on("loopback", () => {
+    host.address.set({ origin: "http://127.0.0.1:54804" });
+  });
+  nshHost.on("lan-refuses", () => {
+    lanRefuses = true;
+  });
   nshHost.on("ok", () => {
     const call = waiting.shift();
     if (call) call.resolve(answer(call.action, call.args));
@@ -261,6 +286,12 @@ function Fixture() {
   });
   nshHost.on("serve-refuses", () => {
     serveRefuses = true;
+  });
+  nshHost.on("removed-service-disabled", () => {
+    daemonServiceOutcome = { status: "disabled" };
+  });
+  nshHost.on("removed-service-failed", () => {
+    daemonServiceOutcome = { status: "failed", reason: "launchd is away" };
   });
   nshHost.on("fail", () => {
     waiting.shift()?.reject(new WireError("server", "refused by host"));
@@ -283,6 +314,15 @@ function Fixture() {
           user: "me",
           port: 2222,
           machineId: null,
+          machineStatus: null,
+        },
+        {
+          alias: "workbox",
+          hostname: "10.0.0.10",
+          user: "me",
+          port: null,
+          machineId: null,
+          machineStatus: null,
         },
         {
           alias: "gpu-box",
@@ -290,6 +330,15 @@ function Fixture() {
           user: "cuda",
           port: null,
           machineId: "gpu",
+          machineStatus: "online",
+        },
+        {
+          alias: "newcomer",
+          hostname: null,
+          user: null,
+          port: null,
+          machineId: "new",
+          machineStatus: "pending",
         },
       ],
     };

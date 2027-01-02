@@ -3161,7 +3161,7 @@ export function createProduct(options: {
                 },
                 machineId,
               ),
-            remove: async (machineId) =>
+            remove: async (machineId, options) =>
               await removeMachine(
                 {
                   dataDir,
@@ -3189,6 +3189,7 @@ export function createProduct(options: {
                   },
                 },
                 machineId,
+                options,
               ),
             changed: () => {
               changed();

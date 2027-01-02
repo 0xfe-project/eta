@@ -37,6 +37,7 @@ import {
 import { DaemonNode } from "./node";
 import { DAEMON_UNIT, installedEnv } from "./service";
 import { serviceManager } from "./service-manager";
+import { stopOwnService } from "./stop-service";
 import { RESTART_EXIT, settleUpgrade, upgrade } from "./upgrade";
 import { VERSION } from "./version";
 
@@ -181,6 +182,8 @@ async function run(): Promise<void> {
       if (done.ok) setTimeout(leave, 500, RESTART_EXIT);
       return done;
     },
+    // The reply leaves before the service manager stops this process.
+    stopService: () => stopOwnService({ command: selfCommand() }),
   });
   await node.start();
   link = new DaemonLink({

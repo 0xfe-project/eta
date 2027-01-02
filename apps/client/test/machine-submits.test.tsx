@@ -310,6 +310,34 @@ test("minimalist remove waits for the preview, sends once and reports a failure 
   await gone(app, "Remove machine?");
 });
 
+test("minimalist remove can also stop the daemon service and reports the outcome", async () => {
+  const app = await start("legacy");
+  await rowAction(app, "gpu-box", "Remove");
+  await sent(app, 2);
+  await app.host.send("ok");
+  await shown(app, "remote-repo (/srv/repo)");
+  const stopLabel = "label:Also stop the daemon service on the target machine";
+  expect(app.shows(stopLabel)).toBe(true);
+  expect(app.texts()).toContain(
+    "Stops and disables the daemon service there; its ~/.eta data and eta-daemon binary stay on that machine.",
+  );
+  await app.press(stopLabel);
+  await app.host.send("removed-service-disabled");
+  await app.press("label:Remove machine");
+  await sent(app, 3);
+  expect(call(app, 3)).toBe(
+    '#3 machines.remove {"machineId":"gpu","disableDaemonService":true}',
+  );
+  await app.host.send("ok");
+  await app.waitUntil(() =>
+    line(app, "toasts:").includes("Daemon service stop requested"),
+  );
+  expect(line(app, "toasts:")).toContain(
+    "Machine removed. The target machine has been asked to stop its daemon service; its ~/.eta data and eta-daemon binary stay on that machine.",
+  );
+  await gone(app, "Remove machine?");
+});
+
 test("minimalist remove writes a failed preview in the dialog and asks again when reopened", async () => {
   const app = await start("legacy");
   await rowAction(app, "gpu-box", "Remove");
@@ -492,6 +520,31 @@ test("colorful remove waits for the preview, sends once and writes a failure in 
   await app.waitFor("id:next-machine-remove-modal", { state: "gone" });
 });
 
+test("colorful remove can also stop the daemon service and reports the outcome", async () => {
+  const app = await start("next");
+  await app.press("id:next-machine-remove-gpu");
+  await sent(app, 2);
+  await app.host.send("ok");
+  await app.waitFor("text:/1 projects/");
+  const toggle = "id:next-machine-remove-stop-service";
+  expect(app.shows(toggle)).toBe(true);
+  await app.press(toggle);
+  await app.host.send("removed-service-failed");
+  await app.press("id:next-machine-remove-confirm");
+  await sent(app, 3);
+  expect(call(app, 3)).toBe(
+    '#3 machines.remove {"machineId":"gpu","disableDaemonService":true}',
+  );
+  await app.host.send("ok");
+  await shown(
+    app,
+    "Machine removed, but stopping the daemon service on the target machine failed: launchd is away. Run `eta-daemon uninstall-service` on that machine to stop it.",
+  );
+  expect(app.shows("id:next-machine-remove-done")).toBe(true);
+  await app.press("id:next-machine-remove-done");
+  await app.waitFor("id:next-machine-remove-modal", { state: "gone" });
+});
+
 test("colorful remove writes a failed preview in the dialog, and a late one is not shown for another open", async () => {
   const app = await start("next");
   await app.press("id:next-machine-remove-gpu");
@@ -581,6 +634,110 @@ test("colorful add machine shows the command it was given", async () => {
 });
 
 for (const skin of ["legacy", "next"] as const) {
+  test(`${skin} asks to turn on LAN access before an SSH install with no reachable address, then continues after confirming`, async () => {
+    const app = await start(skin, ["loopback"]);
+    if (skin === "legacy") {
+      await app.press("label:Add machine");
+      await method(app, "Install over SSH");
+    } else {
+      await app.press("id:next-machines-add-btn");
+      await app.press("label:Install over SSH");
+    }
+    const target =
+      skin === "legacy" ? "label:Target" : "id:next-machine-ssh-target";
+    const password =
+      skin === "legacy" ? "label:Password" : "id:next-machine-ssh-password";
+    const install =
+      skin === "legacy" ? "label:Install" : "id:next-machine-ssh-install-btn";
+    const confirm =
+      skin === "legacy"
+        ? "id:ssh-lan-confirm-enable"
+        : "id:next-machine-lan-confirm-enable";
+    await app.type(target, "me@box");
+    await app.type(password, "secret");
+    await app.press(install);
+    await shown(app, "LAN access is needed");
+    await sent(app, 2);
+    expect(call(app, 2)).toBe("#2 machines.addresses {}");
+    await app.press(confirm);
+    await sent(app, 3);
+    expect(call(app, 3)).toBe(
+      '#3 machines.setLanAccess {"enabled":true} timeoutMs=180000',
+    );
+    await app.host.send("ok");
+    await sent(app, 5);
+    expect(call(app, 4)).toBe("#4 machines.addresses {}");
+    expect(call(app, 5)).toBe(
+      '#5 machines.install {"host":"me@box","password":"secret"}',
+    );
+    await app.host.send("ok");
+  });
+
+  test(`${skin} keeps the LAN prompt open and reports the error when the host refuses to open LAN access`, async () => {
+    const app = await start(skin, ["loopback", "lan-refuses"]);
+    if (skin === "legacy") {
+      await app.press("label:Add machine");
+      await method(app, "Install over SSH");
+    } else {
+      await app.press("id:next-machines-add-btn");
+      await app.press("label:Install over SSH");
+    }
+    const target =
+      skin === "legacy" ? "label:Target" : "id:next-machine-ssh-target";
+    const password =
+      skin === "legacy" ? "label:Password" : "id:next-machine-ssh-password";
+    const install =
+      skin === "legacy" ? "label:Install" : "id:next-machine-ssh-install-btn";
+    const confirm =
+      skin === "legacy"
+        ? "id:ssh-lan-confirm-enable"
+        : "id:next-machine-lan-confirm-enable";
+    await app.type(target, "me@box");
+    await app.type(password, "secret");
+    await app.press(install);
+    await shown(app, "LAN access is needed");
+    await sent(app, 2);
+    await app.press(confirm);
+    await sent(app, 3);
+    expect(call(app, 3)).toBe(
+      '#3 machines.setLanAccess {"enabled":true} timeoutMs=180000',
+    );
+    await app.host.send("ok");
+    await shown(app, "No port could be opened");
+    expect(app.texts().includes("LAN access is needed")).toBe(true);
+    expect(line(app, "calls:")).toBe("calls:3");
+  });
+
+  test(`${skin} installs to a manually typed server with its own port and username`, async () => {
+    const app = await start(skin);
+    if (skin === "legacy") {
+      await app.press("label:Add machine");
+      await method(app, "Install over SSH");
+    } else {
+      await app.press("id:next-machines-add-btn");
+      await app.press("label:Install over SSH");
+    }
+    const target =
+      skin === "legacy" ? "label:Target" : "id:next-machine-ssh-target";
+    const port = skin === "legacy" ? "id:ssh-port" : "id:next-machine-ssh-port";
+    const user =
+      skin === "legacy" ? "id:ssh-username" : "id:next-machine-ssh-user";
+    const password =
+      skin === "legacy" ? "label:Password" : "id:next-machine-ssh-password";
+    const install =
+      skin === "legacy" ? "label:Install" : "id:next-machine-ssh-install-btn";
+    await app.type(target, "10.0.0.9");
+    await app.type(port, "2222");
+    await app.type(user, "me");
+    await app.type(password, "secret");
+    await app.press(install);
+    await sent(app, 2);
+    expect(call(app, 2)).toBe(
+      '#2 machines.install {"url":"http://host.invalid","host":"me@10.0.0.9","port":2222,"password":"secret"}',
+    );
+    await app.host.send("ok");
+  });
+
   test(`${skin} lists ~/.ssh/config hosts and deploys to selected aliases`, async () => {
     const app = await start(skin, ["ssh-config"]);
     if (skin === "legacy") {
@@ -603,13 +760,16 @@ for (const skin of ["legacy", "next"] as const) {
         ? "id:ssh-config-deploy-selected"
         : "id:next-machine-ssh-deploy-selected";
     await shown(app, "Aliases from ~/.ssh/config on this host");
+    // An installed machine is ticked, a pending one says so, and neither can be selected.
+    await shown(app, "gpu-box · Installed ✓");
+    await shown(app, "newcomer · Awaiting approval");
+    await app.press(`${prefix}gpu-box`).catch(() => {});
+    await app.press(`${prefix}newcomer`).catch(() => {});
+    await app.wait(150);
+    expect(app.value(target)).toBe("");
     await app.press(`${prefix}laptop`);
     await app.waitUntil(() => app.value(target) === "laptop");
-    await app.press(`${prefix}gpu-box`);
-    await app.waitUntil(() => app.value(target) === "gpu-box");
-    await app.press(`${prefix}gpu-box`);
-    await app.waitUntil(() => app.value(target) === "laptop");
-    await app.press(`${prefix}gpu-box`);
+    await app.press(`${prefix}workbox`);
     await app.type(password, "secret");
     await app.press(deploy);
     await sent(app, 2);
@@ -619,7 +779,7 @@ for (const skin of ["legacy", "next"] as const) {
     await app.host.send("ok");
     await sent(app, 3);
     expect(call(app, 3)).toBe(
-      '#3 machines.install {"url":"http://host.invalid","password":"secret","host":"gpu-box"}',
+      '#3 machines.install {"url":"http://host.invalid","password":"secret","host":"workbox"}',
     );
     await app.host.send("ok");
   });

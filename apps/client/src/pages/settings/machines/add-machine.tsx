@@ -8,6 +8,7 @@ import {
   ActionMenu,
   Button,
   colors,
+  dialogWidth,
   Field,
   grow,
   Label,
@@ -28,6 +29,14 @@ import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { registerBackHandler } from "../../../shared/back-handler";
 import { createDismissable } from "../../../shared/dismissable";
+import { sshHostLabel, sshHostSelectable } from "../../../shared/ssh-hosts";
+import {
+  sshDestination,
+  sshInstallReachability,
+  sshInstallUrl,
+  sshPortInvalid,
+  sshPortOf,
+} from "../../../shared/ssh-target";
 import { useSshTargets } from "../../../shared/ssh-targets";
 import { Tabs } from "../../../ui";
 import { PaneBack } from "../section";
@@ -47,11 +56,25 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
   const address = signal("");
   const password = signal("");
   const keyless = signal(false);
+  const lanPrompt = signal(false);
+  const lanFailure = signal("");
+  const unreachable = signal(false);
+  const pendingAction = signal<"single" | "selected" | "">("");
   const canSsh = () => host.can("machines.install");
-  const { destination, selectedHosts, toggleSshHost, editTarget, aliases } =
-    useSshTargets(() => mode() === "ssh" && canSsh());
+  const {
+    destination,
+    port,
+    user,
+    selectedHosts,
+    toggleSshHost,
+    editTarget,
+    aliases,
+    selectableHosts,
+  } = useSshTargets(() => mode() === "ssh" && canSsh());
   const sshReady = () =>
-    !!destination().trim() && (keyless() || password() !== "");
+    !!destination().trim() &&
+    !sshPortInvalid(port()) &&
+    (keyless() || password() !== "");
   const enrollment = signal<MachineResults["enroll"] | undefined>(undefined);
   const commandOptions = signal(false);
   const installId = signal("");
@@ -62,6 +85,10 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
   });
   const sshInstall = useSubmit(machinesApi.mutations.install, {
     errorPolicy: "banner",
+    lock,
+  });
+  const enableLan = useSubmit(machinesApi.mutations.setLanAccess, {
+    errorPolicy: "inline",
     lock,
   });
   const busy = lock.pending;
@@ -101,11 +128,73 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
     const timer = setTimeout(() => installSlow.set(true), 10_000);
     cleanup(() => clearTimeout(timer));
   });
-  function create() {
+  async function hasReachable(url: string | undefined): Promise<boolean> {
+    unreachable.set(false);
+    if (url !== undefined || !host.can("machines.addresses")) return true;
+    let addresses: MachineResults["addresses"] | undefined;
+    try {
+      addresses = await host.call<MachineResults["addresses"]>(
+        "machines",
+        "addresses",
+        {},
+      );
+    } catch {
+      addresses = undefined;
+    }
+    const state = sshInstallReachability(url, addresses);
+    if (state === "lan") {
+      enableLan.clearError();
+      lanFailure.set("");
+      lanPrompt.set(true);
+      return false;
+    }
+    if (state === "unreachable") {
+      unreachable.set(true);
+      return false;
+    }
+    return true;
+  }
+
+  async function confirmLan() {
+    if (busy()) return;
+    let enabled = false;
+    let reason = "";
+    const ok = await enableLan.run(
+      { enabled: true },
+      {
+        onSuccess: (result) => {
+          enabled = result.lan.enabled;
+          reason = result.lan.error ?? "";
+        },
+      },
+    );
+    if (!ok) return;
+    if (!enabled) {
+      lanFailure.set(reason || uiText("sshLanEnableFailed"));
+      return;
+    }
+    lanFailure.set("");
+    const action = pendingAction();
+    pendingAction.set("");
+    lanPrompt.set(false);
+    if (action === "selected") await deploySelected();
+    else if (action === "single") await create();
+  }
+
+  function closeLanPrompt() {
+    if (busy()) return;
+    lanPrompt.set(false);
+    lanFailure.set("");
+    pendingAction.set("");
+    enableLan.clearError();
+  }
+
+  async function create() {
     if (busy() || installing()) return;
+    unreachable.set(false);
     const args = {
       name: name().trim() || undefined,
-      url: address().trim() || host.address()?.origin,
+      url: sshInstallUrl(address(), host.address()?.origin),
     };
     const forgetPassword = () => password.set("");
     if (mode() === "command") {
@@ -118,10 +207,16 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
         onSettled: forgetPassword,
       });
     } else if (destination().trim()) {
+      if (!(await hasReachable(args.url))) {
+        pendingAction.set("single");
+        return;
+      }
+      const portNumber = sshPortOf(port());
       void sshInstall.run(
         {
           ...args,
-          host: destination().trim(),
+          host: sshDestination(destination(), user()),
+          ...(portNumber === undefined ? {} : { port: portNumber }),
           password: keyless() ? undefined : password() || undefined,
         },
         {
@@ -132,13 +227,18 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
     }
   }
   async function deploySelected() {
-    const targets = selectedHosts().slice();
+    const targets = selectableHosts();
     if (busy() || installing() || targets.length === 0 || !sshReady()) return;
+    unreachable.set(false);
     const shared = {
       name: name().trim() || undefined,
-      url: address().trim() || host.address()?.origin,
+      url: sshInstallUrl(address(), host.address()?.origin),
       password: keyless() ? undefined : password() || undefined,
     };
+    if (!(await hasReachable(shared.url))) {
+      pendingAction.set("selected");
+      return;
+    }
     for (const alias of targets) {
       const ok = await sshInstall.run(
         { ...shared, host: alias },
@@ -255,12 +355,9 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
             {aliases().map((item) => (
               <Button
                 testID={`ssh-config-host-${item.alias}`}
-                label={
-                  item.machineId === null
-                    ? item.alias
-                    : `${item.alias} · ${uiText("sshAlreadyMachine")}`
-                }
+                label={sshHostLabel(item)}
                 selected={selectedHosts().includes(item.alias)}
+                disabled={!sshHostSelectable(item)}
                 size={controlHeight.sm}
                 onPress={() => toggleSshHost(item.alias)}
               />
@@ -293,6 +390,33 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
           />
         ),
       })}
+      {fieldRow({
+        label: uiText("sshPort"),
+        hint: sshPortInvalid(port()) ? uiText("sshPortInvalid") : undefined,
+        field: (style) => (
+          <Field
+            testID="ssh-port"
+            label={uiText("sshPort")}
+            placeholder="22"
+            value={port()}
+            invalid={sshPortInvalid(port())}
+            onChange={port.set}
+            style={style}
+          />
+        ),
+      })}
+      {fieldRow({
+        label: uiText("sshUsername"),
+        field: (style) => (
+          <Field
+            testID="ssh-username"
+            label={uiText("sshUsername")}
+            value={user()}
+            onChange={user.set}
+            style={style}
+          />
+        ),
+      })}
       <View
         style={{
           ...preference(),
@@ -321,6 +445,18 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
             />
           ),
         })}
+      </If>
+      <If when={unreachable()}>
+        <View
+          style={{
+            paddingHorizontal: space[16],
+            paddingVertical: space[12],
+          }}
+        >
+          <Label variant="small" tone="red">
+            {uiText("sshNoReachableAddress")}
+          </Label>
+        </View>
       </If>
       <If when={installId()}>
         <View
@@ -453,91 +589,149 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
   );
 
   return (
-    <If
-      when={props.phone}
-      else={
-        <View style={grow}>
-          <View
-            style={{
-              borderBottomWidth: 1,
-              borderColor: c().border,
-              paddingHorizontal: space[16],
-              paddingVertical: space[8],
-              gap: space[4],
-            }}
-          >
-            <View style={{ ...row, gap: space[8], height: titleRow }}>
-              <PaneBack label={uiText("machineBack")} onPress={props.onClose} />
-              <Label weight={weight.strong}>{title()}</Label>
+    <>
+      <If
+        when={props.phone}
+        else={
+          <View style={grow}>
+            <View
+              style={{
+                borderBottomWidth: 1,
+                borderColor: c().border,
+                paddingHorizontal: space[16],
+                paddingVertical: space[8],
+                gap: space[4],
+              }}
+            >
+              <View style={{ ...row, gap: space[8], height: titleRow }}>
+                <PaneBack
+                  label={uiText("machineBack")}
+                  onPress={props.onClose}
+                />
+                <Label weight={weight.strong}>{title()}</Label>
+              </View>
+              <Label variant="small" tone="muted">
+                {warning()}
+              </Label>
             </View>
+            <View
+              style={{
+                ...row,
+                minHeight: space[40],
+                paddingHorizontal: space[16],
+                paddingVertical: space[8],
+                borderBottomWidth: 1,
+                borderColor: c().border,
+              }}
+            >
+              <Label style={{ flex: 1 }}>{uiText("machineMethod")}</Label>
+              <ActionMenu
+                label={uiText("machineMethod")}
+                value={method()}
+                triggerStyle={{
+                  width: methodWidth,
+                  height: space[24],
+                  paddingLeft: space[12],
+                  paddingRight: space[8],
+                }}
+              >
+                <ActionItem
+                  label={uiText("runACommand")}
+                  checked={command()}
+                  onSelect={() => mode.set("command")}
+                />
+                <If when={canSsh()}>
+                  <ActionItem
+                    label={uiText("installOverSsh")}
+                    checked={!command()}
+                    onSelect={() => mode.set("ssh")}
+                  />
+                </If>
+              </ActionMenu>
+            </View>
+            {content()}
+            {footer()}
+          </View>
+        }
+      >
+        <Modal
+          title={title()}
+          phone
+          phonePage
+          height="100%"
+          onClose={props.onClose}
+        >
+          <Tabs
+            value={mode()}
+            stretch
+            options={(canSsh()
+              ? (["command", "ssh"] as const)
+              : (["command"] as const)
+            ).map((item) => ({
+              value: item,
+              label: uiText(
+                item === "command" ? "runACommand" : "installOverSsh",
+              ),
+            }))}
+            onChange={mode.set}
+          />
+          {content()}
+          {footer()}
+        </Modal>
+      </If>
+      <If when={lanPrompt()}>
+        <Modal
+          testID="ssh-lan-confirm"
+          title={uiText("sshLanConfirmTitle")}
+          width={dialogWidth.md}
+          dismissible={!busy()}
+          onClose={closeLanPrompt}
+        >
+          <View style={{ padding: space[16], gap: space[8] }}>
             <Label variant="small" tone="muted">
-              {warning()}
+              {uiText("sshLanConfirmBody")}
             </Label>
+            <If when={enableLan.error()}>
+              <Label variant="small" tone="red">
+                {problemText(enableLan.error() ?? "")}
+              </Label>
+            </If>
+            <If when={lanFailure()}>
+              <Label variant="small" tone="red">
+                {lanFailure()}
+              </Label>
+            </If>
           </View>
           <View
             style={{
               ...row,
-              minHeight: space[40],
+              justifyContent: "flex-end",
+              gap: space[8],
               paddingHorizontal: space[16],
-              paddingVertical: space[8],
-              borderBottomWidth: 1,
+              paddingVertical: space[12],
+              borderTopWidth: 1,
               borderColor: c().border,
             }}
           >
-            <Label style={{ flex: 1 }}>{uiText("machineMethod")}</Label>
-            <ActionMenu
-              label={uiText("machineMethod")}
-              value={method()}
-              triggerStyle={{
-                width: methodWidth,
-                height: space[24],
-                paddingLeft: space[12],
-                paddingRight: space[8],
-              }}
-            >
-              <ActionItem
-                label={uiText("runACommand")}
-                checked={command()}
-                onSelect={() => mode.set("command")}
-              />
-              <If when={canSsh()}>
-                <ActionItem
-                  label={uiText("installOverSsh")}
-                  checked={!command()}
-                  onSelect={() => mode.set("ssh")}
-                />
-              </If>
-            </ActionMenu>
+            <Button
+              label={uiText("cancel")}
+              tone="ghost"
+              disabled={busy()}
+              onPress={closeLanPrompt}
+              style={{ paddingHorizontal: space[12] }}
+            />
+            <Button
+              testID="ssh-lan-confirm-enable"
+              label={uiText("sshLanConfirmAction")}
+              tone="primary"
+              busy={enableLan.pending()}
+              disabled={busy()}
+              onPress={() => void confirmLan()}
+              style={{ paddingHorizontal: space[12] }}
+            />
           </View>
-          {content()}
-          {footer()}
-        </View>
-      }
-    >
-      <Modal
-        title={title()}
-        phone
-        phonePage
-        height="100%"
-        onClose={props.onClose}
-      >
-        <Tabs
-          value={mode()}
-          stretch
-          options={(canSsh()
-            ? (["command", "ssh"] as const)
-            : (["command"] as const)
-          ).map((item) => ({
-            value: item,
-            label: uiText(
-              item === "command" ? "runACommand" : "installOverSsh",
-            ),
-          }))}
-          onChange={mode.set}
-        />
-        {content()}
-        {footer()}
-      </Modal>
-    </If>
+        </Modal>
+      </If>
+    </>
   );
 }
