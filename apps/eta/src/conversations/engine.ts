@@ -1529,16 +1529,24 @@ export class Engine {
   }
 
   /**
-   * Wake ONLY the owning `(conversationId, agentId)` when an external watch settles, without
-   * falling back to steward/other members and without showing a user-facing prompt row.
+   * Wake ONLY the owning `(conversationId, agentId)` when an external watch or supervised worker
+   * settles, without falling back to steward/other members and without showing a user-facing
+   * prompt row.
+   *
+   * When `messageId` is provided, delivery is idempotent: if the trigger row already exists, no
+   * second trigger row is written, and an already-queued/working/done reply is returned as-is
+   * (only a reply that failed with `code: "restart"` is re-queued against the same trigger row).
    */
   async wakeParticipant(input: {
     conversationId: string;
     agentId: string;
     text: string;
     data: Record<string, unknown>;
+    /** Optional deterministic trigger message id for idempotent internal wakes. */
+    messageId?: string | undefined;
   }): Promise<MessageView | undefined> {
     let reply: MessageView | undefined;
+    let shouldSchedule = false;
     this.#db.transaction(() => {
       const conversation = this.#conversations.get(input.conversationId);
       if (conversation === undefined || conversation.archived) return;
@@ -1548,8 +1556,45 @@ export class Engine {
         undefined
       )
         return;
+
+      if (input.messageId !== undefined) {
+        const existingTrigger = this.#timeline.get(input.messageId);
+        if (existingTrigger !== undefined) {
+          if (existingTrigger.conversationId !== conversation.id) return;
+          const existingReplyRow = this.#db
+            .query<{ id: string }, [string, string, string]>(
+              `SELECT id FROM message
+                WHERE conversation_id = ? AND reply_to_id = ?
+                  AND author = 'agent' AND agent_id = ?
+                ORDER BY seq DESC LIMIT 1`,
+            )
+            .get(conversation.id, existingTrigger.id, input.agentId);
+          const existingReply =
+            existingReplyRow === null
+              ? undefined
+              : this.#timeline.get(existingReplyRow.id);
+          if (
+            existingReply !== undefined &&
+            !(
+              existingReply.status === "failed" &&
+              existingReply.data.code === "restart"
+            )
+          ) {
+            reply = existingReply;
+            return;
+          }
+          reply = this.#timeline.queueReply(
+            conversation.id,
+            input.agentId,
+            existingTrigger,
+          );
+          shouldSchedule = true;
+          return;
+        }
+      }
+
       const held = this.#chains.has(keyOf(conversation.id, input.agentId));
-      const id = crypto.randomUUID();
+      const id = input.messageId ?? crypto.randomUUID();
       const message = this.#timeline.append({
         id,
         conversationId: conversation.id,
@@ -1570,10 +1615,13 @@ export class Engine {
         input.agentId,
         message,
       );
+      shouldSchedule = true;
     })();
     if (reply === undefined) return undefined;
-    this.#schedule(reply.conversationId, reply.agentId!, reply.id);
-    this.#changed([reply.conversationId]);
+    if (shouldSchedule) {
+      this.#schedule(reply.conversationId, reply.agentId!, reply.id);
+      this.#changed([reply.conversationId]);
+    }
     return reply;
   }
 
@@ -2173,7 +2221,15 @@ export class Engine {
       },
     );
     if (outcome === undefined) return undefined;
-    if (outcome.delivered !== undefined) this.#tellMessaged(outcome.delivered);
+    if (
+      outcome.delivered !== undefined &&
+      !(
+        outcome.delivered.author === "system" &&
+        (outcome.delivered.data.event === "watch_wake" ||
+          outcome.delivered.data.event === "worker_callback")
+      )
+    )
+      this.#tellMessaged(outcome.delivered);
     if (outcome.changed) this.#changed([outcome.reply.conversationId]);
     return outcome.reply;
   }
