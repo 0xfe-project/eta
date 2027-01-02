@@ -94,6 +94,7 @@ import { TaskSourceNavigation } from "../shared/task-source";
 import { openAgentChat } from "../shared/templates/agent-chat";
 import { pluginBundledAgentDraft } from "../shared/templates/gallery-helpers";
 import { requestedTemplate } from "../shared/templates/link";
+import { StatusBarBackground } from "./status-bar-background";
 import { showsPhoneHostSetup } from "./workspace-gate";
 
 /** The conversation list on a tablet narrower than 960. */
@@ -663,6 +664,20 @@ export function Workspace(props: {
         openCaptain();
       });
   });
+  // Phone headers use canvas except for Automations. The empty chat has no
+  // header unless it needs to offer the button to unfold the group list.
+  const headerFill = () => {
+    if (page() === "routines") return c().surface;
+    if (phone() || page() === "usage") return c().canvas;
+    if (
+      (page() === "chat" || page() === "captain") &&
+      !conversationVisible() &&
+      !captain() &&
+      !listHidden()
+    )
+      return c().canvas;
+    return c().surface;
+  };
   /** The open conversation, Captain's, or the empty page. */
   const chat = () => (
     <If
@@ -864,6 +879,12 @@ export function Workspace(props: {
               props.layout !== "phone" && settings() ? "hidden" : "visible",
           }}
         >
+          <StatusBarBackground
+            testID="workspace-status-bar"
+            left={phone()}
+            right
+            color={headerFill()}
+          />
           <If
             when={
               ((page() === "chat" &&

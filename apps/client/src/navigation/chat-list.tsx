@@ -1,6 +1,7 @@
 import type { Point, ViewRef } from "nsh";
 import type { Layout } from "../components";
 import { signal, View } from "nsh";
+import { StatusBarBackground } from "../app/status-bar-background";
 import {
   Button,
   Caption,
@@ -110,6 +111,13 @@ export function ChatList(
           borderColor: c().border,
         }}
       >
+        <If when={props.layout === "tablet"}>
+          <StatusBarBackground
+            testID="chat-list-status-bar"
+            color={c().surface}
+            divider={c().border}
+          />
+        </If>
         <If when={props.layout !== "desktop"}>
           <Header
             title={text("chat")}

@@ -34,6 +34,7 @@ import {
 } from "nsh";
 import { isAvailable as desktopAvailable, Menu, titleBar } from "nsh/desktop";
 import { PaneHandle } from "../../app/split-pane";
+import { StatusBarBackground } from "../../app/status-bar-background";
 import { desktopWindow, navigationFill } from "../../desktop/material";
 import { WindowBar } from "../../desktop/window";
 import { uiText, useText } from "../../i18n";
@@ -1225,6 +1226,12 @@ export function NextSidebar(props: SidebarProps) {
         ...props.previewStyle,
       }}
     >
+      <StatusBarBackground
+        testID="next-sidebar-status-bar"
+        color={el().recessed}
+        divider={el().isDark ? el().railBorder : undefined}
+        left
+      />
       <If when={embedded()}>
         <View style={{ marginHorizontal: -space[8], flexShrink: 0 }}>
           <WindowBar embedded rail={props.collapsed}>
