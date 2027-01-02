@@ -121,6 +121,12 @@ export function LayoutSelect(
     onMatch: choose,
   });
   cleanup(typeahead.reset);
+  const popupChrome = (): ViewStyle => ({
+    borderWidth: 1,
+    borderColor: c().strong,
+    backgroundColor: c().canvas,
+    ...(props.popupStyle as ViewStyle | undefined),
+  });
   return (
     <If
       when={native()}
@@ -139,7 +145,7 @@ export function LayoutSelect(
           }}
           popupStyle={{
             width: props.menuWidth ?? menuWidth,
-            ...(props.popupStyle as ViewStyle | undefined),
+            ...popupChrome(),
           }}
           sheetHeader={
             <If when={props.accessibilityLabel}>
@@ -266,6 +272,7 @@ export function LayoutSelect(
           <Select
             {...props}
             items={items() as SelectProps["items"]}
+            popupStyle={popupChrome()}
             groupStyle={{
               ...groupHeaderStyle(type("caption"), fonts(), c()),
               ...(props.groupStyle as TextStyle | undefined),
@@ -276,6 +283,7 @@ export function LayoutSelect(
         <Select
           {...props}
           items={items() as SelectProps["items"]}
+          popupStyle={popupChrome()}
           groupStyle={{
             ...groupHeaderStyle(type("caption"), fonts(), c()),
             ...(props.groupStyle as TextStyle | undefined),
