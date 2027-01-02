@@ -221,6 +221,22 @@ export class MachineHub {
   approve(machineId: string, fingerprint: string): MachineRecord {
     const machine = this.#options.machines.approve(machineId, fingerprint);
     if (machine === undefined) throw new Error("no such machine");
+    return this.#letIn(machineId);
+  }
+
+  /**
+   * Let a pending machine in without comparing a fingerprint: the caller has established who it
+   * is (a tailnet node, or a computer this host just installed its daemon on over SSH). If it is
+   * already knocking, it comes in now; otherwise its next connection starts approved.
+   */
+  admit(machineId: string): MachineRecord {
+    const machine = this.#options.machines.admit(machineId);
+    if (machine === undefined) throw new Error("no such machine");
+    return this.#letIn(machineId);
+  }
+
+  /** Wake a pending connection of a machine just let in, and tell subscribers. */
+  #letIn(machineId: string): MachineRecord {
     const connection = this.#connections.get(machineId);
     if (connection !== undefined && !connection.approved) {
       connection.approved = true;

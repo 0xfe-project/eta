@@ -12,8 +12,10 @@
  * 4. install it as the user's service (`install-service`), and on Linux ask for the user's services
  *    to outlive the SSH session (`loginctl enable-linger`; a refusal is not a failure).
  *
- * The daemon then dials in like any other. On a tailnet the primary lets the user's own node in at
- * once (`hub.ts`, `identify`); anywhere else it waits for the fingerprint to be approved.
+ * The daemon then dials in like any other. One installed this way is let in as soon as the install
+ * finishes: the user's own SSH login is the authorization. A daemon registered by hand with a
+ * command is admitted at once only on the user's own tailnet node (`hub.ts`, `identify`), and
+ * waits for its fingerprint to be approved anywhere else.
  *
  * A computer with no key for this host is logged in to with a password the user gives for this
  * install. It reaches ssh through `SSH_ASKPASS`: a helper that prints an environment variable of
@@ -31,7 +33,7 @@ export type SshRunner = (
   host: string,
   script: string,
   input?: Blob,
-  options?: { password?: string | undefined },
+  options?: { password?: string | undefined; port?: number | undefined },
 ) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 const SSH_OPTIONS = [
@@ -61,6 +63,7 @@ export function sshRunner(dir: string): SshRunner {
     const password = options?.password;
     const env: Record<string, string | undefined> = { ...process.env };
     const args = [...SSH_OPTIONS];
+    if (options?.port !== undefined) args.push("-p", String(options.port));
     if (password === undefined || password === "") {
       args.push("-o", "BatchMode=yes");
     } else {
@@ -116,6 +119,8 @@ const BIN = '"$HOME/.eta/bin/eta-daemon"';
 export interface InstallInput {
   /** Where to SSH to: a host name, `user@host`, or an alias of the user's SSH config. */
   host: string;
+  /** The SSH server's port; ssh's own default (22, or the alias's `Port`) when absent. */
+  port?: number | undefined;
   /** The address the daemon dials. */
   url: string;
   /** A fresh install code for it. */
@@ -150,6 +155,7 @@ export async function installDaemon(
   ): Promise<string> => {
     const done = await ssh(input.host, script, stdin, {
       password: input.password,
+      ...(input.port === undefined ? {} : { port: input.port }),
     });
     if (done.code !== 0) {
       const said = blot(done.stderr.trim() || done.stdout.trim())

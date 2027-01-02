@@ -644,11 +644,23 @@ export interface MachineRemovePreview {
   activeReplies: number;
 }
 
+/**
+ * What became of stopping the target machine's daemon service while removing it
+ * (`machines.remove` with `disableDaemonService`). Local removal happens either way.
+ */
+export type DaemonServiceRemoval =
+  | { status: "disabled" }
+  | { status: "unsupported"; reason: string }
+  | { status: "unreachable"; reason: string }
+  | { status: "failed"; reason: string };
+
 export interface MachineRemoveResult {
   machineId: string;
   removedAgents: string[];
   removedProjects: string[];
   removedConversations: string[];
+  /** Present when the caller asked to stop the remote daemon service; absent otherwise. */
+  daemonService?: DaemonServiceRemoval;
 }
 
 export type MachineRouteKind =
@@ -744,7 +756,12 @@ export interface MachineArgs {
   /** Preview every agent, project, conversation and active run/reply removing this machine affects. */
   removePreview: { machineId: string };
   /** Permanently remove a daemon machine and all projects, conversations, places and pinned agents on it. */
-  remove: { machineId: string };
+  /**
+   * Remove the machine and everything pinned to it here. With `disableDaemonService: true`
+   * and the machine online, also ask its daemon to stop and unregister its own service; the
+   * outcome comes back in `MachineRemoveResult.daemonService` and never blocks local removal.
+   */
+  remove: { machineId: string; disableDaemonService?: boolean };
   /** How many task runs the machine works on at once, 1 to 20; runs already going go on. */
   setMaxActiveRuns: { machineId: string; maxActiveRuns: number };
   /**
@@ -758,12 +775,19 @@ export interface MachineArgs {
   sshHosts: Record<string, never>;
   /**
    * Put the daemon on a computer over SSH and register it: `host` is what `ssh` is given (a tailnet
-   * node's name, `user@host`, or an alias from `sshHosts`). `url` is the address it should dial, as
-   * for `enroll`.
+   * node's name, a server address, `user@host`, or an alias from `sshHosts`). `port` is the SSH
+   * server's port; ssh's own default (22, or the alias's `Port`) applies when it is absent.
+   * `url` is the address it should dial, as for `enroll`.
    * `password` logs in when the computer has no key for this host; it is used for this install
    * only, never kept or logged. Returns at once; the steps show in the `installs` section.
    */
-  install: { host: string; name?: string; url?: string; password?: string };
+  install: {
+    host: string;
+    port?: number;
+    name?: string;
+    url?: string;
+    password?: string;
+  };
   /** The addresses a new machine or phone can dial this host at, plus Tailscale HTTPS status. */
   addresses: Record<string, never>;
   /** Enable or disable Tailscale HTTPS (`tailscale serve`) for this host. */
@@ -786,6 +810,11 @@ export interface SshConfigHostView {
   port: number | null;
   /** The machine it already is here, when an existing machine has this name. */
   machineId: string | null;
+  /**
+   * That machine's status when it is one: `pending` waits for approval; `online`/`offline` means
+   * the daemon is installed and approved. Null for a host that is not a machine here.
+   */
+  machineStatus: MachineStatus | null;
 }
 
 /** An install over SSH, as it goes (`machines.installs`). */

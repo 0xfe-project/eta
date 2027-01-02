@@ -252,6 +252,46 @@ export const machinesMessages = {
     "Will stop {{runs}} active run(s) and {{replies}} active reply(ies).",
     "将立即停止 {{runs}} 个运行中的任务和 {{replies}} 条进行中的回复。",
   ],
+  removeMachineStopService: [
+    "Also stop the daemon service on the target machine",
+    "同时停用目标机器上的 daemon 服务",
+  ],
+  removeMachineStopServiceHint: [
+    "Stops and disables the daemon service there; its ~/.eta data and eta-daemon binary stay on that machine.",
+    "停止并禁用目标机器上的 daemon 服务；其 ~/.eta 数据和 eta-daemon 程序仍保留在目标机器上。",
+  ],
+  removeMachineStopServiceOffline: [
+    "The machine is offline, so its service cannot be stopped from here right now.",
+    "目标机器当前离线，暂时无法从本机停用其服务。",
+  ],
+  removeMachineStopServiceDisabled: [
+    "Machine removed. The target machine has been asked to stop its daemon service; its ~/.eta data and eta-daemon binary stay on that machine.",
+    "机器已移除。已请求目标机器停用 daemon 服务；其 ~/.eta 数据和 eta-daemon 程序仍保留在目标机器上。",
+  ],
+  removeMachineStopServiceUnsupported: [
+    "Machine removed, but the daemon on the target machine could not be stopped from here. Run `eta-daemon uninstall-service` on that machine to stop the service.",
+    "机器已移除，但无法从本机停用目标机器上的 daemon 服务。请在目标机器上运行 `eta-daemon uninstall-service` 手动停用。",
+  ],
+  removeMachineStopServiceUnreachable: [
+    "Machine removed, but the target machine is offline or unreachable, so its daemon service was not stopped. Run `eta-daemon uninstall-service` on that machine to stop it.",
+    "机器已移除，但目标机器当前离线或无法连接，未能停用其 daemon 服务。请在目标机器上运行 `eta-daemon uninstall-service` 手动停用。",
+  ],
+  removeMachineStopServiceDisabledTitle: [
+    "Daemon service stop requested",
+    "已请求停用 daemon 服务",
+  ],
+  removeMachineStopServiceNotStopped: [
+    "Daemon service not stopped",
+    "未能停用 daemon 服务",
+  ],
+  removeMachineStopServiceFailedTitle: [
+    "Failed to stop daemon service",
+    "停用 daemon 服务失败",
+  ],
+  removeMachineStopServiceFailed: [
+    "Machine removed, but stopping the daemon service on the target machine failed: {{reason}}. Run `eta-daemon uninstall-service` on that machine to stop it.",
+    "机器已移除，但停用目标机器上的 daemon 服务失败：{{reason}}。请在目标机器上运行 `eta-daemon uninstall-service` 手动停用。",
+  ],
   runACommand: ["Run a command", "运行命令"],
   runningOnThisMachine: ["Running on this machine", "在这台机器上运行"],
   runTheCommandInThatMachines: [
@@ -260,6 +300,35 @@ export const machinesMessages = {
   ],
   scanWithYourPhone: ["Scan with your phone", "用手机扫一下"],
   sshTarget: ["Target", "目标"],
+  sshManualTitle: ["Enter a server manually", "手动填写服务器"],
+  sshLanConfirmTitle: ["LAN access is needed", "需要开启局域网访问"],
+  sshLanConfirmBody: [
+    "The other computer needs an address on this machine to dial back to. LAN access lets this host listen on the local network (protected by its access token) and stays on so the machine can stay connected; you can turn it off later in Settings → Machines.",
+    "远端机器需要一个能连回这台电脑的地址。开启局域网访问后，本机将在局域网中监听（受主机访问令牌保护）；这个开关会保持开启，远端机器才能持续连接，之后可在「设置 → 机器」中关闭。",
+  ],
+  sshLanConfirmAction: [
+    "Turn on LAN access and continue",
+    "开启局域网访问并继续",
+  ],
+  sshLanEnableFailed: [
+    "Could not turn on LAN access. Check Settings → Machines for details.",
+    "未能开启局域网访问。请在「设置 → 机器」中查看原因。",
+  ],
+  sshNoReachableAddress: [
+    "This host has no address the other computer can reach. Turn on LAN access or Tailscale HTTPS in Settings → Machines, or enter a reachable host address.",
+    "当前主机没有可供远端机器回连的地址。请先在「设置 → 机器」开启局域网访问或 Tailscale HTTPS，或填写可达的主机地址。",
+  ],
+  sshManualHint: [
+    "Or type an address to deploy to a server that is not in ~/.ssh/config.",
+    "或者手动填写地址，部署到不在 ~/.ssh/config 中的服务器。",
+  ],
+  sshServerAddress: ["Server address", "服务器地址"],
+  sshPort: ["Port", "端口"],
+  sshPortInvalid: [
+    "Port must be a number between 1 and 65535.",
+    "端口必须是 1–65535 之间的数字。",
+  ],
+  sshUsername: ["Username", "用户名"],
   sshKeyless: [
     "Logs in without a password (SSH key or Tailscale SSH)",
     "无需密码即可登录（SSH 密钥或 Tailscale SSH）",
@@ -279,7 +348,7 @@ export const machinesMessages = {
     "Deploy to {{count}} selected",
     "部署到已选的 {{count}} 台",
   ],
-  sshAlreadyMachine: ["Already a machine", "已是机器"],
+  sshHostInstalled: ["Installed", "已安装"],
   taskRunsAtOnce: ["Task runs at once", "同时运行的任务"],
   thisOneTimeCommandIsValid: [
     "This one-time command is valid until {{toLocaleString}}.",

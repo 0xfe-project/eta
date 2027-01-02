@@ -14,9 +14,18 @@ import {
   SmoothScroll,
 } from "../../../components";
 import { FieldDialog } from "../../../components/field-dialog";
-import { space, weight } from "../../../components/tokens";
+import { icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
+import {
+  canReachDaemonService,
+  canStopDaemonService,
+  daemonServiceRemovalNotice,
+  daemonServiceRemovalTitle,
+  daemonServiceRemovalToastTone,
+} from "../../../shared/remove-daemon-service";
 import { validateMaxActiveRuns } from "../../../shared/settings-builders";
+import { showToast } from "../../../shared/toast-store";
+import { CheckControl } from "../../../ui";
 
 /** Maximum height of the scrollable preview summary inside the remove-machine confirmation modal. */
 const previewMaxHeight = 240;
@@ -115,6 +124,9 @@ export function RemoveMachine(props: {
   });
   const loading = preview.loading;
   const error = () => queryErrorText(preview.error());
+  const stopService = signal(false);
+  const canStop = () => canStopDaemonService(props.item);
+  const online = () => canReachDaemonService(props.item);
 
   const hasDependents = () => {
     const p = preview.data();
@@ -128,14 +140,31 @@ export function RemoveMachine(props: {
     );
   };
 
+  function finish() {
+    props.onClose();
+    props.onRemoved?.();
+  }
+
   function remove() {
     if (loading() || error()) return;
     void submit.run(
-      { machineId: props.item.id },
       {
-        onSuccess: () => {
-          props.onClose();
-          props.onRemoved?.();
+        machineId: props.item.id,
+        ...(stopService() && online() ? { disableDaemonService: true } : {}),
+      },
+      {
+        onSuccess: (removed) => {
+          // The row leaves the list with the machine, taking this dialog with it: the outcome of
+          // stopping the remote service goes in a toast so it is still read.
+          const outcome = removed.daemonService;
+          if (outcome !== undefined) {
+            showToast({
+              title: daemonServiceRemovalTitle(outcome),
+              body: daemonServiceRemovalNotice(outcome),
+              tone: daemonServiceRemovalToastTone(outcome),
+            });
+          }
+          finish();
         },
       },
     );
@@ -157,6 +186,33 @@ export function RemoveMachine(props: {
         <Label>
           {uiText("removeMachineWarning", { name: props.item.name })}
         </Label>
+        <If when={canStop()}>
+          <View style={{ gap: space[4] }}>
+            <CheckControl
+              label={uiText("removeMachineStopService")}
+              checked={stopService()}
+              disabled={!online() || busy()}
+              onChange={stopService.set}
+              size={icon.md}
+              markSize={icon.sm}
+              style={{
+                ...row,
+                alignItems: "flex-start",
+                gap: space[8],
+                cursor: online() && !busy() ? "pointer" : "default",
+              }}
+            >
+              <Label variant="small">
+                {uiText("removeMachineStopService")}
+              </Label>
+            </CheckControl>
+            <Label variant="small" tone="muted">
+              {online()
+                ? uiText("removeMachineStopServiceHint")
+                : uiText("removeMachineStopServiceOffline")}
+            </Label>
+          </View>
+        </If>
         <If when={loading()}>
           <Label variant="small" tone="muted">
             {uiText("removeMachineLoading")}
@@ -288,6 +344,7 @@ export function RemoveMachine(props: {
             onPress={props.onClose}
           />
           <Button
+            testID="remove-machine-confirm"
             label={busy() ? uiText("removing") : uiText("removeMachine")}
             tone="danger"
             busy={busy()}

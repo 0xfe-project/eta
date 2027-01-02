@@ -1,4 +1,5 @@
 import type {
+  MachineRemoveResult,
   MachineResults,
   MachineView,
   TailscaleServeStatusView,
@@ -29,6 +30,12 @@ import {
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
 } from "../../../shared/remote-access";
+import {
+  canReachDaemonService,
+  canStopDaemonService,
+  daemonServiceRemovalNotice,
+  daemonServiceRemovalTone,
+} from "../../../shared/remove-daemon-service";
 import { validateMaxActiveRuns } from "../../../shared/settings-builders";
 import { useTailscaleServe } from "../../../shared/tailscale-serve";
 import { row } from "../../../shared/theme";
@@ -472,6 +479,8 @@ export function MachinesSection() {
   const editError = signal("");
 
   const removingMachine = signal<MachineView | undefined>(undefined);
+  const stopDaemonServiceOnRemove = signal(false);
+  const removeResult = signal<MachineRemoveResult | undefined>(undefined);
   const preview = useRead(machinesApi.queries.removePreview, {
     errorPolicy: "inline",
     vars: () => {
@@ -538,19 +547,43 @@ export function MachinesSection() {
 
   function openRemoveMachine(mc: MachineView) {
     removeFailure.set("");
+    removeResult.set(undefined);
+    stopDaemonServiceOnRemove.set(false);
     removingMachine.set(mc);
+  }
+
+  function closeRemoved(id?: string) {
+    const target = id ?? removingMachine()?.id;
+    removingMachine.set(undefined);
+    removeResult.set(undefined);
+    stopDaemonServiceOnRemove.set(false);
+    removeFailure.set("");
+    if (target !== undefined && inspectingMachine()?.id === target)
+      inspectingMachine.set(undefined);
   }
 
   function removeMachine(id: string) {
     if (busy()) return;
     listError.set("");
     removeFailure.set("");
+    const target = removingMachine();
+    const disableDaemonService =
+      stopDaemonServiceOnRemove() &&
+      target !== undefined &&
+      canReachDaemonService(target);
     void removal.run(
-      { machineId: id },
       {
-        onSuccess: () => {
-          removingMachine.set(undefined);
-          if (inspectingMachine()?.id === id) inspectingMachine.set(undefined);
+        machineId: id,
+        ...(disableDaemonService ? { disableDaemonService: true } : {}),
+      },
+      {
+        onSuccess: (removed) => {
+          // Keep the dialog open when the host reports what happened to the remote service.
+          if (removed.daemonService !== undefined) {
+            removeResult.set(removed);
+            return;
+          }
+          closeRemoved(id);
         },
         onError: (cause) => {
           const msg = problemText(cause);
@@ -927,44 +960,104 @@ export function MachinesSection() {
             title={uiText("removeMachine2")}
             width={hostModalWidth}
             dismissible={!busy()}
-            onClose={() => removingMachine.set(undefined)}
+            onClose={() => {
+              if (removeResult() !== undefined) closeRemoved();
+              else removingMachine.set(undefined);
+            }}
             footer={
-              <View
-                style={{
-                  ...row,
-                  justifyContent: "flex-end",
-                  flex: 1,
-                  gap: space[8],
-                }}
+              <If
+                when={removeResult()}
+                else={
+                  <View
+                    style={{
+                      ...row,
+                      justifyContent: "flex-end",
+                      flex: 1,
+                      gap: space[8],
+                    }}
+                  >
+                    <SetButton
+                      label={uiText("cancel")}
+                      disabled={busy()}
+                      onPress={() => removingMachine.set(undefined)}
+                    />
+                    <SetButton
+                      testID="next-machine-remove-confirm"
+                      label={
+                        busy() ? uiText("removing") : uiText("removeMachine")
+                      }
+                      tone="danger"
+                      busy={busy()}
+                      disabled={
+                        busy() || preview.loading() || Boolean(removeError())
+                      }
+                      onPress={() => removeMachine(mc().id)}
+                    />
+                  </View>
+                }
               >
-                <SetButton
-                  label={uiText("cancel")}
-                  disabled={busy()}
-                  onPress={() => removingMachine.set(undefined)}
-                />
-                <SetButton
-                  testID="next-machine-remove-confirm"
-                  label={busy() ? uiText("removing") : uiText("removeMachine")}
-                  tone="danger"
-                  busy={busy()}
-                  disabled={
-                    busy() || preview.loading() || Boolean(removeError())
-                  }
-                  onPress={() => removeMachine(mc().id)}
-                />
-              </View>
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "flex-end",
+                    flex: 1,
+                    gap: space[8],
+                  }}
+                >
+                  <SetButton
+                    testID="next-machine-remove-done"
+                    label={uiText("close")}
+                    onPress={() => closeRemoved()}
+                  />
+                </View>
+              </If>
             }
           >
             <View style={{ gap: space[12] }}>
               <NextText variant="small" tone="muted">
                 {uiText("removeMachineWarning", { name: mc().name })}
               </NextText>
-              <If when={preview.loading()}>
+              <If when={removeResult()}>
+                {(res) => (
+                  <SetStatusBanner
+                    tone={daemonServiceRemovalTone(res().daemonService!)}
+                    text={daemonServiceRemovalNotice(res().daemonService!)}
+                  />
+                )}
+              </If>
+              <If
+                when={
+                  removeResult() === undefined && canStopDaemonService(mc())
+                }
+              >
+                <View
+                  style={{ ...row, gap: space[12], alignItems: "flex-start" }}
+                >
+                  <View style={{ flex: 1, gap: space[4] }}>
+                    <NextText variant="small">
+                      {uiText("removeMachineStopService")}
+                    </NextText>
+                    <NextText variant="small" tone="muted">
+                      {canReachDaemonService(mc())
+                        ? uiText("removeMachineStopServiceHint")
+                        : uiText("removeMachineStopServiceOffline")}
+                    </NextText>
+                  </View>
+                  <SetToggle
+                    testID="next-machine-remove-stop-service"
+                    label={uiText("removeMachineStopService")}
+                    checked={stopDaemonServiceOnRemove()}
+                    disabled={!canReachDaemonService(mc()) || busy()}
+                    onChange={stopDaemonServiceOnRemove.set}
+                  />
+                </View>
+              </If>
+              <If when={removeResult() === undefined && preview.loading()}>
                 <NextText variant="small" tone="muted">
                   {uiText("removeMachineLoading")}
                 </NextText>
               </If>
-              <If when={!preview.loading()}>
+              <If when={removeResult() === undefined && !preview.loading()}>
                 <If when={preview.data()}>
                   {(p) => (
                     <SetStatusBanner
@@ -992,8 +1085,10 @@ export function MachinesSection() {
                   )}
                 </If>
               </If>
-              <If when={removeError()}>
-                {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+              <If when={removeResult() === undefined}>
+                <If when={removeError()}>
+                  {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+                </If>
               </If>
             </View>
           </Modal>

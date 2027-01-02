@@ -25,6 +25,7 @@ import type { SshConfigDiscovery } from "./ssh-config";
 import type { MachineRecord, MachineStore } from "./store";
 import type { Tailscale } from "./tailscale";
 import { Args, productPlugin, publish } from "../wire";
+import { existingMachineForSshTarget } from "./host-target";
 import { installDaemon } from "./install";
 import { installCommand } from "./install-script";
 
@@ -32,7 +33,10 @@ export interface MachinesDeps {
   machines: MachineStore;
   hub: MachineHub;
   removePreview: (machineId: string) => MachineRemovePreview;
-  remove: (machineId: string) => Promise<MachineRemoveResult>;
+  remove: (
+    machineId: string,
+    options?: { disableDaemonService?: boolean },
+  ) => Promise<MachineRemoveResult>;
   changed: () => void;
   /** Where a daemon should dial when the caller does not say: best daemon-reachable address. */
   defaultUrl: () => Promise<string>;
@@ -179,7 +183,13 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
         }),
         wire.handle("machines", "remove", async (call) => {
           const args = new Args(call);
-          return { result: await deps.remove(args.string("machineId")) };
+          return {
+            result: await deps.remove(args.string("machineId"), {
+              ...(args.optionalBoolean("disableDaemonService") === true
+                ? { disableDaemonService: true }
+                : {}),
+            }),
+          };
         }),
         wire.handle("machines", "upgrade", async (call) => {
           const machine = await deps.hub.upgrade(
@@ -284,6 +294,32 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
           const url = await urlFor(args.optionalString("url"), "install");
           const name = args.optionalString("name")?.trim();
           const password = args.optionalString("password");
+          const port = args.optionalInteger("port");
+          if (port !== undefined && (port < 1 || port > 65_535))
+            throw new Error(
+              "machines.install: port must be between 1 and 65535",
+            );
+          const bareHost = host.replace(/^.*@/, "").trim().toLowerCase();
+          const inFlight = installs.find(
+            (item) =>
+              item.step !== "done" &&
+              item.step !== "failed" &&
+              item.host.replace(/^.*@/, "").trim().toLowerCase() === bareHost,
+          );
+          if (inFlight !== undefined)
+            throw new Error(`${host} is already being installed`);
+          const existing = await existingMachineForSshTarget({
+            machines: deps.machines,
+            sshConfig: deps.sshConfig,
+            host,
+            name: name === undefined || name === "" ? undefined : name,
+          });
+          if (existing !== undefined)
+            throw new Error(
+              existing.status === "pending"
+                ? `${existing.name} is already waiting for approval; approve it in Machines instead of adding it again`
+                : `${existing.name} is already a machine; remove it first to install it again`,
+            );
           const { code } = deps.machines.enroll(
             name === undefined || name === ""
               ? host.replace(/^.*@/, "").split(".")[0]
@@ -303,7 +339,7 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
           moved();
           // The call is answered now; the install goes on, and its steps are the section.
           void installDaemon(
-            { host, url, code, password },
+            { host, url, code, password, port },
             {
               builds,
               ssh: deps.ssh,
@@ -315,7 +351,17 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
           ).then(
             () => {
               install.step = "done";
-              install.machineId = deps.machines.enrolledWith(code)?.id ?? null;
+              const machine = deps.machines.enrolledWith(code);
+              install.machineId = machine?.id ?? null;
+              // Installed over SSH by this host: the user's own ssh login is the authorization,
+              // so the machine comes in now instead of waiting for a fingerprint to be typed.
+              if (machine?.status === "pending") {
+                try {
+                  deps.hub.admit(machine.id);
+                } catch {
+                  // Removed while the install ran: nothing to admit.
+                }
+              }
               deps.changed();
               moved();
             },
@@ -330,25 +376,38 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
         }),
         wire.handle("machines", "sshHosts", async () => {
           const found = await deps.sshConfig();
-          // Mark aliases that are already machines here, by alias or by HostName.
-          const names = new Map<string, string>();
+          // Mark aliases that are already machines here, by alias or by HostName. An approved
+          // machine wins over a pending one if both carry the same name.
+          const rank = { online: 3, offline: 2, pending: 1 } as const;
+          const names = new Map<
+            string,
+            { id: string; status: MachineRecord["status"] }
+          >();
           for (const machine of deps.machines.list()) {
             if (machine.kind !== "daemon") continue;
             const key = machine.name.toLowerCase();
-            if (!names.has(key)) names.set(key, machine.id);
+            const current = names.get(key);
+            if (
+              current === undefined ||
+              rank[machine.status] > rank[current.status]
+            )
+              names.set(key, { id: machine.id, status: machine.status });
           }
           return {
             result: {
               ...found,
-              hosts: found.hosts.map((host) => ({
-                ...host,
-                machineId:
+              hosts: found.hosts.map((host) => {
+                const match =
                   names.get(host.alias.toLowerCase()) ??
                   (host.hostname === null
                     ? undefined
-                    : names.get(host.hostname.toLowerCase())) ??
-                  null,
-              })),
+                    : names.get(host.hostname.toLowerCase()));
+                return {
+                  ...host,
+                  machineId: match?.id ?? null,
+                  machineStatus: match?.status ?? null,
+                };
+              }),
             },
           };
         }),

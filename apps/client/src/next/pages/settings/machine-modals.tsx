@@ -29,6 +29,14 @@ import {
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
 } from "../../../shared/remote-access";
+import { sshHostLabel, sshHostSelectable } from "../../../shared/ssh-hosts";
+import {
+  sshDestination,
+  sshInstallReachability,
+  sshInstallUrl,
+  sshPortInvalid,
+  sshPortOf,
+} from "../../../shared/ssh-target";
 import { useSshTargets } from "../../../shared/ssh-targets";
 import { useTailscaleServe } from "../../../shared/tailscale-serve";
 import { colors, nextElevation, row } from "../../../shared/theme";
@@ -496,12 +504,24 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
 
   const mode = signal<"command" | "ssh">("command");
   const name = signal("");
-  const hostUrl = signal(host.address()?.origin ?? "");
+  const hostUrl = signal(sshInstallUrl("", host.address()?.origin) ?? "");
   const keyless = signal(false);
   const password = signal("");
+  const lanPrompt = signal(false);
+  const lanFailure = signal("");
+  const unreachable = signal(false);
+  const pendingAction = signal<"single" | "selected" | "">("");
   const canSsh = () => host.can("machines.install");
-  const { destination, selectedHosts, toggleSshHost, editTarget, aliases } =
-    useSshTargets(() => mode() === "ssh" && canSsh());
+  const {
+    destination,
+    port,
+    user,
+    selectedHosts,
+    toggleSshHost,
+    editTarget,
+    aliases,
+    selectableHosts,
+  } = useSshTargets(() => mode() === "ssh" && canSsh());
   const enrollment = signal<MachineResults["enroll"] | undefined>(undefined);
   const installId = signal("");
   const lock = createSubmitLock();
@@ -510,6 +530,10 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
     lock,
   });
   const sshInstall = useSubmit(machinesApi.mutations.install, {
+    errorPolicy: "inline",
+    lock,
+  });
+  const enableLan = useSubmit(machinesApi.mutations.setLanAccess, {
     errorPolicy: "inline",
     lock,
   });
@@ -536,17 +560,20 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
   });
 
   const sshReady = () =>
-    Boolean(destination().trim()) && (keyless() || password() !== "");
+    Boolean(destination().trim()) &&
+    !sshPortInvalid(port()) &&
+    (keyless() || password() !== "");
 
   const onError = (cause: unknown) => error.set(problemText(cause));
 
   function generatePairing() {
     if (busy() || installing()) return;
     error.set("");
+    const url = sshInstallUrl(hostUrl(), host.address()?.origin);
     void enroll.run(
       {
         name: name().trim() || undefined,
-        url: hostUrl().trim() || host.address()?.origin,
+        ...(url === undefined ? {} : { url }),
       },
       {
         onSuccess: (result) => {
@@ -558,14 +585,83 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
     );
   }
 
-  function installOverSsh() {
+  async function hasReachable(url: string | undefined): Promise<boolean> {
+    unreachable.set(false);
+    if (url !== undefined || !host.can("machines.addresses")) return true;
+    let addresses: MachineResults["addresses"] | undefined;
+    try {
+      addresses = await host.call<MachineResults["addresses"]>(
+        "machines",
+        "addresses",
+        {},
+      );
+    } catch {
+      addresses = undefined;
+    }
+    const state = sshInstallReachability(url, addresses);
+    if (state === "lan") {
+      enableLan.clearError();
+      lanFailure.set("");
+      lanPrompt.set(true);
+      return false;
+    }
+    if (state === "unreachable") {
+      unreachable.set(true);
+      return false;
+    }
+    return true;
+  }
+
+  async function confirmLan() {
+    if (busy()) return;
+    let enabled = false;
+    let reason = "";
+    const ok = await enableLan.run(
+      { enabled: true },
+      {
+        onSuccess: (result) => {
+          enabled = result.lan.enabled;
+          reason = result.lan.error ?? "";
+        },
+      },
+    );
+    if (!ok) return;
+    if (!enabled) {
+      lanFailure.set(reason || uiText("sshLanEnableFailed"));
+      return;
+    }
+    lanFailure.set("");
+    const action = pendingAction();
+    pendingAction.set("");
+    lanPrompt.set(false);
+    if (action === "selected") await deploySelected();
+    else if (action === "single") await installOverSsh();
+  }
+
+  function closeLanPrompt() {
+    if (busy()) return;
+    lanPrompt.set(false);
+    lanFailure.set("");
+    pendingAction.set("");
+    enableLan.clearError();
+  }
+
+  async function installOverSsh() {
     if (busy() || installing() || !sshReady()) return;
     error.set("");
+    unreachable.set(false);
+    const url = sshInstallUrl(hostUrl(), host.address()?.origin);
+    if (!(await hasReachable(url))) {
+      pendingAction.set("single");
+      return;
+    }
+    const portNumber = sshPortOf(port());
     void sshInstall.run(
       {
         name: name().trim() || undefined,
-        url: hostUrl().trim() || host.address()?.origin,
-        host: destination().trim(),
+        ...(url === undefined ? {} : { url }),
+        host: sshDestination(destination(), user()),
+        ...(portNumber === undefined ? {} : { port: portNumber }),
         password: keyless() ? undefined : password() || undefined,
       },
       {
@@ -577,14 +673,20 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
   }
 
   async function deploySelected() {
-    const targets = selectedHosts().slice();
+    const targets = selectableHosts();
     if (busy() || installing() || targets.length === 0 || !sshReady()) return;
     error.set("");
+    unreachable.set(false);
+    const url = sshInstallUrl(hostUrl(), host.address()?.origin);
     const shared = {
       name: name().trim() || undefined,
-      url: hostUrl().trim() || host.address()?.origin,
+      ...(url === undefined ? {} : { url }),
       password: keyless() ? undefined : password() || undefined,
     };
+    if (!(await hasReachable(url))) {
+      pendingAction.set("selected");
+      return;
+    }
     for (const alias of targets) {
       const ok = await sshInstall.run(
         { ...shared, host: alias },
@@ -596,278 +698,372 @@ export function NextAddMachineModal(props: { onClose: () => void }) {
   }
 
   return (
-    <Modal
-      testID="next-machine-modal"
-      title={uiText("addMachine")}
-      subtitle={
-        lang() === "zh"
-          ? "通过命令行令牌或 SSH 部署加入远端执行节点"
-          : "Pair a remote Daemon worker via enrollment command or SSH deploy"
-      }
-      width={machineModalWidth}
-      dismissible={!busy() && !installing()}
-      onClose={props.onClose}
-      headerTabs={
-        canSsh() ? (
-          <SegControl
-            testID="next-machine-method-seg"
-            value={mode()}
-            options={[
-              { value: "command" as const, label: uiText("runACommand") },
-              { value: "ssh" as const, label: uiText("installOverSsh") },
-            ]}
-            onChange={(next) => {
-              mode.set(next);
-              error.set("");
+    <>
+      <Modal
+        testID="next-machine-modal"
+        title={uiText("addMachine")}
+        subtitle={
+          lang() === "zh"
+            ? "通过命令行令牌或 SSH 部署加入远端执行节点"
+            : "Pair a remote Daemon worker via enrollment command or SSH deploy"
+        }
+        width={machineModalWidth}
+        dismissible={!busy() && !installing()}
+        onClose={props.onClose}
+        headerTabs={
+          canSsh() ? (
+            <SegControl
+              testID="next-machine-method-seg"
+              value={mode()}
+              options={[
+                { value: "command" as const, label: uiText("runACommand") },
+                { value: "ssh" as const, label: uiText("installOverSsh") },
+              ]}
+              onChange={(next) => {
+                mode.set(next);
+                error.set("");
+              }}
+            />
+          ) : undefined
+        }
+        footer={
+          <View
+            style={{
+              ...row,
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              flex: 1,
+              gap: space[8],
             }}
-          />
-        ) : undefined
-      }
-      footer={
-        <View
-          style={{
-            ...row,
-            flexWrap: "wrap",
-            justifyContent: "space-between",
-            flex: 1,
-            gap: space[8],
-          }}
-        >
-          <NextText variant="caption" tone="muted">
-            {mode() === "command"
-              ? lang() === "zh"
-                ? "配对令牌为一次性有效"
-                : "Pairing token is single-use"
-              : uiText("sshPasswordPromise")}
-          </NextText>
-          <View style={{ ...row, gap: space[8] }}>
-            <SetButton
-              label={uiText("close")}
-              disabled={busy()}
-              onPress={props.onClose}
-            />
-            <If when={mode() === "command" && !enrollment()}>
+          >
+            <NextText variant="caption" tone="muted">
+              {mode() === "command"
+                ? lang() === "zh"
+                  ? "配对令牌为一次性有效"
+                  : "Pairing token is single-use"
+                : uiText("sshPasswordPromise")}
+            </NextText>
+            <View style={{ ...row, gap: space[8] }}>
               <SetButton
-                testID="next-machine-generate-btn"
-                label={uiText("machineGenerateCommand")}
-                tone="primary"
-                busy={busy()}
+                label={uiText("close")}
                 disabled={busy()}
-                onPress={generatePairing}
+                onPress={props.onClose}
               />
-            </If>
-            <If when={mode() === "ssh" && selectedHosts().length > 0}>
-              <SetButton
-                testID="next-machine-ssh-deploy-selected"
-                label={uiText("sshDeploySelected", {
-                  count: selectedHosts().length,
-                })}
-                tone="secondary"
-                busy={busy() || installing()}
-                disabled={busy() || installing() || !sshReady()}
-                onPress={() => void deploySelected()}
-              />
-            </If>
-            <If when={mode() === "ssh"}>
-              <SetButton
-                testID="next-machine-ssh-install-btn"
-                label={uiText("sshInstall")}
-                tone="primary"
-                busy={busy() || installing()}
-                disabled={busy() || installing() || !sshReady()}
-                onPress={installOverSsh}
-              />
-            </If>
-          </View>
-        </View>
-      }
-    >
-      <View style={{ gap: space[12] }}>
-        <SetStatusBanner
-          tone="warning"
-          text={uiText("agentsRunOnThatMachineWith")}
-        />
-
-        <View style={{ ...row, gap: space[12], alignItems: "flex-start" }}>
-          <SetFormField label={uiText("nameOptional")} style={{ flex: 1 }}>
-            <SetInput
-              testID="next-machine-name-input"
-              label={uiText("machineName")}
-              value={name()}
-              placeholder="linux-dev-box"
-              onChange={name.set}
-            />
-          </SetFormField>
-          <SetFormField label={uiText("hostAddress")} style={{ flex: 1 }}>
-            <SetInput
-              testID="next-machine-url-input"
-              label={uiText("hostAddress")}
-              value={hostUrl()}
-              placeholder="http://127.0.0.1:4242"
-              mono
-              onChange={hostUrl.set}
-            />
-          </SetFormField>
-        </View>
-
-        <If
-          when={mode() === "command"}
-          else={
-            <View testID="next-machine-ssh-form" style={{ gap: space[12] }}>
-              <If when={aliases().length > 0}>
-                <View
-                  testID="next-machine-ssh-config-hosts"
-                  style={{ gap: space[8] }}
-                >
-                  <NextText variant="caption" tone="muted">
-                    {uiText("sshConfigHostsHint")}
-                  </NextText>
-                  <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
-                    {aliases().map((item) => (
-                      <SetButton
-                        testID={`next-machine-ssh-config-host-${item.alias}`}
-                        label={
-                          item.machineId === null
-                            ? item.alias
-                            : `${item.alias} · ${uiText("sshAlreadyMachine")}`
-                        }
-                        size="sm"
-                        tone={
-                          selectedHosts().includes(item.alias)
-                            ? "primary"
-                            : "secondary"
-                        }
-                        onPress={() => toggleSshHost(item.alias)}
-                      />
-                    ))}
-                  </View>
-                </View>
+              <If when={mode() === "command" && !enrollment()}>
+                <SetButton
+                  testID="next-machine-generate-btn"
+                  label={uiText("machineGenerateCommand")}
+                  tone="primary"
+                  busy={busy()}
+                  disabled={busy()}
+                  onPress={generatePairing}
+                />
               </If>
-              <SetFormField label={uiText("sshTarget")}>
-                <SetInput
-                  testID="next-machine-ssh-target"
-                  label={uiText("sshTarget")}
-                  value={destination()}
-                  placeholder={uiText("userHostOrSshAlias")}
-                  mono
-                  onChange={editTarget}
+              <If when={mode() === "ssh" && selectedHosts().length > 0}>
+                <SetButton
+                  testID="next-machine-ssh-deploy-selected"
+                  label={uiText("sshDeploySelected", {
+                    count: selectedHosts().length,
+                  })}
+                  tone="secondary"
+                  busy={busy() || installing()}
+                  disabled={busy() || installing() || !sshReady()}
+                  onPress={() => void deploySelected()}
                 />
-              </SetFormField>
-
-              <SetSection title={uiText("installOverSsh")}>
-                <SetRow
-                  title={uiText("sshKeyless")}
-                  trailing={
-                    <SetToggle
-                      testID="next-machine-ssh-keyless"
-                      label={uiText("sshKeyless")}
-                      checked={keyless()}
-                      onChange={keyless.set}
-                    />
-                  }
+              </If>
+              <If when={mode() === "ssh"}>
+                <SetButton
+                  testID="next-machine-ssh-install-btn"
+                  label={uiText("sshInstall")}
+                  tone="primary"
+                  busy={busy() || installing()}
+                  disabled={busy() || installing() || !sshReady()}
+                  onPress={installOverSsh}
                 />
-              </SetSection>
+              </If>
+            </View>
+          </View>
+        }
+      >
+        <View style={{ gap: space[12] }}>
+          <SetStatusBanner
+            tone="warning"
+            text={uiText("agentsRunOnThatMachineWith")}
+          />
 
-              <If when={!keyless()}>
-                <SetFormField
-                  label={uiText("sshPassword")}
-                  hint={uiText("sshPasswordPromise")}
-                >
+          <View style={{ ...row, gap: space[12], alignItems: "flex-start" }}>
+            <SetFormField label={uiText("nameOptional")} style={{ flex: 1 }}>
+              <SetInput
+                testID="next-machine-name-input"
+                label={uiText("machineName")}
+                value={name()}
+                placeholder="linux-dev-box"
+                onChange={name.set}
+              />
+            </SetFormField>
+            <SetFormField label={uiText("hostAddress")} style={{ flex: 1 }}>
+              <SetInput
+                testID="next-machine-url-input"
+                label={uiText("hostAddress")}
+                value={hostUrl()}
+                placeholder="http://127.0.0.1:4242"
+                mono
+                onChange={hostUrl.set}
+              />
+            </SetFormField>
+          </View>
+
+          <If
+            when={mode() === "command"}
+            else={
+              <View testID="next-machine-ssh-form" style={{ gap: space[12] }}>
+                <If when={aliases().length > 0}>
+                  <View
+                    testID="next-machine-ssh-config-hosts"
+                    style={{ gap: space[8] }}
+                  >
+                    <NextText variant="caption" tone="muted">
+                      {uiText("sshConfigHostsHint")}
+                    </NextText>
+                    <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
+                      {aliases().map((item) => (
+                        <SetButton
+                          testID={`next-machine-ssh-config-host-${item.alias}`}
+                          label={sshHostLabel(item)}
+                          size="sm"
+                          tone={
+                            selectedHosts().includes(item.alias)
+                              ? "primary"
+                              : "secondary"
+                          }
+                          disabled={!sshHostSelectable(item)}
+                          onPress={() => toggleSshHost(item.alias)}
+                        />
+                      ))}
+                    </View>
+                  </View>
+                </If>
+                <SetFormField label={uiText("sshTarget")}>
                   <SetInput
-                    testID="next-machine-ssh-password"
-                    label={uiText("sshPassword")}
-                    value={password()}
-                    masked
-                    onChange={password.set}
+                    testID="next-machine-ssh-target"
+                    label={uiText("sshTarget")}
+                    value={destination()}
+                    placeholder={uiText("userHostOrSshAlias")}
+                    mono
+                    onChange={editTarget}
                   />
                 </SetFormField>
-              </If>
-
-              <If when={installId()}>
                 <View
-                  testID="next-machine-ssh-progress"
-                  style={{ gap: space[8] }}
+                  style={{ ...row, gap: space[12], alignItems: "flex-start" }}
                 >
-                  <SetStatusBanner
-                    tone={
-                      install()?.step === "failed"
-                        ? "red"
-                        : install()?.step === "done"
-                          ? "green"
-                          : "muted"
+                  <SetFormField
+                    label={uiText("sshPort")}
+                    error={
+                      sshPortInvalid(port())
+                        ? uiText("sshPortInvalid")
+                        : undefined
                     }
-                    text={uiText(
-                      MACHINE_INSTALL_STAGES[install()?.step ?? "connect"],
-                    )}
-                    detail={
-                      install()?.error
-                        ? problemText(install()!.error!)
-                        : installSlow() && installing()
-                          ? uiText("takingLongerThanUsual")
-                          : undefined
+                    style={{ flex: 1 }}
+                  >
+                    <SetInput
+                      testID="next-machine-ssh-port"
+                      label={uiText("sshPort")}
+                      value={port()}
+                      placeholder="22"
+                      mono
+                      invalid={sshPortInvalid(port())}
+                      onChange={port.set}
+                    />
+                  </SetFormField>
+                  <SetFormField
+                    label={uiText("sshUsername")}
+                    style={{ flex: 1 }}
+                  >
+                    <SetInput
+                      testID="next-machine-ssh-user"
+                      label={uiText("sshUsername")}
+                      value={user()}
+                      onChange={user.set}
+                    />
+                  </SetFormField>
+                </View>
+
+                <SetSection title={uiText("installOverSsh")}>
+                  <SetRow
+                    title={uiText("sshKeyless")}
+                    trailing={
+                      <SetToggle
+                        testID="next-machine-ssh-keyless"
+                        label={uiText("sshKeyless")}
+                        checked={keyless()}
+                        onChange={keyless.set}
+                      />
                     }
                   />
+                </SetSection>
+
+                <If when={!keyless()}>
+                  <SetFormField
+                    label={uiText("sshPassword")}
+                    hint={uiText("sshPasswordPromise")}
+                  >
+                    <SetInput
+                      testID="next-machine-ssh-password"
+                      label={uiText("sshPassword")}
+                      value={password()}
+                      masked
+                      onChange={password.set}
+                    />
+                  </SetFormField>
+                </If>
+
+                <If when={unreachable()}>
+                  <SetStatusBanner
+                    tone="red"
+                    text={uiText("sshNoReachableAddress")}
+                  />
+                </If>
+
+                <If when={installId()}>
+                  <View
+                    testID="next-machine-ssh-progress"
+                    style={{ gap: space[8] }}
+                  >
+                    <SetStatusBanner
+                      tone={
+                        install()?.step === "failed"
+                          ? "red"
+                          : install()?.step === "done"
+                            ? "green"
+                            : "muted"
+                      }
+                      text={uiText(
+                        MACHINE_INSTALL_STAGES[install()?.step ?? "connect"],
+                      )}
+                      detail={
+                        install()?.error
+                          ? problemText(install()!.error!)
+                          : installSlow() && installing()
+                            ? uiText("takingLongerThanUsual")
+                            : undefined
+                      }
+                    />
+                  </View>
+                </If>
+              </View>
+            }
+          >
+            <If when={enrollment()}>
+              {(enr) => (
+                <View style={{ gap: space[8] }}>
+                  <NextText variant="small" tone="mutedInk">
+                    {uiText("runTheCommandInThatMachines")}
+                  </NextText>
+                  <View
+                    style={{
+                      ...nextElevation(c()).surfaceStyle,
+                      borderRadius: radius.md,
+                      padding: space[12],
+                    }}
+                  >
+                    <NextText
+                      variant="small"
+                      mono
+                      style={{ userSelect: "text" }}
+                    >
+                      {enr().command}
+                    </NextText>
+                  </View>
+                  <View
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[8],
+                    }}
+                  >
+                    <NextText variant="caption" tone="muted">
+                      {uiText("thisOneTimeCommandIsValid", {
+                        toLocaleString: new Date(
+                          enr().expiresAt,
+                        ).toLocaleString(formatLocale()),
+                      })}
+                    </NextText>
+                    <SetButton
+                      label={
+                        copied()
+                          ? uiText("copied")
+                          : uiText("copyInstallCommand")
+                      }
+                      icon="copy"
+                      onPress={() =>
+                        void Clipboard.writeText(enr().command).then(() =>
+                          copied.set(true),
+                        )
+                      }
+                    />
+                  </View>
+                  <NextText variant="caption" tone="muted">
+                    {uiText("machineWaitingForCommand")}
+                  </NextText>
                 </View>
-              </If>
+              )}
+            </If>
+          </If>
+
+          <If when={error()}>
+            {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+          </If>
+        </View>
+      </Modal>
+      <If when={lanPrompt()}>
+        <Modal
+          testID="next-machine-lan-confirm"
+          title={uiText("sshLanConfirmTitle")}
+          width={machineModalWidth}
+          dismissible={!busy()}
+          onClose={closeLanPrompt}
+          footer={
+            <View
+              style={{
+                ...row,
+                justifyContent: "flex-end",
+                flex: 1,
+                gap: space[8],
+              }}
+            >
+              <SetButton
+                label={uiText("cancel")}
+                disabled={busy()}
+                onPress={closeLanPrompt}
+              />
+              <SetButton
+                testID="next-machine-lan-confirm-enable"
+                label={uiText("sshLanConfirmAction")}
+                tone="primary"
+                busy={enableLan.pending()}
+                disabled={busy()}
+                onPress={() => void confirmLan()}
+              />
             </View>
           }
         >
-          <If when={enrollment()}>
-            {(enr) => (
-              <View style={{ gap: space[8] }}>
-                <NextText variant="small" tone="mutedInk">
-                  {uiText("runTheCommandInThatMachines")}
-                </NextText>
-                <View
-                  style={{
-                    ...nextElevation(c()).surfaceStyle,
-                    borderRadius: radius.md,
-                    padding: space[12],
-                  }}
-                >
-                  <NextText variant="small" mono style={{ userSelect: "text" }}>
-                    {enr().command}
-                  </NextText>
-                </View>
-                <View
-                  style={{
-                    ...row,
-                    justifyContent: "space-between",
-                    gap: space[8],
-                  }}
-                >
-                  <NextText variant="caption" tone="muted">
-                    {uiText("thisOneTimeCommandIsValid", {
-                      toLocaleString: new Date(enr().expiresAt).toLocaleString(
-                        formatLocale(),
-                      ),
-                    })}
-                  </NextText>
-                  <SetButton
-                    label={
-                      copied() ? uiText("copied") : uiText("copyInstallCommand")
-                    }
-                    icon="copy"
-                    onPress={() =>
-                      void Clipboard.writeText(enr().command).then(() =>
-                        copied.set(true),
-                      )
-                    }
-                  />
-                </View>
-                <NextText variant="caption" tone="muted">
-                  {uiText("machineWaitingForCommand")}
-                </NextText>
-              </View>
-            )}
-          </If>
-        </If>
-
-        <If when={error()}>
-          {(msg) => <SetStatusBanner tone="red" text={msg()} />}
-        </If>
-      </View>
-    </Modal>
+          <View style={{ gap: space[12] }}>
+            <NextText variant="small" tone="mutedInk">
+              {uiText("sshLanConfirmBody")}
+            </NextText>
+            <If when={enableLan.error()}>
+              <SetStatusBanner
+                tone="red"
+                text={problemText(enableLan.error() ?? "")}
+              />
+            </If>
+            <If when={lanFailure()}>
+              <SetStatusBanner tone="red" text={lanFailure()} />
+            </If>
+          </View>
+        </Modal>
+      </If>
+    </>
   );
 }
 

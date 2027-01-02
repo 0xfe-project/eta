@@ -9,6 +9,7 @@ import type {
   DaemonServiceParams,
   MachineInstallView,
   MachineResults,
+  MachineView,
 } from "@eta/client-contracts";
 import type { SshRunner } from "../src/machines/install";
 import type { TestDaemon } from "./support/daemon";
@@ -19,7 +20,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { DaemonLink, DaemonNode, enroll } from "@eta/daemon";
 import { describe, expect, it } from "vitest";
-import { platformOf } from "../src/machines/install";
+import { platformOf, sshRunner } from "../src/machines/install";
 import { MachineStore } from "../src/machines/store";
 import { Tailscale } from "../src/machines/tailscale";
 import { until } from "./support/client";
@@ -399,6 +400,7 @@ describe("installing over SSH", () => {
       scripts: string[];
       sent?: string;
       passwords: (string | undefined)[];
+      ports?: (number | undefined)[];
     },
     expectedHost = "me@laptop",
   ) {
@@ -407,6 +409,7 @@ describe("installing over SSH", () => {
       expect(host).toBe(expectedHost);
       seen.scripts.push(script);
       seen.passwords.push(options?.password);
+      seen.ports?.push(options?.port);
       if (script.startsWith("uname")) {
         const [os, arch] = PLATFORM.split("-");
         return {
@@ -448,9 +451,10 @@ describe("installing over SSH", () => {
       await until(() => installOf(w, installId)?.step === "done", 10_000);
       const done = installOf(w, installId)!;
       expect(done).toMatchObject({ host: "me@laptop", error: null });
+      // Installed over SSH: admitted at once, not left waiting for approval.
       expect(machineView(w.client, done.machineId!)).toMatchObject({
         name: "laptop",
-        status: "pending",
+        status: "offline",
       });
       expect(seen.sent).toBe(BUILD);
       expect(
@@ -460,6 +464,73 @@ describe("installing over SSH", () => {
       expect(seen.passwords.every((password) => password === undefined)).toBe(
         true,
       );
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "admits an SSH-installed daemon at once, even when it is already waiting on the link",
+    async () => {
+      const remoteDir = await tempDir("eta-remote-daemon-");
+      const states: string[] = [];
+      let running: { link: DaemonLink; node: DaemonNode } | undefined;
+      const w = await world({
+        daemonBuilds: await builds(),
+        ssh: async (_host, script) => {
+          if (script.startsWith("uname")) {
+            const [os, arch] = PLATFORM.split("-");
+            return {
+              code: 0,
+              stdout: `${os === "darwin" ? "Darwin" : "Linux"}\n${arch === "arm64" ? "aarch64" : "x86_64"}\n`,
+              stderr: "",
+            };
+          }
+          const setup = /setup '([^']+)' '([^']+)' --no-wait/.exec(script);
+          if (setup !== null) {
+            const { identity } = await enroll({
+              dataDir: remoteDir,
+              url: setup[1]!,
+              code: setup[2]!,
+            });
+            const node = new DaemonNode({
+              dataDir: remoteDir,
+              version: "test",
+              home: remoteDir,
+              warn: () => undefined,
+            });
+            await node.start();
+            const link = new DaemonLink({
+              identity,
+              server: node,
+              backoff: { minMs: 20, maxMs: 100 },
+              heartbeatMs: 200,
+              silenceMs: 8_000,
+              onState: (state) => states.push(state.state),
+              warn: () => undefined,
+            });
+            running = { link, node };
+            link.start();
+            await until(() => states.at(-1) === "pending");
+          }
+          return { code: 0, stdout: "", stderr: "" };
+        },
+      });
+      w.client.subscribe("machines");
+      try {
+        const { installId } = (await w.client.call("machines", "install", {
+          host: "me@laptop",
+          url: `http://127.0.0.1:${w.host.port}`,
+        })) as MachineResults["install"];
+        await until(() => installOf(w, installId)?.step === "done", 10_000);
+        const done = installOf(w, installId)!;
+        await until(
+          () => machineView(w.client, done.machineId!)?.status === "online",
+          10_000,
+        );
+        expect(states.at(-1)).toBe("online");
+      } finally {
+        await running?.link.stop();
+        await running?.node.close();
+      }
     },
   );
 
@@ -531,16 +602,73 @@ describe("installing over SSH", () => {
         user: "me",
         port: 2222,
         machineId: null,
+        machineStatus: null,
       },
-      // gpu-box is already a machine here, so it comes back marked.
+      // gpu-box is already a machine here, so it comes back marked with its status.
       {
         alias: "gpu-box",
         hostname: null,
         user: "cuda",
         port: null,
         machineId: daemon.machineId,
+        machineStatus: "pending",
       },
     ]);
+    // Once approved it is installed, not waiting any more.
+    await w.client.call("machines", "approve", {
+      machineId: daemon.machineId,
+      fingerprint: daemon.fingerprint,
+    });
+    const approved = (await w.client.call(
+      "machines",
+      "sshHosts",
+      {},
+    )) as MachineResults["sshHosts"];
+    expect(approved.hosts.find((h) => h.alias === "gpu-box")).toMatchObject({
+      machineId: daemon.machineId,
+      machineStatus: "offline",
+    });
+  });
+
+  it("refuses to install over SSH to a host that is already a machine", async () => {
+    const w = await world({
+      home: await sshHome(),
+      daemonBuilds: await builds(),
+      ssh: async () => ({ code: 0, stdout: "", stderr: "" }),
+    });
+    w.client.subscribe("machines");
+    const daemon = await startDaemon(w.host, w.client, {
+      name: "gpu-box",
+      idle: true,
+    });
+    await until(() => machineView(w.client, daemon.machineId) !== undefined);
+    const before = w.client.section<MachineView[]>("machines", "list")!.length;
+    await expect(
+      w.client.call("machines", "install", {
+        host: "gpu-box",
+        url: `http://127.0.0.1:${w.host.port}`,
+      }),
+    ).rejects.toThrow(/gpu-box is already waiting for approval/);
+    await expect(
+      w.client.call("machines", "install", {
+        host: "me@gpu-box",
+        url: `http://127.0.0.1:${w.host.port}`,
+      }),
+    ).rejects.toThrow(/gpu-box is already waiting for approval/);
+    expect(w.client.section<MachineView[]>("machines", "list")!.length).toBe(
+      before,
+    );
+
+    await w.client.call("machines", "approve", {
+      machineId: daemon.machineId,
+      fingerprint: daemon.fingerprint,
+    });
+    await expect(
+      w.client.call("machines", "install", {
+        host: "gpu-box",
+        url: `http://127.0.0.1:${w.host.port}`,
+      }),
+    ).rejects.toThrow(/gpu-box is already a machine/);
   });
 
   it.skipIf(process.platform === "win32")(
@@ -571,6 +699,47 @@ describe("installing over SSH", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "installs to a typed server on its own port",
+    async () => {
+      const seen = {
+        scripts: [] as string[],
+        passwords: [] as (string | undefined)[],
+        ports: [] as (number | undefined)[],
+      };
+      const w = await world({
+        daemonBuilds: await builds(),
+        ssh: await laptop(seen, "me@10.0.0.9"),
+      });
+      w.client.subscribe("machines");
+      const { installId } = (await w.client.call("machines", "install", {
+        host: "me@10.0.0.9",
+        port: 2222,
+        url: `http://127.0.0.1:${w.host.port}`,
+      })) as MachineResults["install"];
+      await until(() => installOf(w, installId)?.step === "done", 10_000);
+      expect(installOf(w, installId)).toMatchObject({
+        host: "me@10.0.0.9",
+        error: null,
+      });
+      expect(seen.ports!.length).toBeGreaterThan(0);
+      expect(seen.ports!.every((port) => port === 2222)).toBe(true);
+    },
+  );
+
+  it("refuses a port that is not a TCP port", async () => {
+    const w = await world({
+      daemonBuilds: await builds(),
+      ssh: async () => ({ code: 0, stdout: "", stderr: "" }),
+    });
+    await expect(
+      w.client.call("machines", "install", { host: "me@laptop", port: 0 }),
+    ).rejects.toThrow(/port must be between 1 and 65535/);
+    await expect(
+      w.client.call("machines", "install", { host: "me@laptop", port: 70_000 }),
+    ).rejects.toThrow(/port must be between 1 and 65535/);
+  });
+
   it("refuses what is not a host", async () => {
     const w = await world({
       daemonBuilds: await builds(),
@@ -580,6 +749,42 @@ describe("installing over SSH", () => {
       w.client.call("machines", "install", { host: "-oProxyCommand=x" }),
     ).rejects.toThrow(/not a host/);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "hands ssh the port as -p and the host as the destination",
+    async () => {
+      const bin = await tempDir("eta-fake-ssh-");
+      await writeFile(join(bin, "ssh"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", {
+        mode: 0o755,
+      });
+      const saved = process.env.PATH;
+      process.env.PATH = `${bin}:${saved ?? ""}`;
+      try {
+        const run = sshRunner(await tempDir("eta-ssh-runner-"));
+        const done = await run("me@10.0.0.9", "uname -s", undefined, {
+          port: 2222,
+        });
+        expect(done.code).toBe(0);
+        const args = done.stdout.trim().split("\n");
+        expect(args).toContain("BatchMode=yes");
+        expect(args.at(-2)).toBe("me@10.0.0.9");
+        expect(args.at(-1)).toBe("uname -s");
+        const portAt = args.indexOf("-p");
+        expect(portAt).toBeGreaterThan(-1);
+        expect(args[portAt + 1]).toBe("2222");
+        const withPassword = await run("me@10.0.0.9", "uname -s", undefined, {
+          port: 2222,
+          password: "s3cret",
+        });
+        const pargs = withPassword.stdout.trim().split("\n");
+        expect(pargs).toContain("BatchMode=no");
+        expect(pargs).not.toContain("s3cret");
+        expect(pargs[pargs.indexOf("-p") + 1]).toBe("2222");
+      } finally {
+        process.env.PATH = saved;
+      }
+    },
+  );
 
   it("knows the platforms by uname", () => {
     expect(platformOf("Linux", "x86_64")).toBe("linux-x64");

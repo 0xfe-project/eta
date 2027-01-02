@@ -569,6 +569,61 @@ describe("the link", () => {
     probe.close();
   });
 
+  it("asks a daemon to stop its service when removing with disableDaemonService and reports every outcome", async () => {
+    const w = await world();
+    let stopped = 0;
+    const serviceDaemon = await startDaemon(w.host, w.client, {
+      name: "service-box",
+      node: {
+        install: "service",
+        stopService: async () => {
+          stopped += 1;
+          return { ok: true };
+        },
+      },
+    });
+    await approve(w.client, serviceDaemon);
+    const removed = (await w.client.call("machines", "remove", {
+      machineId: serviceDaemon.machineId,
+      disableDaemonService: true,
+    })) as MachineRemoveResult;
+    expect(removed.daemonService).toEqual({ status: "disabled" });
+    expect(stopped).toBe(1);
+    await until(
+      () => machineView(w.client, serviceDaemon.machineId) === undefined,
+    );
+    expect(w.host.product.hub.link(serviceDaemon.machineId)).toBeUndefined();
+
+    // A daemon that does not offer the call says it is unsupported; removal still happens.
+    const plainDaemon = await startDaemon(w.host, w.client, {
+      name: "plain-box",
+    });
+    await approve(w.client, plainDaemon);
+    const plainRemoved = (await w.client.call("machines", "remove", {
+      machineId: plainDaemon.machineId,
+      disableDaemonService: true,
+    })) as MachineRemoveResult;
+    expect(plainRemoved.daemonService).toMatchObject({ status: "unsupported" });
+    await until(
+      () => machineView(w.client, plainDaemon.machineId) === undefined,
+    );
+
+    // Without the option the daemon is never asked.
+    const quietDaemon = await startDaemon(w.host, w.client, {
+      name: "quiet-box",
+      node: {
+        stopService: async () => {
+          throw new Error("should not be asked");
+        },
+      },
+    });
+    await approve(w.client, quietDaemon);
+    const quietRemoved = (await w.client.call("machines", "remove", {
+      machineId: quietDaemon.machineId,
+    })) as MachineRemoveResult;
+    expect(quietRemoved.daemonService).toBeUndefined();
+  });
+
   it("removes offline and pending daemon machines and fails orphaned queued runs", async () => {
     const w = await world();
     // 1. Offline daemon with a queued run.
@@ -606,8 +661,12 @@ describe("the link", () => {
       () => runs.openOf(task.id)[0]?.queueReason === "machine_offline",
     );
 
-    await w.client.call("machines", "remove", {
+    const offlineRemoved = (await w.client.call("machines", "remove", {
       machineId: offlineDaemon.machineId,
+      disableDaemonService: true,
+    })) as MachineRemoveResult;
+    expect(offlineRemoved.daemonService).toMatchObject({
+      status: "unreachable",
     });
     await until(
       () => machineView(w.client, offlineDaemon.machineId) === undefined,

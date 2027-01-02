@@ -97,6 +97,13 @@ export interface DaemonNodeOptions {
       ) => Promise<DaemonServiceResults["upgrade"]>)
     | undefined;
   /**
+   * Stop and unregister this daemon's own service (`./stop-service`). Without it the daemon
+   * refuses; answering `ok` means the service stops a moment after the reply.
+   */
+  stopService?:
+    | (() => Promise<DaemonServiceResults["stopService"]>)
+    | undefined;
+  /**
    * The external runtimes. By default oar's, and the ACP agents this machine's own
    * `~/.eta/acp.json` lists: an agent process runs where its session is, so what can run here is
    * what is configured here. (A test hands in scripted ones.)
@@ -488,6 +495,15 @@ export class DaemonNode {
       if (this.#options.upgrade === undefined)
         return { ok: false, reason: "this daemon cannot replace itself" };
       return await this.#options.upgrade(wanted);
+    });
+    peer.handle("stopService", async () => {
+      if (this.#options.stopService === undefined)
+        return {
+          ok: false,
+          unsupported: true,
+          reason: "this daemon cannot stop its own service",
+        };
+      return await this.#options.stopService();
     });
     peer.handle("runtimes", async (raw) => {
       const { fresh } = (raw ?? {}) as DaemonServiceParams["runtimes"];

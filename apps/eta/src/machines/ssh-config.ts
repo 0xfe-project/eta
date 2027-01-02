@@ -11,7 +11,7 @@ import process from "node:process";
 import { validHost } from "@eta/ssh";
 import SSHConfig from "ssh-config";
 
-type Host = Omit<SshConfigHostView, "machineId">;
+type Host = Omit<SshConfigHostView, "machineId" | "machineStatus">;
 type Scope = (name: string) => boolean;
 
 export interface SshConfigDiscovery {

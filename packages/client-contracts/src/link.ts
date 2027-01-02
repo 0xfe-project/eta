@@ -293,6 +293,14 @@ export interface DaemonServiceParams {
    * fetches the executable from the primary, `DAEMON_DOWNLOAD_PATH/<platform>`.
    */
   upgrade: { version: string; sha256: string; asset?: DaemonAsset };
+  /**
+   * Stop and unregister this machine's own daemon service (launchd agent / systemd user unit),
+   * after answering this call: the primary removes the machine and its link right away, so the
+   * reply has to be on its way before the service manager stops this process. The daemon's data
+   * directory (`~/.eta`) and executable stay on the machine. A daemon not run by a service
+   * refuses (`unsupported`).
+   */
+  stopService: Record<string, never>;
   /** The external agent runtimes this machine has, with their models; `fresh` asks them again. */
   runtimes: { fresh?: boolean };
   /** Probe a single ACP model's `thought_level` options on this machine and restore its initial model. */
@@ -376,11 +384,17 @@ export type Backgrounded =
   | { kind: "quiet" }
   | { kind: "called" };
 
+/** What a daemon says to `stopService`: accepted (it stops itself a moment later) or why not. */
+export type DaemonServiceStopResult =
+  | { ok: true }
+  | { ok: false; reason: string; unsupported?: boolean };
+
 export interface DaemonServiceResults {
   skillFiles: import("./skill-files").SkillFileResult;
   run: RunOutcome;
   backgrounded: Backgrounded;
   upgrade: { ok: true } | { ok: false; reason: string };
+  stopService: DaemonServiceStopResult;
   runtimes: { runtimes: AgentRuntimeInfo[] };
   probeRuntimeModel: {
     model: AgentRuntimeModel | null;
