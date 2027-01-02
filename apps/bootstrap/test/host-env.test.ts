@@ -1,6 +1,6 @@
 import process from "node:process";
 import { describe, expect, it } from "vitest";
-import { hostEnvironment } from "../host-env";
+import { hostEnvironment } from "../src/host-env";
 
 describe("the environment the packaged app starts its host with", () => {
   it("puts the host's own bin directories ahead of the inherited PATH", () => {

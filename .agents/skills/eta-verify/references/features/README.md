@@ -51,6 +51,7 @@ Walk this index top to bottom for broad regression sweeps, ending with `multi-su
 
 ## Host & Cross-Surface
 
+- [desktop-bootstrap](desktop-bootstrap.md): Packaged launcher, host discovery, first download, supervision and upgrades.
 - [host-tasks-sessions](host-tasks-sessions.md): SQLite schema/WAL/migrations, session `meta.json`/`journal.jsonl`, `task_run` queue & worktrees, group wake budget, crash cleanup.
 - [multi-surface-journeys](multi-surface-journeys.md): End-to-end chat-to-task-to-inbox loop, concurrent session isolation, shortcut & responsive sweep, reload + restart persistence.
 

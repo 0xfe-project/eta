@@ -3,8 +3,8 @@
  * stops, the work is done, and the host is there again on its own, with what was put back.
  */
 import type { BackupSettings, MaintenanceStatus } from "@eta/client-contracts";
+import type { RunningRecord } from "@eta/client-contracts/host-launcher";
 import type { ChildProcess } from "node:child_process";
-import type { RunningRecord } from "../src/running";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";

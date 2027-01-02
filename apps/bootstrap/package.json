@@ -1,0 +1,25 @@
+{
+  "name": "@eta/bootstrap",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The desktop launcher that finds, downloads and supervises the local Eta host.",
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "bun check",
+    "lint": "eslint --cache --cache-location node_modules/.cache/eslint .",
+    "test": "bun --bun vitest --run",
+    "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD"
+  },
+  "dependencies": {
+    "@eta/client-contracts": "*",
+    "@eta/releases": "*",
+    "@eta/server": "*"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "bun-types": "1.4.2",
+    "typescript": "5.9.3",
+    "vitest": "4.1.9"
+  }
+}

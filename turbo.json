@@ -64,9 +64,7 @@
         "scripts/**/*.ts",
         "apps/eta/scripts/notices.ts",
         "apps/tui/scripts/native-platform.ts",
-        "apps/eta/src/running.ts",
-        "packages/client-contracts/src/host-launcher.ts",
-        "packages/releases/src/**/*.ts"
+        "packages/client-contracts/src/host-launcher.ts"
       ],
       "outputs": []
     },

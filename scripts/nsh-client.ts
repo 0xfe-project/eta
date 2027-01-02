@@ -21,6 +21,7 @@ import {
 } from "../packages/client-contracts/src/host-launcher";
 import { writeClientIcons } from "./client-icons";
 import {
+  bootstrapBuildArgs,
   buildHarmonyosDependencies,
   HARMONYOS_STUBBED_MODULES,
   HARMONYOS_SYSTEM_SHARE_STUB,
@@ -381,10 +382,6 @@ if (desktop) {
   const bundleDirectory =
     desktopTarget === "macos" ? resources : join(bundle, "nsh");
   const launcher = join(resources, desktopHostLauncherName(desktopTarget));
-  const upstream = process.env.ETA_HOST_UPSTREAM;
-  const define = upstream
-    ? ["--define", `ETA_HOST_UPSTREAM=${JSON.stringify(upstream)}`]
-    : [];
   const arch = option("--arch");
 
   if (
@@ -401,14 +398,7 @@ if (desktop) {
   try {
     await run(
       process.execPath,
-      [
-        "build",
-        "--compile",
-        join(import.meta.dir, "nsh-host-bootstrap.ts"),
-        "--outfile",
-        launcher,
-        ...define,
-      ],
+      bootstrapBuildArgs(launcher, process.env.ETA_HOST_UPSTREAM),
       bootstrapWork,
     );
   } finally {

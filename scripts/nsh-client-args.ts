@@ -12,6 +12,24 @@ import { availableParallelism, homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 
+/** Compile the same standalone launcher for desktop packages and the smoke test. */
+export function bootstrapBuildArgs(
+  outfile: string,
+  upstream: string | undefined,
+): string[] {
+  const entry = join(import.meta.dirname, "../apps/bootstrap/src/main.ts");
+  return [
+    "build",
+    "--compile",
+    entry,
+    "--outfile",
+    outfile,
+    ...(upstream
+      ? ["--define", `ETA_HOST_UPSTREAM=${JSON.stringify(upstream)}`]
+      : []),
+  ];
+}
+
 /**
  * Returns whether the current environment represents CI (`process.env.CI` set
  * to a truthy value other than `""`, `"0"`, or `"false"`).

@@ -1,6 +1,6 @@
 import process from "node:process";
 import { describe, expect, it } from "vitest";
-import { accountFrom, accountName, userNames } from "../user-env";
+import { accountFrom, accountName, userNames } from "../src/user-env";
 
 describe("the user names the app hands on to its host", () => {
   it("fills both when the app was started with neither", () => {

@@ -1,14 +1,14 @@
-import type { RunningHost } from "../apps/eta/src/running";
+import type { HostConnection } from "@eta/client-contracts/host-launcher";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { DownloadError, downloadHost } from "../packages/releases/src/install";
-import { hostEnvironment } from "./host-launcher/host-env";
-import { hostHome, recordedHost } from "./host-launcher/installed";
-import { LocalHost, startServiceServer } from "./host-launcher/service";
-import { applySystemProxyToDownload } from "./host-launcher/system-proxy";
+import { DownloadError, downloadHost } from "@eta/releases/install";
+import { hostEnvironment } from "./host-env";
+import { hostHome, recordedHost } from "./installed";
+import { LocalHost, startServiceServer } from "./service";
+import { applySystemProxyToDownload } from "./system-proxy";
 
 const executable = process.platform === "win32" ? "eta-host.exe" : "eta-host";
 const home = homedir();
@@ -42,7 +42,7 @@ async function control(program: string, ...args: string[]): Promise<string> {
 async function openRunning(program: string): Promise<boolean> {
   const running = JSON.parse(
     await control(program, "running", "--connection"),
-  ) as (RunningHost & { token?: string }) | null;
+  ) as (HostConnection & { tokenFile?: string | null }) | null;
   if (!running) return false;
   const token =
     running.token ??
