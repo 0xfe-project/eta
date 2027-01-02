@@ -6,7 +6,7 @@ import { CaptainFace } from "../../src/navigation/captain";
 import {
   CaptainBloomAvatar,
   WinkfoldAvatar,
-  WinkfoldAvatarStack,
+  WinkfoldAvatarCollage,
 } from "../../src/next/ui/winkfold-avatar";
 import { createHost, Host } from "../../src/services/host";
 
@@ -108,12 +108,12 @@ function Fixture() {
 
         <View
           role="button"
-          accessibilityLabel="Press WinkfoldAvatarStack"
+          accessibilityLabel="Press WinkfoldAvatarCollage"
           onPress={() => stackHits.update((n) => n + 1)}
           style={{ width: 80, height: 40, alignItems: "center" }}
         >
           <View testID="hit-avatar-stack">
-            <WinkfoldAvatarStack
+            <WinkfoldAvatarCollage
               faces={[{ seed: "seed-alpha" }, { seed: "a2" }]}
             />
           </View>

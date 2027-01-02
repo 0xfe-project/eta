@@ -293,7 +293,7 @@ export interface TaskRunnerDeps {
   /** Optional hook delivering workspace failure notices to Captain without waking group chat. */
   onWorkspaceFailure?: ((notice: WorkspaceFailureNotice) => void) | undefined;
   dataDir: string;
-  /** The features that act around a run (memory, akhook), as they do around a reply. */
+  /** The features that act around a run (e.g. memory), as they do around a reply. */
   hooks: RunHooks | undefined;
   /** These conversations' timelines moved. */
   changed: (conversations: readonly string[]) => void;

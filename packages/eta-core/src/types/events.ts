@@ -240,22 +240,6 @@ export interface RetryEvents {
   };
 }
 
-export interface BtwEvents {
-  /** A side thread was opened; its kind decides whether it inherits the run's context. */
-  "btw:opened": { threadId: string; kind: "contextual" | "tangent" };
-  /** A question went out to the side model. */
-  "btw:asking": { threadId: string };
-  /** An exchange was recorded in the thread (eta-agent's action name for it). */
-  "btw:injected": { threadId: string };
-  /** The side request failed; no exchange was recorded, so no fake answer replays. */
-  "btw:failed": { threadId: string; message: string };
-  /** The thread's notes were written to the main session. */
-  "btw:saved": { threadId: string };
-  "btw:cleared": { threadId: string };
-  /** A handoff text was handed to the main run. */
-  "btw:summarized": { threadId: string };
-}
-
 export interface EntryEvents {
   /** A journaled entry, with the id the journal assigned it. */
   "entry:added": { entry: Entry };
@@ -296,29 +280,9 @@ export interface StateEvents {
   };
 }
 
-export interface StorageEvents {
-  "storage:appended": { entry: Entry };
-  "storage:compacted": { before: number; after: number };
-  "storage:error": { op: string; error: string };
-}
-
 export interface QueueEvents {
   /** The inbox changed; the runner reports what is left after taking its share. */
   "queue:update": { queues: { entryId: string; kind: string }[] };
-}
-
-/**
- * What a subagent pool announces. Only transitions, and only the ones a panel needs:
- * a spawn is already visible as the tool call that caused it.
- */
-export interface SubagentEvents {
-  "subagents:completed": { id: string; parentId: string | undefined };
-  "subagents:failed": { id: string; parentId: string | undefined };
-  "subagents:steered": {
-    id: string;
-    parentId: string | undefined;
-    note: string;
-  };
 }
 
 /**
@@ -362,8 +326,7 @@ export interface InjectEvents {
 }
 
 export interface KernelEvents
-  extends BtwEvents,
-    BackgroundEvents,
+  extends BackgroundEvents,
     CompactionEvents,
     EntryEvents,
     PersonaEvents,
@@ -376,8 +339,6 @@ export interface KernelEvents
     ToolEvents,
     UsageEvents,
     StateEvents,
-    StorageEvents,
-    SubagentEvents,
     InjectEvents {}
 
 /** A bus emit that is checked against the kernel's own vocabulary. */

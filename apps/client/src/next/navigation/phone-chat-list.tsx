@@ -2,6 +2,8 @@ import type { ConversationSummary } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { useText } from "../../i18n";
 import { clock, useHost } from "../../services/host";
+import { memberFaceState } from "../../shared/avatar-state";
+import { resolveAgentAvatarSeed } from "../../shared/etavatar";
 import { canHover } from "../../shared/pointer";
 import {
   colors,
@@ -10,21 +12,14 @@ import {
   nextElevation,
   row,
 } from "../../shared/theme";
-import {
-  avatar,
-  border,
-  control,
-  radius,
-  space,
-  weight,
-} from "../../shared/tokens";
+import { avatar, control, radius, space, weight } from "../../shared/tokens";
 import {
   CaptainBloomAvatar,
   KubaiIcon,
   NextScroll,
   NextText,
   TonalCard,
-  WinkfoldAvatar,
+  WinkfoldAvatarCollage,
 } from "../ui";
 import { NextResetConversationContextModal } from "./group-actions";
 
@@ -154,10 +149,18 @@ export function NextPhoneChatList(props: {
               borderCurve: "continuous",
             }}
           >
-            <CaptainBloomAvatar size={avatar.lg} />
+            <CaptainBloomAvatar
+              testID="next-phone-captain-avatar"
+              size={avatar.xl}
+            />
             <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
               <View style={{ ...row, gap: space[8] }}>
-                <NextText variant="body" weight={weight.strong} lines={1}>
+                <NextText
+                  testID="next-phone-captain-title"
+                  variant="body"
+                  weight={weight.strong}
+                  lines={1}
+                >
                   {text("captain")}
                 </NextText>
                 <NextText
@@ -184,10 +187,13 @@ export function NextPhoneChatList(props: {
                   conv().preview.trim() || text("nextNoMessagesYet");
                 const time = () =>
                   conv().lastMessageAt ? clock(conv().lastMessageAt!) : "";
-                const memberIds = () =>
+                const faces = () =>
                   conv()
-                    .participants.map((p) => p.agentId)
-                    .slice(0, 3);
+                    .participants.slice(0, 4)
+                    .map((p) => ({
+                      seed: resolveAgentAvatarSeed(host, p.agentId),
+                      state: memberFaceState(p.status),
+                    }));
                 return (
                   <View
                     testID={`next-phone-conv-${conv().id}`}
@@ -201,6 +207,7 @@ export function NextPhoneChatList(props: {
                     focusVisibleStyle={focusRing(c(), "inset")}
                     style={{
                       ...row,
+                      ...el().cardGhostStyle,
                       minHeight: phoneConvRowHeight,
                       paddingVertical: space[8],
                       paddingHorizontal: space[12],
@@ -210,57 +217,12 @@ export function NextPhoneChatList(props: {
                       cursor: "pointer",
                     }}
                   >
-                    <View
+                    <WinkfoldAvatarCollage
                       testID={`next-phone-conv-avatars-${conv().id}`}
-                      style={{
-                        ...row,
-                        flexShrink: 0,
-                      }}
-                    >
-                      <If
-                        when={memberIds().length > 0}
-                        else={
-                          <View
-                            style={{
-                              width: avatar.lg,
-                              height: avatar.lg,
-                              borderRadius: radius.pill,
-                              backgroundColor: c().selected,
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <KubaiIcon name="chat" sm tone="muted" />
-                          </View>
-                        }
-                      >
-                        <If
-                          when={memberIds().length > 1}
-                          else={
-                            <WinkfoldAvatar
-                              id={memberIds()[0]!}
-                              size={avatar.lg}
-                            />
-                          }
-                        >
-                          <Each of={memberIds()} key={(id) => id}>
-                            {(id, idx) => (
-                              <View
-                                style={{
-                                  marginLeft: idx() > 0 ? -space[8] : 0,
-                                  borderWidth: border.thick,
-                                  borderColor: c().canvas,
-                                  borderRadius: radius.pill,
-                                  backgroundColor: c().canvas,
-                                }}
-                              >
-                                <WinkfoldAvatar id={id()} size={avatar.md} />
-                              </View>
-                            )}
-                          </Each>
-                        </If>
-                      </If>
-                    </View>
+                      avatarTestIDPrefix={`next-phone-conv-avatar-${conv().id}`}
+                      faces={faces()}
+                      size={avatar.xl}
+                    />
 
                     <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                       <View
@@ -271,6 +233,7 @@ export function NextPhoneChatList(props: {
                         }}
                       >
                         <NextText
+                          testID={`next-phone-conv-title-${conv().id}`}
                           variant="body"
                           weight={weight.strong}
                           lines={1}
@@ -292,6 +255,7 @@ export function NextPhoneChatList(props: {
                         }}
                       >
                         <NextText
+                          testID={`next-phone-conv-preview-${conv().id}`}
                           variant="small"
                           tone="muted"
                           lines={1}

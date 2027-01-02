@@ -81,6 +81,8 @@ function BoardCard(props: {
   const c = colors();
   const text = useText();
   const el = () => nextElevation(c());
+  const highlighted = () =>
+    props.active && windowSize().width >= NEXT_PHONE_WIDTH;
   const stuckEdges = () =>
     (props.task.waitingOn ?? []).filter(
       (edge) => edge.state === "cancelled" && edge.via === null,
@@ -167,7 +169,7 @@ function BoardCard(props: {
         paddingHorizontal: space[12],
         gap: space[8],
         borderWidth: border.hair,
-        borderColor: props.active
+        borderColor: highlighted()
           ? el().isDark
             ? el().cardBorderHover
             : c().strong
@@ -176,7 +178,9 @@ function BoardCard(props: {
         borderLeftWidth:
           props.task.status === "blocked" ? border.thick : border.hair,
         borderLeftColor: props.task.status === "blocked" ? c().red : undefined,
-        boxShadow: props.active ? [...el().shadow.float] : [...el().shadow.btn],
+        boxShadow: highlighted()
+          ? [...el().shadow.float]
+          : [...el().shadow.btn],
         opacity: props.dragging ? opacity.disabled : 1,
         cursor: props.draggable
           ? props.dragging

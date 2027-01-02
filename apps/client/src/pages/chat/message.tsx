@@ -74,6 +74,7 @@ import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
 import { createReplyOutcome, replyFaceState } from "../../shared/avatar-state";
 import { reviewItemsOf } from "../../shared/captain-review";
+import { cardOpen, setCardOpen } from "../../shared/card-folds";
 import {
   routineCardData,
   routineDraftData,
@@ -88,6 +89,7 @@ import {
   shownProcessSteps,
 } from "../../shared/process-helpers";
 import {
+  autoCollapseLongReplies,
   canvasFadeGradient,
   collapsedReplyMaxHeight,
   isCollapsibleAgentReply,
@@ -105,7 +107,6 @@ import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
 import { ArtifactRow } from "./artifacts/row";
 import { CaptainReview } from "./captain-review";
-import { cardOpen, setCardOpen } from "./card-folds";
 import { DeliveryLine } from "./composer-delivery";
 import { activeReply } from "./member-status";
 import { messageTime } from "./message-time";
@@ -1558,7 +1559,7 @@ export function Message(props: {
                           ? uiText("queued")
                           : item().status === "stopping"
                             ? uiText("stopping")
-                            : uiText("working")}
+                            : uiText("workingProgress")}
                     </Label>
                   }
                 >
@@ -1674,6 +1675,7 @@ export function Message(props: {
             <If when={shownAnswer()}>
               {(finished) => {
                 const collapsible = () =>
+                  autoCollapseLongReplies() &&
                   isCollapsibleAgentReply({
                     text: finished().text,
                     status: item().status,

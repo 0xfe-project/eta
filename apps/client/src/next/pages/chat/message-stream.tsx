@@ -79,6 +79,7 @@ import {
 } from "../../../shared/avatar-state";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { reviewItemsOf } from "../../../shared/captain-review";
+import { cardOpen, setCardOpen } from "../../../shared/card-folds";
 import {
   channelAccountName,
   channelMessageParts,
@@ -138,6 +139,7 @@ import {
   shownProcessSteps,
 } from "../../../shared/process-helpers";
 import {
+  autoCollapseLongReplies,
   canvasFadeGradient,
   collapsedReplyMaxHeight,
   isCollapsibleAgentReply,
@@ -178,7 +180,6 @@ import {
   NextPictureLightbox,
 } from "../../ui/markdown-pictures";
 import { NextCaptainReview } from "./captain-review";
-import { cardOpen, setCardOpen } from "./card-folds";
 import {
   NextProposalCard,
   NextQuestionCard,
@@ -1387,6 +1388,7 @@ function AgentMessageRow(props: {
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const replyFiles = () => attachedFilesOf(props.message);
   const replyCollapsible = () =>
+    autoCollapseLongReplies() &&
     isCollapsibleAgentReply({
       text: displayedText(),
       status: props.message.status,
@@ -1705,7 +1707,7 @@ function AgentMessageRow(props: {
                           ? uiText("queued")
                           : props.message.status === "stopping"
                             ? uiText("stopping")
-                            : uiText("working")}
+                            : uiText("workingProgress")}
                     </NextText>
                   }
                 >

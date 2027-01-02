@@ -31,6 +31,9 @@ test("NextInboxPage previews all 5 variants, supports full actions, and jumps to
   await app.waitFor("id:next-inbox-question-source");
   await app.keyboard.press("j");
   await app.waitFor("id:next-inbox-review-controls");
+  expect(
+    app.viewStyle("id:next-inbox-row-t:task-810")!.backgroundColor,
+  ).toBeTruthy();
   await app.waitFor("id:next-inbox-pr-1398");
   await app.waitFor("id:next-inbox-artifact-art-1");
   expect(app.texts()).not.toContain("交付产物");
@@ -141,6 +144,10 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
 
   await app.press("id:next-tasks-row-task-811");
   await app.waitFor("id:next-task-detail-pane");
+
+  expect(
+    app.viewStyle("id:next-tasks-row-task-811")!.backgroundColor,
+  ).toBeTruthy();
 
   // Open Display Options popover, toggle Show completed, and switch to Kanban Board
   await app.press("id:next-tasks-display-btn");
@@ -324,6 +331,32 @@ test("NextTasksPage saves display prefs across reload and resets browse state", 
   reopened.dispose();
 });
 
+test("phone Back leaves no row highlighted in Pending or Tasks", async () => {
+  const app = await open(fixture, {
+    reducedMotion: true,
+    width: 390,
+    height: 844,
+    platform: "android",
+    locale: "en-US",
+  });
+
+  for (const [tab, row, detail] of [
+    ["pending", "id:next-inbox-row-t:task-810", "id:next-inbox-phone-back-bar"],
+    ["tasks", "id:next-tasks-row-task-811", "id:next-tasks-phone-back-bar"],
+  ] as const) {
+    await app.press(`id:next-phone-tab-${tab}`);
+    await app.waitFor(row);
+    const resting = app.viewStyle(row)!.backgroundColor;
+    await app.press(row);
+    await app.waitFor(detail);
+    await app.press("label:Back");
+    await app.waitFor(detail, { state: "gone" });
+    await app.waitFor(row);
+    expect(app.accessibility(row)?.selected).toBe(true);
+    expect(app.viewStyle(row)!.backgroundColor).toBe(resting);
+  }
+});
+
 test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task for task-origin questions", async () => {
   const app = await open(fixture, {
     reducedMotion: true,
@@ -366,6 +399,102 @@ test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task
   await app.waitFor("id:next-tasks-page");
   await app.waitFor("id:next-task-detail-pane");
   expect(app.texts()).toContain("Rebase and merge #1322");
+});
+
+test("phone Pending keeps the current item's actions beside Back with no second row", async () => {
+  const app = await open(fixture, {
+    reducedMotion: true,
+    width: 390,
+    height: 844,
+    platform: "web",
+    locale: "zh-CN",
+    storage: { mode: "no-source" },
+  });
+  await app.press("id:next-phone-tab-pending");
+
+  for (const [id, actions] of [
+    ["t:task-810", 2],
+    ["t:task-814", 2],
+    ["q:q-1", 1],
+    ["r:r-1", 1],
+    ["p:op-1", 0],
+  ] as const) {
+    await app.press(`id:next-inbox-row-${id}`);
+    await app.waitFor("id:next-inbox-phone-back-bar");
+    const bar = app.layout("id:next-inbox-phone-back-bar")!;
+    const back = app.layout("label:返回")!;
+    const tasks = app.layout("id:next-inbox-open-tasks-btn");
+    const openButton = app.layout("id:next-inbox-open-btn");
+    expect(app.shows("id:next-inbox-preview-bar")).toBe(false);
+    expect(bar.height).toBe(44);
+    expect(app.layout("id:next-inbox-preview-body")!.y).toBe(
+      bar.y + bar.height,
+    );
+    expect(Boolean(tasks)).toBe(actions === 2);
+    expect(Boolean(openButton)).toBe(actions > 0);
+    let right = back.x + back.width;
+    for (const button of [tasks, openButton]) {
+      if (!button) continue;
+      expect(button.x).toBeGreaterThan(right);
+      expect(button.y).toBe(back.y);
+      expect(button.height).toBe(44);
+      expect(button.width).toBeGreaterThanOrEqual(44);
+      right = button.x + button.width;
+    }
+    if (openButton) expect(right).toBe(bar.x + bar.width - 8);
+    if (id === "t:task-810") {
+      expect(app.shows("id:next-inbox-open-tasks-btn >> text:任务页")).toBe(
+        true,
+      );
+      expect(app.shows("id:next-inbox-open-btn >> text:打开")).toBe(true);
+      await app.waitFor("id:next-inbox-pr-1398");
+      await app.waitFor("id:next-inbox-mark-done");
+    }
+    await app.press("label:返回");
+    await app.waitFor("id:next-inbox-list");
+  }
+});
+
+test("narrow phone task shortcuts stay separate and open the same task at large text sizes", async () => {
+  for (const fontScale of [1, 2]) {
+    const app = await open(fixture, {
+      reducedMotion: true,
+      width: 320,
+      height: 640,
+      platform: "android",
+      locale: "en-US",
+      fontScale,
+    });
+    await app.press("id:next-phone-tab-pending");
+    await app.press("id:next-inbox-row-t:task-810");
+    await app.waitFor("id:next-inbox-open-btn");
+    const back = app.layout("label:Back")!;
+    const tasks = app.layout("id:next-inbox-open-tasks-btn")!;
+    const openButton = app.layout("id:next-inbox-open-btn")!;
+    expect(tasks.x).toBeGreaterThan(back.x + back.width);
+    expect(openButton.x).toBeGreaterThan(tasks.x + tasks.width);
+    expect(openButton.x + openButton.width).toBeLessThanOrEqual(320);
+    expect(tasks.y).toBe(back.y);
+    expect(openButton.y).toBe(back.y);
+    expect(app.shows("id:next-inbox-open-tasks-btn >> text:Tasks")).toBe(
+      fontScale === 1,
+    );
+    expect(app.shows("id:next-inbox-open-btn >> text:Open")).toBe(
+      fontScale === 1,
+    );
+
+    await app.press("id:next-inbox-open-tasks-btn");
+    await app.waitFor("id:next-task-detail-pane");
+    expect(app.texts()).toContain("#810");
+    await app.press("id:next-phone-tab-pending");
+    await app.press("id:next-inbox-row-t:task-810");
+    await app.press("id:next-inbox-open-btn");
+    await app.waitFor("id:next-chat-page");
+    await app.press("id:next-chat-rail-toggle");
+    await app.waitFor("id:next-docked-task-detail");
+    expect(app.texts()).toContain("Upgrade nsh-file-dialogs to 0.9.0");
+    app.dispose();
+  }
 });
 
 test("tablet task previews drop the quick-open bar but keep Back, the dock and question links", async () => {

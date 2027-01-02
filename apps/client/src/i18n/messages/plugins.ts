@@ -239,7 +239,6 @@ export const pluginsMessages = {
   backToNewAgent: ["Back to New agent", "返回新建智能体"],
   loadingPlugins: ["Loading plugins…", "正在读取插件…"],
   pluginsDidNotLoad: ["Plugins didn't load", "插件没加载出来"],
-  adding: ["Adding…", "正在添加…"],
   addPluginTitle: ["Add a plugin from git", "从 git 添加插件"],
   addPluginDescription: [
     "It is resolved to one commit and stays there until you update it.",
@@ -249,10 +248,6 @@ export const pluginsMessages = {
   branchTagOrCommit: [
     "Branch, tag or commit (HEAD by default)",
     "分支、标签或提交（默认 HEAD）",
-  ],
-  checkThisValueAgainstThePlugins: [
-    "Check this value against the plugin’s requirements.",
-    "请核对这个值是否符合插件要求。",
   ],
   clear: ["Clear", "清除"],
   clearSaved: ["Clear saved {{title}}", "清除已保存的 {{title}}"],
@@ -279,7 +274,6 @@ export const pluginsMessages = {
     "{{machine}} is missing {{commands}}",
     "{{machine}} 上缺少 {{commands}}",
   ],
-  pluginPath: ["Plugin path", "插件路径"],
   pluginReadAgo: ["{{time}} ago", "{{time}}前"],
   pluginRequiredMissing: [
     'Required field "{{title}}" is missing.',
@@ -414,7 +408,6 @@ export const pluginsMessages = {
   ],
   composioToolkit: ["Composio toolkit", "Composio toolkit"],
   composioConnect: ["Connect", "连接"],
-  composioConnecting: ["Opening…", "正在打开…"],
   composioAuth: ["Sign-in", "登录方式"],
   composioAuthApiKey: ["API key", "API 密钥"],
   composioAuthOauth: ["OAuth", "OAuth"],

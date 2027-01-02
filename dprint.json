@@ -15,7 +15,6 @@
     "**/.turbo",
     "**/.nsh",
     "**/*.gen.ts",
-    "packages/TOBEREFR/eta-plugin-akhook/presets",
     "**/*-lock.json",
     "bun.lock",
     "**/var",

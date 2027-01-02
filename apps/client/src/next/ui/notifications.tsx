@@ -236,7 +236,7 @@ function NextIndeterminateBar() {
   return (
     <View
       role="progressbar"
-      accessibilityLabel={uiText("working")}
+      accessibilityLabel={uiText("workingProgress")}
       style={{
         height: space[4],
         width: "100%",
