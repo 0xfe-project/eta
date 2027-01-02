@@ -6,8 +6,10 @@ import type {
   MessageView,
   PrivateNetworkConfig,
   RoutinesStatus,
+  WorkerStopReceipt,
+  WorkerWorkspaceCleanupState,
 } from "@eta/client-contracts";
-import type { AssistantMessage } from "@eta/core";
+import type { AssistantMessage, ToolMiddleware } from "@eta/core";
 import type { McpHostOptions } from "@eta/daemon";
 import type { EtaPlatformPromptInfo } from "@eta/harness";
 import type { Places } from "@eta/places";
@@ -239,6 +241,11 @@ import { executorOf, TaskStore } from "./tasks/store";
 import { taskSessionTools } from "./tasks/tools";
 import { TaskUsageStore } from "./tasks/usage";
 import {
+  isReadOnlyWorkerToolAllowed,
+  WorkerSupervisor,
+} from "./tasks/worker-supervisor";
+import { workerSessionTools } from "./tasks/worker-tools";
+import {
   defaultWorkspaceRegistry,
   workspaceChooser,
   workspaceResolver,
@@ -409,6 +416,8 @@ export interface Product {
   readonly engine: Engine;
   /** The task board: what a test makes tasks with, since only agents' tools do in use. */
   readonly board: TaskBoard;
+  /** Supervised workers lifecycle coordinator (`spawn_worker`, `read_worker`, `list_workers`, `stop_worker`). */
+  readonly workerSupervisor: WorkerSupervisor;
   /** What puts quiet finished tasks away; `sweep()` for a test whose timer is off. */
   readonly archiver: TaskArchiver;
   readonly draftExpirer: TaskDraftExpirer;
@@ -2402,6 +2411,22 @@ export function createProduct(options: {
     warn(
       `[eta] corrected the status of ${corrected.length} parent task(s) from their subtasks`,
     );
+  const workerChangeListeners = new Set<(taskId: string) => void>();
+  const workerSupervisor = new WorkerSupervisor({
+    db,
+    agents,
+    conversations,
+    runs: runRows,
+    wakeParticipant: (input) => engine.wakeParticipant(input),
+    getMessage: (id) => timeline.get(id),
+    abortWorkerRun: (workerId, _runId, reason) => {
+      taskRunner.stop(workerId, reason);
+    },
+    onChanged: (workerId) => {
+      for (const listener of workerChangeListeners) listener(workerId);
+    },
+    warn,
+  });
   // Done and cancelled tasks left quiet are put away, now and every hour.
   const archiver = new TaskArchiver({
     board,
@@ -2690,6 +2715,49 @@ export function createProduct(options: {
       }),
     },
     {
+      sessionTools: workerSessionTools({
+        supervisor: workerSupervisor,
+        agents,
+        tasks: taskRows,
+        runs: runRows,
+        activeReplyMessageId: (conversationId, agentId) =>
+          engine.activeReply(conversationId, agentId) ?? null,
+        captain: {
+          isCaptain: (agentId) => captain.identity()?.agentId === agentId,
+        },
+      }),
+      toolMiddleware: ({ meta }) => {
+        if (meta.conversationId === undefined) return [];
+        const owner = ownerOf(
+          meta.conversationId,
+          (runId) => runRows.get(runId)?.taskId,
+        );
+        if (owner?.kind !== "task" || owner.taskId === undefined) return [];
+        const task = taskRows.get(owner.taskId);
+        if (
+          task === undefined ||
+          task.visibility !== "ephemeral" ||
+          task.workerMode !== "read"
+        ) {
+          return [];
+        }
+        return [
+          {
+            name: "read-only-worker",
+            before(name: string, args: unknown) {
+              if (!isReadOnlyWorkerToolAllowed(name)) {
+                return {
+                  ok: false,
+                  blockReason: `Tool "${name}" is not permitted in a read-only supervised worker session.`,
+                };
+              }
+              return { ok: true, args };
+            },
+          } satisfies ToolMiddleware,
+        ];
+      },
+    },
+    {
       sessionTools: artifactSessionTools({
         artifacts,
         board,
@@ -2766,6 +2834,7 @@ export function createProduct(options: {
   return {
     engine,
     board,
+    workerSupervisor,
     archiver,
     draftExpirer,
     watches: {
@@ -2917,6 +2986,7 @@ export function createProduct(options: {
       await channels.stop();
       await triggerHub.stop();
       taskSteps.stop();
+      workerSupervisor.dispose();
       await watchScheduler.stop();
       await taskRunner.detach();
       hub.close();
@@ -3367,6 +3437,33 @@ export function createProduct(options: {
             workspaceTaskResolve: taskWorkspaceTaskResolve,
             settings: taskSettings,
             attachments,
+            workerStop: (args): WorkerStopReceipt => {
+              const res = workerSupervisor.stopWorker({ kind: "user" }, args);
+              const rootItem = res.affected.find(
+                (item) => item.workerId === res.workerId,
+              );
+              return {
+                workerId: res.workerId,
+                accepted: res.status !== "already_settled",
+                phase: rootItem?.phase ?? "stopped",
+                affectedIds: res.affected.map((item) => item.workerId),
+                items: res.affected.map((item) => ({
+                  workerId: item.workerId,
+                  generation: item.generation,
+                  phase: item.phase,
+                  accepted: item.status !== "already_settled",
+                  alreadySettled: item.status === "already_settled",
+                  cleanupState:
+                    item.cleanupState as WorkerWorkspaceCleanupState,
+                })),
+              };
+            },
+            onWorkerChange: (listener) => {
+              workerChangeListeners.add(listener);
+              return () => {
+                workerChangeListeners.delete(listener);
+              };
+            },
             settingsChanged: () => {
               archiver.sweep();
               draftExpirer.sweep();
@@ -3532,6 +3629,8 @@ export function createProduct(options: {
       } finally {
         clearTimeout(timer);
       }
+      // Reconcile supervised worker rounds, deadlines, and pending deliveries before scheduling.
+      await workerSupervisor.reconcileOnStartup();
       // Everything the runs need is in place: the queue is looked at now.
       if (options.tasks?.runs !== false) {
         taskRunner.attach();

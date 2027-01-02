@@ -1,127 +1,34 @@
 import type {
-  BoardTaskStatus,
-  TaskRunStatus,
-  TaskUsageBrief,
+  TaskArgs,
+  TaskResults,
+  WorkerPhase,
+  WorkerSummaryView,
+} from "@eta/client-contracts";
+import {
+  AGENT_WORKER_LIMITS,
+  WORKER_TERMINAL_PHASES,
 } from "@eta/client-contracts";
 import { uiText } from "../i18n";
 
-export type TaskVisibility = "board" | "ephemeral";
-export type WorkerMode = "read" | "write";
-export type WorkerPhase =
-  | "queued"
-  | "starting"
-  | "running"
-  | "waiting_answer"
-  | "waiting_children"
-  | "waiting_external"
-  | "redirecting"
-  | "stopping"
-  | "blocked"
-  | "done"
-  | "failed"
-  | "timed_out"
-  | "stopped"
-  | "promoted";
+export type {
+  TaskVisibility,
+  WorkerListScope,
+  WorkerMode,
+  WorkerPhase,
+  WorkerStopItemResult,
+  WorkerStopReceipt,
+  WorkerSummaryView,
+  WorkerTerminalPhase,
+  WorkerWorkspaceCleanupState,
+} from "@eta/client-contracts";
+export { AGENT_WORKER_LIMITS, WORKER_TERMINAL_PHASES };
 
-export type WorkerWorkspaceCleanupState =
-  | "retained"
-  | "kept"
-  | "removed"
-  | "absent"
-  | "failed";
+export type WorkerListArgs = TaskArgs["listWorkers"];
+export type WorkerListResult = TaskResults["listWorkers"];
+export type WorkerStopArgs = TaskArgs["stopWorker"];
+export type WorkerStopResult = TaskResults["stopWorker"];
 
-export type WorkerListScope = "active" | "completed" | "all";
-
-/** Structurally identical to `@eta/client-contracts` `WorkerSummaryView`. */
-export interface WorkerSummaryView {
-  workerId: string;
-  number: number;
-  title: string;
-  visibility: TaskVisibility;
-  mode: WorkerMode;
-  role: string | null;
-  depth: number;
-  originAgentId: string | null;
-  originConversationId: string | null;
-  originMessageId: string | null;
-  originTaskId: string | null;
-  executorAgentId: string | null;
-  generation: number;
-  phase: WorkerPhase;
-  status: BoardTaskStatus;
-  runId: string | null;
-  runStatus: TaskRunStatus | null;
-  deadlineAt: number | null;
-  stopReason: string | null;
-  summary: string | null;
-  errorCode: string | null;
-  cleanupState?: WorkerWorkspaceCleanupState;
-  createdAt: number;
-  updatedAt: number;
-  settledAt: number | null;
-  usage?: TaskUsageBrief | null;
-}
-
-export interface WorkerStopItemResult {
-  workerId: string;
-  generation: number;
-  phase: WorkerPhase;
-  accepted: boolean;
-  alreadySettled: boolean;
-  cleanupState?: WorkerWorkspaceCleanupState;
-  cleanupReason?: string | null;
-}
-
-export interface WorkerStopReceipt {
-  workerId: string;
-  accepted: boolean;
-  phase: WorkerPhase;
-  affectedIds: string[];
-  items: WorkerStopItemResult[];
-}
-
-export interface WorkerListArgs {
-  scope?: WorkerListScope;
-  originConversationId?: string;
-  originMessageId?: string;
-  originTaskId?: string;
-  originAgentId?: string;
-  visibility?: "ephemeral" | "all";
-  limit?: number;
-  cursor?: string;
-}
-
-export interface WorkerListResult {
-  workers: WorkerSummaryView[];
-  activeCount: number;
-  totalCount: number;
-  nextCursor: string | null;
-}
-
-export interface WorkerStopArgs {
-  workerId: string;
-  generation?: number;
-  reason?: string;
-  cleanupWorktree?: boolean;
-}
-
-export interface WorkerStopResult {
-  receipt: WorkerStopReceipt;
-}
-
-export const AGENT_WORKER_LIMITS = {
-  maxConcurrent: { min: 1, max: 16, default: 4 },
-  maxDepth: { min: 1, max: 3, default: 1 },
-} as const;
-
-const TERMINAL_PHASES = new Set<WorkerPhase>([
-  "blocked",
-  "done",
-  "failed",
-  "timed_out",
-  "stopped",
-  "promoted",
-]);
+const TERMINAL_PHASES = new Set<WorkerPhase>(WORKER_TERMINAL_PHASES);
 
 /** Whether a worker is still unsettled (can be stopped and still ticks elapsed time). */
 export function isWorkerActivePhase(phase: WorkerPhase): boolean {
