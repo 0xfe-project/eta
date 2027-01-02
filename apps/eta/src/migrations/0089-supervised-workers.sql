@@ -95,6 +95,7 @@ CREATE TABLE worker_round (
   CHECK (
     (phase IN ('done', 'blocked', 'failed', 'timed_out', 'stopped', 'promoted')
       AND settled_at IS NOT NULL
+      AND outcome IS NOT NULL
       AND outcome = phase)
     OR
     (phase NOT IN ('done', 'blocked', 'failed', 'timed_out', 'stopped', 'promoted')

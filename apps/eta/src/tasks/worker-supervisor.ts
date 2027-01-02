@@ -593,7 +593,7 @@ function hashSpawnPayload(input: {
   role: string | null;
   executorId: string;
   modelOverride: string | null;
-  timeoutSec: number;
+  timeoutMs: number;
 }): string {
   return createHash("sha256")
     .update(
@@ -604,7 +604,7 @@ function hashSpawnPayload(input: {
         input.role,
         input.executorId,
         input.modelOverride,
-        Math.round(input.timeoutSec),
+        input.timeoutMs,
       ]),
     )
     .digest("hex");
@@ -855,6 +855,7 @@ export class WorkerSupervisor {
       }
 
       const ownerScope = ownerScopeKey(caller);
+      const timeoutMs = Math.round(timeoutSec * 1000);
       const payloadHash = hashSpawnPayload({
         title,
         spec,
@@ -862,7 +863,7 @@ export class WorkerSupervisor {
         role,
         executorId: executorAgent.id,
         modelOverride,
-        timeoutSec,
+        timeoutMs,
       });
 
       // Validate origin context & resolve project, depth, and causal rootId inside the transaction.
@@ -1086,7 +1087,7 @@ export class WorkerSupervisor {
 
       // Insert ephemeral task + round + workspace atomically (number is assigned by task table).
       const workerId = crypto.randomUUID();
-      const deadlineAt = now + Math.round(timeoutSec * 1000);
+      const deadlineAt = now + timeoutMs;
 
       const inserted = this.#deps.db
         .query<{ number: number }, (string | number | null)[]>(
