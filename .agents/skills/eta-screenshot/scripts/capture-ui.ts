@@ -925,6 +925,11 @@ async function startIsolatedHost(options: {
       env: {
         ...process.env,
         HOME: options.shotHome,
+        // Node's homedir() on Windows reads USERPROFILE, not HOME: without this the
+        // isolated host would open the user's real ~/.eta instead of the shot's home.
+        ...(process.platform === "win32"
+          ? { USERPROFILE: options.shotHome }
+          : {}),
         NSH_HOME: options.nshHome,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -3015,7 +3020,24 @@ async function main(): Promise<void> {
     await stopChildProcess(child);
     child = undefined;
     if (!config.keepHome) {
-      rmSync(shotHome, { recursive: true, force: true });
+      // Windows briefly holds locks on SQLite/journal files after the host exits.
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          rmSync(shotHome, { recursive: true, force: true });
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (
+            process.platform !== "win32" ||
+            !["EBUSY", "EPERM", "ENOTEMPTY"].includes(code ?? "") ||
+            attempt >= 20
+          ) {
+            if (attempt === 0) throw error;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }
     }
   };
 
