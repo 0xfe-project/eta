@@ -331,6 +331,32 @@ test("NextTasksPage saves display prefs across reload and resets browse state", 
   reopened.dispose();
 });
 
+test("phone Back leaves no row highlighted in Pending or Tasks", async () => {
+  const app = await open(fixture, {
+    reducedMotion: true,
+    width: 390,
+    height: 844,
+    platform: "android",
+    locale: "en-US",
+  });
+
+  for (const [tab, row, detail] of [
+    ["pending", "id:next-inbox-row-t:task-810", "id:next-inbox-phone-back-bar"],
+    ["tasks", "id:next-tasks-row-task-811", "id:next-tasks-phone-back-bar"],
+  ] as const) {
+    await app.press(`id:next-phone-tab-${tab}`);
+    await app.waitFor(row);
+    const resting = app.viewStyle(row)!.backgroundColor;
+    await app.press(row);
+    await app.waitFor(detail);
+    await app.press("label:Back");
+    await app.waitFor(detail, { state: "gone" });
+    await app.waitFor(row);
+    expect(app.accessibility(row)?.selected).toBe(true);
+    expect(app.viewStyle(row)!.backgroundColor).toBe(resting);
+  }
+});
+
 test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task for task-origin questions", async () => {
   const app = await open(fixture, {
     reducedMotion: true,
@@ -373,32 +399,6 @@ test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task
   await app.waitFor("id:next-tasks-page");
   await app.waitFor("id:next-task-detail-pane");
   expect(app.texts()).toContain("Rebase and merge #1322");
-});
-
-test("phone Back leaves no row highlighted in Pending or Tasks", async () => {
-  const app = await open(fixture, {
-    reducedMotion: true,
-    width: 390,
-    height: 844,
-    platform: "android",
-    locale: "en-US",
-  });
-
-  for (const [tab, row, detail] of [
-    ["pending", "id:next-inbox-row-t:task-810", "id:next-inbox-phone-back-bar"],
-    ["tasks", "id:next-tasks-row-task-811", "id:next-tasks-phone-back-bar"],
-  ] as const) {
-    await app.press(`id:next-phone-tab-${tab}`);
-    await app.waitFor(row);
-    const resting = app.viewStyle(row)!.backgroundColor;
-    await app.press(row);
-    await app.waitFor(detail);
-    await app.press("label:Back");
-    await app.waitFor(detail, { state: "gone" });
-    await app.waitFor(row);
-    expect(app.accessibility(row)?.selected).toBe(true);
-    expect(app.viewStyle(row)!.backgroundColor).toBe(resting);
-  }
 });
 
 test("tablet task previews drop the quick-open bar but keep Back, the dock and question links", async () => {

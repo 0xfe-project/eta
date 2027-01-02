@@ -23,10 +23,10 @@ bun run --cwd apps/client test test/next-inbox-loading.test.tsx
 bun run --cwd apps/client test test/next-inbox-tasks.test.tsx
 ```
 
-- In Colorful, open a Pending row on a phone and go back. The row should look like its unselected neighbors even though the current item is retained. On desktop the current row stays highlighted beside the preview.
 - In Colorful, open a review or blocked task at tablet width (600–1023px). The entire quick-open bar and its divider should be absent. Check the stacked Back row and dock, then use Open task. Resize to phone and desktop and verify the bar returns. Questions, including task-origin ones, keep Open at every width.
 - Seed or trigger a pending question, task draft, or review task, resolve it inline in `NextInboxPreview`, and confirm the row leaves Pending.
 - Verify updated `interaction`, `task`, or `captain` state in `eta.sqlite` (and resumed session), then reload to confirm it stays resolved.
+- In Colorful, open a Pending row on a phone and go back. The row should look like its unselected neighbors even though the current item is retained. On desktop the current row stays highlighted beside the preview.
 - Test empty freeform rejection (`inbox.answer`) and isolated per-item error/retry rendering.
 
 ## Gotchas
